@@ -85,12 +85,13 @@ async fn run(app: App) -> i32 {
     // it owns is stopped and let go, and the devices whose replies they were hear so.
     if crate::has_owned_work(&app) {
         let paused = crate::sends::pause(&app);
+        let stopping = crate::cut_off::stopping(&app, crate::cut_off::By::Quit);
         tokio::select! {
             _ = crate::release_owned_work(&app) => {}
             // Asked twice, it ends at once.
             _ = stop_asked() => {}
         }
-        std::mem::forget(paused);
+        std::mem::forget((paused, stopping));
     }
     crate::thaw_held(&app);
     0

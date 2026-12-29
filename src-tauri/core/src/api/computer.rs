@@ -3,10 +3,11 @@
 //! keeps of its interface.
 use super::{arguments, entries, json, Answer, Call, Entry};
 use crate::{
-    background_work, device_settings, notifications, panics, reservations, resources, shutdown,
-    workflow_files, workflows, App,
+    background_work, computer, device_settings, notifications, panics, powershell, reservations,
+    resources, restart, shutdown, workflow_files, workflows, App,
 };
-use std::sync::Arc;
+use serde::Deserialize;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) const CALLS: &[Entry] = entries![
     Reads background_work,
@@ -23,6 +24,9 @@ pub(super) const CALLS: &[Entry] = entries![
     Reads shutdown_watch,
     Acts set_shutdown_watch,
     Acts shut_down_computer,
+    Reads computer_state,
+    Acts stop_waiting_command,
+    Acts restart_computer,
     Reads workflow_store,
     Reads workflows_state,
     Reads workflow_file_read,
@@ -52,6 +56,53 @@ async fn pc_state(app: App, _call: Call) -> Result<Answer, String> {
     json(Ok(broker(&app)
         .map(|broker| broker.snapshot())
         .unwrap_or_default()))
+}
+
+/// Whether PowerShell starts on this computer, with the chats that wait for it, and the restart on its
+/// way (computer.rs), as `studio-computer` tells it from then on.
+async fn computer_state(app: App, _call: Call) -> Result<Answer, String> {
+    json(Ok(computer::state(&app)))
+}
+
+/// Stops the command of a chat that waits for PowerShell, whose agent hears why.
+async fn stop_waiting_command(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, conversation_id: String);
+    json(powershell::stop(&app, &conversation_id).await)
+}
+
+/// A step of restarting the computer (restart.rs): every chat saves where it stands (`begin`), some are
+/// waited for no longer (`skip`), it is called off (`cancel`), or the computer restarts now (`now`),
+/// whatever its chats do where its user said so (`forced`). The last answers whether it does, only where
+/// it does not, and the one before it whether it was still to be called off.
+/// All but the first name the restart they mean, and `skip` each chat with the reply and the step its user saw.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum Restarting {
+    Begin,
+    Skip {
+        number: u64,
+        chats: BTreeMap<String, restart::Saw>,
+    },
+    Cancel {
+        number: u64,
+    },
+    Now {
+        number: u64,
+        forced: bool,
+    },
+}
+
+async fn restart_computer(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, request: Restarting);
+    json(match request {
+        Restarting::Begin => restart::begin(&app).await.map(|_| true),
+        Restarting::Skip { number, chats } => {
+            restart::skip(&app, number, &chats);
+            Ok(true)
+        }
+        Restarting::Cancel { number } => Ok(restart::cancel(&app, number)),
+        Restarting::Now { number, forced } => restart::now(&app, number, forced).await,
+    })
 }
 
 /// The reservations this computer kept, oldest first, as its history records them.

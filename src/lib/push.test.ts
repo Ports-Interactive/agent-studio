@@ -580,6 +580,112 @@ it('keeps a reading by an active session when a later reader of the chat is revo
   await f.settle();
   expect(f.send).not.toHaveBeenCalled();
 });
+it('says that a chat was cut off once, and nothing where its user stopped it all themselves', async () => {
+  const f = fixture();
+  const cut = (by: string, more: { saved?: boolean; asked?: boolean } = {}) => {
+    const own = workspace(more.saved ? 'complete' : 'cancelled');
+    own.conversations[0].title = 'Move the store';
+    own.conversations[0].messages[0].cutOff = { at: f.time(), by, ...more };
+    return own;
+  };
+  for (const [by, says] of [
+    ['computer', 'the computer restarted'],
+    ['app', 'Agent Studio stopped'],
+  ]) {
+    const stopped = cut(by);
+    f.service.changed(emptyShared(), stopped);
+    f.service.changed(emptyShared(), stopped);
+    await f.settle();
+    expect(JSON.parse(f.send.mock.lastCall![1])).toMatchObject({
+      kind: 'attention',
+      conversationId: stopped.conversations[0].id,
+      title: 'Move the store',
+      body: `Cut off as ${says}`,
+    });
+  }
+  expect(f.send).toHaveBeenCalledTimes(2);
+  // Closing the app, and restarting the computer from it, are their own doing.
+  f.service.changed(emptyShared(), cut('quit'));
+  f.service.changed(emptyShared(), cut('computer', { saved: true }));
+  f.service.changed(emptyShared(), cut('computer', { asked: true }));
+  // What worked for another chat is that one's.
+  const quiet = cut('computer');
+  f.quiet.add(quiet.conversations[0].id);
+  f.service.changed(emptyShared(), quiet);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(2);
+});
+it('tells of a phone’s own reply as of any that a stop cut off, whichever word of it comes first', async () => {
+  const f = fixture();
+  const at = f.time();
+  const ends = (cutOff: { at: string; by: string; saved?: boolean; asked?: boolean }) => {
+    const own = workspace(cutOff.saved ? 'complete' : 'cancelled');
+    const [{ id, messages }] = own.conversations;
+    messages[0].cutOff = cutOff;
+    const job = runJob(id, messages[0].status, []);
+    messages[0].runId = job.id;
+    return { own, job: { ...job, cutOff }, plain: job };
+  };
+  // Its user's own doing, with the chat first or the request's end.
+  for (const cutOff of [
+    { at, by: 'computer', saved: true },
+    { at, by: 'computer', asked: true },
+    { at, by: 'quit' },
+  ]) {
+    const first = ends(cutOff);
+    f.service.jobUpdated(first.job);
+    f.service.changed(emptyShared(), first.own);
+    const second = ends(cutOff);
+    f.service.changed(emptyShared(), second.own);
+    f.service.jobUpdated(second.job);
+    // An app that says nothing of it with the request is told by the chat, before the alert goes out.
+    const third = ends(cutOff);
+    f.service.jobUpdated(third.plain);
+    f.service.changed(emptyShared(), third.own);
+  }
+  await f.settle();
+  expect(f.send).not.toHaveBeenCalled();
+  const stopped = ends({ at, by: 'computer' });
+  f.service.jobUpdated(stopped.job);
+  f.service.changed(emptyShared(), stopped.own);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(f.send.mock.lastCall![1])).toMatchObject({
+    kind: 'attention',
+    body: 'Cut off as the computer restarted',
+  });
+});
+it('says once that commands wait for PowerShell, each time it stops starting', async () => {
+  const f = fixture();
+  const [computer, one, two] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const since = Date.parse(f.time());
+  // Every heartbeat says it.
+  for (let beat = 0; beat < 3; beat++)
+    f.service.commandsHang(computer, { since, chats: [one, two] });
+  await f.settle();
+  f.restart();
+  f.service.commandsHang(computer, { since, chats: [one, two] });
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(f.send.mock.calls[0][1])).toMatchObject({
+    kind: 'attention',
+    conversationId: one,
+    title: 'PowerShell does not start',
+    body: 'Commands of 2 chats wait for it. Only a restart of the computer helps.',
+  });
+  // Another time it is news again, but not for whoever is in that chat at a computer.
+  f.service.commandsHang(computer, { since: since + 1, chats: [two] });
+  f.service.view('desktop', 1, two, 'session');
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+  f.service.view('desktop', 2, null, 'session');
+  f.advance(60_000);
+  f.service.commandsHang(computer, { since: since + 2, chats: [two] });
+  await f.settle();
+  expect(JSON.parse(f.send.mock.lastCall![1]).body).toBe(
+    'A command waits for it. Only a restart of the computer helps.',
+  );
+});
 it('takes an alert back on its device once its chat is read, with its next alert or in its page', async () => {
   const f = fixture();
   const first = workspace('complete');
@@ -930,6 +1036,14 @@ it('counts and alerts over HTTP by what computers say of their monitors, never b
   const [id, other] = [watched.conversations[0].id, plain.conversations[0].id];
   expect((await beat(phone, actor, [id])).status).toBe(403);
   expect((await beat(computer, host, ['not-a-chat'])).status).toBe(400);
+  // Nor does a browser say that commands hang on a computer.
+  const hangs = { since: 1, chats: [id] };
+  const here = { connections: [], running: [], hangs };
+  const says = (headers: Record<string, string>, environmentId: string, more = {}) =>
+    call(headers, 'POST', '/v1/heartbeat', { environmentId, ...here, ...more });
+  expect((await says(phone, actor)).status).toBe(403);
+  expect((await says(computer, host, { hangs: { since: 1, chats: [] } })).status).toBe(400);
+  expect((await says(computer, host)).status).toBe(200);
   // Every device reads them with the computers' presence.
   expect(await (await beat(computer, host, [id])).json()).toEqual([
     expect.objectContaining({ environmentId: host, monitoring: [id], online: true }),

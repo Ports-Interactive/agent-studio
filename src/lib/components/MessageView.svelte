@@ -5,6 +5,7 @@
     ArrowRightLeft,
     GitFork,
     Rewind,
+    RotateCw,
     Undo2,
     Hourglass,
     Moon,
@@ -19,6 +20,7 @@
     Activity,
     SquareTerminal,
     Layers,
+    Unplug,
   } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
   import {
@@ -28,7 +30,9 @@
     type ChatSettings,
     type TokenUsage,
   } from '$lib/domain';
-  import { heldForAnswer } from '$lib/questions';
+  import { heldForAnswer, type QuestionAnswer } from '$lib/questions';
+  import type { CutOffShown } from '$lib/after-stop';
+  import { wentOn } from '$lib/cut-off';
   import { restsNow } from '$lib/persistent-mode';
   import { getAllContexts, mount, onDestroy, untrack } from 'svelte';
   import { commentOf } from '$lib/activity';
@@ -120,6 +124,7 @@
     holdChats,
     switchAccount,
     continuation,
+    cutOff,
     openScreen,
     openPage,
     implementPlan,
@@ -202,6 +207,17 @@
      * instead: `resume` continues it and `cancel` dismisses it.
      */
     continuation?: { at: string; held?: boolean; cancel?: () => void; resume?: () => void };
+    /**
+     * What stands at the end of a reply a stop of the computer or of Agent Studio cut off
+     * (src/lib/after-stop.ts), and what has its chat go on from there, alone or with `all` that
+     * wait so. A chat that still asks what it had asked goes on with the `answer`.
+     */
+    cutOff?: CutOffShown & {
+      going?: boolean;
+      goOn?: () => void;
+      all?: { count: number; goOn: () => void };
+      answer?: (answer: QuestionAnswer) => Promise<void>;
+    };
     /** Opens a screen this reply saved, from the computer that keeps it. */
     openScreen?: (card: ScreenCard) => void;
     /** Opens a claude.ai artifact inside the window; without it, the browser opens it. */
@@ -310,6 +326,14 @@
       : '';
   };
   const sent = $derived(clock(message.createdAt));
+  // When a stop cut the reply off, with its day once that is another than today.
+  const stopped = $derived.by(() => {
+    const at = cutOff?.card?.at;
+    const hour = clock(at);
+    if (!at || !hour || new Date(at).toDateString() === new Date(ticks.now).toDateString())
+      return hour;
+    return `${new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${hour}`;
+  });
   // A time within the reply, with its day once that is another than the reply's own.
   const within = (time?: string) => {
     const hour = clock(time);
@@ -614,7 +638,8 @@
         {request}
         runId={message.runId}
         connectionId={author.connectionId}
-        running={message.status === 'running'}
+        running={message.status === 'running' || !!cutOff?.answer}
+        send={cutOff?.answer}
       />
     {/if}
   {/each}
@@ -674,7 +699,31 @@
           ><ArrowRightLeft size={14} aria-hidden="true" />Switch account</button
         >{/if}
     </div>
-  {:else if message.error}<div class="message-error" role="status">
+  {:else if cutOff?.card && !cutOff.answer}<div class="usage-limit" role="status">
+      <div class="usage-limit-line">
+        <Unplug size={15} aria-hidden="true" />
+        <div class="usage-limit-text">
+          <p>{cutOff.title}</p>
+          <p class="usage-limit-continue">
+            <span>{[stopped, cutOff.card.doing].filter(Boolean).join(', ')}</span>
+          </p>
+        </div>
+      </div>
+      {#if cutOff.goOn}<div class="cut-off-acts">
+          <button type="button" class="primary" disabled={cutOff.going} onclick={cutOff.goOn}
+            >{#if cutOff.going}<Spinner size={14} />{/if}Continue</button
+          >{#if cutOff.all}<button
+              type="button"
+              class="secondary"
+              aria-label={`Continue all ${cutOff.all.count} chats`}
+              onclick={cutOff.all.goOn}>All {cutOff.all.count}</button
+            >{/if}
+        </div>{/if}
+    </div>
+  {:else if cutOff}<p class="reply-switch reply-cut" role="status">
+      <Unplug size={13} aria-hidden="true" />{cutOff.title}
+    </p>
+  {:else if message.error && !message.cutOff}<div class="message-error" role="status">
       <CircleAlert size={15} />{message.error}
     </div>{/if}
   {#if message.status === 'cancelled' && !message.error}<p class="muted small">
@@ -785,12 +834,16 @@
   class="message"
   class:user={message.role === 'user' &&
     message.sentBy !== 'limit' &&
+    !message.afterStop &&
     !message.idleCompact &&
     !message.fromChat &&
     !message.senders &&
     !message.fromWork}
   class:continued={message.role === 'user' &&
-    (message.sentBy === 'limit' || !!message.fromWork || ended.length > 0)}
+    (message.sentBy === 'limit' ||
+      !!message.afterStop ||
+      !!message.fromWork ||
+      ended.length > 0)}
   class:compaction
   class:absorbed={message.role === 'user' && !!message.idleCompact}
   class:entering={fresh(message.createdAt)}
@@ -816,6 +869,11 @@
     <!-- The message Agent Studio sent once the usage limit that stopped the chat reset. -->
     <p class="reply-switch">
       <TimerReset size={13} aria-hidden="true" />Continued after the usage limit reset
+    </p>
+  {:else if message.role === 'user' && message.afterStop}
+    <!-- The message Agent Studio sent as its user had the chat go on after a stop. -->
+    <p class="reply-switch">
+      <RotateCw size={13} aria-hidden="true" />{wentOn(message.afterStop)}
     </p>
   {:else if message.role === 'user' && message.idleCompact}
     <!-- The /compact Agent Studio sent while the chat was idle (src/lib/idle-compact.ts), which
@@ -944,6 +1002,7 @@
             continued={!last}
             settled={!!part.message}
             limited={!!limit}
+            cut={!!message.cutOff}
             runId={message.runId}
             connectionId={author.connectionId}
             {folder}
@@ -1108,8 +1167,19 @@
     color: var(--text-muted);
     font-weight: 400;
   }
-  .usage-limit > button {
+  .usage-limit > button,
+  .cut-off-acts {
     margin-left: auto;
+  }
+  .cut-off-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  /* A stop the chat went on after, at the end of the reply it cut off. */
+  .reply-cut {
+    margin: 12px 0 0;
+    padding-left: 0;
   }
   /* The message sent once a usage limit reset stands just above the reply it starts. */
   .message.continued {

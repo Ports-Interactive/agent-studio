@@ -21,7 +21,7 @@ use crate::{
 };
 use gpui_kit::SharedString;
 use places::Marked;
-use said::is_limit;
+use said::{is_limit, restarts};
 use std::collections::{HashMap, HashSet, hash_map};
 
 /// Calls one after another, by their blocks.
@@ -458,6 +458,8 @@ impl Timeline {
             }
             Block::Activity(activity) => match (&activity.tool, &activity.progress) {
                 (tool, _) if is_limit(tool.as_deref()) => (format!("note:{at}"), Entry::Note(at)),
+                // The app's own word, which its agent reads as it reads another chat's.
+                (Some(tool), _) if restarts(tool) => (format!("note:{at}"), Entry::Note(at)),
                 (Some(tool), _) => return self.call(at, tool),
                 (_, Some(progress)) => {
                     let saved = self.shape.limited && is_saved_line(block);

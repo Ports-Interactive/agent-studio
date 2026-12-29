@@ -1,3 +1,4 @@
+import { cutOffReply } from './cut-off.ts';
 import type { ChatSettings, Conversation, Message, QueuedMessage, SkillReference } from './domain';
 import type { Mention } from './mentions';
 import { draftImage, type DraftImage, type StoredImage } from './images.ts';
@@ -119,7 +120,7 @@ export const mentionsFit = (message: QueuedMessage, connectionId?: string) =>
 /**
  * What a chat's queue does now, from its oldest message still waiting: `send` it, as the reply it
  * waited for completed; `hold` every waiting message, as that reply stopped or failed; or `wait`,
- * while a reply runs (`running`) or nothing waits. A message whose mentions were chosen for
+ * while a reply runs (`running`), one a stop cut off has yet to go on, or nothing waits. A message whose mentions were chosen for
  * another account is held by itself, and the next one goes.
  */
 export function queueStep(
@@ -129,6 +130,7 @@ export function queueStep(
 ): { kind: 'send'; message: QueuedMessage } | { kind: 'hold'; ids: string[] } | { kind: 'wait' } {
   const open = waiting.filter((m) => !m.held);
   if (!open.length || running) return { kind: 'wait' };
+  if (cutOffReply(conversation)) return { kind: 'wait' };
   const last = conversation.messages.at(-1);
   if (last?.role !== 'assistant' || last.status !== 'complete')
     return { kind: 'hold', ids: open.map((m) => m.id) };

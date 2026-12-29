@@ -8,6 +8,7 @@ use super::json::{
     same_opt, text, truthy,
 };
 use super::{reply, undone};
+use crate::cut_off;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -37,6 +38,13 @@ type Copy<'a> = Option<Cow<'a, Value>>;
 fn interrupted(message: &Value) -> bool {
     text(message, "error") == Some(INTERRUPTED)
 }
+/// `cutOffThere`: whether this copy is what the computer that ran the reply says of a stop that cut it
+/// off, or for which its agent saved where it stood (cut_off.rs). Nothing goes on with that run, so no
+/// other copy knows more but one that saw it complete.
+fn cut_off_there(message: &Value) -> bool {
+    get(message, cut_off::MARK).is_some()
+        && (interrupted(message) || status(message) == Some("complete"))
+}
 fn status(message: &Value) -> Option<&str> {
     text(message, "status")
 }
@@ -46,10 +54,13 @@ fn role(message: &Value) -> Option<&str> {
 fn run_id(message: &Value) -> Option<&str> {
     text(message, "runId").filter(|run| !run.is_empty())
 }
-/// How far a reply got: interrupted, running, stopped, failed, done.
+/// How far a reply got: interrupted, running, stopped, failed, cut off by a stop of its computer, done.
 fn score(message: &Value) -> f64 {
     if interrupted(message) {
-        return -1.0;
+        return match get(message, cut_off::MARK) {
+            Some(_) => 2.5,
+            None => -1.0,
+        };
     }
     match status(message) {
         Some("running") => 0.0,
@@ -68,6 +79,46 @@ pub fn followed_past(messages: &[Value], index: usize) -> bool {
         role(later) == Some("assistant")
             && (status(later) != Some("running") || text(later, "tookOver") != reply)
     })
+}
+
+/// `recordedMore`: whether `own` recorded more of a reply than `other`, as what came after that.
+fn recorded_more(own: &Value, other: &Value) -> bool {
+    let blocks = |m: &Value| list(m, "blocks").len() as f64;
+    let usage = |m: &Value| number_or(get(m, "usage"), "revision", -1.0);
+    let more = [blocks(own) - blocks(other), usage(own) - usage(other)];
+    if let Some(more) = more.into_iter().find(|more| *more != 0.0) {
+        return more > 0.0;
+    }
+    let (text, before) = (message_text(own), message_text(other));
+    text != before && text.starts_with(&before)
+}
+
+/// `withItsEnd`: a reply as the later of its copies `own` and `cut` has it, of which the computer that ran
+/// it made `cut`: ended by that stop unless it completed, with what `own` recorded beyond it.
+fn with_its_end<'a>(own: &'a Value, cut: &'a Value) -> Cow<'a, Value> {
+    if score(own) > score(cut) {
+        return Cow::Borrowed(own);
+    }
+    if score(own) == score(cut) {
+        // Both say so, and one of them has more of what came before it.
+        if status(cut) == Some("complete") || !recorded_more(cut, own) {
+            return Cow::Borrowed(own);
+        }
+        let mut longer = object(own);
+        let blocks = reply::activity_blocks(list(cut, "blocks"), list(own, "blocks"));
+        put(&mut longer, "blocks", Some(Value::Array(blocks)));
+        return Cow::Owned(Value::Object(longer));
+    }
+    if status(cut) == Some("complete") || !recorded_more(own, cut) {
+        return Cow::Borrowed(cut);
+    }
+    let mut ended = object(own);
+    ended.remove("backgroundWait");
+    ended.remove("resting");
+    put(&mut ended, "status", cut.get("status").cloned());
+    put(&mut ended, "error", cut.get("error").cloned());
+    put(&mut ended, cut_off::MARK, get(cut, cut_off::MARK).cloned());
+    Cow::Owned(Value::Object(ended))
 }
 
 /// `laterReply`: whether `left`, this computer's copy of a reply, is the later of the two.
@@ -247,6 +298,10 @@ fn merged_step(a: &Value, b: &Value, left_later: bool, selected: Value) -> Value
             "autoContinue",
             reply::auto_continue(get(a, "autoContinue"), get(b, "autoContinue")),
         );
+    }
+    if reply::holds(a, b, cut_off::MARK) {
+        let mark = reply::cut_off(status(&selected), a, b);
+        put(&mut merged, cut_off::MARK, mark.cloned());
     }
     if reply::holds(a, b, "questions") {
         merged.insert(
@@ -429,7 +484,7 @@ fn same_run(left: &Value, right: &Value, base: Option<&Value>, options: &Options
             return None;
         }
         let left_later = later_step(left, right, index);
-        let chosen = if left_later { a } else { b };
+        let (chosen, other) = if left_later { (a, b) } else { (b, a) };
         // Unless the execution host itself restarted without this run: keep the newest checkpoint
         // content, but nothing will finish it, so its interruption outranks the stale running copy.
         let selected = if status(chosen) == Some("running")
@@ -440,6 +495,8 @@ fn same_run(left: &Value, right: &Value, base: Option<&Value>, options: &Options
             ended.insert("status".into(), "cancelled".into());
             ended.insert("error".into(), INTERRUPTED.into());
             Value::Object(ended)
+        } else if cut_off_there(chosen) && score(other) < score(chosen) {
+            with_its_end(other, chosen).into_owned()
         } else {
             chosen.clone()
         };
@@ -479,21 +536,34 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
     let Some(other) = other else {
         return selected.into_owned();
     };
-    let provider = |c: &Value| get_in(c.get("settings"), "provider").cloned();
-    let connection = |c: &Value| get_in(c.get("settings"), "connectionId").cloned();
-    if provider(&selected) != provider(other)
-        || connection(&selected) != connection(other)
-        || !same_opt(get(&selected, "location"), get(other, "location"))
-    {
-        return selected.into_owned();
-    }
     let mut others: HashMap<&str, &Value> = HashMap::new();
     for message in messages(other) {
         if let Some(key) = id(message) {
             others.entry(key).or_insert(message);
         }
     }
+    // A device that knows less of a reply's end never undoes what its computer said of it, whatever was
+    // chosen there for the chat since.
+    fn ended<'a>(own: &'a Value, previous: &'a Value) -> Option<Cow<'a, Value>> {
+        let knows = run_id(own).is_some() && run_id(own) == text(previous, "runId");
+        (knows && cut_off_there(previous)).then(|| with_its_end(own, previous))
+    }
     let mut changed: Vec<(usize, Value)> = Vec::new();
+    let provider = |c: &Value| get_in(c.get("settings"), "provider").cloned();
+    let connection = |c: &Value| get_in(c.get("settings"), "connectionId").cloned();
+    if provider(&selected) != provider(other)
+        || connection(&selected) != connection(other)
+        || !same_opt(get(&selected, "location"), get(other, "location"))
+    {
+        for (index, own) in messages(&selected).iter().enumerate() {
+            let previous = id(own).and_then(|key| others.get(key).copied());
+            let ended = previous.and_then(|previous| ended(own, previous));
+            if let Some(ended) = ended.filter(|ended| !same(ended, own)) {
+                changed.push((index, ended.into_owned()));
+            }
+        }
+        return with_messages(selected, changed);
+    }
     for (index, message) in messages(&selected).iter().enumerate() {
         let Some(previous) = id(message).and_then(|key| others.get(key).copied()) else {
             continue;
@@ -501,6 +571,9 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
         if same(message, previous) {
             continue;
         }
+        let own = message;
+        let ended = ended(own, previous);
+        let message = ended.as_deref().unwrap_or(own);
         let keeps = |key: &str| truthy(previous.get(key));
         if role(message) != Some("assistant")
             || role(previous) != Some("assistant")
@@ -525,6 +598,7 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
                 && !keeps("timeSpent")
                 && !keeps("memory")
                 && !keeps("autoContinue")
+                && !keeps(cut_off::MARK)
                 && !keeps("tookOver")
                 && list(previous, "interim").is_empty()
                 && !keeps("resting")
@@ -533,14 +607,19 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
             continue;
         }
         let merged = retained(message, previous);
-        if !same(&merged, message) {
+        if !same(&merged, own) {
             changed.push((index, merged));
         }
     }
+    with_messages(selected, changed)
+}
+
+/// A chat with these messages in place of those it has there.
+fn with_messages(chat: Cow<'_, Value>, changed: Vec<(usize, Value)>) -> Value {
     if changed.is_empty() {
-        return selected.into_owned();
+        return chat.into_owned();
     }
-    let mut chat = selected.into_owned();
+    let mut chat = chat.into_owned();
     if let Some(Value::Array(items)) = chat.get_mut("messages") {
         for (index, message) in changed {
             items[index] = message;
@@ -675,6 +754,10 @@ fn retained(message: &Value, previous: &Value) -> Value {
             reply::auto_continue(get(a, "autoContinue"), get(b, "autoContinue")),
         );
     }
+    if reply::holds(a, b, cut_off::MARK) {
+        let mark = reply::cut_off(status(a), a, b);
+        put(&mut merged, cut_off::MARK, mark.cloned());
+    }
     if reply::holds(a, b, "interim") {
         merged.insert(
             "interim".into(),
@@ -708,7 +791,8 @@ fn received(local: &Value, relay: &Value, options: &Options) -> Value {
 }
 
 /// `conflictCopy`: a chat kept beside its original under an id of its own. A reply it holds as
-/// running goes on in the original, so the copy's ends here, and so do what goes on by itself.
+/// running goes on in the original, so the copy's ends here, and so do what goes on by itself and
+/// what waits for its user to go on from a stop.
 pub fn conflict_copy(conversation: &Value) -> Value {
     let mut copy = object(conversation);
     copy.insert("id".into(), uuid::Uuid::new_v4().to_string().into());
@@ -719,12 +803,17 @@ pub fn conflict_copy(conversation: &Value) -> Value {
         .iter()
         .map(|message| {
             let cached = get_in(get(message, "usage"), "cache").is_some();
-            if status(message) != Some("running") && !truthy(message.get("autoContinue")) && !cached
+            let goes_on = |key: &str| truthy(message.get(key));
+            if status(message) != Some("running")
+                && !goes_on("autoContinue")
+                && !goes_on(cut_off::MARK)
+                && !cached
             {
                 return message.clone();
             }
             let mut item = object(message);
             item.remove("autoContinue");
+            item.remove(cut_off::MARK);
             if cached {
                 if let Some(Value::Object(usage)) = item.get_mut("usage") {
                     usage.remove("cache");
@@ -829,6 +918,52 @@ fn same_persistence<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
     })
 }
 
+/// `sameStops` in src/lib/cut-off.ts: copies of one chat, each with what any of them says of the stop a
+/// message goes on after (`cut_off::MESSAGE`), which never changes, and which a version that knows
+/// nothing of it leaves out of what it saves.
+fn same_stops<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
+    let mut known: HashMap<String, Value> = HashMap::new();
+    for copy in copies.iter().flatten() {
+        let removed = list_in(copy.get("rewind"), "removed");
+        for message in messages(copy).iter().chain(removed) {
+            if let (Some(key), Some(stop)) = (id(message), get(message, cut_off::MESSAGE)) {
+                known.entry(key.to_owned()).or_insert_with(|| stop.clone());
+            }
+        }
+    }
+    if known.is_empty() {
+        return copies;
+    }
+    let lacked = |message: &Value| {
+        let stop = id(message).and_then(|key| known.get(key));
+        stop.filter(|_| get(message, cut_off::MESSAGE).is_none())
+            .cloned()
+    };
+    let fill = |message: &mut Value| {
+        if let (Some(stop), Some(fields)) = (lacked(message), message.as_object_mut()) {
+            fields.insert(cut_off::MESSAGE.into(), stop);
+        }
+    };
+    copies.map(|copy| {
+        let copy = copy?;
+        let mut all = messages(&copy)
+            .iter()
+            .chain(list_in(copy.get("rewind"), "removed"));
+        if all.all(|message| lacked(message).is_none()) {
+            return Some(copy);
+        }
+        let mut filled = copy.into_owned();
+        if let Some(Value::Array(items)) = filled.get_mut("messages") {
+            items.iter_mut().for_each(fill);
+        }
+        let removed = filled.get_mut("rewind");
+        if let Some(Value::Array(items)) = removed.and_then(|own| own.get_mut("removed")) {
+            items.iter_mut().for_each(fill);
+        }
+        Some(Cow::Owned(filled))
+    })
+}
+
 fn list_in<'a>(value: Option<&'a Value>, key: &str) -> &'a [Value] {
     value.map(|value| list(value, key)).unwrap_or(&[])
 }
@@ -902,7 +1037,7 @@ pub fn merge(
             l.get(key).map(|&at| Cow::Borrowed(local[at])),
             r.get(key).map(|&at| Cow::Borrowed(remote[at])),
         ];
-        let [before, left, right] = same_persistence(same_origin(copies));
+        let [before, left, right] = same_stops(same_persistence(same_origin(copies)));
         let (before, left, right) = (before.as_deref(), left.as_deref(), right.as_deref());
         if let (Some(left_copy), Some(received_here)) = (left, options.received) {
             if !same_opt(left, right) && received_here(key) {

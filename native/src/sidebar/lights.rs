@@ -29,6 +29,11 @@ pub enum State {
     Asks,
     /// Its reply failed, and nobody has seen that.
     Failed,
+    /// A stop of the computer or of Agent Studio cut its reply off, from where it goes on once its user
+    /// says so.
+    CutOff,
+    /// Its command waits for PowerShell, which does not start.
+    Hangs,
     Works,
     /// It waits for something else, with so much of that left, from 0 to 1, where that is known.
     Waits(Option<f32>),
@@ -104,8 +109,9 @@ impl Light {
     pub fn stands(&self) -> &'static str {
         match self.state {
             None => "",
-            Some(State::Asks) => "Needs you",
+            Some(State::Asks | State::Hangs) => "Needs you",
             Some(State::Failed) => "Failed",
+            Some(State::CutOff) => "Cut off",
             Some(State::Works) => "Working",
             Some(State::Waits(_)) => "Waiting",
             Some(State::Done) => "Finished",
@@ -114,9 +120,7 @@ impl Light {
 
     /// What it is for, within a sentence: the names in it stay as they are.
     pub fn told(&self) -> String {
-        let mut letters = self.why.chars();
-        let first = letters.next().into_iter().flat_map(char::to_lowercase);
-        first.chain(letters).collect()
+        format::within(&self.why)
     }
 
     pub fn waits(&self) -> bool {
@@ -125,7 +129,8 @@ impl Light {
 
     /// Whether it needs its user now.
     pub fn needs(&self) -> bool {
-        matches!(self.state, Some(State::Asks | State::Failed))
+        use State::{Asks, CutOff, Failed, Hangs};
+        matches!(self.state, Some(Asks | Failed | CutOff | Hangs))
     }
 
     /// The steps that stand around it.
@@ -142,6 +147,8 @@ impl Light {
         let light = match self.state? {
             State::Asks => own.class("needs").child("?"),
             State::Failed => own.class("needs").class("bad").child("!"),
+            State::CutOff => own.class("needs").class("is-cut").child(icon("play", 8.)),
+            State::Hangs => own.class("needs").child("!"),
             State::Works | State::Waits(None) => return Some(self.goes()),
             State::Waits(Some(left)) => {
                 let left = (left.clamp(0., 1.) * 100.).round();
@@ -223,8 +230,8 @@ fn written(unread: &[reservations::Message], workspace: &Workspace) -> Option<Sh
     }
 }
 
-/// The chat whose replies tell of `row`, whose light tells of `runs`: itself, or of a comparison the run that asks, works
-/// or is at its limit, else one that ended unseen, before all one that failed.
+/// The chat whose replies tell of `row`, whose light tells of `runs`: itself, or of a comparison the run that asks, was
+/// cut off, works or is at its limit, else one that ended unseen, before all one that failed.
 fn voice<'a>(
     row: &'a Row,
     runs: &[SharedString],
@@ -237,7 +244,8 @@ fn voice<'a>(
         return row;
     }
     let voice = compared.voice(row, |id| workspace.row(id), now);
-    if voice.id != row.id || row.running().is_some() || limits::at_limit(row, now) {
+    let tells = |row: &Row| row.running().is_some() || row.cut_off().is_some();
+    if voice.id != row.id || tells(row) || limits::at_limit(row, now) {
         return voice;
     }
     let unseen = runs.iter().filter(|run| is_news(run));
@@ -367,6 +375,29 @@ fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
             by: Some(run.clone()),
             ..lit(State::Works, "Working".into())
         };
+    }
+    let computer = model.computer.read(cx);
+    // Whoever moves such a chat to History leaves it as it is.
+    let cut = voice.cut_off();
+    if let Some(last) = cut.filter(|_| reply.is_none() && !row.archived) {
+        // It asks what it had asked, and goes on with the answer.
+        if last.still_asks().is_some() {
+            return amid(&voice, State::Asks, "Waits for you".into());
+        }
+        // Its agent ended it for a restart that has yet to come.
+        if computer.restart().is_some() {
+            let why = "Saved, until the computer restarts".into();
+            return amid(&voice, State::Waits(None), why);
+        }
+        return amid(&voice, State::CutOff, "Cut off".into());
+    }
+    let hangs = |run: &SharedString| computer.waits_since(run).is_some();
+    if runs.iter().any(hangs) {
+        return amid(
+            run_with(&hangs),
+            State::Hangs,
+            "PowerShell does not start".into(),
+        );
     }
     if reply.is_none() && limits::at_limit(&voice, now) {
         let until = limits::limited_until(&voice).unwrap_or(now);
@@ -518,6 +549,11 @@ pub fn active_chats(cx: &mut App) -> Vec<SharedString> {
         lines::latest_first(&mut chats, |id| workspace.row(id));
     }
     pinned.chain(chats).collect()
+}
+
+/// The chats the row of `id` stands for: itself, or every run of its comparison.
+pub fn stands_for(id: &SharedString, cx: &mut App) -> Vec<SharedString> {
+    board(cx).borrow().compared.runs(id)
 }
 
 /// The chats that lie under the row of `id`, which its agent started.

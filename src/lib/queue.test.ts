@@ -176,6 +176,15 @@ describe('message queue', () => {
         kind: 'hold',
         ids: queue.map((m) => m.id),
       });
+    // One a stop cut off goes on first, once its user says so, and what was queued behind it after it.
+    for (const [status, saved] of [
+      ['cancelled', undefined],
+      ['complete', true],
+    ] as const) {
+      const cut = reply(status);
+      cut.messages[1].cutOff = { at: '2026-12-06T00:00:02.000Z', by: 'computer', saved };
+      expect(queueStep(cut, queue, false)).toEqual({ kind: 'wait' });
+    }
     // Held messages wait to be taken back; the rest go on.
     const held = holdQueued(queue, [queue[0].id]);
     expect(held[0].held).toBe(true);

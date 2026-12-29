@@ -3,7 +3,7 @@ import type { Conversation } from './domain.ts';
 import { jsonEqual } from './json-equal.ts';
 import { atLimit, type LimitedChat } from './limit-resets.ts';
 import { asksReader, failedLast, pendingChatCount } from './notifications.ts';
-import { startedRows, withStarted } from './started-chats.ts';
+import { startedRows, waitsAfterStop, withStarted } from './started-chats.ts';
 
 /**
  * A comparison (docs/COMPARISONS.md): one task sent as several runs, each a chat of its own with
@@ -154,7 +154,13 @@ export function mergeComparisons(
 type Chat = {
   id: string;
   location?: ComparisonLocation;
-  messages: { role: string; status: string; questions?: unknown[]; elicitations?: unknown[] }[];
+  messages: {
+    role: string;
+    status: string;
+    questions?: unknown[];
+    elicitations?: unknown[];
+    cutOff?: unknown;
+  }[];
 };
 /** Whether a reply waits for the user: a question or form it asked and nobody answered. */
 const asks = (message: Chat['messages'][number]) =>
@@ -166,9 +172,9 @@ const asks = (message: Chat['messages'][number]) =>
 const limited = (chat: Chat, now?: number) => atLimit(chat as unknown as LimitedChat, now);
 /**
  * The chat a list shows for a comparison: its first run's, in the comparison's own folder, with
- * the messages of the run that needs the reader most, one asking for an answer, then one still
- * running, then one a usage limit holds back, so its row and the pending count read the whole
- * comparison.
+ * the messages of the run that needs the reader most, one asking for an answer, then one a stop cut
+ * off, then one still running, then one a usage limit holds back, so its row and the pending count
+ * read the whole comparison.
  */
 export function comparisonFace<C extends Chat>(
   chat: C,
@@ -184,6 +190,7 @@ export function comparisonFace<C extends Chat>(
       const m = last(c);
       return !!m && asks(m);
     }) ??
+    runs.find((c) => !!last(c)?.cutOff && last(c)?.status !== 'running') ??
     runs.find((c) => last(c)?.status === 'running') ??
     runs.find((c) => limited(c)) ??
     chat;
@@ -235,9 +242,11 @@ export function monitoredRows<C extends Chat>(
  * The pending count (`pendingChatCount`) of the chats the chat lists show: each comparison once,
  * none of `hidden`, the chats of workflows, none that Monitors keep at work (`monitored`) and none
  * a usage limit holds back at `now` (`limitedUntil`). The chats a chat's agent started never count
- * (src/lib/started-chats.ts), but for one that asks the user something, for which the chat counts
- * once. The sidebar, the app's icon and phone pushes all show it (requested 2026-12-01, after the
- * icon also counted every chat a workflow had started).
+ * (src/lib/started-chats.ts), but for one that asks the user something, or that a stop cut off while
+ * the chat it works for goes on, for which the chat counts once. One that waits to go on after a stop
+ * counts whatever its Monitors still do. The sidebar, the app's icon and phone pushes all show it
+ * (requested 2026-12-01, after the icon also counted every chat a workflow had started; `in_use` in
+ * native/src/sidebar/waiting.rs counts so too).
  */
 export function listedPendingCount<
   C extends Chat &
@@ -251,7 +260,8 @@ export function listedPendingCount<
   now = Date.now(),
 ): number {
   const rows = monitoredRows(chats, list, monitored, runStatuses);
-  const held = (c: C) => rows.has(c.id) || limited(c, now);
+  const goesOn = (c: C) => waitsAfterStop(c, (id) => chats.find((own) => own.id === id));
+  const held = (c: C) => (rows.has(c.id) || limited(c, now)) && !goesOn(c);
   const left = withStarted(hidden, chats);
   const listed = listedChats(left.size ? chats.filter((c) => !left.has(c.id)) : chats, list);
   const index = comparisonIndex(list);
@@ -270,7 +280,9 @@ export function listedPendingCount<
       (pending(c) ||
         under.get(c.id)?.some((id) => {
           const started = byId.get(id);
-          return !!started && pending(started) && asksReader(started, runStatuses);
+          return (
+            !!started && pending(started) && (asksReader(started, runStatuses) || goesOn(started))
+          );
         })),
   ).length;
 }

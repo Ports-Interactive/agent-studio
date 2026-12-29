@@ -250,6 +250,12 @@ pub fn saved(cx: &mut App) -> BoxFuture<'static, ()> {
     Box::pin(saved)
 }
 
+/// Why a draft, or an image in one, is not saved on this device, where the last save of them failed.
+pub fn unsaved(cx: &mut App) -> Option<SharedString> {
+    let drafts = Drafts::of(cx);
+    drafts.read(cx).unsaved()
+}
+
 /// Opens the menu of who answers for the run `id` of the new chat that compares.
 pub fn pick_run(id: &SharedString, press: &Press, window: &mut Window, cx: &mut App) {
     let at = kit::menu(engine::MENU, press);

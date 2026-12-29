@@ -28,6 +28,7 @@ import { latestUsageLimit, mergeAutoContinue } from './usage-limits.ts';
 import { latestMemoryUse } from './memory-use.ts';
 import { latestTimeSpent } from './time-spent.ts';
 import { latestResting, mergeInterim, samePersistence } from './persistent-mode.ts';
+import { mergeCutOff, sameStops, type CutOff } from './cut-off.ts';
 import { mergeClaudeInstructions } from './claude-instructions.ts';
 import { mergeCodexInstructions } from './codex-instructions.ts';
 import { latestGoal } from './codex-goals.ts';
@@ -203,22 +204,34 @@ export function sameMeta(a: SharedMeta, b: SharedMeta): boolean {
 // Questions are revisioned run history, not deletable conversation settings.
 // Older relays/clients can omit them even from a successful save response.
 function retainQuestions(selected: Conversation, other?: Conversation): Conversation {
-  if (
-    !other ||
-    selected.settings.provider !== other.settings.provider ||
-    selected.settings.connectionId !== other.settings.connectionId ||
-    !equal(selected.location, other.location)
-  )
-    return selected;
+  if (!other) return selected;
   // The other copy's messages by id, the first of each, so a long conversation is passed over once.
   const others = new Map<string, Message>();
   for (const message of other.messages)
     if (!others.has(message.id)) others.set(message.id, message);
-  const messages = selected.messages.map((message) => {
-    const previous = others.get(message.id);
+  // A device that knows less of a reply's end never undoes what its computer said of it, whatever was
+  // chosen there for the chat since.
+  const ended = (own: Message) => {
+    const previous = others.get(own.id);
+    const knows = previous && own !== previous && !!own.runId && own.runId === previous.runId;
+    return knows && cutOffThere(previous) ? withItsEnd(own, previous) : own;
+  };
+  if (
+    selected.settings.provider !== other.settings.provider ||
+    selected.settings.connectionId !== other.settings.connectionId ||
+    !equal(selected.location, other.location)
+  ) {
+    const messages = selected.messages.map(ended);
+    return messages.every((message, index) => message === selected.messages[index])
+      ? selected
+      : { ...selected, messages };
+  }
+  const messages = selected.messages.map((own) => {
+    const previous = others.get(own.id);
     // A message both copies share has nothing to retain. Copies of a conversation share every
     // message that did not change, so only a reply that moved is merged here.
-    if (message === previous) return message;
+    if (own === previous) return own;
+    const message = ended(own);
     if (
       message.role !== 'assistant' ||
       previous?.role !== 'assistant' ||
@@ -241,12 +254,13 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         !previous.timeSpent &&
         !previous.memory &&
         !previous.autoContinue &&
+        !previous.cutOff &&
         !previous.tookOver &&
         !previous.interim?.length &&
         !previous.resting &&
         previous.usage?.revision == null)
     )
-      return message;
+      return own;
     const merged = {
       ...message,
       ...(message.tookOver || previous.tookOver
@@ -305,6 +319,9 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
       ...(message.autoContinue || previous.autoContinue
         ? { autoContinue: mergeAutoContinue(message.autoContinue, previous.autoContinue) }
         : {}),
+      ...(message.cutOff || previous.cutOff
+        ? { cutOff: mergeCutOff(message.status, message, previous) }
+        : {}),
       ...(message.interim || previous.interim
         ? { interim: mergeInterim(message.interim, previous.interim) }
         : {}),
@@ -314,7 +331,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
     };
     // A message that gained nothing stays the object it is, so the copies made after this one
     // go on sharing it: its bytes are written already, and comparing it costs nothing.
-    return equal(merged, message) ? message : merged;
+    return equal(merged, own) ? own : merged;
   });
   // With nothing retained, the selected copy stays the object it is.
   return messages.every((message, index) => message === selected.messages[index])
@@ -325,7 +342,42 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
 const rank = { running: 0, cancelled: 1, error: 2, complete: 3 };
 // A restarted device only saw its own copy stop; any other copy of the run knows better.
 const interrupted = (message: Message) => message.error === interruptedReplyError;
-const score = (message: Message) => (interrupted(message) ? -1 : rank[message.status]);
+/**
+ * Whether this copy is what the computer that ran the reply says of a stop that cut it off, or for
+ * which its agent saved where it stood (src/lib/cut-off.ts). Nothing goes on with that run, so a device
+ * that still saw it run, that lost its request with the computer or heard only that it was cancelled
+ * knows less, and none knows more but one that saw it complete. Until 2026-12-29 a phone that followed a
+ * reply as its computer restarted showed it as running from then on, and published that back.
+ */
+const cutOffThere = (message: Message) =>
+  !!message.cutOff && (interrupted(message) || message.status === 'complete');
+const score = (message: Message) =>
+  !interrupted(message) ? rank[message.status] : message.cutOff ? 2.5 : -1;
+/** Whether `own` recorded more of a reply than `other`, as what came after that. */
+function recordedMore(own: Message, other: Message): boolean {
+  const more =
+    own.blocks.length - other.blocks.length ||
+    (own.usage?.revision ?? -1) - (other.usage?.revision ?? -1);
+  if (more) return more > 0;
+  const [text, before] = [messageText(own), messageText(other)];
+  return text !== before && text.startsWith(before);
+}
+/**
+ * A reply as the later of its copies `own` and `cut` has it, of which the computer that ran it made
+ * `cut`: ended by that stop unless it completed, with what `own` recorded beyond it, as a device that
+ * followed the run may have to its last moment.
+ */
+function withItsEnd(own: Message, cut: Message): Message {
+  if (score(own) > score(cut)) return own;
+  if (score(own) === score(cut))
+    // Both say so, and one of them has more of what came before it.
+    return cut.status !== 'complete' && recordedMore(cut, own)
+      ? { ...own, blocks: mergeActivityBlocks(cut.blocks, own.blocks) }
+      : own;
+  if (cut.status === 'complete' || !recordedMore(own, cut)) return cut;
+  const { backgroundWait: _wait, resting: _rest, ...rest } = own;
+  return { ...rest, status: cut.status, error: cut.error, cutOff: cut.cutOff };
+}
 /**
  * The later of two copies of one reply, `left` this device's and `right` the relay's. Only the
  * computer running a reply writes it, so its copies differ in time, never in content. Its answer
@@ -478,7 +530,9 @@ function sameRun(
     const selected =
       chosen.status === 'running' && interrupted(a) && options?.deadRun?.(left, a)
         ? { ...chosen, status: 'cancelled' as const, error: interruptedReplyError }
-        : chosen;
+        : cutOffThere(chosen) && score(other) < score(chosen)
+          ? withItsEnd(other, chosen)
+          : chosen;
     messages.push({
       ...selected,
       ...(a.tookOver || b.tookOver ? { tookOver: a.tookOver ?? b.tookOver } : {}),
@@ -511,6 +565,7 @@ function sameRun(
       ...(a.autoContinue || b.autoContinue
         ? { autoContinue: mergeAutoContinue(a.autoContinue, b.autoContinue) }
         : {}),
+      ...(a.cutOff || b.cutOff ? { cutOff: mergeCutOff(selected.status, a, b) } : {}),
       ...(a.questions || b.questions
         ? { questions: mergeQuestions(a.questions, b.questions) }
         : {}),
@@ -619,11 +674,18 @@ function conflictCopy(conversation: Conversation): Conversation {
     title: `${conversation.title} (conflict copy)`,
     titleStatus: 'fallback',
     messages: conversation.messages.map((message) => {
-      if (message.status !== 'running' && !message.autoContinue && !message.usage?.cache)
+      if (
+        message.status !== 'running' &&
+        !message.autoContinue &&
+        !message.cutOff &&
+        !message.usage?.cache
+      )
         return message;
       const copy: Message = { ...message };
       // The original goes on by itself after a usage limit, so the copy does not.
       delete copy.autoContinue;
+      // And from where a stop cut it off, once its user says so.
+      delete copy.cutOff;
       // So does the prompt cache its replies left, which the original's CLI holds: nothing
       // compacts the copy for it (src/lib/idle-compact.ts).
       if (copy.usage?.cache) {
@@ -706,8 +768,10 @@ export function mergeShared(
         left = l.get(id),
         right = r.get(id);
       if (chats === true)
-        [before, left, right] = samePersistence(
-          sameOrigin([before, left, right] as unknown as (Conversation | undefined)[]),
+        [before, left, right] = sameStops(
+          samePersistence(
+            sameOrigin([before, left, right] as unknown as (Conversation | undefined)[]),
+          ),
         ) as unknown as (T | undefined)[];
       // A conversation this device only received follows the relay, whatever the baseline holds,
       // and goes once the relay no longer has it.
@@ -973,6 +1037,7 @@ export type RelayJob = {
     | 'repository'
     | 'pulls'
     | 'stopWork'
+    | 'goOn'
     | 'project'
     | 'memories'
     | 'contextFiles'
@@ -983,5 +1048,7 @@ export type RelayJob = {
   events: unknown[];
   result?: unknown;
   error?: string;
+  /** What cut off the reply it ran, as its chat has it once that comes. */
+  cutOff?: CutOff;
   cancel: boolean;
 };

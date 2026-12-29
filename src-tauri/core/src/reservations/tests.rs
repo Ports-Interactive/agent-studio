@@ -28,7 +28,7 @@ fn lulling(background: Vec<BackgroundWork>, history: Option<PathBuf>) -> Arc<Bro
 pub(super) fn quiet(_: Option<&'static str>) {}
 
 /// A Claude command `id` that runs `command`, then the same call once it ended.
-pub(super) fn command(id: &str, command: &str) -> (ToolActivity, ToolActivity) {
+pub(crate) fn command(id: &str, command: &str) -> (ToolActivity, ToolActivity) {
     let mut decoder = ToolDecoder::default();
     let started = decoder
         .decode(

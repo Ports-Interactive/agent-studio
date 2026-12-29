@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import webpush from 'web-push';
 import { z } from 'zod';
 import type { SharedWorkspace, RelayJob } from '../src/lib/sync.ts';
+import { ownStop, stopCause } from '../src/lib/cut-off.ts';
 import { endedWithoutRun, type Message } from '../src/lib/domain.ts';
 import { toolActivitySchema } from '../src/lib/activity.ts';
 import {
@@ -619,7 +620,22 @@ export function pushService({
         const base = { conversationId: conversation.id, tag: `studio-${message.runId}` };
         const status = message.status;
         if (isolated(conversation.id)) continue;
-        if (status !== 'running' && (!old || old.status === 'running')) {
+        // One a stop cut off waits for its user to go on. A stop of their own doing is no news to them.
+        const cut = status === 'running' ? undefined : message.cutOff;
+        if (cut && ownStop(cut)) {
+          // Nor is the end of the request that ran it, which may have come first.
+          next.pending = next.pending.filter((p) => p.receipt !== `${message.runId}:terminal`);
+          continue;
+        }
+        if (cut && (!old || old.status === 'running')) {
+          if (quiet(conversation.id)) continue;
+          enqueue(next, `${message.runId}:terminal`, () => ({
+            ...base,
+            kind: 'attention',
+            title: notificationLine(conversation.title, noticeTitleLimit),
+            body: `Cut off as ${stopCause(cut)}`,
+          }));
+        } else if (status !== 'running' && (!old || old.status === 'running')) {
           // One its Monitors keep at work is judged when it finishes.
           if (!keeper(status, conversation.id) && quiet(conversation.id)) continue;
           enqueue(next, `${message.runId}:terminal`, () => ({
@@ -747,6 +763,9 @@ export function pushService({
           : [];
       if ((!kind && !told.length) || isolated(chat)) return;
       if (kind && kind !== 'attention' && !keeper(kind, chat) && quiet(chat)) return;
+      // As `changed` tells of the chat itself, which may come after its request ended.
+      const cut = job.status === 'running' ? undefined : job.cutOff;
+      if (cut && (ownStop(cut) || quiet(chat))) return;
       try {
         const next = pruned();
         // Built at most once per update, and only for an alert that goes out or is refreshed.
@@ -763,7 +782,15 @@ export function pushService({
               key,
             ),
           }));
-        if (kind)
+        if (cut)
+          enqueue(next, `${job.id}:terminal`, () => ({
+            kind: 'attention',
+            conversationId: chat,
+            tag: `studio-${job.id}`,
+            title: notificationLine(conversationTitle(chat) ?? '', noticeTitleLimit),
+            body: `Cut off as ${stopCause(cut)}`,
+          }));
+        else if (kind)
           for (const key of kind === 'attention'
             ? questions.length || elicitations.length
               ? attentionKeys({ blocks: [], questions, elicitations })
@@ -805,6 +832,31 @@ export function pushService({
               noticeBodyLimit,
             ),
           }));
+        save(next);
+        void drain();
+      } catch {
+        unavailable = true;
+      }
+    },
+    /**
+     * Commands of these chats on a computer wait for PowerShell, which was found at `since` not to start
+     * there: told once, however often the computer says so.
+     */
+    commandsHang(computer: string, { since, chats }: { since: number; chats: string[] }) {
+      const receipt = `powershell:${computer}:${since}`;
+      const chat = chats.find((id) => conversationExists(id));
+      if (!chat || state.seen.some(([key]) => key === receipt)) return;
+      try {
+        const next = pruned();
+        const waits =
+          chats.length === 1 ? 'A command waits' : `Commands of ${chats.length} chats wait`;
+        enqueue(next, receipt, () => ({
+          kind: 'attention',
+          conversationId: chat,
+          tag: `studio-powershell-${computer}`,
+          title: 'PowerShell does not start',
+          body: `${waits} for it. Only a restart of the computer helps.`,
+        }));
         save(next);
         void drain();
       } catch {

@@ -171,6 +171,40 @@ fn a_save_that_fails_is_told_once_and_goes_with_the_next(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_draft_that_is_saved_says_nothing_of_another_that_is_not(cx: &mut TestAppContext) {
+    let disk = Disk::default();
+    let (_, drafts) = stage(&disk, cx);
+    let (one, two) = (Key::chat(CHAT), Key::chat(OTHER));
+    write(&drafts, &one, "With a picture", cx);
+    pass(300, cx);
+    let unsaved = |cx: &mut TestAppContext| drafts.read_with(cx, |drafts, _| drafts.unsaved());
+    assert_eq!(unsaved(cx), None);
+    // Its picture could not be kept, while the save that followed went.
+    let ends = |kept: Result<(), String>, key: &Key, cx: &mut TestAppContext| {
+        let named = vec![(key.clone(), 1)];
+        drafts.update(cx, |drafts, cx| drafts.kept(kept, named, cx));
+    };
+    ends(Err("The disk is full.".into()), &one, cx);
+    ends(Ok(()), &two, cx);
+    let why = "Unsent drafts could not be saved on this device. The disk is full.";
+    assert_eq!(unsaved(cx).as_deref(), Some(why));
+    // It goes with the next one.
+    write(&drafts, &two, "Another", cx);
+    pass(300, cx);
+    assert_eq!(unsaved(cx), None);
+    // What was written later in the same draft failed, which the picture kept since says nothing of.
+    let ends = |kept: Result<(), String>, at: Millis, cx: &mut TestAppContext| {
+        let named = vec![(one.clone(), at)];
+        drafts.update(cx, |drafts, cx| drafts.kept(kept, named, cx));
+    };
+    ends(Err("The disk is full.".into()), 20, cx);
+    ends(Ok(()), 10, cx);
+    assert_eq!(unsaved(cx).as_deref(), Some(why));
+    ends(Ok(()), 20, cx);
+    assert_eq!(unsaved(cx), None);
+}
+
+#[gpui_kit::test]
 fn a_draft_another_device_writes_shows_here(cx: &mut TestAppContext) {
     let disk = Disk::default();
     let store = |revision: u64| {

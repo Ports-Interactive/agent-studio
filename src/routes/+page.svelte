@@ -78,6 +78,7 @@
     RefreshCw,
     MessageCircleQuestionMark,
     CirclePause,
+    CirclePlay,
     CircleStop,
     X,
     Pencil,
@@ -203,6 +204,8 @@
     cancelTitle,
     generateFolderIcon,
     steerRun,
+    goOnAfterStop,
+    type Stayed,
     saveWorkspace,
     detectProviders,
     runAgent,
@@ -317,6 +320,7 @@
     startedRows,
     starters,
     standing,
+    waitsAfterStop,
     withStarted,
     worksForStarter,
     type Sender,
@@ -416,7 +420,7 @@
   import { applyRunEvent, savesAtOnce, toolElapsed } from '$lib/activity';
   import { planCountText, runningPlanProgress } from '$lib/plans';
   import { clock } from '$lib/clock';
-  import { awaitingAnswer } from '$lib/questions';
+  import { awaitingAnswer, type QuestionAnswer } from '$lib/questions';
   import { persistentName, persists, restingLabel, restsNow } from '$lib/persistent-mode';
   import { applyQuestionDraft, type QuestionDraft } from '$lib/question-drafts';
   import {
@@ -545,6 +549,8 @@
   import { atLimit, limitedReply, limitedUntil, limitWait } from '$lib/limit-resets';
   import { rowIcon } from '$lib/row-icon';
   import { rowStands } from '$lib/row-stand';
+  import { cutOffShown } from '$lib/after-stop';
+  import { cutOffReply, stillAsks } from '$lib/cut-off';
   import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
   import { exhaustedUntil } from '$lib/workflow-usage';
   import { accountColorIndex, accountColorValue, assignAccountColors } from '$lib/account-colors';
@@ -3219,11 +3225,14 @@
   /** Whether a chat an agent started holds an answer to the user they have not seen. */
   const unreadUnder = (c: Conversation) =>
     !!finishedChats[c.id] && !atWork(c) && !atLimit(c, limitNow) && !worksForStarter(c);
-  /** The rows of those, besides one that answered the user unseen and those a search finds. */
+  /** The rows of those, besides one that needs the user or answered them unseen and those a search finds. */
   const startedShown = (started: Conversation[]) =>
-    started.filter((c) => worksUnder(c) || unreadUnder(c) || (!!query && recentIds.has(c.id)));
+    started.filter(
+      (c) =>
+        worksUnder(c) || unreadUnder(c) || waitsToGoOn(c) || (!!query && recentIds.has(c.id)),
+    );
   /** Whether a chat's running reply waits for the user's answer. */
-  const asksNow = (c: Conversation) => standing(c) === 'asking';
+  const asksNow = (c: Conversation) => standing(c) === 'asking' || waitsToGoOn(c);
   const topChats = $derived(
     startedPlaces.hosts.size ? recent.filter((c) => !startedPlaces.hosts.has(c.id)) : recent,
   );
@@ -4066,7 +4075,7 @@
    * Whether a chat whose reply ended goes on by itself once a chat its agent started has ended
    * (src/lib/chat-calls.ts): one this computer runs, in use, whose last reply completed and
    * whose account can answer now. A chat of a workflow's run is the workflow's to send on, and one
-   * the user stopped, put away or rewound waits for them.
+   * the user stopped, put away or rewound, or that a stop cut off, waits for them.
    */
   function mayWake(c: Conversation) {
     const last = c.messages.at(-1);
@@ -4076,6 +4085,7 @@
       !c.rewind &&
       last?.role === 'assistant' &&
       last.status === 'complete' &&
+      !last.cutOff &&
       !neverWoken(c.id) &&
       chatHost(c) === installation?.id &&
       readyToSend(c) &&
@@ -8309,7 +8319,9 @@
         return chat ? [[run.conversationId, chat] as const] : [];
       }),
     );
-    if (comparisonRunning(comparison, chats)) return;
+    // One a stop cut off goes on first, once its user says so.
+    const cut = [...chats.values()].some((chat) => cutOffReply(chat));
+    if (cut || comparisonRunning(comparison, chats)) return;
     const next = waitingRuns(comparison, chats)[0];
     if (next && runsHere(next.settings.connectionId)) startRun(next);
   }
@@ -11055,6 +11067,96 @@
       modelName: selectedModelName(model, modelChoices(catalog, provider, model)),
     });
   }
+  // The chats asked to go on after a stop, by the reply each ends in, until its computer's next sync
+  // shows that it did, or for a while.
+  let goingOn = $state<Record<string, string>>({});
+  const goesOn = (c: Conversation) => !!goingOn[c.id] && goingOn[c.id] === c.messages.at(-1)?.id;
+  /** Whether a chat waits for its user to go on after a stop cut it off (src/lib/started-chats.ts). */
+  const waitsToGoOn = (c: Conversation) =>
+    !!c.messages.at(-1)?.cutOff &&
+    !goesOn(c) &&
+    waitsAfterStop(c, (id) => conversationsById.get(id));
+  /** Whether it asks what it had asked, and goes on with the answer. */
+  const asksToGoOn = (c: Conversation) => waitsToGoOn(c) && stillAsks(c.messages.at(-1));
+  /** Those that go on with one press, as the lists have them. */
+  const cutOffChats = $derived(
+    workspace.conversations.filter(
+      (c) =>
+        waitsToGoOn(c) &&
+        !asksToGoOn(c) &&
+        !workflowChats.has(c.id) &&
+        !(snoozesByChat.has(c.id) && snoozeOf(c)),
+    ),
+  );
+  /**
+   * Has these chats go on from where a stop cut them off, or one with what its user answers to what it
+   * had asked: the app of the computer that runs each sends it on.
+   */
+  async function goOnFrom(chats: readonly Conversation[], answer?: QuestionAnswer) {
+    const session = workspaceSession;
+    // One that asked for more goes on only once all of it is answered.
+    const waits = (c: Conversation) =>
+      !!answer && stillAsks(c.messages.at(-1), (asked) => asked.id !== answer.requestId);
+    const asked = chats
+      .filter((c) => !!answer || !goesOn(c))
+      .map((c) => ({
+        chat: c.id,
+        reply: c.messages.at(-1)?.id ?? '',
+        settings: c.settings,
+        ...(answer ? { answer } : {}),
+      }));
+    const goes = new Set(chats.filter((c) => !waits(c)).map((c) => c.id));
+    for (const { chat, reply } of asked) if (goes.has(chat)) goingOn[chat] = reply;
+    const lets = (those: readonly { chat: string }[]) => {
+      for (const { chat, reply } of asked)
+        if (goingOn[chat] === reply && those.some((own) => own.chat === chat)) delete goingOn[chat];
+    };
+    let stayed: Stayed[];
+    try {
+      // After what was changed of them here, as a message goes.
+      await within(saveQueue, replySaveWait);
+      stayed = await goOnAfterStop(asked);
+    } catch (error) {
+      const why = String(error).replace(/^Error: /, '');
+      stayed = asked.map(({ chat }) => ({ chat, error: why }));
+    }
+    if (session !== workspaceSession) return;
+    setTimeout(() => lets(asked), 15_000);
+    lets(stayed);
+    if (stayed.length < asked.length) void pollRelayNow().catch(() => {});
+    if (!stayed.length) return;
+    if (answer) {
+      const { chat, reply } = asked[0];
+      // Where the chat went on without it, what it had asked is gone from here with the answer, so that
+      // nothing else could say what became of that.
+      await pollRelayNow().catch(() => {});
+      const own = session === workspaceSession ? conversationsById.get(chat) : undefined;
+      if (own && own.messages.at(-1)?.id !== reply) notice = `“${own.title}”: ${stayed[0].error}`;
+      throw new Error(stayed[0].error);
+    }
+    const title = conversationsById.get(stayed[0].chat)?.title ?? 'A chat';
+    const more = stayed.length > 1 ? ` And ${stayed.length - 1} more.` : '';
+    notice = `“${title}” could not go on: ${stayed[0].error}${more}`;
+  }
+  /** What a reply shows of the stop that cut it off, and what has its chat go on from there. */
+  function cutOffOf(conversation: Conversation, index: number) {
+    const shown = cutOffShown(conversation.messages, index);
+    if (!shown?.card || readOnlyChat) return shown;
+    if (stillAsks(conversation.messages[index]))
+      return {
+        ...shown,
+        answer: (answer: QuestionAnswer) => goOnFrom([conversation], answer),
+      };
+    const all = cutOffChats;
+    // One an agent started goes on alone, or with the chat that started it.
+    const among = all.length > 1 && !conversation.startedBy && waitsToGoOn(conversation);
+    return {
+      ...shown,
+      going: goesOn(conversation),
+      goOn: () => void goOnFrom([conversation]),
+      ...(among ? { all: { count: all.length, goOn: () => void goOnFrom(all) } } : {}),
+    };
+  }
   /** Whether this computer compacts a chat while it is idle, where Settings turned that on. */
   function compactsWhenIdle(conversation: Conversation) {
     return (
@@ -11400,7 +11502,8 @@
     !monitoredList.has(c.id) &&
     !!finishedChats[c.id] &&
     !worksForStarter(c)}{@const told =
-    !!runningReply && !!finishedChats[c.id]}{@const monitors =
+    !!runningReply && !!finishedChats[c.id]}{@const cut =
+    !runningReply && waitsToGoOn(c)}{@const monitors =
     runningReply ? undefined : rowMonitors(c)}{@const plan =
     runningReply && runningPlanProgress(c.messages)}{@const snoozed =
     snoozesByChat.has(c.id) && !!snoozeOf(c)}{@const compared = comparisonsByChat.get(
@@ -11417,9 +11520,11 @@
     ...(compacting ? ['Compacting context'] : []),
     ...(told ? ['New message'] : []),
     ...(rest ? [restingLabel(rest, clock.now)] : []),
+    ...(cut ? ['Cut off'] : []),
     ...(mailNote ? [mailNote] : []),
     ...standing.map((mark) => mark.title),
-  ]}{@const asking = !!runningReply && awaitingAnswer(runningReply)}{@const icon = rowIcon({
+  ]}{@const asking =
+    runningReply ? awaitingAnswer(runningReply) : asksToGoOn(c)}{@const icon = rowIcon({
     marks: standing,
     asking,
     compacting,
@@ -11445,10 +11550,11 @@
           // The app's own compaction of an idle chat is no work of its agent's.
           works:
             (!!runningReply && !runningReply.idleCompact) ||
+            goesOn(c) ||
             limited ||
             monitoredList.has(c.id) ||
             standing.length > 0,
-          asks: asking || asksBelow.length > 0,
+          asks: asking || cut || asksBelow.length > 0,
           ended: finished,
           failed: finished && failedLast(c.messages),
           listed: true,
@@ -11551,7 +11657,11 @@
           >{plan.count}/{plan.total}</small
         >{/if}{#if asking || asksBelow.length}<i class="conversation-waiting" aria-hidden="true"
           ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
-        >{:else if icon?.kind === 'resting'}<Moon
+        >{:else if cut}<CirclePlay
+          size={14}
+          class="conversation-cut"
+          aria-hidden="true"
+        />{:else if goesOn(c)}<Spinner size={14} class="conversation-running" />{:else if icon?.kind === 'resting'}<Moon
           size={14}
           class="conversation-resting"
           aria-hidden="true"
@@ -11628,7 +11738,8 @@
       </li>{/each}
     {#each started as sub (sub.id)}{@const reply = sub.messages.find(
         (m) => m.status === 'running',
-      )}{@const asking = !!reply && awaitingAnswer(reply)}{@const limited =
+      )}{@const asking = reply ? awaitingAnswer(reply) : asksToGoOn(sub)}{@const cut =
+        !reply && !asking && waitsToGoOn(sub)}{@const limited =
         !reply && atLimit(sub, limitNow)}{@const finished = unreadUnder(sub)}{@const uses = rowUses(
         sub,
         reply,
@@ -11636,6 +11747,7 @@
         ? Date.parse(reply.createdAt)
         : NaN}{@const notes = [
         ...(asking ? ['Waiting for you'] : []),
+        ...(cut ? ['Cut off'] : []),
         ...(limited ? limitNotes(sub, Date.now()) : []),
         ...(finished ? ['New reply'] : []),
       ]}{@const archivable = !sub.archived && !conversationRunning(sub)}<li
@@ -11646,8 +11758,12 @@
           class={[
             'subchat-item',
             rowStands({
-              works: (!!reply && !reply.idleCompact) || limited || monitoredList.has(sub.id),
-              asks: asking,
+              works:
+                (!!reply && !reply.idleCompact) ||
+                goesOn(sub) ||
+                limited ||
+                monitoredList.has(sub.id),
+              asks: asking || cut,
               ended: finished,
               failed: finished && failedLast(sub.messages),
             }),
@@ -11687,7 +11803,11 @@
               class="conversation-limited"
             />{:else if asking}<i class="conversation-waiting" aria-hidden="true"
               ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
-            >{:else if reply}{#if Number.isFinite(began)}<span
+            >{:else if cut}<CirclePlay
+              size={14}
+              class="conversation-cut"
+              aria-hidden="true"
+            />{:else if goesOn(sub)}<Spinner size={14} class="conversation-running" />{:else if reply}{#if Number.isFinite(began)}<span
                 class="conversation-running"
                 aria-hidden="true">{toolElapsed(Math.max(0, clock.now - began))}</span
               >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished}<i
@@ -12990,6 +13110,7 @@
                     canRetry={!readOnlyChat &&
                       i === active.messages.length - 1 &&
                       (m.status === 'error' || m.status === 'cancelled') &&
+                      !m.cutOff &&
                       !active.messages[i - 1]?.fromChat &&
                       !active.messages[i - 1]?.fromWork &&
                       !activeRunning}
@@ -13004,6 +13125,7 @@
                     continuation={i === active.messages.length - 1
                       ? continuationOf(active, m)
                       : undefined}
+                    cutOff={m.cutOff ? cutOffOf(active, i) : undefined}
                     rewind={m.role === 'user' &&
                     !m.fromChat &&
                     !m.fromWork &&

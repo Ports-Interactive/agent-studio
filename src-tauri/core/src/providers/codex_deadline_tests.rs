@@ -152,7 +152,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             if ($request.params.threadId -ne 'fixture' -or $request.params.expectedTurnId -ne ('turn' + $env:STUDIO_TEST_TURNS)) { exit 9 }
             if (Test-Path -LiteralPath $persistent) {
                 $text = $request.params.input[0].text
-                if ($text -like '*"answer":"Refuse"*') {
+                if ($text -like '*"answer":"Refuse"*' -or $text -like '*Refuse this*') {
+                    Add-Content -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'refused') -Value 'refused'
                     [Console]::WriteLine('{"id":' + $id + ',"error":{"code":-32600,"message":"The turn takes no input now"}}')
                     continue
                 }
@@ -165,7 +166,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 else { [Console]::WriteLine('{"method":"turn/completed","params":{"threadId":"fixture","turn":{"id":"turn1","status":"completed"}}}') }
                 continue
             }
-            if ($request.params.input[0].text -eq 'Reject this') {
+            $refuses = Join-Path (Split-Path $PSCommandPath) 'refuses'
+            if (Test-Path -LiteralPath $refuses) { Add-Content -LiteralPath $refuses -Value 'refused' }
+            if ($request.params.input[0].text -eq 'Reject this' -or (Test-Path -LiteralPath $refuses)) {
                 [Console]::WriteLine('{"id":' + $id + ',"error":{"code":-32600,"message":"No active turn"}}')
             } else {
                 [Console]::WriteLine('{"id":' + $id + ',"result":{"turnId":"turn' + $env:STUDIO_TEST_TURNS + '"}}')
@@ -485,6 +488,82 @@ async fn steering_ack_rejection_and_stop_use_the_same_native_turn() {
     assert!(healthy);
 }
 
+/// What Codex does not take in the middle of a turn waits for its next call, and counts as unread until
+/// then: a reply that ends without it did not end for it.
+#[tokio::test]
+async fn a_notice_codex_refuses_is_left_for_its_hook() {
+    let folder = tempfile::tempdir().unwrap();
+    let refuses = folder.path().join("refuses");
+    std::fs::write(&refuses, "").unwrap();
+    let mut process = fixture(folder.path(), &folder.path().join("unused"), true);
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |e| tx.send(e).map_err(|e| e.to_string()));
+    let request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"fixture","instructions":""},"messages":[{"role":"user","text":"Work"}]})).unwrap();
+    let hub = Questions::default();
+    let mut questions = hub.open(&request.run_id, None, channel.clone()).unwrap();
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    let run_id = request.run_id.clone();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker.clone(),
+        "chat",
+        &run_id,
+    ));
+    broker.run_started(&run_id, "chat");
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    let task = tokio::spawn(async move {
+        let result = run(
+            &mut process,
+            &request,
+            Some(&channel),
+            cancel,
+            &mut questions,
+            None,
+            false,
+        )
+        .await;
+        let healthy = process.healthy;
+        process.kill().await;
+        (result, healthy)
+    });
+    while let Some(event) = events.recv().await {
+        if matches!(event, RunEvent::Progress { .. }) {
+            break;
+        }
+    }
+    assert!(broker.tell_restart("chat", "Save."));
+    let asked = || std::fs::read_to_string(&refuses).unwrap().lines().count();
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while asked() == 0 {
+        assert!(
+            std::time::Instant::now() < until,
+            "it was never handed over"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // It is not handed over again and again, which this Codex refuses.
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    assert_eq!(asked(), 1);
+    assert!(!broker.ends_for_restart(&run_id));
+    assert_eq!(
+        broker.deliver("chat").as_deref(),
+        Some("Agent Studio: Save.")
+    );
+    assert!(broker.ends_for_restart(&run_id));
+    stop.cancel();
+    let (result, healthy) = tokio::time::timeout(Duration::from_secs(20), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.unwrap().0, "cancelled");
+    assert!(healthy);
+}
+
 /// A reply in Persistent mode rests for hours: only an answer, a message or Stop ends that sooner.
 #[tokio::test]
 async fn a_persistent_reply_rests_until_an_answer_a_message_or_stop_wakes_it() {
@@ -578,6 +657,20 @@ async fn a_persistent_reply_rests_until_an_answer_a_message_or_stop_wakes_it() {
         }
         assert!(answered);
         if stops {
+            // A message the turn refuses wakes nobody and waits for the next call, handed over once.
+            broker
+                .message("bench", "chat", "Refuse this.", false)
+                .unwrap();
+            let refused = folder.path().join("refused");
+            let refused = || std::fs::read_to_string(&refused).unwrap().lines().count();
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while refused() < 2 {
+                assert!(std::time::Instant::now() < until, "never handed over");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(2_500)).await;
+            assert_eq!(refused(), 2);
+            assert_eq!(broker.snapshot().messages.len(), 1);
             stop.cancel();
             let (result, healthy) = task.await.unwrap();
             assert_eq!(result.unwrap().0, "cancelled");

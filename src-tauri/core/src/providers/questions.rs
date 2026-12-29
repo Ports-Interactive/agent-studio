@@ -141,6 +141,8 @@ fn parse(args: &Value, native_claude: bool) -> Result<Vec<Question>, &'static st
     }
     Ok(result)
 }
+const UNANSWERED: &str =
+    "Answer every question with a choice or your own text, or skip the questions.";
 fn valid_answer(request: &Request, answer: &Answer) -> bool {
     if answer.request_id != request.id {
         return false;
@@ -231,6 +233,52 @@ fn codex_answer(request: &Request, answer: &Answer) -> String {
         "<send_user_message_question_reply>\n{}\n</send_user_message_question_reply>",
         json!(replies)
     )
+}
+
+/// The revision of a question answered after its reply was cut off: one its own reply had the answer to
+/// has the second, and no version of the app takes more than three.
+const LATE: u64 = 3;
+
+/// Takes the user's answer to a question whose reply ended before they gave it (sends/after_stop.rs):
+/// `asked`, the question as the reply keeps it, is answered with it. Refuses one that is none of the
+/// question's.
+pub fn answered_late(asked: &mut Value, answer: &Answer) -> Result<(), String> {
+    let questions = serde_json::from_value(asked["questions"].clone())
+        .map_err(|_| "This question could not be read.")?;
+    let request = Request {
+        id: asked["id"].as_str().unwrap_or_default().into(),
+        revision: 1,
+        status: "pending".into(),
+        questions,
+        plan_approval: None,
+        nonblocking: false,
+        response: None,
+    };
+    if !valid_answer(&request, answer) {
+        return Err(UNANSWERED.into());
+    }
+    asked["status"] = "answered".into();
+    asked["revision"] = LATE.into();
+    asked["response"] = json!(answer);
+    Ok(())
+}
+
+/// What a user answered to a saved question after its reply was cut off, as the agent that goes on reads
+/// it, or none where its own reply had the answer.
+pub fn late_answer(asked: &Value) -> Option<String> {
+    if asked["status"] != "answered" || asked["revision"] != LATE {
+        return None;
+    }
+    let questions: Vec<Question> = serde_json::from_value(asked["questions"].clone()).ok()?;
+    let answer: Answer = serde_json::from_value(asked["response"].clone()).ok()?;
+    let said = questions.iter().map(|question| {
+        let given = answer.answers.iter().find(|given| given.id == question.id);
+        let values = given.map_or("They skipped it: decide yourself.".into(), |given| {
+            format!("Their answer: {}", given.values.join(", "))
+        });
+        format!("{}\n{values}", question.question)
+    });
+    Some(said.collect::<Vec<_>>().join("\n\n"))
 }
 
 #[derive(Clone)]
@@ -407,10 +455,7 @@ impl Questions {
                 .get_mut(&answer.request_id)
                 .ok_or("This question is no longer available.")?;
             if !valid_answer(&entry.request, &answer) {
-                return Err(
-                    "Answer every question with a choice or your own text, or skip the questions."
-                        .into(),
-                );
+                return Err(UNANSWERED.into());
             }
             if entry.request.status == "answered"
                 && entry.request.response.as_ref() == Some(&answer)

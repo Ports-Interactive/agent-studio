@@ -36,6 +36,7 @@ import {
   type SteeringReceipt,
 } from './steering.ts';
 import { autoContinueSchema, usageLimitSchema, type UsageLimit } from './usage-limits.ts';
+import { afterStopSchema, cutOffSchema } from './cut-off.ts';
 import { reroutedSchema, type Rerouted } from './reroutes.ts';
 import {
   goalSnapshotSchema,
@@ -346,6 +347,8 @@ export const messageSchema = z
     usageLimit: usageLimitSchema.optional(),
     // When the chat goes on by itself once that limit resets, or that it no longer will.
     autoContinue: autoContinueSchema.optional(),
+    // What cut the reply off by stopping, from where its chat goes on once its user says so.
+    cutOff: cutOffSchema.optional(),
     // A message the user did not write: a workflow's, such as a mission's update, or the one
     // Agent Studio sends once a usage limit that stopped the chat resets (`limit`).
     sentBy: z.enum(['workflow', 'limit']).optional(),
@@ -354,6 +357,10 @@ export const messageSchema = z
     // the chat or moves it up its list (src/lib/idle-compact.ts). Apart from sentBy, whose values
     // earlier releases validate strictly.
     idleCompact: z.boolean().optional(),
+    // The message with which a chat goes on that a stop had cut off, or that had saved for a
+    // restart. Agent Studio sent it, and it is replayed as the user's. Apart from sentBy, whose
+    // values earlier releases validate strictly.
+    afterStop: afterStopSchema.optional(),
     // A message another chat's agent sent this chat after its reply ended, which this chat's
     // agent answered in a reply of its own (src/lib/peer-replies.ts). Apart from sentBy, whose
     // values earlier releases validate strictly.

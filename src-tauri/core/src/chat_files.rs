@@ -238,6 +238,20 @@ impl Store {
         })
     }
 
+    /// When a conversation was last saved, in milliseconds.
+    pub fn last_saved(&self, root: &Path) -> Option<u64> {
+        let held = std::fs::read_dir(root.join(self.folder)).ok()?.flatten();
+        held.filter(|file| {
+            file.file_name()
+                .to_str()
+                .is_some_and(|f| number(f).is_some())
+        })
+        .filter_map(|file| file.metadata().ok()?.modified().ok())
+        .max()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|at| at.as_millis() as u64)
+    }
+
     /// Whether the folder holds conversations.
     pub fn holds_files(&self, root: &Path) -> bool {
         files(&root.join(self.folder)).is_ok_and(|held| !held.is_empty())

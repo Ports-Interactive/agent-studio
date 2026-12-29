@@ -18,6 +18,7 @@ use crate::{
         ActivityStatus, Chat, Elicitation, HasModel, Message, Question, QuestionAnswer,
         QuestionDraft, QuestionItem, recall::recall,
     },
+    stops,
 };
 use card::Live;
 use elicitation::ElicitationForm;
@@ -45,6 +46,8 @@ pub struct Asker {
     pub connection: Option<SharedString>,
     /// Somebody still waits for the answer.
     pub running: bool,
+    /// A stop cut its reply off: the chat goes on with the answer, which no plan takes any more.
+    pub cut_off: bool,
     pub send: Option<Send>,
 }
 
@@ -56,22 +59,26 @@ impl Asker {
             Some(settings) => settings.connection_id.clone(),
             None => of.chat.read(cx).settings.connection_id.clone(),
         };
+        let cut_off = !of.read_only && stops::asks_again(of, cx);
         Self {
             chat: of.chat_id.clone(),
             run: message.run_id.clone(),
             connection,
-            running: message.is_running(),
-            send: None,
+            running: message.is_running() || cut_off,
+            cut_off,
+            send: cut_off.then(|| stops::answers(of.chat_id.clone(), of.message.clone())),
         }
     }
 
     fn is_waited_for(&self, request: &Question) -> bool {
-        self.running && request.status == "pending" && (self.run.is_some() || self.send.is_some())
+        let takes = !self.cut_off || request.plan_approval.is_none();
+        let waits = self.running && request.status == "pending" && takes;
+        waits && (self.run.is_some() || self.send.is_some())
     }
 
     fn is_same(&self, other: &Self) -> bool {
-        (&self.run, &self.connection, self.running)
-            == (&other.run, &other.connection, other.running)
+        (&self.run, &self.connection, self.running, self.cut_off)
+            == (&other.run, &other.connection, other.running, other.cut_off)
     }
 
     /// Makes the call `name` on the computer that runs the reply, with `value` under `named`.

@@ -126,9 +126,41 @@ fn later_by_revision(left: &[Value], right: &[Value]) -> Vec<Value> {
     result
 }
 
-/// `mergeQuestions` in src/lib/questions.ts.
+/// `mergeQuestions` in src/lib/questions.ts: each at its later revision, and one its user answered after
+/// a stop cut off its reply over a copy in which that stop had withdrawn it (questions.rs).
 pub fn questions(left: Option<&Value>, right: Option<&Value>) -> Value {
-    Value::Array(later_by_revision(list_of(left), list_of(right)))
+    let answered = |question: &Value| text(question, "status") == Some("answered");
+    let mut result = list_of(left).to_vec();
+    for item in list_of(right) {
+        match find(&result, item) {
+            Some(index) => {
+                let held = &result[index];
+                let later = revision(item) > revision(held)
+                    || (revision(item) == revision(held) && answered(item) && !answered(held));
+                if later {
+                    result[index] = item.clone();
+                }
+            }
+            None => result.push(item.clone()),
+        }
+    }
+    Value::Array(result)
+}
+
+/// `mergeCutOff` in src/lib/cut-off.ts: the mark of a stop that goes with a reply that ended with
+/// `status`. One that completed was cut off by none, whatever a copy that saw less of it took it for,
+/// unless its agent had saved where it stood and ended it for a restart.
+pub fn cut_off<'a>(status: Option<&str>, a: &'a Value, b: &'a Value) -> Option<&'a Value> {
+    let goes = |mark: &&Value| match status {
+        Some("running") => true,
+        Some("cancelled") => !truthy(mark.get("saved")),
+        Some("complete") => truthy(mark.get("saved")),
+        _ => false,
+    };
+    let marks = [a, b].into_iter();
+    marks
+        .filter_map(|copy| get(copy, crate::cut_off::MARK))
+        .find(goes)
 }
 
 /// `mergeVisualizations` in src/lib/visualizations.ts.

@@ -264,14 +264,73 @@ async fn power_off() -> Result<(), String> {
     status.success().then_some(()).ok_or_else(|| refused.into())
 }
 
-/// The dry run of a debug build (`DRY_RUN`): the time it was asked for, in app data.
-async fn dry_run(app: &App) -> Result<(), String> {
+/// What the system answers a restart it did not do.
+const STAYS: &str = "The computer did not restart.";
+
+/// Restarts this computer (restart.rs). Its user is there, who asked for it: an app with unsaved work is
+/// asked to close as for any restart, rather than ended.
+#[cfg(windows)]
+pub(crate) async fn restart() -> Result<(), String> {
+    let program = crate::console::window::system_directory()
+        .ok_or(STAYS)?
+        .join("shutdown.exe");
+    let status = tokio::process::Command::new(program)
+        .args([
+            "/r",
+            "/t",
+            "0",
+            "/c",
+            "Agent Studio: a restart its user asked for.",
+        ])
+        // CREATE_NO_WINDOW
+        .creation_flags(0x0800_0000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|_| STAYS.to_string())?;
+    match status.code() {
+        Some(0 | ERROR_SHUTDOWN_IN_PROGRESS) => Ok(()),
+        Some(code) => Err(format!("{STAYS} (error {code})")),
+        None => Err(STAYS.into()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn restart() -> Result<(), String> {
+    let status = tokio::process::Command::new("/usr/bin/osascript")
+        .args(["-e", "tell application \"System Events\" to restart"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|_| STAYS.to_string())?;
+    status.success().then_some(()).ok_or_else(|| STAYS.into())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) async fn restart() -> Result<(), String> {
+    let status = tokio::process::Command::new("systemctl")
+        .args(["--no-ask-password", "reboot"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|_| STAYS.to_string())?;
+    status.success().then_some(()).ok_or_else(|| STAYS.into())
+}
+
+/// The dry run of a debug build: the time it was asked for, in the file `name` of app data.
+pub(crate) async fn dry_run(app: &App, name: &str) -> Result<(), String> {
     let refused = "Cannot record the dry run.";
     let path = app
         .path()
         .app_local_data_dir()
         .map_err(|_| refused)?
-        .join(DRY_RUN);
+        .join(name);
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -307,7 +366,7 @@ async fn shut_down(app: App) -> Result<Outcome, String> {
         return Err(OFF.into());
     }
     if cfg!(debug_assertions) {
-        dry_run(&app).await?;
+        dry_run(&app, DRY_RUN).await?;
     } else {
         power_off().await?;
     }

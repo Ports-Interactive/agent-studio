@@ -18,7 +18,12 @@ impl ToolDecoder {
         // its own.
         if matches!(
             identifier(&v["hook_name"]),
-            Some("PreToolUse:Callback" | "PostToolUse:Callback" | "SubagentStop:Callback")
+            Some(
+                "PreToolUse:Callback"
+                    | "PostToolUse:Callback"
+                    | "PostToolUseFailure:Callback"
+                    | "SubagentStop:Callback"
+            )
         ) {
             return true;
         }

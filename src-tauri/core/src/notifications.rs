@@ -66,6 +66,8 @@ enum Kind {
     Test,
     // Shut down when chats finish began its countdown (shutdown.rs), which the window shows.
     Shutdown,
+    // Commands of chats wait for PowerShell, which does not start (powershell.rs).
+    Powershell,
 }
 impl Notice {
     fn validate(&self) -> Result<(), String> {
@@ -82,7 +84,17 @@ impl Notice {
                             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 })
                 && self.conversation_id.is_none()
-                && !matches!(self.kind, Kind::Test | Kind::Shutdown)
+                && !matches!(self.kind, Kind::Test | Kind::Shutdown | Kind::Powershell)
+        } else if self.kind == Kind::Powershell {
+            // Named by when it was found that none starts, it opens one of the chats that wait.
+            id == "powershell"
+                && event.parse::<u64>().is_ok()
+                && self
+                    .conversation_id
+                    .as_deref()
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+                && self.title.is_none()
+                && self.body.is_none()
         } else if matches!(self.kind, Kind::Test | Kind::Shutdown) {
             // A notice of the app's own, with its own text.
             let name = if self.kind == Kind::Test {
@@ -159,6 +171,10 @@ impl Notice {
             ),
             // The countdown is a minute (`countdownMs` in src/lib/shutdown-watch.ts).
             Kind::Shutdown => ("Shutting down in 1 minute", "All chats finished."),
+            Kind::Powershell => (
+                "PowerShell does not start",
+                "Commands of your chats wait for it. Only a restart of the computer helps.",
+            ),
         };
         let text = |value: &Option<String>, limit, fallback: &str| {
             value
@@ -384,6 +400,32 @@ mod tests {
         assert!(n.validate().is_err());
         n.tag = format!("{id}:workflow:../x");
         assert!(n.validate().is_err());
+    }
+    #[test]
+    fn the_alert_of_commands_that_hang_opens_a_chat_that_waits() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut n = Notice {
+            kind: Kind::Powershell,
+            conversation_id: Some(id.clone()),
+            workflow_id: None,
+            tag: "powershell:1798506000000".into(),
+            title: None,
+            body: None,
+        };
+        assert!(n.validate().is_ok());
+        assert_eq!(n.target(), Some(id.clone()));
+        assert_eq!(n.action(), Some("Open chat"));
+        assert_eq!(n.content().0, "PowerShell does not start");
+        n.title = Some("A chat".into());
+        assert!(n.validate().is_err());
+        n.title = None;
+        n.conversation_id = None;
+        assert!(n.validate().is_err());
+        n.conversation_id = Some(id.clone());
+        for tag in [format!("powershell:{id}"), format!("{id}:terminal")] {
+            n.tag = tag;
+            assert!(n.validate().is_err());
+        }
     }
     #[test]
     fn the_shutdown_countdown_alert_carries_only_its_own_text() {

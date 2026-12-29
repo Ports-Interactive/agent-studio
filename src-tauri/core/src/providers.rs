@@ -823,6 +823,10 @@ pub struct RunRequest {
     /// comparison run's, from this computer's record of the worktrees it made (worktrees.rs).
     #[serde(skip)]
     pub worktree: Option<String>,
+    /// What its agent hears of the stop that cut the reply before off, where the user goes on with words
+    /// of their own (sends/after_stop.rs).
+    #[serde(skip)]
+    pub stopped: Option<String>,
     /// The git worktree the conversation asked for, which its first reply finds yet to be made.
     #[serde(default, rename = "worktree")]
     pub own_worktree: Option<crate::worktrees::chats::Own>,
@@ -1416,6 +1420,10 @@ impl RunRequest {
     }
     pub fn native_context(&self) -> Option<String> {
         let native = self.base_native_context();
+        let native = match (native, &self.stopped) {
+            (Some(native), Some(stopped)) => Some(format!("{native}\n{stopped}")),
+            (native, stopped) => native.or_else(|| stopped.clone()),
+        };
         let shared = self.shared_context.guidance();
         if shared.is_empty() {
             // A linked profile has no guidance either, and still shares: only its MCP servers changed.
@@ -2195,6 +2203,7 @@ mod tests {
             shared_context: Default::default(),
             claude_default_model: None,
             worktree: None,
+            stopped: None,
             own_worktree: None,
             workflow: None,
             mission: None,

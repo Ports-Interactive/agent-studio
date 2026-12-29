@@ -13,7 +13,7 @@ use crate::{
     },
     runner::Runs,
     sends::{
-        tests::{chat, id, said, settings, Played, Theater, ACCOUNT, CHAT, ELSEWHERE, OTHER},
+        tests::{chat, cut, id, said, settings, Played, Theater, ACCOUNT, CHAT, ELSEWHERE, OTHER},
         Sends, BEGAN,
     },
     sign_in,
@@ -418,6 +418,118 @@ async fn a_request_names_an_account_or_a_computer_of_this_one() {
     assert_eq!(released["result"], Value::Null);
 }
 
+/// A phone has a chat that a stop cut off go on here, and hears which could not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_has_a_chat_a_stop_cut_off_go_on() {
+    let reply = cut("2020-12-28T23:46:00.000Z");
+    let seen = reply["id"].clone();
+    let stopped = [
+        chat(CHAT, &[said("Go"), reply]),
+        chat(OTHER, &[said("Go"), cut("2020-12-28T23:46:00.000Z")]),
+    ];
+    let mut scene = Scene::with(&stopped, |_| {}).await;
+    let (asked, gone) = (id(), id());
+    let chats = json!([{"chat": CHAT, "reply": seen}, {"chat": gone, "reply": id()}]);
+    let args = json!({"connectionId": ACCOUNT, "chats": chats});
+    scene.asks(&asked, "goOn", args).await;
+    let played = plays(&mut scene).await;
+    assert_eq!(played.request.conversation_id.as_deref(), Some(CHAT));
+    let told = played.texts().last().unwrap().to_string();
+    assert!(told.starts_with("The computer stopped at "), "{told}");
+    let job = scene.ended(&asked).await;
+    assert_eq!(job["status"], "complete");
+    assert_eq!(job["result"].as_array().unwrap().len(), 1);
+    assert_eq!(job["result"][0]["chat"], gone.as_str());
+    let went_on = scene.theater.messages(CHAT);
+    assert_eq!(went_on[2]["afterStop"], json!({"by": "computer"}));
+    // The other waits for its user still.
+    assert_eq!(scene.theater.messages(OTHER).len(), 2);
+    played.completes();
+    // With what the phone chose for it unread, nothing goes on, and the phone hears so.
+    scene.relay.held.lock().unwrap().slow = true;
+    let reply = scene.theater.messages(OTHER)[1]["id"].clone();
+    let args = json!({"connectionId": ACCOUNT, "chats": [{"chat": OTHER, "reply": reply}]});
+    let refused = scene.answer("goOn", args).await;
+    assert_eq!(refused["status"], "error");
+    let why = refused["error"].as_str().unwrap();
+    assert!(why.contains("could not sync"), "{why}");
+    assert_eq!(scene.theater.messages(OTHER).len(), 2);
+}
+
+/// A window has a chat go on whose account another computer runs: that one does it, and alone changes the
+/// chat, since only it knows whether the chat can.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_of_another_computer_goes_on_there() {
+    use crate::sends::after_stop;
+    let reply = cut("2020-12-28T23:46:00.000Z");
+    let mut far = chat(CHAT, &[said("Go"), reply.clone()]);
+    far["settings"]["connectionId"] = ELSEWHERE.into();
+    let mut refused = far.clone();
+    refused["id"] = OTHER.into();
+    let scene = Scene::with(&[far.clone(), refused], |_| {}).await;
+    let went = |chat: &str| {
+        let asked = json!([{"chat": chat, "reply": reply["id"]}]);
+        let (app, asked) = (
+            scene.theater.app.clone(),
+            serde_json::from_value(asked).unwrap(),
+        );
+        tokio::spawn(async move { after_stop::go_on(&app, asked).await })
+    };
+    let asked = |chat: &str| {
+        let held = scene.relay.held.lock().unwrap();
+        let mut jobs = held.jobs.iter();
+        let own = jobs
+            .find(|(_, job)| job["method"] == "goOn" && job["args"]["chats"][0]["chat"] == chat);
+        own.map(|(id, job)| (id.clone(), job.clone()))
+    };
+    let ends = |id: &str, result: Value| {
+        let mut held = scene.relay.held.lock().unwrap();
+        let job = held.jobs.get_mut(id).unwrap();
+        job["status"] = "complete".into();
+        job["result"] = result;
+    };
+    // It cannot be asked while that one is off, and the chat stays as it is.
+    let stayed = went(CHAT).await.unwrap();
+    assert_eq!(stayed[0].error, "That environment is offline.");
+    assert_eq!(scene.theater.messages(CHAT).len(), 2);
+    let there = scene.theater.index()["fleet"]["environments"][1]["id"].clone();
+    let there = there.as_str().unwrap().to_owned();
+    let peer = (json!({"computerId": there}), 1);
+    scene.relay.held.lock().unwrap().peers.insert(there, peer);
+    let one = went(CHAT);
+    scene.sees("asked for", |_| asked(CHAT).is_some()).await;
+    let (id, job) = asked(CHAT).unwrap();
+    assert_eq!(job["args"]["connectionId"], ELSEWHERE);
+    assert_eq!(job["args"]["chats"][0]["reply"], reply["id"]);
+    // Nothing of it changes here until that computer says so.
+    assert_eq!(scene.theater.messages(CHAT).len(), 2);
+    assert!(!one.is_finished());
+    let mut on = said("Go on.");
+    on["afterStop"] = json!({"by": "computer"});
+    let messages = far["messages"].as_array_mut().unwrap();
+    messages.push(on);
+    messages.push(cut("2020-12-28T23:55:00.000Z"));
+    scene.relay.publish(far);
+    ends(&id, json!([]));
+    assert_eq!(one.await.unwrap(), []);
+    assert_eq!(scene.theater.messages(CHAT).len(), 4);
+    // One it does not go on with stays, and says why.
+    let other = went(OTHER);
+    scene.sees("asked for", |_| asked(OTHER).is_some()).await;
+    let error = "This chat went on meanwhile, and was cut off again.";
+    ends(
+        &asked(OTHER).unwrap().0,
+        json!([{"chat": OTHER, "error": error}]),
+    );
+    let stayed = other.await.unwrap();
+    assert_eq!(stayed.len(), 1);
+    assert_eq!(
+        (stayed[0].chat.as_str(), stayed[0].error.as_str()),
+        (OTHER, error)
+    );
+    assert_eq!(scene.theater.messages(OTHER).len(), 2);
+}
+
 /// A phone reads what a command prints here while it runs: all there is of it, and then what comes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_reads_what_a_command_prints_while_it_runs() {
@@ -635,6 +747,19 @@ async fn a_heartbeat_tells_of_the_accounts_the_replies_and_the_monitors() {
     watch.ended();
     let over = |scene: &Scene| scene.says().unwrap().get("monitoring").is_none();
     scene.sees("over", over).await;
+    // So is a command that waits for a PowerShell which does not start.
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    broker.run_started(&sent.run, CHAT);
+    crate::powershell::hangs_in(&broker, CHAT, 1_798_506_000_000);
+    app.manage(broker.clone());
+    let hangs = json!({"since": 1_798_506_000_000u64, "chats": [CHAT]});
+    let told = move |scene: &Scene| scene.says().unwrap().get("hangs") == Some(&hangs);
+    scene.sees("told that it hangs", told).await;
     played.completes();
     scene.ended(&sent.run).await;
 }

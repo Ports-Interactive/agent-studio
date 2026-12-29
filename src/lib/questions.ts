@@ -70,11 +70,18 @@ export function validAnswer(
   );
 }
 
+/**
+ * Each question at its later revision, and one its user answered after a stop cut off its reply over a
+ * copy in which that stop had withdrawn it (src-tauri/core/src/sends/after_stop.rs).
+ */
 export function mergeQuestions(left: QuestionRequest[] = [], right: QuestionRequest[] = []) {
   const result = [...left];
+  const later = (q: QuestionRequest, held: QuestionRequest) =>
+    q.revision > held.revision ||
+    (q.revision === held.revision && q.status === 'answered' && held.status !== 'answered');
   for (const q of right) {
     const index = result.findIndex((v) => v.id === q.id);
-    if (index >= 0 && result[index].revision >= q.revision) continue;
+    if (index >= 0 && !later(q, result[index])) continue;
     const next = [...result];
     if (index < 0) next.push(q);
     else next[index] = q;

@@ -140,6 +140,45 @@ it('leaves out a chat its usage limit holds back, until that limit resets', () =
   chats[0].messages[1].status = 'complete';
   expect(count(0)).toBe(3);
 });
+it('counts a chat a stop cut off for its user, once with the one it works for', () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 28, 20, minute)).toISOString();
+  const replies = (id: string, more: Partial<Message>, own: object = {}) => ({
+    id,
+    archived: false,
+    messages: [
+      { role: 'user', senders: 'startedBy' in own ? [{ chatId: 'starter', name: 'It' }] : [] },
+      { role: 'assistant', runId: `${id}-run`, createdAt: at(30), status: 'complete', ...more },
+    ] as unknown as Message[],
+    ...own,
+  });
+  const cut = (minute: number): Partial<Message> => ({
+    status: 'cancelled',
+    cutOff: { at: at(minute), by: 'computer' },
+  });
+  const startedBy = { chatId: 'starter', runId: 'starter-run' };
+  const count = (chats: unknown[], monitored: string[] = []) =>
+    listedPendingCount(
+      chats as Parameters<typeof listedPendingCount>[0],
+      [],
+      new Set(),
+      undefined,
+      new Set(monitored),
+    );
+  // The same stop cut both off: they go on together, from the one its user started.
+  const both = [replies('starter', cut(46)), replies('review', cut(46), { startedBy })];
+  expect(count(both)).toBe(1);
+  // Its starter goes on, or ended: it waits for its user itself, for which its starter counts.
+  const works = replies('starter', { status: 'running' });
+  expect(count([works, replies('review', cut(46), { startedBy })])).toBe(1);
+  expect(count([works, replies('review', { status: 'complete' }, { startedBy })])).toBe(0);
+  expect(count([works, replies('review', cut(46), { startedBy, archived: true })])).toBe(0);
+  // However many do.
+  const two = [replies('review', cut(46), { startedBy }), replies('test', cut(46), { startedBy })];
+  expect(count([works, ...two])).toBe(1);
+  // What its Monitors do says nothing of it: nothing goes on by itself.
+  expect(count([replies('starter', cut(46))], ['starter'])).toBe(1);
+  expect(count([works, two[0]], ['review'])).toBe(1);
+});
 it('counts a comparison once no run of it waits for a usage limit', () => {
   const now = Date.parse('2026-12-16T15:00:00.000Z');
   const stopped = { id: 'second', ...chat('error') };

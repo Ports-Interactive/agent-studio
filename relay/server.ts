@@ -35,6 +35,8 @@ import { executionHost } from '../src/lib/fleet.ts';
 import { screenRequestSchema } from '../src/lib/screens.ts';
 import { repositoryRequestSchema } from '../src/lib/chat-worktrees.ts';
 import { samePersistence } from '../src/lib/persistent-mode.ts';
+import { cutOffSchema, sameStops } from '../src/lib/cut-off.ts';
+import { chatSettingsSchema } from '../src/lib/domain.ts';
 import { relayDrafts, sentDraftSchema } from './drafts.ts';
 import {
   handleWorkflows,
@@ -190,6 +192,7 @@ const jobInput = z
       'steer',
       'release',
       'stopWork',
+      'goOn',
       'screens',
       'repository',
       'pulls',
@@ -259,6 +262,31 @@ const jobInput = z
         .safeParse(job.args).success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid stop request' });
+    // Chats a stop cut off, each with the settings its user chose for it, what they answer to what it had
+    // asked (src/lib/cut-off.ts), and whether it goes on with the chat that `started` it.
+    if (
+      job.method === 'goOn' &&
+      !z
+        .object({
+          connectionId: uuid,
+          chats: z
+            .array(
+              z
+                .object({
+                  chat: uuid,
+                  reply: uuid,
+                  settings: chatSettingsSchema.optional(),
+                  answer: answerSchema.optional(),
+                  started: z.literal(true).optional(),
+                })
+                .strict(),
+            )
+            .min(1),
+        })
+        .strict()
+        .safeParse(job.args).success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid request to go on' });
     // A sign-in opened from another device, and the code its page showed there.
     if (
       job.method === 'signIn' &&
@@ -442,6 +470,11 @@ const presenceInput = z.object({
   // with which those of an earlier one ended.
   monitoring: z.array(uuid).optional(),
   start: uuid.optional(),
+  // The chats whose commands wait for PowerShell, and when it was found not to start there
+  // (src-tauri/core/src/powershell.rs).
+  hangs: z
+    .object({ since: z.number().int().nonnegative(), chats: z.array(uuid).min(1) })
+    .optional(),
   environmentId: uuid,
   connections: z.array(
     z.object({
@@ -632,7 +665,8 @@ export function createRelay({
      * app's upload ever erases the work a reply recorded. Nor does one that does not know of
      * worktrees or of chats agents start erase where a chat works or which chat started it, which
      * never change, or one that does not know of Codex's Persistent mode erase whether the chat, or
-     * a reply of it, is in it.
+     * a reply of it, is in it, or one that knows of no stops which message a chat went on after one
+     * with.
      */
     const restored = (conversations: z.infer<typeof chatSchema>[]) => {
       const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
@@ -640,7 +674,7 @@ export function createRelay({
       return conversations.map((conversation) => {
         const own = held.get(conversation.id);
         const mine = own ? messagesById([own]) : undefined;
-        const [known] = samePersistence(sameOrigin([conversation, own]));
+        const [known] = sameStops(samePersistence(sameOrigin([conversation, own])));
         return restoreChat(
           known!,
           (id) =>
@@ -1179,7 +1213,8 @@ export function createRelay({
               value.features?.length ||
               value.queues ||
               value.repositories ||
-              value.monitoring?.length)
+              value.monitoring?.length ||
+              value.hangs)
           ) {
             send(403, { error: 'Browser devices cannot execute agent jobs.' });
             return;
@@ -1210,6 +1245,7 @@ export function createRelay({
           if (bearer) {
             monitors.hear(value.environmentId, value.monitoring, now(), value.start);
             push.monitorsHeard(value.environmentId);
+            if (value.hangs) push.commandsHang(value.environmentId, value.hangs);
           }
           for (const job of jobs.values())
             if (job.target === actor && job.status === 'running' && value.running.includes(job.id))
@@ -1329,6 +1365,7 @@ export function createRelay({
                 events: z.array(z.unknown()),
                 result: z.unknown().optional(),
                 error: z.string().optional(),
+                cutOff: cutOffSchema.optional().catch(undefined),
               })
               .parse(await body(req, authorized));
             Object.assign(job, { ...update, updated: now() });

@@ -31,6 +31,7 @@ const PUBLISHED_FIRST: &[&str] = &[
     "mcp",
     "plugins",
     "undoFiles",
+    "goOn",
     "nativeInstructions",
     "signIn",
 ];
@@ -45,7 +46,11 @@ pub async fn asked(
     hear: impl Fn(&Value) + Send,
 ) -> Result<Value, String> {
     if PUBLISHED_FIRST.contains(&method) {
-        let _ = crate::relay_sync::poll(app, true).await;
+        let published = crate::relay_sync::poll(app, true).await;
+        // A chat goes on by all that its user did here, as that they put away one it had started.
+        if method == "goOn" {
+            published?;
+        }
     }
     followed(app, target, method, args, id, hear).await
 }

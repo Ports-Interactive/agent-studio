@@ -106,7 +106,9 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
                 false => open_row(&opened, apart, window, cx),
             }
         });
-    let archivable = kind == "started" && !row.archived && row.running().is_none();
+    let goes_on = kind == "started" && light.state == Some(lights::State::CutOff);
+    let on = goes_on.then(|| super::goes_on(&format!("started:{id}/go-on"), id, &row.title));
+    let archivable = kind == "started" && !goes_on && !row.archived && row.running().is_none();
     let away = archivable.then(|| {
         let own = id.clone();
         let says = format!("Move {} to history", row.title);
@@ -122,7 +124,8 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
     });
     let whole = stands(sub(id, current), &light, true)
         .child(face)
-        .children(away);
+        .children(away)
+        .children(on);
     let whole = match kind {
         "started" => answers(whole, Of::Started(id.clone()), of),
         _ => whole,

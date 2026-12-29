@@ -30,7 +30,7 @@ export function startedSince(reply: Pick<Message, 'createdAt'>, started: number,
 export function followReply(
   last: ReplyStanding | undefined,
   chat: Partial<Pick<Conversation, 'archived' | 'updatedAt'>>,
-  reply: Pick<Message, 'status' | 'runId' | 'error'>,
+  reply: Pick<Message, 'status' | 'runId' | 'error' | 'cutOff'>,
   { monitored, fresh }: { monitored: boolean; fresh: boolean },
 ): { standing: ReplyStanding; finishes: boolean } {
   const stands = (state: ReplyStanding['state'], finishes = false) => ({
@@ -39,9 +39,13 @@ export function followReply(
   });
   // A reply restored as interrupted may still be running on another computer, whose copy replaces
   // it on the next sync, so it has not finished until a reply says so. One that ended without its
-  // run, in a conflict copy or found abandoned, is no news either.
+  // run, in a conflict copy or found abandoned, is no news either, nor one a stop cut off or its agent
+  // ended since the computer restarts (cut-off.ts).
   const ended =
-    reply.status !== 'running' && reply.error !== interruptedReplyError && !endedWithoutRun(reply);
+    reply.status !== 'running' &&
+    !reply.cutOff &&
+    reply.error !== interruptedReplyError &&
+    !endedWithoutRun(reply);
   if (last?.state === 'finished') return stands('finished');
   if (!ended) return stands(last?.state === 'known' ? 'known' : 'runs');
   // Only a completed reply hands its chat over to a Monitor.

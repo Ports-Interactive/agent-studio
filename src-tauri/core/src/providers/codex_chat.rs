@@ -605,9 +605,16 @@ pub async fn run(
     let mut last_goal: Option<super::codex_goals::GoalSnapshot> = None;
     // What other chats write to this one, which ends its wait for a workflow run's or a chat's end.
     let mut mail = questions.pc.as_ref().map(|pc| pc.mail());
+    let mut handed = mail.as_ref().map(|mail| mail.handed());
     loop {
         let only_waits = questions.workflow.waits();
         let resting = decoder.resting();
+        // The tick makes this loop ask each second.
+        let pressed = !turn.is_empty() && mail.as_ref().is_some_and(|mail| mail.presses());
+        // What ends a wait is the answer to it, which Codex takes, and all else a message to the turn, which
+        // may refuse it: its hook then hands that over.
+        let ends_wait = only_waits && !resting;
+        let reads = ends_wait || pressed || (resting && !turn.is_empty());
         let mut answered = false;
         let pc_rx = questions.pc.as_mut().map(|pc| &mut pc.rx);
         tokio::select! {
@@ -702,15 +709,20 @@ pub async fn run(
                 if result.is_ok() { steering.insert(id, delivery); }
                 else { questions.steering.delivered(delivery, result); process.healthy = false; return Err("Could not send steering to Codex.".into()); }
             },
-            _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if (only_waits || resting) && !cancelling => {
-                let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) else { continue };
-                if !resting {
-                    questions.workflow.end_waits(super::workflow_calls::Writer::Chat, Some(&messages));
+            _ = async { match mail.as_mut() { Some(mail) => mail.arrives(!ends_wait).await, None => std::future::pending().await } }, if reads && !cancelling => {
+                let Some(mail) = &mail else { continue };
+                if ends_wait {
+                    if let Some(messages) = mail.read() { questions.workflow.end_waits(super::workflow_calls::Writer::Chat, Some(&messages)); }
                     continue;
                 }
+                let Some(taken) = mail.hand() else { continue };
                 // A resting agent makes no call to read it with until its rest ends, which can be
-                // hours away: the message wakes it.
-                let text = format!("{messages}\n\n{}", crate::reservations::tools::WHILE_RESTING);
+                // hours away: the message wakes it. One at work reads it once its call returns.
+                let text = match resting {
+                    true => format!("{}\n\n{}", taken.text, crate::reservations::tools::WHILE_RESTING),
+                    false => taken.text.clone(),
+                };
+                if let Some(handed) = &mut handed { handed.sent(process.next_id, taken); }
                 if steer(process, &mut pending, Kind::Note, (&thread, &turn), &text, &Default::default()).await.is_err() {
                     process.healthy = false;
                     return Err("Could not hand Codex another chat's message.".into());
@@ -738,6 +750,7 @@ pub async fn run(
                         continue;
                     }
                     if kind == Kind::Note {
+                        if let (Some(handed), Some(mail)) = (&mut handed, &mut mail) { handed.answered(id, accepted, mail); }
                         if accepted { questions.workflow.end_waits(super::workflow_calls::Writer::Chat, None); }
                         continue;
                     }
@@ -960,6 +973,7 @@ pub async fn run(
                         questions.steering.ready(!cancelling);
                     }
                     turn = value["params"]["turn"]["id"].as_str().unwrap_or_default().into();
+                    if let Some(mail) = &mut mail { mail.turns(); }
                     // A compaction's turn is known only from here.
                     if let (Some(session), false) = (&request.native_session, turn.is_empty()) {
                         session.bind_turn(&thread, &request.run_id, &turn)?;

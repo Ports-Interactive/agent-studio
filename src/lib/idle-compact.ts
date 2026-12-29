@@ -88,8 +88,8 @@ export type IdleCompactPlan = { replyId: string; due: number; until: number };
 
 /**
  * When an idle chat compacts before its prompt cache expires, or nothing when it does not: an
- * Active Claude chat whose last message is a reply that ended, not a compaction, with at least
- * `tokens` of context and the hour's cache. Its next message must go out as that reply did, on
+ * Active Claude chat whose last message is a reply that ended, not a compaction nor one a stop cut
+ * off, which its chat goes on from, with at least `tokens` of context and the hour's cache. Its next message must go out as that reply did, on
  * the same account, model and settings, since another process, model or thinking budget misses
  * the cache, and no rewind can be undone, which /compact waits for. The turns its CLI began by
  * itself since that reply (`own`) count as its requests do; a chat whose CLI is in one is not
@@ -107,6 +107,7 @@ export function idleCompactPlan(
   if (
     reply?.role !== 'assistant' ||
     reply.compact ||
+    reply.cutOff ||
     (reply.status !== 'complete' && reply.status !== 'cancelled') ||
     !reply.settings ||
     !sameSettings(reply.settings, conversation.settings) ||

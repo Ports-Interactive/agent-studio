@@ -70,6 +70,8 @@ fn retried(of: &Of, message: &Message, busy: bool, cx: &App) -> bool {
     let before = messages.len().checked_sub(2).map(|at| &messages[at]);
     let others = before.is_some_and(|sent| sent.from_chat.is_some() || sent.from_work.is_some());
     let failed = matches!(message.status, Status::Error | Status::Cancelled);
+    // One that a stop cut off goes on from there, rather than answering its message anew.
+    let failed = failed && message.cut_off().is_none();
     failed && last && !of.read_only && !others && !busy
 }
 
@@ -208,7 +210,7 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
     };
     let offers = Offers::of(of, message, cx);
     let spent = usage::spend(of.chat.read(cx), message, cx);
-    let stopped = message.status == Status::Cancelled;
+    let stopped = message.status == Status::Cancelled && message.cut_off().is_none();
     let taken = message.duration_ms.map(|_| told_time(took(message, 0)));
     let files = &edited.files.files;
     let counts = files.iter().filter_map(|file| file.counts);

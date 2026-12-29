@@ -90,6 +90,10 @@ pub fn run() -> i32 {
     };
     let core = Core::new(identity::config(), desktop.clone());
     agent_studio_core::manage_states(&core);
+    // A build that is tried out, on whose computer others work, only records that it would.
+    if IDENTIFIER == identity::RELEASED {
+        core.manage(agent_studio_core::restart::Restarts);
+    }
     if let Ok(data) = core.path().app_local_data_dir() {
         panics::install(data.join(diagnostics::FOLDER));
     }

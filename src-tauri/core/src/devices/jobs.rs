@@ -49,6 +49,7 @@ const END_TRIES: usize = 8;
 
 const NOT_HERE: &str = "Remote requests must select a connection owned by this environment.";
 const SIGN_IN_ENDED: &str = "This sign-in has ended. Open sign-in to start again.";
+const UNSYNCED: &str = "Its computer could not sync with the relay. Try again.";
 
 /// A request as the relay hands it over.
 #[derive(Deserialize)]
@@ -135,6 +136,8 @@ struct Request {
     gone: AtomicBool,
     /// The sign-in it follows.
     signs_in: OnceLock<String>,
+    /// What cut off the reply it ran.
+    cut_off: OnceLock<Value>,
 }
 
 #[derive(Default)]
@@ -169,6 +172,7 @@ impl Request {
             cancelled: CancellationToken::new(),
             gone: AtomicBool::new(false),
             signs_in: OnceLock::new(),
+            cut_off: OnceLock::new(),
         }
     }
 
@@ -319,6 +323,10 @@ impl Request {
             if let Some(error) = error {
                 body["error"] = error.as_str().into();
             }
+            // By which it tells phones of the end, before it has the chat perhaps (relay/push.ts).
+            if let Some(cut_off) = self.cut_off.get() {
+                body["cutOff"] = cut_off.clone();
+            }
             match self.ask("PUT", Some(&body)).await {
                 Ok(_) => return,
                 Err(Refused {
@@ -400,13 +408,24 @@ async fn owned(app: &App, asked: &Asked) -> Result<(), String> {
     Err(NOT_HERE.into())
 }
 
-/// Syncs with the relay now, in a task of its own: a sync cut short would lose what it publishes.
-fn sync(app: &App) -> tokio::task::JoinHandle<()> {
+/// Syncs with the relay now, in a task of its own: a sync cut short would lose what it publishes. Answers
+/// whether that went.
+fn sync(app: &App) -> tokio::task::JoinHandle<bool> {
     let app = app.clone();
     crate::runtime::spawn(async move {
         let polled = async { crate::relay_sync::poll(&app, false).await.map(drop) };
-        let _ = panics::caught(polled).await;
+        panics::caught(polled).await.is_ok()
     })
+}
+
+/// Syncs until that goes, for as long as a reply waits for its chat, and answers whether it did.
+async fn synced(app: &App) -> bool {
+    let tries = async {
+        while !sync(app).await.unwrap_or(false) {
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
+    };
+    tokio::time::timeout(CHAT_WAIT, tries).await.is_ok()
 }
 
 #[derive(Deserialize)]
@@ -731,6 +750,20 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
             let work = crate::background_work::stop(app, &stop.conversation_id, &stop.id);
             written(work.await?)
         }
+        // Chats a stop cut off go on from there, as an interface here has them.
+        "goOn" => {
+            #[derive(Deserialize)]
+            struct GoOn {
+                chats: Vec<sends::after_stop::GoOn>,
+            }
+            let asked: GoOn = read(args)?;
+            // What its user did there last comes first, as that they put away a chat which one of these
+            // had started.
+            if !synced(app).await {
+                return Err(UNSYNCED.into());
+            }
+            written(sends::after_stop::go_on(app, asked.chats).await)
+        }
         "screens" => {
             let at: At<screens::Request> = read(args)?;
             screens::manage_screen(app.clone(), at.request).await
@@ -811,9 +844,31 @@ async fn run(
     }
     let hearing = request.clone();
     let heard: Heard = Arc::new(move |event| hearing.hear(event));
-    sends::for_device(app.clone(), read, connection, heard, take_over)
-        .await
-        .map(Value::from)
+    let (chat, run) = (read.conversation_id.clone(), read.run_id.clone());
+    let end = sends::for_device(app.clone(), read, connection, heard, take_over).await;
+    if let Some(chat) = chat {
+        let mark = cut_off(app, chat, run).await;
+        mark.into_iter()
+            .for_each(|mark| drop(request.cut_off.set(mark)));
+    }
+    end.map(Value::from)
+}
+
+/// What cut the reply `run` of a chat off, as that is saved, or as the app keeps it where the disk did not
+/// take it.
+async fn cut_off(app: &App, chat: String, run: String) -> Option<Value> {
+    let records = app.try_state::<crate::reply_record::Records>();
+    if let Some(kept) = records.and_then(|records| records.cut_off(&run)) {
+        return Some(kept);
+    }
+    let root = app.path().app_local_data_dir().ok()?;
+    panics::spawn_blocking(move || {
+        let chat = crate::chat_files::WORKSPACE.find(&root, &chat).ok()??;
+        let reply = crate::reply_record::reply_in(&chat, &run)?;
+        crate::cut_off::of(&Value::Object(reply)).cloned()
+    })
+    .await
+    .ok()?
 }
 
 /// Whether a chat is saved here with the reply of this run.

@@ -1,5 +1,6 @@
 //! What stands in a chat beside its replies: what its user wrote, and what others sent it, which are its
-//! agent's to answer: another chat, a workflow, its own background work, or the app as a limit reset.
+//! agent's to answer: another chat, a workflow, its own background work, or the app as a limit reset or its
+//! user had it go on after a stop.
 use super::tree::{Leaf, leaf};
 use crate::{
     chat::{
@@ -127,6 +128,11 @@ pub fn others(of: &Of, cx: &App) -> Option<Option<Leaf>> {
         let words = "Went on once the limit reset".into();
         return Some(Some(aside(of, message, "gauge", words)));
     }
+    if let Some(after) = &message.after_stop {
+        let said = SharedString::from(after.says());
+        let sign = || el("p.aside.went-on");
+        return Some(Some(line(of, message, sign, "rotate-cw", said)));
+    }
     if message.idle_compact {
         return Some(None);
     }
@@ -161,6 +167,7 @@ pub fn writer(
     starter: Option<&str>,
 ) -> Option<(Option<SharedString>, SharedString)> {
     let app = message.sent_by.as_deref() == Some("limit")
+        || message.after_stop.is_some()
         || message.idle_compact
         || message.from_work.is_some()
         || started::wakes(&message.senders, starter);
@@ -176,12 +183,22 @@ pub fn writer(
 
 /// A quiet line of what happened.
 fn aside(of: &Of, message: &Message, mark: &'static str, words: SharedString) -> Leaf {
+    line(of, message, || el("p.aside"), mark, words)
+}
+
+fn line(
+    of: &Of,
+    message: &Message,
+    sign: fn() -> El,
+    mark: &'static str,
+    words: SharedString,
+) -> Leaf {
     let (id, said) = (of.key("note/words"), words.clone());
     let draw = move |own: El, _: &mut Window, _: &mut App| {
         let words = selectable(id.clone(), words.clone());
         own.child(icon(mark, 14.)).child(el("span").put(words))
     };
-    leaf(of.key("note"), message.changes, || el("p.aside"), draw)
+    leaf(of.key("note"), message.changes, sign, draw)
         .told_whole()
         .says(move |_| Said::one(said.clone()))
 }

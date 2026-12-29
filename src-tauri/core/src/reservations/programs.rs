@@ -99,6 +99,12 @@ pub fn windows() -> HashSet<u32> {
     platform::windows()
 }
 
+/// Ends processes, each named by its id and when it began. Returns whether all of them ended.
+#[cfg(windows)]
+pub(crate) fn end(processes: &[(u32, u64)]) -> bool {
+    platform::end(processes)
+}
+
 /// The programs each chat left running now, from one reading of the computer.
 pub async fn now(members: Members) -> HashMap<String, Vec<Program>> {
     crate::panics::spawn_blocking(move || {

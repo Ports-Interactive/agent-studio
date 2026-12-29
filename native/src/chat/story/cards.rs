@@ -12,7 +12,7 @@ use crate::{
     model::{ActivityStatus, Tool, asks_the_user},
     panel::pulls::makes_one,
     panels::{self, Made},
-    questions, reservations,
+    questions, reservations, stops,
     work::visual::publishes_artifact,
 };
 use gpui_kit::App;
@@ -154,15 +154,18 @@ impl Cards {
         if !runs {
             cards.end.extend(others);
             cards.end.extend(made.into_iter().map(|(_, own)| own));
+            // What it had asked as a stop cut it off can still be answered.
+            cards.end.extend(waits);
             return cards;
         }
         for (kind, own) in made {
             cards.add(kind, vec![own]);
         }
-        let holds = reservations::pieces(of, cx).into_iter();
+        let mut holds = reservations::pieces(of, cx);
+        holds.extend(stops::pieces(of, cx));
         cards
             .end
-            .extend(holds.map(|piece| card(piece, false).into()));
+            .extend(holds.into_iter().map(|piece| card(piece, false).into()));
         cards.end.extend(others);
         // What waits comes last, where a reader who follows the chat sees it.
         cards.end.extend(waits);

@@ -121,6 +121,7 @@ fn asking(run: &Run, cx: &App) -> Vec<Asking> {
                     run: message.run_id.clone(),
                     connection: connection.or_else(|| own.clone()),
                     running: true,
+                    cut_off: false,
                     send: None,
                 },
                 questions,
@@ -273,6 +274,7 @@ pub fn waiting(
         run: None,
         connection: None,
         running: true,
+        cut_off: false,
         send: Some(sends(id)),
     };
     let mut cards: Vec<Child> = Vec::new();

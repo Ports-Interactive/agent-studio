@@ -37,6 +37,8 @@ fn copied(message: &Value, ids: &mut HashMap<String, String>) -> Value {
     }
     // It sends nothing by itself, also once the usage limit that stopped its source resets.
     fields.remove("autoContinue");
+    // Nor does it wait to go on from where a stop cut its source off.
+    fields.remove("cutOff");
     // The prompt cache a reply left is its source's, whose CLI holds it.
     if let Some(usage) = fields.get_mut("usage").and_then(Value::as_object_mut) {
         usage.remove("cache");

@@ -78,6 +78,7 @@
     fileChanges,
     history = true,
     limited = false,
+    cut = false,
     owner,
     carried = false,
     openSubagent,
@@ -112,6 +113,8 @@
     history?: boolean;
     /** The reply stopped at a usage limit, so its Work history stays open as the reply left it. */
     limited?: boolean;
+    /** A stop of the computer or of Agent Studio cut the reply off, which its end says. */
+    cut?: boolean;
     /** The sub-agent whose conversation this is; its own calls need no attribution. */
     owner?: string;
     /**
@@ -750,7 +753,7 @@
           <span class="history-title">Work history</span>
           <!-- A steered reply ended in its last part, which says how. -->
           {#if !continued}
-            {#if replyStatus === 'cancelled'}<span class="tool-status">Stopped</span
+            {#if replyStatus === 'cancelled' && !cut}<span class="tool-status">Stopped</span
               >{:else if limited}<span class="tool-status limited">Limit reached</span
               >{:else if replyStatus === 'error'}<span class="tool-status failed">Failed</span>{/if}
           {/if}

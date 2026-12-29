@@ -17,6 +17,11 @@ pub(super) async fn deliver(
     let handle = app.clone();
     let run_id = letter.run_id.clone();
     let made = chats::change_own(app, Some(chat), chats::By::App, move |text, index| {
+        let answered = match &letter.answer {
+            Some(answer) => Some(letter::answered(text, answer)?),
+            None => None,
+        };
+        let text = answered.as_deref().unwrap_or(text);
         let made = compose(&handle, text, index, &letter)?;
         let joined = letter::joined(
             text,

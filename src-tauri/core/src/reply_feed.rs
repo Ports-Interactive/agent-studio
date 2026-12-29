@@ -367,6 +367,9 @@ impl Feed {
     /// reply ahead of it.
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
         if let Some(record) = self.record.get() {
+            if record.leaves_out(&event) {
+                return Ok(());
+            }
             record.event(&event);
         }
         if matches!(event, RunEvent::TakeOver) {

@@ -241,6 +241,7 @@ import {
   type WorkflowChats,
 } from './app-sends';
 import {
+  chatSettingsSchema,
   initialWorkspace,
   providerIds,
   restoreWorkspace,
@@ -3645,6 +3646,7 @@ async function localCall(
     memories: 'manage_memories',
     contextFiles: 'manage_context_files',
     stopWork: 'stop_background_work',
+    goOn: 'go_on_after_stop',
   };
   return invoke(commands[method], args);
 }
@@ -3683,7 +3685,9 @@ async function routed<T>(
       method === 'plugins' ||
       method === 'undoFiles' ||
       method === 'nativeInstructions' ||
-      method === 'signIn'
+      method === 'signIn' ||
+      // A chat goes on with the account and the model chosen here.
+      method === 'goOn'
     ) {
       while (relayBusy) await new Promise((resolve) => setTimeout(resolve, 100));
       await pollRelay(appSyncs);
@@ -5571,6 +5575,46 @@ export async function answerQuestion(runId: string, answer: QuestionAnswer, conn
     { runId, answer: answerSchema.parse(answer), connectionId },
     connectionId,
   );
+}
+const stayedSchema = z.array(z.object({ chat: z.string(), error: z.string() }));
+/** A chat that did not go on after a stop, and why. */
+export type Stayed = z.infer<typeof stayedSchema>[number];
+/**
+ * Has chats a stop cut off go on from there (src/lib/cut-off.ts), each through the app of the computer
+ * that runs it (src-tauri/core/src/sends/after_stop.rs), from the reply it ended in as its user saw it,
+ * with the settings they chose for it last, which that computer may have yet to hear of, and what they
+ * answer to what that reply had asked. Says which could not.
+ */
+export async function goOnAfterStop(
+  chats: readonly {
+    chat: string;
+    reply: string;
+    settings: ChatSettings;
+    answer?: QuestionAnswer;
+  }[],
+): Promise<Stayed[]> {
+  const hosts = new Map<string | undefined, (typeof chats)[number][]>();
+  for (const chat of chats) {
+    const host = remoteTarget(chat.settings.connectionId);
+    hosts.set(host, [...(hosts.get(host) ?? []), chat]);
+  }
+  const each = [...hosts.values()].map(async (own) => {
+    const connectionId = own[0].settings.connectionId;
+    const asked = own.map(({ chat, reply, settings, answer }) => ({
+      chat,
+      reply,
+      settings: chatSettingsSchema.parse(settings),
+      ...(answer ? { answer: answerSchema.parse(answer) } : {}),
+    }));
+    try {
+      const args = { connectionId, chats: asked };
+      return stayedSchema.parse(await routed('goOn', args, connectionId));
+    } catch (error) {
+      const why = String(error).replace(/^Error: /, '');
+      return asked.map(({ chat }) => ({ chat, error: why }));
+    }
+  });
+  return (await Promise.all(each)).flat();
 }
 export async function manageElicitation(
   runId: string,

@@ -427,6 +427,43 @@ To tell this kind from the others: `painted` true, `busyMs` near 0 and many `inp
 `reload` or `shortcut` record, with no report beside it, is a window that works and whose page
 answers nothing. Look for a dialog, not for a stopped process.
 
+## PowerShell does not start
+
+On 2026-12-28 from 18:54 every new PowerShell on the computer stood still before its first line, for
+good, while `cmd` and Git Bash ran on. Windows' Defender had hung on a file and crashed (events 5008
+and 1000 for `MsMpEng.exe`), and each PowerShell asks it about what it is to run as it begins
+(`MPCLIENT.DLL` was the last thing they loaded). The crashed process could not end, since threads of
+it waited in the kernel, so Windows started no other. Only a restart of the computer cleared that;
+Shut down would not have, since fast startup keeps the kernel. Codex runs every command on Windows in
+a PowerShell, and Claude Code those of its PowerShell tool and some hooks, so eight chats waited for
+an hour, and nothing in the app said why.
+
+What the app does now (`src-tauri/core/src/powershell.rs`):
+
+- **It looks at each PowerShell a chat starts**, told of by the chat's job object, until that got
+  going. One that did nothing at all for 20 seconds and started no program of its own may still only
+  sleep, so the app starts one of its own with nothing to do, the same program. Where that uses no
+  processor, reads nothing and touches no new memory for 10 seconds, at an age of 20, none starts.
+  How long it takes says nothing: builds slow every start. Windows' own PowerShell and the newer one
+  (`pwsh`) are told apart by their files.
+- **It tells a chat's that waits from one that sleeps** in a command it had long begun, which its user
+  must never be offered to stop as one that hangs: it waits only where it touched no more memory than
+  the app's own that stands still (measured here, some 15,700 pages until PowerShell asks Defender, and
+  19,200 once it runs a command of its own), and began after the last one that got going.
+- **The chats it hits say so** ([BACKGROUND.md](BACKGROUND.md#when-powershell-does-not-start)),
+  about 45 seconds after the command began, and later ones after 5.
+- **It looks once more before it ends one**, as you press **Stop the command**: what did anything since,
+  or started a program, runs its command by now and stays, and so does one of which Windows cannot tell
+  that now.
+- **It asks again every minute**, also where the next one cannot even be started, so that all this ends
+  by itself once one starts. Where the last one it asked cannot even be ended none joins it.
+- **Nothing of it runs while a chat measures** ([RESERVATIONS.md](RESERVATIONS.md)): what stands
+  still then is held for that, and the app's own start would disturb it.
+
+Watched are the commands of replies alone. What a reply left running after its end, what a server it
+left running starts, a console you opened with Run and other programs are not, and nor are those inside
+WSL, which need no PowerShell of Windows.
+
 ## Reports and dumps
 
 Each freeze writes `diagnostics/<UTC time>-<kind>.json`:

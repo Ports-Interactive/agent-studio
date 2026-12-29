@@ -7,7 +7,7 @@
 //! the conversation's own agent. `pc_wait` waits as long as the computer stays reserved, so every
 //! answer goes back through `Session::rx`, which the reply's loop writes to the CLI, and never
 //! holds up the loop meanwhile.
-use super::{Asker, Broker, Halt, Refusal, Start};
+use super::{Asker, Broker, Halt, Refusal, Start, Taken};
 use crate::{context_files, providers::Executable};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -261,11 +261,14 @@ fn codex_wait_seen(value: &Value, wait: &CodexWait) -> (Option<Early>, bool) {
 pub const GATED: &str = "^(Bash|PowerShell|Monitor|mcp__.+)$";
 
 /// The `hooks` field of a Claude chat's `initialize` request: the gate before commands and MCP
-/// tool calls, and the delivery of messages after every call.
+/// tool calls, and the delivery of messages after every call. One that fails, as a command does that
+/// ends with an error or is stopped, has an event of its own: until 2026-12-29 nothing came with it, and
+/// an agent whose command its user had stopped never heard why (powershell.rs).
 pub fn hooks() -> Value {
     json!({
         "PreToolUse":[{"matcher":GATED,"hookCallbackIds":[GATE],"timeout":GATE_TIMEOUT_SECONDS}],
         "PostToolUse":[{"hookCallbackIds":[MESSAGES],"timeout":MESSAGES_TIMEOUT_SECONDS}],
+        "PostToolUseFailure":[{"hookCallbackIds":[MESSAGES],"timeout":MESSAGES_TIMEOUT_SECONDS}],
         "SubagentStop":[{"hookCallbackIds":[AGENT_ENDED],"timeout":MESSAGES_TIMEOUT_SECONDS}]
     })
 }
@@ -594,6 +597,7 @@ impl Session {
             changes: self.broker.version.subscribe(),
             broker: self.broker.clone(),
             conversation: self.conversation.clone(),
+            refused: None,
         }
     }
 
@@ -634,9 +638,11 @@ impl Session {
         };
         let answer = |output: Value| Some(Some(hook_answer(&value["request_id"], output)));
         if callback == MESSAGES {
+            // Claude Code takes an answer by the name of the event it asked for alone.
+            let event = input["hook_event_name"].as_str().unwrap_or("PostToolUse");
             return answer(match self.broker.deliver(asker) {
                 Some(messages) => json!({"hookSpecificOutput":{
-                    "hookEventName":"PostToolUse","additionalContext":messages
+                    "hookEventName":event,"additionalContext":messages
                 }}),
                 None => json!({}),
             });
@@ -663,6 +669,9 @@ impl Session {
         }
         if context_files::is_writing(tool) {
             return answer(json!({}));
+        }
+        if let Some(reason) = crate::powershell::refuses(&self.broker, tool) {
+            return answer(deny(&with_news(&self.broker, asker, reason.into())));
         }
         let refusal = match crate::protocol::activity::mcp_tool(tool) {
             Some((server, called)) => self
@@ -1023,6 +1032,9 @@ pub struct Mail {
     broker: Arc<Broker>,
     conversation: String,
     changes: tokio::sync::watch::Receiver<u64>,
+    /// When what its turn refused last was handed to it: that waits for its next call, and only what came
+    /// since is handed to the turn again.
+    refused: Option<std::time::Instant>,
 }
 /// What an agent whose turn had ended hears after such a message.
 pub const WHILE_WAITING: &str = "This reached you while you only wait for background work, which goes on. If it asks something of you, do that now; then end your turn again, and you are re-invoked when that work finishes.";
@@ -1032,9 +1044,10 @@ pub const WHILE_RESTING: &str = "This reached you while you slept, and woke you.
 /// answer: the window of its measurement opened, the user answered or a workflow run ended.
 pub const ANSWERED_WHILE_RESTING: &str = "Agent Studio: a call you left running was answered while you slept, and this woke you. Read its result now, then go on with your work.";
 impl Mail {
-    /// Returns once a message waits for the chat.
-    pub async fn arrives(&mut self) {
-        while !self.broker.has_mail(&self.conversation) {
+    /// Returns once a message waits for the chat, for its `turn` one that this did not refuse.
+    pub async fn arrives(&mut self, turn: bool) {
+        let since = self.refused.filter(|_| turn);
+        while !self.broker.has_mail(&self.conversation, since) {
             tokio::select! {
                 changed = self.changes.changed() => if changed.is_err() {
                     return std::future::pending().await;
@@ -1045,9 +1058,68 @@ impl Mail {
         }
     }
 
-    /// Takes the messages waiting for the chat, as text for its agent.
-    pub fn take(&self) -> Option<String> {
+    /// Whether one waits that its agent is to read at once, whatever it does (`notices`).
+    pub fn presses(&self) -> bool {
+        self.broker.presses(&self.conversation, self.refused)
+    }
+
+    /// Another turn begins, which takes what the last one refused.
+    pub fn turns(&mut self) {
+        self.refused = None;
+    }
+
+    /// Keeps what its agent is handed until its CLI took it.
+    pub fn handed(&self) -> Handed {
+        Handed {
+            broker: self.broker.clone(),
+            conversation: self.conversation.clone(),
+            sent: HashMap::new(),
+        }
+    }
+
+    /// Takes the messages waiting for the chat, which its agent reads.
+    pub fn read(&self) -> Option<String> {
         self.broker.deliver(self.conversation.as_str())
+    }
+
+    /// Takes them for its turn, which may refuse them (`Handed`).
+    pub(crate) fn hand(&self) -> Option<Taken> {
+        let asker = self.conversation.as_str().into();
+        let taken = self.broker.take_messages(asker, false);
+        taken.map(|(taken, _)| taken)
+    }
+}
+
+/// What a Codex chat's agent was handed in the middle of its turn, by the request that carries it, until
+/// Codex took it. What it refuses, or a turn that ends first leaves behind, was never read.
+pub struct Handed {
+    broker: Arc<Broker>,
+    conversation: String,
+    sent: HashMap<u64, Taken>,
+}
+impl Handed {
+    pub(crate) fn sent(&mut self, id: u64, taken: Taken) {
+        self.sent.insert(id, taken);
+    }
+
+    /// Codex answered the request `id`: its agent reads it, or it waits again in `mail`.
+    pub fn answered(&mut self, id: u64, accepted: bool, mail: &mut Mail) {
+        let Some(taken) = self.sent.remove(&id) else {
+            return;
+        };
+        if accepted {
+            self.broker.heard(&self.conversation, taken);
+            return;
+        }
+        mail.refused = mail.refused.max(Some(taken.at));
+        self.broker.refused(&self.conversation, taken);
+    }
+}
+impl Drop for Handed {
+    fn drop(&mut self) {
+        for (_, taken) in self.sent.drain() {
+            self.broker.refused(&self.conversation, taken);
+        }
     }
 }
 
@@ -1420,9 +1492,11 @@ mod tests {
         for name in ["BashOutput", "Read", "Edit", "mcp__", "WebFetch"] {
             assert!(!gated.is_match(name), "{name}");
         }
-        // Messages arrive after any call.
-        assert_eq!(hooks()["PostToolUse"][0]["hookCallbackIds"][0], MESSAGES);
-        assert!(hooks()["PostToolUse"][0].get("matcher").is_none());
+        // Messages arrive after any call, one that fails too.
+        for event in ["PostToolUse", "PostToolUseFailure"] {
+            assert_eq!(hooks()[event][0]["hookCallbackIds"][0], MESSAGES);
+            assert!(hooks()[event][0].get("matcher").is_none());
+        }
     }
 
     /// Whichever tool it takes, an agent that makes a proposal changes the copies it works on alone.
@@ -1925,6 +1999,22 @@ mod tests {
             reader.answers(&after(None)).unwrap()["response"]["response"],
             json!({})
         );
+        // It comes with a call that failed as well, as one whose command was stopped, under the name of that.
+        let mut failed = after(None);
+        failed["request"]["input"]["hook_event_name"] = json!("PostToolUseFailure");
+        failed["request"]["input"]["error"] = json!("Exit code 1");
+        assert_eq!(
+            reader.answers(&failed).unwrap()["response"]["response"],
+            json!({})
+        );
+        broker
+            .message("bench", "other", "Main moved.", false)
+            .unwrap();
+        let answer = reader.answers(&failed).unwrap();
+        let output = &answer["response"]["response"]["hookSpecificOutput"];
+        assert_eq!(output["hookEventName"], "PostToolUseFailure");
+        let context = output["additionalContext"].as_str().unwrap();
+        assert!(context.contains("Main moved."), "{context}");
         // A chat that is not replying cannot read one.
         let refused = broker
             .message("bench", "nobody", "Hello", false)

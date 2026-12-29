@@ -5,7 +5,7 @@
 //!   SERVER_START_CASES_OUT=<file.jsonl> npx vitest run src/lib/server-start-cases.test.ts
 //!   SERVER_START_CASES=<file.jsonl> cargo test -p agent-studio-core server::differential -- --ignored
 use super::{fleet, restarted};
-use crate::{profiles::Installation, relay_sync::json::same};
+use crate::{cut_off, profiles::Installation, relay_sync::json::same};
 use serde_json::Value;
 use std::{collections::HashSet, io::BufRead};
 
@@ -75,7 +75,14 @@ fn the_window_and_the_server_start_alike() {
                     &case["after"],
                     case["host"].as_str().unwrap(),
                     &|run| live.contains(run),
+                    &cut_off::Stop::now(cut_off::By::App),
                 );
+                // What cut a reply off is the app's alone to tell.
+                for message in made["messages"].as_array_mut().into_iter().flatten() {
+                    if let Some(message) = message.as_object_mut() {
+                        message.remove(cut_off::MARK);
+                    }
+                }
                 (made, &case["result"])
             }
             rule => panic!("an unknown rule: {rule}"),

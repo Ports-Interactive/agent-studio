@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     badge::Waiting,
-    model::{HasModel, Message, Row},
+    model::{HasModel, Message, Row, cut_off},
     workflows,
 };
 use gpui_kit::{App, SharedString};
@@ -25,7 +25,8 @@ enum Has {
     Seen,
     /// Something they have never read.
     News,
-    /// A question they have yet to answer, or a reply that failed, which they have never seen.
+    /// A question they have yet to answer, a chat a stop cut off, a command that waits for PowerShell,
+    /// which does not start, or a reply that failed, which they have never seen.
     Need,
 }
 
@@ -48,7 +49,7 @@ pub fn counted(
                 let light = lit.remove(&id);
                 let light = light.unwrap_or_else(|| lights::in_now(&id, cx));
                 match light.state {
-                    Some(State::Asks) => Some(Has::Need),
+                    Some(State::Asks | State::CutOff | State::Hangs) => Some(Has::Need),
                     _ if !is_turn(&id, &light, cx) => None,
                     _ => Some(match lights::news(&id, cx) {
                         Some(State::Failed) => Has::Need,
@@ -77,7 +78,8 @@ struct Used {
     id: SharedString,
     /// The topmost chat in use that it works for, whose agent started it or the one that did.
     host: Option<SharedString>,
-    /// It works for that one, and asks its user something.
+    /// It works for that one, and needs its user itself: it asks them something, a stop cut it off and not
+    /// the chat it works for, or its command waits for PowerShell, which does not start.
     asks: bool,
 }
 
@@ -94,11 +96,18 @@ fn in_use(cx: &mut App) -> Vec<Used> {
     };
     let used = workspace.all().in_use().filter(|row| is_used(row));
     let used = used.filter(|row| !board.compared.is_later_run(&row.id));
+    let computer = cx.model().computer.read(cx);
+    let restarts = computer.restart().is_some();
+    let needs = |row: &Row| {
+        row.running().is_some_and(Message::awaits_answer)
+            || computer.waits_since(&row.id).is_some()
+            || !restarts && cut_off::waits(row, |id| workspace.row(id))
+    };
     let used = used.map(|row| {
         let host = host(row);
         Used {
             id: row.id.clone(),
-            asks: host.is_some() && row.running().is_some_and(Message::awaits_answer),
+            asks: host.is_some() && needs(row),
             host,
         }
     });

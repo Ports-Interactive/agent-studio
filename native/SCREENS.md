@@ -66,6 +66,7 @@ what others need. An area draws nothing of another's: it calls it.
 | `questions` | 10 | `QuestionForm`, `ElicitationForm`, `PlanApproval`, `ProposedPlan`, `ImplementPlan` |
 | `panels`, `screens` | 11 | `SubagentPanel`, `ArtifactViewer`, `ClaudePageViewer`, the artifact cards, `ScreenView`, `ScreenJobs`, `ScreenTree`, `PanelResize` |
 | `viewers` | 12 | `FileViewer`, `ZoomableImage`, `TableView`, `DocumentView`, `ModelView`, `VideoView`, `AudioView`, `CompareView`, `SentFilesView`, `VisualizationView` |
+| `stops` | 2026-12-28 | nothing of 1.x: the card of a chat a stop cut off, that of a command which waits for PowerShell, and the restart before which every chat saves (docs/BACKGROUND.md, After a restart) |
 | `now` | the revamp | nothing of 1.x: what needs the user, works, waits and ended, answered in place, and what was read until it is put away |
 | `connections`, `settings` | 13 | `FleetManager` and its dialogs, `SettingsPage` and its cards: the pages of `Place::Settings` |
 | `usage` | 14 | `UsagePanel`, `QuotaBars`, `CostReport`, `TimeReport`, `limit-use.ts`, `pace.ts`; its `page` is `Place::Usage`: limits, costs, time, this computer and, 2.0's own, what its agents are told |

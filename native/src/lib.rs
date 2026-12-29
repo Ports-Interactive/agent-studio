@@ -42,6 +42,7 @@ mod shell_tests;
 pub mod sidebar;
 mod start;
 mod start_times;
+pub mod stops;
 #[cfg(test)]
 mod testing;
 pub mod text;

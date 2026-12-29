@@ -127,6 +127,7 @@ node scripts/native-window-smoke.mjs              # the app: chats, tray, second
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
 node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new chat, what its command prints, and one 2.0.0 refused goes on
+node scripts/native-stops-smoke.mjs               # a real Claude (Haiku): chats an ended app and a (dry) restart cut off go on, and a PowerShell that stands still is told of
 node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works on while somebody clicks in its chat, which follows its end
 node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
 node scripts/native-messages-smoke.mjs            # a real Claude (Haiku) writes to the chat of another, which answers by itself

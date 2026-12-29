@@ -66,6 +66,8 @@ pub struct Watch {
     waking: Option<Task<()>>,
     wake_at: Option<Millis>,
     lease: Option<Task<()>>,
+    /// When PowerShell was found not to start, once that was told of.
+    hung: Option<Millis>,
 }
 
 struct Watching(Entity<Watch>);
@@ -105,6 +107,7 @@ impl Watch {
             background,
             flows,
             reservations,
+            computer,
             nav,
             ..
         } = cx.model().clone();
@@ -120,6 +123,11 @@ impl Watch {
         cx.observe(&flows, |watch, _, cx| watch.count(cx)).detach();
         cx.observe(&reservations, |watch, _, cx| watch.count(cx))
             .detach();
+        cx.observe(&computer, |watch, _, cx| {
+            watch.count(cx);
+            watch.hangs(cx);
+        })
+        .detach();
         cx.subscribe(&workspace, |watch, _, told, cx| match told {
             Told::Opened => watch.look(cx),
             Told::Taken(ids) => watch.taken(ids, cx),
@@ -151,6 +159,7 @@ impl Watch {
             waking: None,
             wake_at: None,
             lease: None,
+            hung: None,
         };
         if workspace.read(cx).is_ready() {
             watch.look(cx);
@@ -351,6 +360,30 @@ impl Watch {
         if changed {
             cx.notify();
         }
+    }
+
+    /// Alerts a reader in another program that commands of their chats wait for PowerShell, which does not
+    /// start, once for each time it stopped starting. In the window the chats say so.
+    fn hangs(&mut self, cx: &mut Context<Self>) {
+        let now = cx.model().computer.read(cx).now().clone();
+        let powershell = &now.powershell;
+        let (Some(since), Some(chat)) = (powershell.since, powershell.chats.keys().next()) else {
+            return;
+        };
+        if self.hung.replace(since) == Some(since)
+            || cx.active_window().is_some()
+            || !tells_of(Tells::Asks, cx)
+        {
+            return;
+        }
+        let tag = format!("powershell:{since}");
+        let notice = json!({ "kind": "powershell", "conversationId": chat, "tag": tag });
+        let client = cx.model().client.clone();
+        let shown = client.call::<()>("desktop_notification", json!({ "notice": notice }));
+        cx.background_spawn(async move {
+            let _ = shown.await;
+        })
+        .detach();
     }
 
     /// Counts what waits for the user once this is done with, since the lights that say it are told from here.

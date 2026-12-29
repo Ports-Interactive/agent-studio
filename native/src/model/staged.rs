@@ -222,6 +222,13 @@ impl Staged {
         }
     }
 
+    /// The app holds the chat `id` as `chat` from now on, as what another device did of it came here.
+    pub fn saves(&self, id: &str, chat: Value) {
+        let mut stage = self.lock();
+        let mut own = chats(&mut stage.workspace).iter_mut();
+        *own.find(|own| own["id"] == id).expect("the app has it") = chat;
+    }
+
     /// The reply of `run` cannot go on, for the reason `why`.
     pub fn fails(&self, run: &str, why: &str) {
         let run = self.lock().runs.remove(run);

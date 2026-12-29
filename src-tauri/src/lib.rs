@@ -333,8 +333,10 @@ pub fn run() {
                 if update.is_none() && !has_owned_work(app.core()) {
                     return;
                 }
-                // Nothing the app sends by itself begins while it quits.
+                // Nothing the app sends by itself begins while it quits, and the replies it ends
+                // were cut off by that (cut_off.rs).
                 let paused = sends::pause(app.core());
+                let stopping = cut_off::stopping(app.core(), cut_off::By::Quit);
                 // Cancel all owned work and release parked CLIs before closing the window.
                 for token in owned_tokens(app.core()) {
                     token.cancel();
@@ -351,7 +353,7 @@ pub fn run() {
                     }
                     let _ = window.close();
                     // The app ends with its window.
-                    std::mem::forget(paused);
+                    std::mem::forget((paused, stopping));
                 });
             }
         })

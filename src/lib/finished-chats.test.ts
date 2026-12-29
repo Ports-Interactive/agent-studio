@@ -51,6 +51,16 @@ it('marks each finished chat once, keeps the open one clear, and clears it when 
   expect(observe(chats, marks)).toEqual({ [second.id]: reply(second).runId });
 });
 
+it('marks no chat a stop cut off, or whose agent ended its reply for a restart', () => {
+  const observe = createFinishedChatTracker(() => time);
+  const [cut, saved] = [chat(), chat()];
+  expect(observe([cut, saved], {})).toEqual({});
+  const at = new Date(time).toISOString();
+  Object.assign(reply(cut), { status: 'cancelled', cutOff: { at, by: 'app' } });
+  Object.assign(reply(saved), { status: 'complete', cutOff: { at, by: 'computer', saved: true } });
+  expect(observe([cut, saved], {})).toEqual({});
+});
+
 it(`replaces a mark with the chat's later reply and drops it once the run is gone`, () => {
   const observe = createFinishedChatTracker(() => time);
   const conversation = chat();

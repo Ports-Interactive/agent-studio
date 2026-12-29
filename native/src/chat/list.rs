@@ -84,7 +84,7 @@ pub struct MessageList {
     opened: bool,
     /// Where its top lies in the window.
     lies_at: Rc<Cell<Pixels>>,
-    _hears: [Subscription; 3],
+    _hears: [Subscription; 4],
     _waits: Task<()>,
     _days: Task<()>,
 }
@@ -116,6 +116,8 @@ impl MessageList {
         });
         let standing = cx.model().reservations.clone();
         let mut named = standing.read(cx).names(&id);
+        let computer = cx.model().computer.clone();
+        let mut concerns = computer.read(cx).concerns(&id);
         let hears = [
             cx.observe(&chat, |list, _, cx| {
                 list.follow(cx);
@@ -127,6 +129,14 @@ impl MessageList {
             cx.observe(&standing, move |list, standing, cx| {
                 let names = standing.read(cx).names(&list.id);
                 if std::mem::replace(&mut named, names) || names {
+                    changed(&list.id.clone(), cx);
+                }
+            }),
+            // So do a PowerShell that does not start and a restart of the computer.
+            cx.observe(&computer, move |list, computer, cx| {
+                let now = computer.read(cx).concerns(&list.id);
+                if now != concerns {
+                    concerns = now;
                     changed(&list.id.clone(), cx);
                 }
             }),

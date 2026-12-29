@@ -236,7 +236,13 @@ impl ToolActivity {
     /// A message another chat, or Agent Studio, sent the reply that read it
     /// (`reservations::Broker::deliver`). `from` names the sender.
     pub fn received_message(id: &str, from: &str, text: &str, hand_over: bool) -> Self {
-        let mut tool = fresh(id.into(), "tool", "Message from another chat");
+        let restarts = text == crate::restart::NOTICE;
+        let title = if restarts {
+            "The computer restarts"
+        } else {
+            "Message from another chat"
+        };
+        let mut tool = fresh(id.into(), "tool", title);
         tool.status = "complete".into();
         tool.operation = Some("receivedMessage".into());
         tool.detail = Some(clean(from));

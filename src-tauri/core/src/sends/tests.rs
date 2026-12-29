@@ -4,8 +4,9 @@
 use super::*;
 use crate::{
     app::{Alert, Config, Interface, Paths},
+    cut_off,
     protocol::RunEvent,
-    providers::take_over,
+    providers::{questions, take_over},
     relay_sync::json::message_text,
     sends::limits::iso,
     usage::{LimitWindow, UsageSnapshot},
@@ -233,8 +234,12 @@ impl Theater {
         .unwrap();
         changed(&self.app, &[], true);
     }
-    async fn looks(&self) {
+    pub(crate) async fn looks(&self) {
         watch::look(&self.app, false).await;
+    }
+    /// Queues a message for a chat.
+    pub(crate) async fn queues(&self, chat: &str, written: &str) {
+        self.queue(vec![queued(chat, written, 1)]).await;
     }
     /// The next reply the app starts.
     pub(crate) async fn next(&mut self) -> Played {
@@ -243,8 +248,15 @@ impl Theater {
             .expect("a reply begins")
             .unwrap()
     }
+    /// A message its window sends to a chat, and the reply that runs for it.
+    pub(crate) async fn sends(&mut self, chat: &str, written: &str) -> Played {
+        send(&self.app, self.window(), ask(chat, Some(said(written))))
+            .await
+            .unwrap();
+        self.next().await
+    }
     /// That the app starts no reply, however often it looks.
-    async fn nothing(&mut self) {
+    pub(crate) async fn nothing(&mut self) {
         for _ in 0..4 {
             self.looks().await;
             tokio::time::sleep(Duration::from_millis(60)).await;
@@ -955,6 +967,9 @@ async fn a_message_its_waiting_reply_refused_stays_queued_for_the_next_stretch()
     assert_eq!(theater.messages(CHAT).len(), 2);
     assert_eq!(theater.saved()["queuedMessages"], json!([next]));
     assert!(theater.heard(BEGAN).is_empty());
+    // Nor does the app keep a reply that never began for one its chat has yet to get.
+    let records = theater.app.state::<crate::reply_record::Records>();
+    assert!(records.save_ends().await.is_empty());
     waiting.reports(RunEvent::BackgroundWait { wait: None });
     theater.nothing().await;
     waiting.reports(RunEvent::BackgroundWait { wait: Some(2) });
@@ -1293,6 +1308,650 @@ async fn a_panic_over_one_chat_leaves_the_others_their_messages() {
         theater.saved()["queuedMessages"].as_array().unwrap().len(),
         1
     );
+}
+
+/// A reply a stop of the computer cut off, long before this one began to run, whose chat waits for its
+/// user.
+pub(crate) fn cut(at: &str) -> Value {
+    json!({
+        "id": id(), "role": "assistant", "status": "cancelled", "runId": id(),
+        "createdAt": "2020-12-28T23:00:00.000Z", "settings": settings(), "modelName": "Opus 5.5",
+        "error": crate::relay_sync::chats::INTERRUPTED, "blocks": [],
+        cut_off::MARK: {"at": at, "by": "computer"},
+    })
+}
+
+/// A reply whose agent ended it for a restart of the computer that has yet to come, or never did.
+pub(crate) fn saved_now() -> Value {
+    let mut reply = answered("Two tests are left.");
+    reply[cut_off::MARK] = cut_off::Stop::now(cut_off::By::Computer).mark(true);
+    reply
+}
+
+/// That its user has a chat go on, which they see as it is saved.
+fn goes_on(theater: &Theater, chat: &str) -> after_stop::GoOn {
+    let last = theater.messages(chat).pop().unwrap();
+    serde_json::from_value(json!({"chat": chat, "reply": last["id"]})).unwrap()
+}
+
+/// What an agent had left running outside Agent Studio is gone as well where the computer restarted after that was
+/// closed, as a Mac has it as it restarts.
+#[test]
+fn an_agent_hears_that_the_computer_restarted_after_agent_studio_was_closed() {
+    let told = |at: &str, by: &str| {
+        let mut last = cut(at);
+        last[cut_off::MARK]["by"] = by.into();
+        after_stop::note(&[said("Go"), last]).unwrap()
+    };
+    let (closed, stopped) = ("Agent Studio was closed at ", "Agent Studio stopped at ");
+    for (by, what) in [("quit", closed), ("app", stopped)] {
+        let (before, since) = (told("2020-12-28T23:46:00.000Z", by), told(&now_iso(), by));
+        assert!(before.starts_with(what) && since.starts_with(what));
+        let restarted = ", and the computer restarted after that. That cut your reply off";
+        assert!(before.contains(restarted), "{before}");
+        assert!(
+            since.contains(" and has started again since. That cut"),
+            "{since}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_chat_a_stop_cut_off_goes_on_as_its_user_says() {
+    let mut theater = Theater::open();
+    let mut put_away = chat(CHAT, &[said("Go"), cut("2020-12-28T23:46:00.000Z")]);
+    put_away["archived"] = true.into();
+    theater.save(
+        &[put_away, chat(OTHER, &[said("Go"), answered("Done.")])],
+        |_| {},
+    );
+    // Nothing goes on by itself.
+    theater.looks().await;
+    theater.nothing().await;
+    // One that no stop cut off needs nothing. It goes on with what its user chose for it last, which has yet
+    // to be saved here.
+    let mut asked = goes_on(&theater, CHAT);
+    let mut chosen = theater.chat(CHAT)["settings"].clone();
+    chosen["model"] = "sonnet".into();
+    asked.settings = Some(chosen.clone());
+    let both = vec![asked.clone(), goes_on(&theater, OTHER)];
+    assert!(after_stop::go_on(&theater.app, both).await.is_empty());
+    let playing = theater.next().await;
+    assert_eq!(playing.request.conversation_id.as_deref(), Some(CHAT));
+    let told = playing.texts().last().unwrap().to_string();
+    assert!(told.starts_with("The computer stopped at "), "{told}");
+    assert!(told.contains("on 2020-12-2"), "{told}");
+    assert!(told.contains("your last command among them"), "{told}");
+    assert!(told.ends_with("Go on from where you stopped."), "{told}");
+    let messages = theater.messages(CHAT);
+    assert_eq!(messages.len(), 4);
+    assert_eq!(playing.request.agent.model, "sonnet");
+    assert_eq!(messages[3]["settings"], chosen);
+    // The reply keeps what became of it, and the app's message says that it is none of the user's.
+    assert!(messages[1].get(cut_off::MARK).is_some());
+    assert_eq!(messages[2][cut_off::MESSAGE], json!({"by": "computer"}));
+    assert_eq!(messages[3]["status"], "running");
+    assert_eq!(theater.chat(CHAT)["archived"], false);
+    // Asked again meanwhile, it goes on once.
+    assert!(after_stop::go_on(&theater.app, vec![asked])
+        .await
+        .is_empty());
+    theater.nothing().await;
+    assert_eq!(theater.messages(CHAT).len(), 4);
+    playing.completes();
+}
+
+#[tokio::test]
+async fn a_press_on_an_older_stop_has_nothing_go_on_from_a_later_one() {
+    let mut theater = Theater::open();
+    let first = cut("2020-12-28T23:46:00.000Z");
+    let mut again = said("Go on.");
+    again[cut_off::MESSAGE] = json!({"by": "computer"});
+    let seen = json!({"chat": CHAT, "reply": first["id"]});
+    let messages = [said("Go"), first, again, cut("2020-12-28T23:55:00.000Z")];
+    theater.save(&[chat(CHAT, &messages)], |_| {});
+    // As on a phone that has yet to hear of the second.
+    let seen = serde_json::from_value(seen).unwrap();
+    let stayed = after_stop::go_on(&theater.app, vec![seen]).await;
+    assert_eq!(stayed.len(), 1);
+    assert!(stayed[0].error.contains("cut off again"), "{stayed:?}");
+    theater.nothing().await;
+    assert_eq!(theater.messages(CHAT).len(), 4);
+    let asked = goes_on(&theater, CHAT);
+    assert!(after_stop::go_on(&theater.app, vec![asked])
+        .await
+        .is_empty());
+    theater.next().await.completes();
+}
+
+#[tokio::test]
+async fn what_was_queued_waits_until_a_chat_that_was_cut_off_went_on() {
+    let mut theater = Theater::open();
+    // One had saved for a restart, which ends as any other reply does, and one was cut off.
+    let chats = [
+        chat(CHAT, &[said("Go"), saved_now()]),
+        chat(OTHER, &[said("Go"), cut("2020-12-28T23:46:00.000Z")]),
+    ];
+    theater.save(&chats, |workspace| {
+        workspace["queuedMessages"] = json!([queued(CHAT, "Next", 1), queued(OTHER, "Then", 1)]);
+    });
+    theater.nothing().await;
+    let queue = |theater: &Theater| {
+        theater.saved()["queuedMessages"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert!(queue(&theater).iter().all(|own| own.get("held").is_none()));
+    let both = vec![goes_on(&theater, CHAT), goes_on(&theater, OTHER)];
+    assert!(after_stop::go_on(&theater.app, both).await.is_empty());
+    for _ in 0..2 {
+        let playing = theater.next().await;
+        let told = playing.texts().last().unwrap().to_string();
+        assert!(told.contains("Go on from where you"), "{told}");
+        playing.completes();
+    }
+    // Then they go, as behind any reply.
+    theater.ends(CHAT, "complete").await;
+    theater.ends(OTHER, "complete").await;
+    theater.looks().await;
+    for _ in 0..2 {
+        let playing = theater.next().await;
+        assert!(["Next", "Then"].contains(playing.texts().last().unwrap()));
+        playing.completes();
+    }
+    assert!(queue(&theater).is_empty());
+}
+
+#[tokio::test]
+async fn the_chats_an_agent_started_go_on_before_the_one_that_waits_for_them() {
+    let mut theater = Theater::open();
+    let mut task = said("Review it.");
+    task["senders"] = json!([{"chatId": CHAT, "name": "A chat"}]);
+    let at = "2020-12-28T23:46:00.000Z";
+    let mut work = chat(OTHER, &[task, cut(at)]);
+    work["startedBy"] = json!({"chatId": CHAT});
+    work["title"] = "Review the login".into();
+    let theirs = "c0000000-0000-4000-8000-0000000000f1";
+    // One whose agent had asked its user something, and one its user went on with themselves.
+    let mut asking = work.clone();
+    asking["id"] = theirs.into();
+    asking["title"] = "Draw the icon".into();
+    asking["messages"][1]["questions"] = json!([asked("pending")]);
+    let mut own = work.clone();
+    own["id"] = "c0000000-0000-4000-8000-0000000000f2".into();
+    own["messages"] = json!([said("And now?"), cut(at)]);
+    // One they put away, and one that another stop cut off before the reply that goes on began.
+    let mut away = work.clone();
+    away["id"] = "c0000000-0000-4000-8000-0000000000f3".into();
+    away["archived"] = true.into();
+    let mut before = work.clone();
+    before["id"] = "c0000000-0000-4000-8000-0000000000f4".into();
+    before["messages"][1] = cut("2020-12-28T22:00:00.000Z");
+    let mut starter = cut(at);
+    starter["questions"] = json!([asked("pending")]);
+    // Its CLI had begun a turn by itself after the work that waits, which these two worked for.
+    starter["createdAt"] = "2020-12-28T23:50:00.000Z".into();
+    starter[cut_off::MARK]["since"] = "2020-12-28T23:00:00.000Z".into();
+    theater.save(
+        &[
+            chat(CHAT, &[said("Fix the login"), starter]),
+            work,
+            asking,
+            own,
+            away,
+            before,
+        ],
+        |_| {},
+    );
+    // An answer that is none has nothing go on, those it started neither.
+    let mut asks = goes_on(&theater, CHAT);
+    let wrong = json!({"requestId": id(), "answers": [], "skipped": true});
+    asks.answer = Some(serde_json::from_value(wrong).unwrap());
+    let stayed = after_stop::go_on(&theater.app, vec![asks.clone()]).await;
+    assert_eq!(stayed.len(), 1);
+    theater.nothing().await;
+    let skipped = json!({"requestId": ASKED, "answers": [], "skipped": true});
+    asks.answer = Some(serde_json::from_value(skipped).unwrap());
+    let stayed = after_stop::go_on(&theater.app, vec![asks]).await;
+    assert_eq!(stayed, []);
+    let first = theater.next().await;
+    assert_eq!(first.request.conversation_id.as_deref(), Some(OTHER));
+    let second = theater.next().await;
+    assert_eq!(second.request.conversation_id.as_deref(), Some(CHAT));
+    let told = second.texts().last().unwrap().to_string();
+    assert!(
+        told.contains(&format!(
+            "come back to you as before: \"Review the login\" (id {OTHER})."
+        )),
+        "{told}"
+    );
+    assert!(
+        told.contains(&format!(
+            "Still waiting for the user's answer: \"Draw the icon\" (id {theirs})."
+        )),
+        "{told}"
+    );
+    theater.nothing().await;
+    // Its reply is still for the chat that started it.
+    let messages = theater.messages(OTHER);
+    let standing = Standing::of(&theater.chat(OTHER).to_string()).unwrap();
+    assert_eq!(messages.len(), 4);
+    assert!(standing.for_starter);
+    first.completes();
+    second.completes();
+}
+
+const ASKED: &str = "e0000000-0000-4000-8000-00000000000a";
+fn asked(status: &str) -> Value {
+    json!({
+        "id": ASKED, "revision": 1, "status": status,
+        "questions": [
+            {"id": "q1", "header": "", "question": "Which color?", "multiSelect": true,
+             "options": [{"label": "Lime", "description": ""}, {"label": "Sky", "description": ""}]},
+            {"id": "q2", "header": "", "question": "What else?", "multiSelect": false, "options": []},
+        ],
+    })
+}
+
+#[tokio::test]
+async fn a_chat_that_had_asked_something_goes_on_with_the_answer_alone() {
+    let mut theater = Theater::open();
+    let mut reply = cut("2020-12-28T23:46:00.000Z");
+    reply["questions"] = json!([asked("pending")]);
+    theater.save(&[chat(CHAT, &[said("Go"), reply])], |_| {});
+    let all = goes_on(&theater, CHAT);
+    let answers = |answers: Value| after_stop::GoOn {
+        answer: Some(serde_json::from_value(answers).unwrap()),
+        ..all.clone()
+    };
+    // It waits for its user, whoever asks all chats to go on.
+    assert!(after_stop::go_on(&theater.app, vec![all.clone()])
+        .await
+        .is_empty());
+    theater.nothing().await;
+    // An answer to half of it is none, and one to another question neither.
+    for wrong in [
+        json!({"requestId": ASKED, "answers": [{"id": "q1", "values": ["Lime"]}]}),
+        json!({"requestId": id(), "answers": [], "skipped": true}),
+    ] {
+        let stayed = after_stop::go_on(&theater.app, vec![answers(wrong)]).await;
+        assert_eq!(stayed.len(), 1);
+        assert_eq!(stayed[0].chat, CHAT);
+        assert_eq!(theater.messages(CHAT).len(), 2);
+    }
+    let given = json!({"requestId": ASKED, "answers": [
+        {"id": "q1", "values": ["Lime", "Sky"]}, {"id": "q2", "values": ["Nothing."]},
+    ], "skipped": false});
+    assert_eq!(
+        after_stop::go_on(&theater.app, vec![answers(given.clone())]).await,
+        []
+    );
+    let playing = theater.next().await;
+    let told = playing.texts().last().unwrap().to_string();
+    assert!(
+        told.ends_with("which they answer now:\n\nWhich color?\nTheir answer: Lime, Sky\n\nWhat else?\nTheir answer: Nothing.\n\nGo on from there."),
+        "{told}"
+    );
+    let kept = &theater.messages(CHAT)[1]["questions"][0];
+    assert_eq!(kept["status"], "answered");
+    assert_eq!(kept["response"], given);
+    playing.completes();
+}
+
+#[tokio::test]
+async fn a_chat_that_had_asked_twice_goes_on_with_both_answers() {
+    let mut theater = Theater::open();
+    let mut reply = saved_now();
+    let second = "e0000000-0000-4000-8000-00000000000b";
+    let one = |id: &str, status: &str, question: &str| {
+        json!({
+            "id": id, "revision": 1, "status": status, "nonblocking": true,
+            "questions": [{"id": "q", "header": "", "question": question, "multiSelect": false, "options": []}],
+        })
+    };
+    // Its reply still had the answer to the first.
+    let mut known = one(
+        "e0000000-0000-4000-8000-00000000000c",
+        "answered",
+        "Which folder?",
+    );
+    known["revision"] = 2.into();
+    known["response"] = json!({"requestId": known["id"], "answers": [{"id": "q", "values": ["src"]}], "skipped": false});
+    let asks = [
+        known,
+        one(ASKED, "pending", "Which color?"),
+        one(second, "pending", "How large?"),
+    ];
+    reply["questions"] = json!(asks);
+    theater.save(&[chat(CHAT, &[said("Go"), reply])], |_| {});
+    let all = goes_on(&theater, CHAT);
+    let answers = |request: &str, value: &str| after_stop::GoOn {
+        answer: Some(
+            serde_json::from_value(json!({
+                "requestId": request, "answers": [{"id": "q", "values": [value]}],
+            }))
+            .unwrap(),
+        ),
+        ..all.clone()
+    };
+    let given = after_stop::go_on(&theater.app, vec![answers(second, "Small")]).await;
+    assert_eq!(given, []);
+    // The answer is kept, and it waits for the other.
+    theater.nothing().await;
+    let kept = theater.messages(CHAT);
+    assert_eq!(kept.len(), 2);
+    let status = |at: usize| kept[1]["questions"][at]["status"].as_str().unwrap();
+    assert_eq!([status(1), status(2)], ["pending", "answered"]);
+    // Answered again with something else, as on another device, it is told so. The same given again, as by
+    // a phone that never heard that it came, is what the chat has.
+    let again = after_stop::go_on(&theater.app, vec![answers(second, "Large")]).await;
+    assert_eq!(again.len(), 1);
+    let again = after_stop::go_on(&theater.app, vec![answers(second, "Small")]).await;
+    assert_eq!(again, []);
+    assert_eq!(theater.messages(CHAT), kept);
+    let given = after_stop::go_on(&theater.app, vec![answers(ASKED, "Lime")]).await;
+    assert_eq!(given, []);
+    let playing = theater.next().await;
+    let told = playing.texts().last().unwrap().to_string();
+    let heard = "answer now:\n\nWhich color?\nTheir answer: Lime\n\nHow large?\nTheir answer: Small\n\nGo on from there.";
+    assert!(told.ends_with(heard), "{told}");
+    assert!(!told.contains("Which folder?"), "{told}");
+    playing.completes();
+}
+
+#[tokio::test]
+async fn an_answer_that_no_file_holds_is_never_taken_for_given() {
+    let mut theater = Theater::open();
+    let mut reply = cut("2020-12-28T23:46:00.000Z");
+    let question = json!({"id": "q", "header": "", "question": "Which color?", "multiSelect": false, "options": []});
+    let asks = json!({"id": ASKED, "revision": 1, "status": "pending", "questions": [question]});
+    reply["questions"] = json!([asks]);
+    theater.save(&[chat(CHAT, &[said("Go"), reply])], |_| {});
+    let asked = goes_on(&theater, CHAT);
+    let answers = |value: &str| {
+        let answer = json!({"requestId": ASKED, "answers": [{"id": "q", "values": [value]}]});
+        after_stop::GoOn {
+            answer: Some(serde_json::from_value(answer).unwrap()),
+            ..asked.clone()
+        }
+    };
+    let app = theater.app.clone();
+    let goes = |asked: after_stop::GoOn| {
+        let app = app.clone();
+        tokio::spawn(async move { after_stop::go_on(&app, vec![asked]).await })
+    };
+    // Something else is about to send the chat on, which may yet come to nothing.
+    let runs = app.state::<Runs>();
+    let (other, cancel) = (id(), CancellationToken::new());
+    runs.begin_unfollowed(&other, Some(CHAT), cancel, None)
+        .await
+        .unwrap();
+    let went = goes(answers("Lime"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!went.is_finished() && theater.stage.try_recv().is_err());
+    runs.forget(&other);
+    assert_eq!(went.await.unwrap(), []);
+    let playing = theater.next().await;
+    let told = playing.texts().last().unwrap().to_string();
+    assert!(told.contains("Their answer: Lime"), "{told}");
+    let kept = theater.messages(CHAT);
+    assert_eq!(kept[1]["questions"][0]["status"], "answered");
+    // The chat goes on: with the same answer there is nothing to say, and another came too late.
+    assert_eq!(goes(answers("Lime")).await.unwrap(), []);
+    let stayed = goes(answers("Sky")).await.unwrap();
+    assert!(stayed[0].error.contains("went on before"), "{stayed:?}");
+    playing.completes();
+    theater.ends(CHAT, "complete").await;
+    // The same where its user went on in words of their own, before they answered on another device.
+    let mut reply = cut("2020-12-28T23:46:00.000Z");
+    reply["questions"] = json!([asks]);
+    let seen = json!({"chat": OTHER, "reply": reply["id"], "answer": answers("Lime").answer});
+    let went_on = [said("Go"), reply, said("Never mind"), answered("Fine.")];
+    theater.save(&[chat(OTHER, &went_on)], |_| {});
+    let stayed = goes(serde_json::from_value(seen).unwrap()).await.unwrap();
+    assert!(stayed[0].error.contains("went on before"), "{stayed:?}");
+    assert_eq!(theater.messages(OTHER).len(), 4);
+    theater.nothing().await;
+}
+
+#[tokio::test]
+async fn a_started_chat_its_user_put_away_meanwhile_stays_away() {
+    let mut theater = Theater::open();
+    let mut away = chat(OTHER, &[said("Go"), cut("2020-12-28T23:46:00.000Z")]);
+    away["archived"] = true.into();
+    theater.save(&[away], |_| {});
+    // As its starter's going on asked for it, before they did.
+    let asked = after_stop::GoOn {
+        started: true,
+        ..goes_on(&theater, OTHER)
+    };
+    let stayed = after_stop::go_on(&theater.app, vec![asked]).await;
+    assert_eq!(stayed[0].error, "Its user put it away.");
+    theater.nothing().await;
+    assert_eq!(theater.chat(OTHER)["archived"], true);
+    assert_eq!(theater.messages(OTHER).len(), 2);
+}
+
+#[tokio::test]
+async fn an_app_that_quits_cuts_its_replies_off_and_one_the_user_stops_is_stopped() {
+    let mut theater = Theater::open();
+    theater.save(&[chat(CHAT, &[]), chat(OTHER, &[])], |_| {});
+    let asks = |status: &str, revision| RunEvent::Question {
+        question: questions::Request {
+            id: ASKED.into(),
+            revision,
+            status: status.into(),
+            questions: serde_json::from_value(asked(status)["questions"].clone()).unwrap(),
+            plan_approval: None,
+            nonblocking: false,
+            response: None,
+        },
+        draft: None,
+    };
+    for (chat, quits) in [(CHAT, false), (OTHER, true)] {
+        send(&theater.app, theater.window(), ask(chat, Some(said("Go"))))
+            .await
+            .unwrap();
+        let playing = theater.next().await;
+        playing.reports(asks("pending", 1));
+        let stopping = quits.then(|| cut_off::stopping(&theater.app, cut_off::By::Quit));
+        // Its CLI withdraws what it had asked as the reply ends.
+        playing.reports(asks("cancelled", 3));
+        let runs = theater.app.state::<Runs>();
+        runs.0.lock().unwrap()[&playing.request.run_id]
+            .cancel
+            .cancel();
+        while !runs.of(chat).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        drop(stopping);
+    }
+    let stopped = &theater.messages(CHAT)[1];
+    assert_eq!(stopped["status"], "cancelled");
+    assert!(stopped.get("error").is_none() && stopped.get(cut_off::MARK).is_none());
+    assert_eq!(stopped["questions"][0]["status"], "cancelled");
+    let quit = &theater.messages(OTHER)[1];
+    assert_eq!(quit["error"], crate::relay_sync::chats::INTERRUPTED);
+    assert_eq!(quit[cut_off::MARK]["by"], "quit");
+    // Its user can still answer it, with which the chat goes on.
+    assert_eq!(quit["questions"][0]["status"], "pending");
+}
+
+#[tokio::test]
+async fn a_reply_that_fails_as_its_computer_stops_was_cut_off_by_that() {
+    let mut theater = Theater::open();
+    theater.save(&[chat(CHAT, &[]), chat(OTHER, &[])], |_| {});
+    let playing = theater.sends(CHAT, "Go").await;
+    playing.fails("Claude Code ended.");
+    theater.ends(CHAT, "error").await;
+    assert!(theater.messages(CHAT)[1].get(cut_off::MARK).is_none());
+    // The system may end the CLIs before the app.
+    let playing = theater.sends(OTHER, "Go").await;
+    let stopping = cut_off::stopping(&theater.app, cut_off::By::Computer);
+    playing.fails("Claude Code ended.");
+    theater.ends(OTHER, "cancelled").await;
+    drop(stopping);
+    let cut = &theater.messages(OTHER)[1];
+    assert_eq!(cut["error"], crate::relay_sync::chats::INTERRUPTED);
+    assert_eq!(cut[cut_off::MARK]["by"], "computer");
+}
+
+#[tokio::test]
+async fn an_agent_hears_of_the_stop_once_where_its_user_goes_on_in_words_of_their_own() {
+    let mut theater = Theater::open();
+    let at = "2020-12-28T23:46:00.000Z";
+    let mut again = said("Go on.");
+    again[cut_off::MESSAGE] = json!({"by": "computer"});
+    let twice = [said("Go"), cut(at), again, cut("2020-12-28T23:55:00.000Z")];
+    theater.save(&[chat(CHAT, &twice)], |_| {});
+    let playing = theater.sends(CHAT, "continue").await;
+    let heard = playing.request.stopped.clone().unwrap();
+    assert!(heard.starts_with("The computer stopped at "), "{heard}");
+    assert!(
+        heard.contains("happened 2 times within 9 minutes"),
+        "{heard}"
+    );
+    assert!(!heard.contains("Go on from"), "{heard}");
+    // Its own words stay as they are, which the chat keeps and later messages go by.
+    assert_eq!(playing.texts().last(), Some(&"continue"));
+    playing.completes();
+    while !theater.app.state::<Runs>().of(CHAT).is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let playing = theater.sends(CHAT, "And now?").await;
+    assert_eq!(playing.request.stopped, None);
+    playing.completes();
+}
+
+#[tokio::test]
+async fn an_agent_hears_of_a_stop_where_another_device_sent_its_users_words() {
+    // As that device published it, which knows nothing of what stopped, or before that came here.
+    for came in [true, false] {
+        let mut theater = Theater::open();
+        let mut reply = answered("");
+        reply["status"] = "running".into();
+        reply["blocks"] = json!([]);
+        let run = reply["runId"].clone();
+        let mut messages = vec![said("Go"), cut("2020-12-28T23:46:00.000Z")];
+        if came {
+            messages.extend([said("continue"), reply]);
+        }
+        theater.save(&[chat(CHAT, &messages)], |_| {});
+        let request = json!({
+            "runId": run, "conversationId": CHAT, "agent": settings(),
+            "messages": [{"role": "user", "text": "Go"}, {"role": "user", "text": "continue"}],
+        });
+        let request = serde_json::from_value(request).unwrap();
+        let heard: Heard = Arc::new(|_| {});
+        let app = theater.app.clone();
+        let account = Some(ACCOUNT.into());
+        let runs =
+            tokio::spawn(async move { for_device(app, request, account, heard, None).await });
+        let playing = theater.next().await;
+        let told = playing.request.stopped.clone().unwrap();
+        assert!(told.starts_with("The computer stopped at "), "{told}");
+        playing.completes();
+        assert_eq!(runs.await.unwrap(), Ok("complete".into()));
+    }
+}
+
+#[tokio::test]
+async fn a_chat_that_goes_on_waits_for_its_reply_to_let_go_of_it() {
+    let mut theater = Theater::open();
+    let reply = cut("2020-12-28T23:46:00.000Z");
+    let run = reply["runId"].as_str().unwrap().to_owned();
+    theater.save(&[chat(CHAT, &[said("Go"), reply])], |_| {});
+    // It is saved, and the app reads its account's usage once more.
+    let runs = theater.app.state::<Runs>();
+    let cancel = CancellationToken::new();
+    runs.begin_unfollowed(&run, Some(CHAT), cancel, None)
+        .await
+        .unwrap();
+    let (app, asked) = (theater.app.clone(), goes_on(&theater, CHAT));
+    let went = tokio::spawn(async move { after_stop::go_on(&app, vec![asked]).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!went.is_finished() && theater.stage.try_recv().is_err());
+    runs.forget(&run);
+    assert_eq!(went.await.unwrap(), []);
+    theater.next().await.completes();
+}
+
+#[tokio::test]
+async fn a_chat_of_another_computer_goes_on_there_or_stays_as_it_is() {
+    let mut theater = Theater::open();
+    let mut far = chat(CHAT, &[said("Go"), cut("2020-12-28T23:46:00.000Z")]);
+    far["settings"]["connectionId"] = ELSEWHERE.into();
+    theater.save(&[far], |_| {});
+    let before = theater.chat(CHAT);
+    // That computer cannot be reached.
+    let asked = goes_on(&theater, CHAT);
+    let stayed = after_stop::go_on(&theater.app, vec![asked]).await;
+    assert_eq!(stayed.len(), 1);
+    assert!(stayed[0].error.contains("relay"), "{stayed:?}");
+    assert_eq!(theater.chat(CHAT), before);
+    theater.nothing().await;
+}
+
+#[tokio::test]
+async fn chats_that_saved_for_a_restart_go_on_once_it_is_called_off() {
+    let mut theater = Theater::open();
+    let third = "a0000000-0000-4000-8000-00000000000c";
+    let run = |reply: &Value| reply["runId"].as_str().unwrap().to_owned();
+    let (ended, went_on, away) = (saved_now(), saved_now(), saved_now());
+    // One its user stopped, one that failed, one that ended by itself and one that asks them something.
+    let mut stopped = answered("");
+    stopped["status"] = "cancelled".into();
+    let mut failed = answered("");
+    failed["status"] = "error".into();
+    let mut asks = saved_now();
+    asks["questions"] = json!([asked("pending")]);
+    let others = [stopped, failed, answered("Done."), asks];
+    // One whose CLI began a turn by itself since, for a Monitor's report.
+    let (watches, watched) = (id(), saved_now());
+    let mut reports = said("The build is green.");
+    reports["fromWork"] = json!({"kind": "monitor"});
+    let mut after = answered("Good.");
+    after[cut_off::MARK] = watched[cut_off::MARK].clone();
+    let mut runs = vec![
+        (CHAT.to_owned(), run(&ended)),
+        (OTHER.to_owned(), run(&went_on)),
+        (third.to_owned(), run(&away)),
+        (watches.clone(), run(&watched)),
+    ];
+    let mut put_away = chat(third, &[said("Go"), away]);
+    put_away["archived"] = true.into();
+    let mut chats = vec![
+        chat(CHAT, &[said("Go"), ended]),
+        // Its user wrote in it meanwhile.
+        chat(
+            OTHER,
+            &[said("Go"), went_on, said("And?"), answered("Yes.")],
+        ),
+        put_away,
+        chat(&watches, &[said("Go"), watched, reports, after]),
+    ];
+    for reply in others {
+        let own = id();
+        runs.push((own.clone(), run(&reply)));
+        chats.push(chat(&own, &[said("Go"), reply]));
+    }
+    theater.save(&chats, |_| {});
+    for (chat, run) in &runs {
+        after_stop::called_off(&theater.app, chat, run).await;
+    }
+    let playing = theater.next().await;
+    assert_eq!(playing.request.conversation_id.as_deref(), Some(CHAT));
+    assert!(playing.texts().last().unwrap().contains("called off"));
+    assert_eq!(
+        theater.messages(CHAT)[2][cut_off::MESSAGE],
+        json!({"by": cut_off::CALLED_OFF})
+    );
+    let other = theater.next().await;
+    assert_eq!(other.request.conversation_id, Some(watches));
+    theater.nothing().await;
+    playing.completes();
+    other.completes();
 }
 
 #[tokio::test]

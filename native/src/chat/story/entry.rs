@@ -26,7 +26,10 @@ use crate::{
         timeline::tool_at,
     },
 };
-use agent_studio_core::command_reads::{Act, summary};
+use agent_studio_core::{
+    command_reads::{Act, summary},
+    restart::NOTICE,
+};
 use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
 
@@ -130,7 +133,9 @@ fn draw(
                 let block = message.blocks.get(*at);
                 block.map(work::timeline::note).unwrap_or_default()
             });
-            let line = el("p.aside").child(icon("info", 14.));
+            let restarts = text.as_deref() == Some(NOTICE);
+            let mark = if restarts { "rotate-cw" } else { "info" };
+            let line = el("p.aside").child(icon(mark, 14.));
             section
                 .child(el("span"))
                 .child(el("div").child(line.child(text.unwrap_or_default())))

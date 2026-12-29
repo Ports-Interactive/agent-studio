@@ -187,6 +187,19 @@ describe('question lifecycle', () => {
     expect(
       mergeShared(cancelled, cancelled, base).conversations[0].messages[0].questions?.[0].status,
     ).toBe('cancelled');
+    // An answer that came after a stop cut its reply off stands over what the stop had withdrawn.
+    const late = structuredClone(base);
+    const response = { requestId: q.id, answers: [], skipped: true };
+    late.conversations[0].messages[0].questions = [
+      { ...q, revision: 3, status: 'answered', response },
+    ];
+    for (const [ours, theirs] of [
+      [late, cancelled],
+      [cancelled, late],
+    ])
+      expect(
+        mergeShared(base, ours, theirs).conversations[0].messages[0].questions?.[0].status,
+      ).toBe('answered');
     const deleted = structuredClone(base);
     deleted.conversations = [];
     expect(mergeShared(base, base, deleted).conversations).toEqual([]);

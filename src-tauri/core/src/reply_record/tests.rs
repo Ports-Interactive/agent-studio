@@ -11,6 +11,28 @@ use crate::{
 };
 use serde_json::json;
 
+/// A disk that takes nothing more, while it is so.
+#[derive(Default)]
+pub(crate) struct Full(pub std::sync::atomic::AtomicBool);
+
+impl Full {
+    pub(super) fn is(app: &App) -> bool {
+        let full = app.try_state::<Self>();
+        full.is_some_and(|full| full.0.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+/// What happens once, as a save has written and yet to take in what it wrote.
+pub(super) struct Meanwhile(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl Meanwhile {
+    pub(super) fn passes(app: &App) {
+        let own = app.try_state::<Self>();
+        let happens = own.and_then(|own| own.0.lock().unwrap().take());
+        happens.into_iter().for_each(|happens| happens());
+    }
+}
+
 const CHAT: &str = "a0000000-0000-4000-8000-0000000000a1";
 const OTHER: &str = "a0000000-0000-4000-8000-0000000000a2";
 const USER: &str = "b0000000-0000-4000-8000-0000000000b1";
@@ -619,6 +641,187 @@ async fn background_work_that_reports_after_the_end_goes_into_its_reply() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(saved_reply(&app)["blocks"][0]["tool"]["status"], "complete");
+    assert_eq!(saved_reply(&app)["status"], "complete");
+}
+
+#[tokio::test]
+async fn an_end_the_disk_did_not_take_is_saved_once_it_does() {
+    let (_dir, app) = app();
+    app.manage(Full::default());
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let feeds = Feeds::default();
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 0, no_window());
+    let record = start(&app, &request(), &feed).unwrap();
+    let full = |is: bool| {
+        let full = app.state::<Full>();
+        full.0.store(is, std::sync::atomic::Ordering::SeqCst);
+    };
+    full(true);
+    feed.send(RunEvent::Text {
+        text: "Two tests are left.".into(),
+    })
+    .unwrap();
+    let stopping = crate::cut_off::stopping(&app, crate::cut_off::By::Quit);
+    record.end(&Ok("cancelled".into())).await;
+    drop(stopping);
+    assert_eq!(saved_reply(&app)["status"], "running");
+    // Until then the app says of it what no file does.
+    let records = app.state::<Records>();
+    assert!(records.keeps(RUN));
+    assert_eq!(records.cut_off(RUN).unwrap()["by"], "quit");
+    assert_eq!(records.save_ends().await, HashSet::from([RUN.to_owned()]));
+    full(false);
+    let until = Instant::now() + Duration::from_secs(20);
+    while saved_reply(&app)["status"] == "running" {
+        assert!(Instant::now() < until, "never saved");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let reply = saved_reply(&app);
+    assert_eq!(reply["status"], "cancelled");
+    assert_eq!(reply[crate::cut_off::MARK]["by"], "quit");
+    assert_eq!(
+        crate::relay_sync::json::message_text(&reply),
+        "Two tests are left."
+    );
+    // Nothing keeps it any longer.
+    while !lock(&records.late).is_empty() {
+        assert!(Instant::now() < until, "never let go");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!records.keeps(RUN) && records.cut_off(RUN).is_none());
+}
+
+/// A Monitor of a chat whose agent had saved for a restart has its CLI begin a turn: the chat waits for its
+/// user as before, and goes on only as they say.
+#[tokio::test]
+async fn a_turn_the_cli_begins_after_its_agent_saved_leaves_the_chat_waiting() {
+    let mut saved = placeholder();
+    saved["id"] = json!("c0000000-0000-4000-8000-0000000000c2");
+    saved["runId"] = json!("d0000000-0000-4000-8000-0000000000d2");
+    saved["status"] = json!("complete");
+    saved[crate::cut_off::MARK] =
+        json!({"at": "2026-12-20T10:00:00.000Z", "by": "computer", "saved": true});
+    let mut cut = saved.clone();
+    cut[crate::cut_off::MARK]["saved"].take();
+    let mut asked = user();
+    asked["id"] = json!("b0000000-0000-4000-8000-0000000000b2");
+    let mut reports = asked.clone();
+    reports["fromWork"] = json!({"kind": "monitor"});
+    for (before, asked, waits) in [
+        (&saved, &reports, true),
+        // Its user goes on with words of their own.
+        (&saved, &asked, false),
+        (&cut, &reports, false),
+    ] {
+        let (_dir, app) = app();
+        let messages = vec![user(), before.clone(), asked.clone(), placeholder()];
+        save(&app, vec![chat(CHAT, messages)]);
+        let feeds = Feeds::default();
+        let feed = feeds.open(RUN, Some(CHAT.into()), false, 0, no_window());
+        let record = start(&app, &request(), &feed).unwrap();
+        record.end(&Ok("complete".into())).await;
+        let mark = saved_reply(&app).get(crate::cut_off::MARK).cloned();
+        // With when the work began that waits, by which the chats go on that it had started.
+        let mut left = saved[crate::cut_off::MARK].clone();
+        left["since"] = saved["createdAt"].clone();
+        assert_eq!(mark, waits.then_some(left));
+    }
+}
+
+/// A save that finds nothing new in its chat's file, as where a window saved the same, drops nothing of what
+/// the reply came to in that moment.
+#[tokio::test]
+async fn an_end_that_comes_as_nothing_new_was_saved_is_not_lost() {
+    // What there was is in the file, as by a save before this one, or a window's.
+    for had in [Applied::Nothing, Applied::Streamed] {
+        ends_as_nothing_new_is_saved(had).await;
+    }
+}
+
+async fn ends_as_nothing_new_is_saved(had: Applied) {
+    let (_dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let feeds = Feeds::default();
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 0, no_window());
+    let record = start(&app, &request(), &feed).unwrap();
+    // It has the reply as its file does.
+    record.save().await;
+    lock(&record.state).dirty = had;
+    let own = record.clone();
+    let ends = move || {
+        let mut state = lock(&own.state);
+        end(state.message.as_mut().unwrap(), &Ok("complete".into()), 1);
+        (state.dirty, state.ended_at) = (Applied::Told, Some(now()));
+    };
+    app.manage(Meanwhile(Mutex::new(Some(Box::new(ends)))));
+    assert!(record.save().await);
+    assert_eq!(saved_reply(&app)["status"], "running");
+    assert!(record.save().await);
+    assert_eq!(saved_reply(&app)["status"], "complete");
+}
+
+/// What the disk did not take may come into its file by another save, or be wanted by nobody any more.
+#[tokio::test]
+async fn an_end_that_nothing_is_left_to_save_of_is_kept_no_longer() {
+    for now in ["saved", "taken back", "deleted"] {
+        let (_dir, app) = app();
+        app.manage(Full::default());
+        save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+        let feeds = Feeds::default();
+        let feed = feeds.open(RUN, Some(CHAT.into()), false, 0, no_window());
+        let record = start(&app, &request(), &feed).unwrap();
+        let full = |is: bool| {
+            let full = app.state::<Full>();
+            full.0.store(is, std::sync::atomic::Ordering::SeqCst);
+        };
+        record.save().await;
+        full(true);
+        record.end(&Ok("complete".into())).await;
+        let records = app.state::<Records>();
+        assert!(records.keeps(RUN));
+        let chats = match now {
+            "deleted" => vec![],
+            "taken back" => vec![chat(CHAT, vec![user()])],
+            // As a window that changes the chat saves it, with what the app holds of the reply.
+            _ => {
+                let text = saved_chat(&app, CHAT).to_string();
+                let settled = records.settle(CHAT, &text, None).unwrap();
+                vec![serde_json::from_str(&settled).unwrap()]
+            }
+        };
+        save(&app, chats);
+        full(false);
+        assert!(records.save_ends().await.is_empty(), "{now}");
+        assert!(!records.keeps(RUN));
+    }
+}
+
+#[tokio::test]
+async fn an_end_that_no_chat_holds_yet_is_kept_by_the_app() {
+    let (_dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user()])]);
+    let feeds = Feeds::default();
+    let feed = feeds.open(RUN, Some(CHAT.into()), false, 0, no_window());
+    let record = start(&app, &request(), &feed).unwrap();
+    let records = app.state::<Records>();
+    record.end(&Ok("complete".into())).await;
+    assert!(records.keeps(RUN));
+    assert_eq!(records.save_ends().await, HashSet::from([RUN.to_owned()]));
+    // The chat comes with the reply, as the device that asked for it published it, to a disk that takes
+    // nothing more for a moment.
+    app.manage(Full::default());
+    let full = app.state::<Full>();
+    full.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    records.arrived(&[CHAT.into()]);
+    tokio::time::sleep(SAVE_AGAIN * 2).await;
+    assert_eq!(saved_reply(&app)["status"], "running");
+    full.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(20);
+    while records.keeps(RUN) {
+        assert!(Instant::now() < until, "never saved");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(saved_reply(&app)["status"], "complete");
 }
 

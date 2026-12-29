@@ -23,6 +23,7 @@ use crate::{
     kit::{El, el, ib, print, time},
     look::HasLook,
     model::{HasModel, Message, Row},
+    stops,
     ui::{ModelMark, account_color, asks_menu, pointed},
 };
 use gpui_kit::{
@@ -84,6 +85,15 @@ fn act(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+/// What has a chat that a stop cut off go on from there, in the place of what moves one to History.
+fn goes_on(key: &str, id: &SharedString, title: &SharedString) -> El {
+    let own = id.clone();
+    let says = format!("Continue {title}");
+    act(key.to_owned(), "play", "Continue", says, move |_, cx| {
+        stops::go_on_from_row(&own, cx);
+    })
+}
+
 /// What a chat uses, as its row marks it.
 pub struct Used {
     pub mark: ModelMark,
@@ -136,7 +146,7 @@ fn stands(own: El, light: &Light, listed: bool) -> El {
         Some(State::Works) if light.aside => return own.class_if(listed, "yours"),
         Some(State::Works | State::Waits(_)) => return own.class("at-work"),
         Some(State::Done) => ("yours", "is-done"),
-        Some(State::Asks) => ("yours", "is-needs"),
+        Some(State::Asks | State::CutOff | State::Hangs) => ("yours", "is-needs"),
         Some(State::Failed) => ("yours", "is-bad"),
         None => return own.class_if(listed, "yours"),
     };

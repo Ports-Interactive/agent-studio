@@ -1,15 +1,16 @@
 //! What a server with no window changes in its chats as it starts, as the window did as it read them
 //! (`restoreWorkspace` in src/lib/domain.ts and the start in src/routes/+page.svelte): a reply this
-//! computer ran that its last stop left running ends as interrupted, as does one a later reply
-//! followed, wherever it ran; a title still being chosen gives way to the one the chat has; and a chat
+//! computer ran that its last stop left running ends as interrupted, and its chat waits there for its
+//! user to go on with it (cut_off.rs); so ends one a later reply followed, wherever it ran; a title still being chosen gives way to the one the chat has; and a chat
 //! of an early release that names no folder gets its account's computer. The same reading tells what
 //! the start lets go of: what deleted chats left (leases.rs) and the worktrees no chat works in.
 use crate::{
     chats,
+    cut_off::{self, Stop},
     folders::ChatLocation,
     light_chats,
     relay_sync::{
-        chats::{followed_past, INTERRUPTED},
+        chats::followed_past,
         json::{list, text},
     },
     sends::places,
@@ -79,6 +80,7 @@ pub(super) async fn settle(
         .app_local_data_dir()
         .map_err(|_| "Cannot locate app data")?;
     let read = crate::panics::spawn_blocking(move || {
+        let stop = cut_off::last_stop(&root);
         let heads = light_chats::each(&root, |chat| serde_json::from_str::<Head>(chat).ok());
         let mut saved = Saved {
             complete: heads.is_some(),
@@ -97,18 +99,23 @@ pub(super) async fn settle(
                 saved.folders.extend(serde_json::from_value(head.location));
             }
         }
-        (saved, changing)
+        (saved, changing, stop)
     })
     .await
     .map_err(|_| "Cannot read the saved chats")?;
-    let (mut saved, changing) = read;
+    let (mut saved, changing, stop) = read;
     for id in changing {
-        let (before, after, host, app_live) =
-            (before.clone(), after.clone(), host.clone(), app.clone());
+        let (before, after, host, stop, app_live) = (
+            before.clone(),
+            after.clone(),
+            host.clone(),
+            stop.clone(),
+            app.clone(),
+        );
         let changed = chats::change_own(app, Some(&id), chats::By::App, move |text, _| {
             let mut chat: Value = serde_json::from_str(text).map_err(|_| "Unreadable chat")?;
             let live = |run: &str| crate::runner::live(&app_live, run);
-            if !restart(&mut chat, &before, &after, &host, &live) {
+            if !restart(&mut chat, &before, &after, &host, &live, &stop) {
                 return Ok((Edited::default(), false));
             }
             let text = serde_json::to_string(&chat).map_err(|_| "Unreadable chat")?;
@@ -130,13 +137,14 @@ pub(super) async fn settle(
 
 /// The start's changes of one chat, as `restoreWorkspace` and the window's start made them on a
 /// server, which leaves the replies of other computers running: whether it changed. `live` tells a
-/// run this app holds.
+/// run this app holds, and `stop` what the others were cut off by.
 pub(super) fn restart(
     chat: &mut Value,
     before: &Value,
     after: &Value,
     host: &str,
     live: &dyn Fn(&str) -> bool,
+    stop: &Stop,
 ) -> bool {
     let Some(fields) = chat.as_object_mut() else {
         return false;
@@ -163,14 +171,18 @@ pub(super) fn restart(
             .collect()
     };
     if let Some(Value::Array(messages)) = fields.get_mut("messages") {
+        let end = messages.len().checked_sub(1);
         for index in interrupted {
-            if let Value::Object(message) = &mut messages[index] {
-                message.insert("status".into(), "cancelled".into());
-                message.insert("error".into(), INTERRUPTED.into());
-                message.remove("backgroundWait");
-                message.remove("resting");
-                changed = true;
+            let (asked, replies) = messages.split_at_mut(index);
+            let Value::Object(reply) = &mut replies[0] else {
+                continue;
+            };
+            stop.ends(reply, asked.last());
+            // Its chat went on past it.
+            if Some(index) != end {
+                reply.remove(cut_off::MARK);
             }
+            changed = true;
         }
     }
     if fields.get("location").is_none_or(Value::is_null) {
@@ -221,6 +233,7 @@ fn location_of(chat: &Map<String, Value>, fleet: &Value, host: &str) -> Option<V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::relay_sync::chats::INTERRUPTED;
 
     const HOST: &str = "c0000000-0000-4000-8000-00000000000a";
     const PHONE: &str = "c0000000-0000-4000-8000-00000000000b";
@@ -261,29 +274,67 @@ mod tests {
         false
     }
 
+    fn stop() -> Stop {
+        Stop {
+            at: "2026-12-28T23:46:00.000Z".into(),
+            by: cut_off::By::Computer,
+            asked: false,
+        }
+    }
+
     #[test]
     fn ends_the_replies_this_server_ran_and_leaves_other_computers_running() {
         let mut here = chat(vec![reply("one", "here", "running")]);
-        assert!(restart(&mut here, &fleet(), &fleet(), HOST, &none));
+        assert!(restart(&mut here, &fleet(), &fleet(), HOST, &none, &stop()));
         let ended = &here["messages"][0];
         assert_eq!(ended["status"], "cancelled");
         assert_eq!(ended["error"], INTERRUPTED);
         assert!(ended.get("backgroundWait").is_none() && ended.get("resting").is_none());
+        // Its chat waits for its user to go on from there.
+        assert_eq!(ended[cut_off::MARK], stop().mark(false));
         // A reply on another computer's account runs on there.
         let mut there = chat(vec![reply("two", "there", "running")]);
         let kept = there.clone();
-        assert!(!restart(&mut there, &fleet(), &fleet(), HOST, &none));
+        assert!(!restart(
+            &mut there,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
         assert_eq!(there, kept);
         // One the app still holds runs on here, as one a window follows again did.
         let mut held = chat(vec![reply("three", "here", "running")]);
-        assert!(!restart(&mut held, &fleet(), &fleet(), HOST, &|run| run == "three"));
+        assert!(!restart(
+            &mut held,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &|run| run == "three",
+            &stop()
+        ));
         // A reply with no account runs where its chat's folder does.
         let mut folder = chat(vec![reply("four", "", "running")]);
         folder["messages"][0]["settings"] = json!({"provider": "claude"});
-        assert!(restart(&mut folder, &fleet(), &fleet(), HOST, &none));
+        assert!(restart(
+            &mut folder,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
         folder["location"]["environmentId"] = PHONE.into();
         folder["messages"][0]["status"] = "running".into();
-        assert!(!restart(&mut folder, &fleet(), &fleet(), HOST, &none));
+        assert!(!restart(
+            &mut folder,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
     }
 
     #[test]
@@ -293,30 +344,60 @@ mod tests {
             json!({"id": "user", "role": "user", "text": "Next"}),
             reply("two", "there", "complete"),
         ]);
-        assert!(restart(&mut stale, &fleet(), &fleet(), HOST, &none));
+        assert!(restart(
+            &mut stale,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
         assert_eq!(stale["messages"][0]["status"], "cancelled");
         assert_eq!(stale["messages"][2]["status"], "complete");
+        // The chat went on past it.
+        assert!(stale["messages"][0].get(cut_off::MARK).is_none());
         // A reply that took over one waiting for background work follows it while both run.
         let mut took_over = chat(vec![
             reply("one", "there", "running"),
             reply("two", "there", "running"),
         ]);
         took_over["messages"][1]["tookOver"] = "reply-one".into();
-        assert!(!restart(&mut took_over, &fleet(), &fleet(), HOST, &none));
+        assert!(!restart(
+            &mut took_over,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
     }
 
     #[test]
     fn a_title_still_chosen_falls_back_and_an_old_chat_gets_its_computer() {
         let mut titled = chat(vec![]);
         titled["titleStatus"] = "pending".into();
-        assert!(restart(&mut titled, &fleet(), &fleet(), HOST, &none));
+        assert!(restart(
+            &mut titled,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
         assert_eq!(titled["titleStatus"], "fallback");
         // A chat that names no folder takes its account's computer, as the registry is after the
         // start registered this one, and one with no account this computer.
         let mut old = chat(vec![]);
         old.as_object_mut().unwrap().remove("location");
         old["settings"]["connectionId"] = "there".into();
-        assert!(restart(&mut old, &Value::Null, &fleet(), HOST, &none));
+        assert!(restart(
+            &mut old,
+            &Value::Null,
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
         assert_eq!(
             old["location"],
             json!({"computerId": "computer-desk", "environmentId": PHONE, "path": ""})
@@ -324,13 +405,27 @@ mod tests {
         let mut alone = chat(vec![]);
         alone["location"] = Value::Null;
         alone["settings"] = json!({"provider": "claude"});
-        assert!(restart(&mut alone, &Value::Null, &fleet(), HOST, &none));
+        assert!(restart(
+            &mut alone,
+            &Value::Null,
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
         assert_eq!(alone["location"]["environmentId"], HOST);
         // An account the registry does not hold leaves it as it was.
         let mut unknown = chat(vec![]);
         unknown.as_object_mut().unwrap().remove("location");
         unknown["settings"]["connectionId"] = "gone".into();
-        assert!(!restart(&mut unknown, &fleet(), &fleet(), HOST, &none));
+        assert!(!restart(
+            &mut unknown,
+            &fleet(),
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
         assert!(unknown.get("location").is_none());
     }
 
@@ -341,6 +436,13 @@ mod tests {
         fresh["messages"][0]["settings"] = json!({"provider": "claude"});
         let unregistered =
             json!({"computers": [], "environments": [], "accounts": [], "connections": []});
-        assert!(!restart(&mut fresh, &unregistered, &fleet(), HOST, &none));
+        assert!(!restart(
+            &mut fresh,
+            &unregistered,
+            &fleet(),
+            HOST,
+            &none,
+            &stop()
+        ));
     }
 }

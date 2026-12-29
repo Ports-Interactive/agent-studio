@@ -105,6 +105,15 @@ fn says(app: &App, computer: &str, unfinished: &BTreeSet<String>) -> Map<String,
     if !unfinished.is_empty() {
         say("monitoring", unfinished.iter().cloned().collect());
     }
+    // For the alerts of the user's phones (relay/push.ts).
+    let powershell = crate::powershell::shown(app);
+    if let Some(since) = powershell.since {
+        let chats = powershell.chats.into_keys().filter(|chat| is_uuid(chat));
+        let chats: Vec<String> = chats.collect();
+        if !chats.is_empty() {
+            say("hangs", json!({"since": since, "chats": chats}));
+        }
+    }
     say("start", crate::session::started().id.as_str().into());
     let known = &app.state::<Sends>().inner().accounts;
     let connections: Vec<Value> = accounts

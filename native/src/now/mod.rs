@@ -103,6 +103,7 @@ impl Now {
         cx.observe(&model.replies, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.reservations, |_, _, cx| cx.notify())
             .detach();
+        cx.observe(&model.computer, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.flows, |_, _, cx| cx.notify()).detach();
         let feed = feed(cx);
         cx.observe(&feed, |_, _, cx| cx.notify()).detach();

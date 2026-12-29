@@ -2,7 +2,10 @@
 //! reply ends, by the rules of src/lib/queue.ts: the window followed them until ticket 5 of
 //! docs/RUST-MIGRATION.md, and still lists each chat's queue, adds to it and takes messages back.
 //! Change both together.
-use crate::relay_sync::json::{get, list, same_opt, text, truthy};
+use crate::{
+    cut_off,
+    relay_sync::json::{get, list, same_opt, text, truthy},
+};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -114,7 +117,8 @@ pub fn step(
             .map(str::to_owned)
             .collect()
     };
-    if open.is_empty() || running {
+    // One a stop cut off goes on first, once its user says so (cut_off.rs).
+    if open.is_empty() || running || last.is_some_and(|last| cut_off::of(last).is_some()) {
         return Step::Wait;
     }
     let completed = last.is_some_and(|last| {

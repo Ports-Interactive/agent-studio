@@ -61,10 +61,11 @@ pub fn began_since(reply: &Message, started: Millis, now: Millis) -> bool {
 fn has_ended(reply: &Message) -> bool {
     // A reply restored as interrupted may still run on another computer, whose copy replaces it,
     // so it has not finished until a reply says so. One that ended without its run, in a conflict
-    // copy or found abandoned, is no news either.
+    // copy or found abandoned, is no news either, nor one its agent ended since the computer restarts.
     let no_end = [INTERRUPTED, COPIED, ABANDONED];
     let error = reply.error.as_deref();
-    !reply.is_running() && error.is_none_or(|error| !no_end.contains(&error))
+    let ended = !reply.is_running() && reply.cut_off().is_none();
+    ended && error.is_none_or(|error| !no_end.contains(&error))
 }
 
 /// The reply's standing after another look at its chat, and whether it finishes the chat now

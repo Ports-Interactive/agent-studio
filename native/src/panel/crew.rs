@@ -133,6 +133,7 @@ fn of_chat(row: &Row) -> Entry {
         // Its row says what.
         Standing::Working => SharedString::default(),
         Standing::Error => "Failed".into(),
+        Standing::Cancelled if row.cut_off().is_some() => "Cut off".into(),
         Standing::Cancelled => "Stopped".into(),
         Standing::Limited => "At a usage limit".into(),
         Standing::Complete | Standing::Idle => last().unwrap_or("Finished".into()),

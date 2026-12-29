@@ -1400,6 +1400,11 @@ pre {
   flex: none;
   color: var(--warning);
 }
+/* A chat a stop cut off, which goes on once its user says so. */
+:is(.conversation-item, .subchat-item) .conversation-cut {
+  flex: none;
+  color: var(--warning);
+}
 /* The question tilts now and then, as if asking, while the answer is awaited (2026-12-06), unless
    Settings keeps the sidebar still (sidebarMoves in sidebar-motion.ts). */
 @media (prefers-reduced-motion: no-preference) {

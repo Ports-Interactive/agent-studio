@@ -1,5 +1,24 @@
 # Verification — 2026-09-08
 
+## Chats go on after a restart, and a PowerShell that does not start is told of, on 2.0 — 2026-12-29
+
+After Windows' Defender had crashed and every PowerShell hung (docs/DIAGNOSTICS.md, PowerShell does not start), the user restarted the computer and had eight chats told to continue. They asked for options for both; of three steps drawn in this app's window (private page `7xKw9iX48Ba8y9n9HkwkiF`) they picked "1E, 2B, 3C". docs/BACKGROUND.md tells what each does (After a restart, Restarting the computer, When PowerShell does not start), and `.claude/rules/stops.md` how.
+
+- Measured on this computer, since the sensor goes by it: a Windows PowerShell that stands still before its first command has touched 15,400 to 15,840 pages, one that sleeps in a command 19,200 and one that waits for input 16,600. One that hung was made by starting it suspended, and by a program of that name that does nothing: the crash itself was not made again.
+- Real windows, on a desktop nobody sees: `native-stops-smoke` has a real Claude in every step. An app ended in the middle of a command leaves its chat with the card, and Continue has the agent say what stopped; a second stop says "twice"; a command that waits for a PowerShell which stands still gets its card, and once it is stopped the agent says why in its own words; Restart… waits for a chat that works, counts down and writes `restart-dry-run.txt`. `native-messages`, `native-started-chats`, `native-drafts` and `native-reply` passed as well.
+- That check found what no other had: Claude Code runs `PostToolUseFailure`, not `PostToolUse`, after a call that fails, so that an agent whose command was stopped never heard why. Since then what other chats write arrives with a failed command too.
+- Pictures: at nine places of the window in eight looks, beside the drawing. The button in the sidebar that leads back to a restart is the one thing the drawing did not have.
+- The phone: over a real relay, a chat that was cut off before it opened, one that is open as its computer restarts, and one that asks two things (`after-stop-viewer.spec.ts`). The merges of the phone and of the core gave the same in 508 recorded cases.
+- GPT-6.3 Astra reviewed it at max reasoning, from the user's words and the diff, in seven looks: 33 findings, then 17, 19, 12, 8, 2 and none. Each was checked in the code first. What they came to mostly: a restart that would have lost what a full disk or a late sync did not take, a command ended that had just got going, a Cancel that did nothing in the first moments, answers taken for given that no file held, a save that took what came while it ran for saved, and a phone that brought a cut-off reply back as running. Not looked at again is what came with the last merge: the agent hears that the computer restarted after Agent Studio had been closed, as a Mac closes it for a restart. Left as they are, on purpose:
+  - A reply that begins in the last moment before the restart, after the chats were looked at once more, is cut off, and offers Continue like any other.
+  - A chat that had saved for the restart can still be woken by a Monitor of its own or by another session's message. It is told again then, and waited for.
+  - The chats an agent started go on before its own message is saved. Where that fails, the one that started them still offers Continue.
+  - A row in the list and one on Now go on from the stop their chat ends in as they are pressed, which only the card in the chat names.
+  - An agent can read that its command is stopped a moment before Windows refuses to end that, where Windows does.
+- Each of 67 parts of the mends was left out in turn, and a test failed each time.
+- All 1,822 tests of the core pass, both ways it is built, and all 2,350 of `native`, 25 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check, and for a Mac; 1,983 unit tests; 136 browser tests of what the page's changes reach.
+- Not exercised: a real restart of the computer (what starts the app again after it, and what Windows says to an app as it goes), a real Codex or Gemini in the dialog, a push that reaches a phone, and a Mac. Nor what a chat had left running once its reply had ended, which nothing covers.
+
 ## 2.0 on a Mac for the first time — 2026-12-29
 
 The user, on 2026-12-28: "I had just added a macbook to the computers of agent studio, could you use it to test the version 2.0 on it? (since you said you couldn't test it)"

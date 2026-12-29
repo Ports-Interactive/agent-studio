@@ -23,7 +23,7 @@ pub(crate) mod refinements;
 #[cfg(test)]
 mod differential_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::{
     light,
@@ -42,8 +42,12 @@ use std::{
 /// How long a change that only moved a running call's time on may wait to be saved, as the window
 /// published such changes every 15 seconds.
 const QUIET: Duration = Duration::from_secs(15);
-/// How long the record of a reply that ended before its chat held it waits for the chat.
-const UNPLACED: Duration = Duration::from_secs(5 * 60);
+/// How long after the storage refused a reply's end it is saved again.
+const SAVE_AGAIN: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(5)
+};
 /// The pace of streamed changes: at least this long between saves of a reply's chat.
 const STREAMED_LEAST: u64 = 1_000;
 /// And at most this long.
@@ -89,6 +93,12 @@ struct State {
     early: Vec<Value>,
     /// The reply's end, with how long it ran, applied once its message is found.
     end: Option<(Result<String, String>, u64)>,
+    /// The stop that ended the reply, told in its message as its chat takes it, and whether its agent
+    /// had ended it for that itself.
+    cut_off: Option<(crate::cut_off::Stop, bool)>,
+    /// It completed, and was marked with no stop of its own: it may leave its chat waiting to go on from the
+    /// one before it (`cut_off::left_by`).
+    completed: bool,
     /// When the reply ended, which its chat's `updatedAt` takes.
     ended_at: Option<String>,
     /// The most what changed since the last save asks of a save.
@@ -189,40 +199,53 @@ impl Records {
         for record in chats.iter().flat_map(|chat| self.live_in(chat)) {
             if lock(&record.state).message.is_none() {
                 crate::runtime::spawn(async move {
-                    record.save().await;
-                    let ended = {
+                    let took = record.save().await;
+                    let (placed, ended) = {
                         let state = lock(&record.state);
-                        state.message.is_some() && state.ended_at.is_some()
+                        (state.message.is_some(), state.ended_at.is_some())
                     };
+                    if let Some(records) = record.app.try_state::<Records>().filter(|_| !took) {
+                        if ended {
+                            records.unsaved(&record);
+                        }
+                    }
                     // A window follows a reply that goes on, and took this one as the device left
                     // it.
-                    if ended {
-                        let told = crate::relay_sync::Told {
-                            chats: vec![record.chat.clone()],
-                            ..Default::default()
-                        };
-                        let _ = record.app.emit(crate::relay_sync::EVENT, told);
+                    if placed && ended {
+                        record.tell();
                     }
                 });
             }
         }
     }
 
-    /// Keeps the record of a reply that ended before its chat held it, for a while.
+    /// Keeps the record of a reply that ended before its chat held it, until that comes, however long the
+    /// relay takes for it: nothing else holds what it came to.
     fn unplaced(&self, record: &Arc<Record>) {
+        lock(&self.late).insert(record.run.clone(), record.clone());
+    }
+
+    /// Forgets a reply that never began, as one whose waiting reply kept its process: its chat never gets
+    /// it.
+    pub fn forget(&self, run: &str) {
+        lock(&self.running).remove(run);
+        lock(&self.late).remove(run);
+    }
+
+    /// Keeps the record of a reply whose end could not be saved, as on a full disk, and saves it again
+    /// until that goes: nothing else holds what it came to.
+    fn unsaved(&self, record: &Arc<Record>) {
         lock(&self.late).insert(record.run.clone(), record.clone());
         let record = record.clone();
         crate::runtime::spawn(async move {
-            tokio::time::sleep(UNPLACED).await;
-            if let Some(records) = record.app.try_state::<Records>() {
-                let mut late = lock(&records.late);
-                let kept = late
-                    .get(&record.run)
-                    .is_some_and(|held| Arc::ptr_eq(held, &record));
-                if kept && lock(&record.state).message.is_none() {
-                    late.remove(&record.run);
+            loop {
+                tokio::time::sleep(SAVE_AGAIN).await;
+                if record.save().await {
+                    break;
                 }
             }
+            // A window read the chat as it was without it.
+            record.tell();
         });
     }
 
@@ -243,6 +266,22 @@ impl Records {
         Some(crate::workflows::chat::open_requests(message))
     }
 
+    /// Whether the running reply `run` waits for its reader: for the answer to a question it does not go
+    /// on beside, or for a form.
+    pub fn waits(&self, run: &str) -> bool {
+        let Some(record) = lock(&self.running).get(run).cloned() else {
+            return false;
+        };
+        let state = lock(&record.state);
+        let pending = |field: &str| {
+            let message = state.message.as_ref();
+            let items = message.and_then(|message| message.get(field)?.as_array());
+            let mut items = items.into_iter().flatten();
+            items.any(|item| item["status"] == "pending" && !truthy(item.get("nonblocking")))
+        };
+        pending("questions") || pending("elicitations")
+    }
+
     /// The running reply `run`, `saved` in its chat, as it stands now: with all the app holds of it,
     /// and where its time went until now, which it saves about once a minute (`time_report`).
     pub(crate) fn so_far(&self, run: &str, saved: Value) -> Value {
@@ -257,6 +296,40 @@ impl Records {
             fields.insert("timeSpent".into(), spent);
         }
         message
+    }
+
+    /// The replies that ended whose end is in no file yet: the disk did not take it, or their chats have
+    /// yet to come here. Nothing else holds what they came to.
+    fn kept(&self) -> HashMap<String, Arc<Record>> {
+        let mut late = lock(&self.late).clone();
+        late.retain(|_, record| lock(&record.state).ended_at.is_some());
+        late
+    }
+
+    /// Whether the reply `run` is one of these.
+    pub fn keeps(&self, run: &str) -> bool {
+        self.kept().contains_key(run)
+    }
+
+    /// Tries to save these once more. Returns those that still are.
+    pub async fn save_ends(&self) -> HashSet<String> {
+        for record in self.kept().into_values() {
+            record.save().await;
+        }
+        self.kept().into_keys().collect()
+    }
+
+    /// What cut off the reply `run`, as far as the app keeps its end.
+    pub fn cut_off(&self, run: &str) -> Option<Value> {
+        let record = self.kept().remove(run)?;
+        let state = lock(&record.state);
+        let marked = state.message.as_ref();
+        let marked = marked.and_then(|message| message.get(crate::cut_off::MARK));
+        let stops = || {
+            let (stop, saved) = state.cut_off.as_ref()?;
+            Some(stop.mark(*saved))
+        };
+        marked.cloned().or_else(stops)
     }
 
     /// Whether the chat `chat` holds a reply this app records or recorded.
@@ -424,6 +497,11 @@ impl Record {
         let _ = self.ledger.set(ledger);
     }
 
+    /// Whether nobody hears of this event of the reply (`cut_off::leaves_out`).
+    pub fn leaves_out(&self, event: &RunEvent) -> bool {
+        crate::cut_off::leaves_out(&self.app, &self.run, event)
+    }
+
     /// An event of the reply, as its window receives it.
     pub fn event(self: &Arc<Self>, event: &RunEvent) {
         if let Ok(value) = serde_json::to_value(event) {
@@ -501,8 +579,9 @@ impl Record {
         });
     }
 
-    /// Saves the message into its chat, if it changed and the chat holds it.
-    pub(crate) async fn save(self: &Arc<Self>) {
+    /// Saves the message into its chat, if it changed and the chat holds it. Returns whether the storage
+    /// took what there was.
+    pub(crate) async fn save(self: &Arc<Self>) -> bool {
         let _one = self.saving.lock().await;
         let record = self.clone();
         let started = Instant::now();
@@ -510,6 +589,7 @@ impl Record {
             .await
             .unwrap_or_else(|_| Err("A reply's save stopped".into()));
         let ms = started.elapsed().as_millis() as u64;
+        let took = written.is_ok();
         match written {
             Ok(Some(saved)) => {
                 {
@@ -537,12 +617,24 @@ impl Record {
         if let Some(records) = self.app.try_state::<Records>() {
             records.settled(self);
         }
+        took
     }
 
     /// Writes the message into its chat under the storage lock: what it wrote, or `None` when
     /// nothing changed or the chat holds no such reply.
     fn write(&self) -> Result<Option<Saved>, String> {
+        #[cfg(test)]
+        if tests::Full::is(&self.app) {
+            return Err("There is not enough space on the disk.".into());
+        }
         let mut taken = Applied::Nothing;
+        // Whether the reply had ended as this save began, which its chat once held.
+        let over = {
+            let state = lock(&self.state);
+            state.message.is_some() && state.ended_at.is_some()
+        };
+        // The chat has the reply, as far as this save has something of it.
+        let mut there = false;
         let written = crate::with_workspace(&self.app, |root, held| {
             crate::workspace_file::change_text(root, held, &self.chat, |text| {
                 let (message, updated) = {
@@ -553,10 +645,26 @@ impl Record {
                         }
                     }
                     state.queued = false;
+                    let held = &mut *state;
+                    if let Some(message) = &mut held.message {
+                        if let Some((stop, saved)) = held.cut_off.take() {
+                            let asked = asked(text, &self.run);
+                            match saved {
+                                true => stop.follows(message, asked.as_ref()),
+                                false => stop.ends(message, asked.as_ref()),
+                            }
+                        }
+                        if std::mem::take(&mut held.completed) {
+                            if let Some(mark) = left_before(text, &self.run) {
+                                message.insert(crate::cut_off::MARK.into(), mark);
+                            }
+                        }
+                    }
                     let Some(message) = &state.message else {
                         return Ok(None);
                     };
                     if state.dirty == Applied::Nothing {
+                        there = true;
                         return Ok(None);
                     }
                     let idle = truthy(message.get("idleCompact"));
@@ -566,9 +674,26 @@ impl Record {
                     let updated = state.ended_at.clone().filter(|_| !idle);
                     (message, updated)
                 };
-                Ok(with_reply(text, &self.run, &message, updated.as_deref()))
+                let with = with_reply(text, &self.run, &message, updated.as_deref());
+                there = with.is_some();
+                Ok(with)
             })
         });
+        #[cfg(test)]
+        tests::Meanwhile::passes(&self.app);
+        if matches!(written, Ok(None)) {
+            // Its file has all there was, by a save before or a window's that brought it along. What the
+            // reply came to since is still to be saved.
+            if there {
+                return Ok(None);
+            }
+            // Its user took the reply back since, or deleted the chat: nothing is left to save.
+            if over {
+                let mut state = lock(&self.state);
+                (state.dirty, state.queued) = (Applied::Nothing, false);
+                return Ok(None);
+            }
+        }
         match written {
             Ok(Some(bytes)) => Ok(Some(Saved {
                 bytes,
@@ -606,8 +731,27 @@ impl Record {
         );
     }
 
+    /// Tells every window that the chat was saved here.
+    fn tell(&self) {
+        let told = crate::relay_sync::Told {
+            chats: vec![self.chat.clone()],
+            ..Default::default()
+        };
+        let _ = self.app.emit(crate::relay_sync::EVENT, told);
+    }
+
     /// Records the reply's end and saves it, before its window hears of it.
     pub async fn end(self: &Arc<Self>, end: &Result<String, String>) {
+        let cut_off = match end.as_deref() {
+            // One that fails as its app or its computer stops failed for that.
+            Ok("cancelled") | Err(_) => crate::cut_off::stops(&self.app).map(|stop| (stop, false)),
+            Ok("complete") => {
+                let stop = crate::restart::saved_for(&self.app, &self.chat, &self.run);
+                stop.map(|stop| (stop, true))
+            }
+            _ => None,
+        };
+        let marked = cut_off.is_some();
         {
             let mut guard = lock(&self.state);
             let state = &mut *guard;
@@ -616,13 +760,21 @@ impl Record {
                 Some(message) => apply::end(message, end, elapsed),
                 None => state.end = Some((end.clone(), elapsed)),
             }
+            state.cut_off = cut_off;
+            state.completed = !marked && end.as_deref() == Ok("complete");
             state.ended_at = Some(now());
             // Other devices hear of a reply's end at once.
             state.dirty = Applied::Told;
         }
-        self.save().await;
+        let took = self.save().await;
+        if marked {
+            // No event of the reply tells of that, so a window that followed it reads its chat again.
+            self.tell();
+        }
         if let Some(records) = self.app.try_state::<Records>() {
-            if lock(&self.state).message.is_none() {
+            if !took {
+                records.unsaved(self);
+            } else if lock(&self.state).message.is_none() {
                 records.unplaced(self);
             }
             records.ended(self);
@@ -667,6 +819,45 @@ fn reply_at(messages: &[&RawValue], run: &str) -> Option<usize> {
             read("role").as_deref() == Some("assistant") && read("runId").as_deref() == Some(run)
         })
     })
+}
+
+/// The message the reply of `run` answers.
+fn asked(chat: &str, run: &str) -> Option<Value> {
+    let fields = light::fields(chat)?;
+    let messages = light::list(light::field(&fields, "messages")?.get())?;
+    let before = reply_at(&messages, run)?.checked_sub(1)?;
+    serde_json::from_str(messages[before].get()).ok()
+}
+
+/// The mark by which a chat still waits for its user as the reply of `run` completed: a turn its CLI began by
+/// itself, for a Monitor's report or another session's message, after an agent that had saved where it stood
+/// for a restart. Nobody went on from there yet. It says `since` when that agent's reply began, whose
+/// started chats go on with it.
+fn left_before(chat: &str, run: &str) -> Option<Value> {
+    let fields = light::fields(chat)?;
+    let messages = light::list(light::field(&fields, "messages")?.get())?;
+    let at = reply_at(&messages, run)?;
+    let read = |back: usize, names: &[&str]| -> Option<Value> {
+        let fields = light::fields(messages[at.checked_sub(back)?].get())?;
+        let read = fields
+            .iter()
+            .filter(|(name, _)| names.contains(&name.as_str()));
+        let read = read.filter_map(|(name, value)| {
+            Some((name.clone(), serde_json::from_str(value.get()).ok()?))
+        });
+        Some(Value::Object(read.collect()))
+    };
+    let asked = read(1, &["fromChat", "fromWork"])?;
+    if asked.as_object()?.is_empty() {
+        return None;
+    }
+    let before = read(2, &["role", "status", "createdAt", crate::cut_off::MARK])?;
+    let mut mark = crate::cut_off::of(&before)?.clone();
+    if !truthy(mark.get("saved")) {
+        return None;
+    }
+    mark["since"] = crate::cut_off::since(&before).into();
+    Some(mark)
 }
 
 /// The reply of `run` in a chat's text.

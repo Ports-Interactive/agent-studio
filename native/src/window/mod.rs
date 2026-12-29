@@ -23,7 +23,7 @@ use crate::{
 use agent_studio_core::{
     App as Core, has_owned_work, owned_tokens, panics, release_for_good, release_owned_work,
 };
-use agent_studio_core::{runtime, sends, thaw_held};
+use agent_studio_core::{cut_off, runtime, sends, thaw_held};
 use anyhow::Context as _;
 use futures::{FutureExt, StreamExt, channel::mpsc::UnboundedReceiver, future};
 use gpui_kit::{
@@ -407,8 +407,10 @@ fn end(cx: &mut App) {
     // An idle app installs a downloaded update as it closes, without starting again.
     let update = studio.updates.take_for_close();
     let (core, updates) = (studio.core.clone(), studio.updates.clone());
-    // Nothing the app sends by itself begins while it quits.
+    // Nothing the app sends by itself begins while it quits, and the replies it ends were cut off by
+    // that: their chats can go on once it is open again.
     let paused = sends::pause(&core);
+    let stopping = cut_off::stopping(&core, cut_off::By::Quit);
     for token in owned_tokens(&core) {
         token.cancel();
     }
@@ -422,7 +424,7 @@ fn end(cx: &mut App) {
             let _ = panics::spawn_blocking(move || updates.install_on_close(update)).await;
         }
         // The app ends with it.
-        std::mem::forget(paused);
+        std::mem::forget((paused, stopping));
     });
     cx.spawn(async move |cx| {
         let _ = work.await;
@@ -463,12 +465,13 @@ fn install_update(cx: &mut App) -> Result<(), String> {
     let (core, updates) = (studio.core.clone(), studio.updates.clone());
     // Nothing the app sends by itself begins meanwhile, and what is due goes if it stays.
     let paused = sends::pause(&core);
+    let stopping = cut_off::stopping(&core, cut_off::By::Quit);
     let saved = all_saved(cx);
     runtime::spawn(async move {
         saved.await;
         release_owned_work(&core).await;
         let _ = panics::spawn_blocking(move || updates.install(package)).await;
-        drop(paused);
+        drop((stopping, paused));
     });
     Ok(())
 }

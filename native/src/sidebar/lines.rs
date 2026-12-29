@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     look::arranged::{Arranged, Density, Group as By, Past},
-    model::{Row, started},
+    model::{Row, cut_off, started},
 };
 use gpui_kit::SharedString;
 use std::{
@@ -91,7 +91,7 @@ impl Standing {
 
     pub fn of(state: State) -> Self {
         match state {
-            State::Asks | State::Failed => Self::Needs,
+            State::Asks | State::Failed | State::CutOff | State::Hangs => Self::Needs,
             State::Works => Self::Works,
             State::Waits(_) => Self::Waits,
             State::Done => Self::Done,
@@ -350,7 +350,8 @@ impl Laid<'_> {
             }));
         }
         let started = board.under.rows.get(id).into_iter().flatten();
-        let shows = |row: &&Row| self.works(row) || (self.unread)(row);
+        let waits = |row: &Row| !row.archived && cut_off::waits(row, self.find);
+        let shows = |row: &&Row| self.works(row) || waits(row) || (self.unread)(row);
         let started = started.filter_map(|id| (self.find)(id)).filter(shows);
         lines.extend(started.map(|row| Line::Started(row.id.clone())));
         let runs = board.places.by_chat.get(id).filter(|_| self.runs);

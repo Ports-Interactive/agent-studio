@@ -57,6 +57,7 @@ pub(crate) mod light;
 mod lineage;
 pub mod machine;
 pub mod named;
+mod notices;
 pub mod peers;
 pub mod programs;
 mod soon;
@@ -131,8 +132,13 @@ pub const SCREEN: &str = "screen:";
 
 /// Whether `id` names a job Agent Studio runs for a workflow (`WORKFLOW`, `SCREEN`), rather
 /// than a chat.
-fn is_job(id: &str) -> bool {
+pub(crate) fn is_job(id: &str) -> bool {
     id.starts_with(WORKFLOW) || id.starts_with(SCREEN)
+}
+
+/// When a process began, as `jobs::Birth` has it, in milliseconds since 1970.
+pub(crate) fn began_at(began: u64) -> u64 {
+    hold::epoch_ms(began)
 }
 
 /// This computer's settings of reservations (app data `reservations/settings.json`, never
@@ -449,6 +455,8 @@ pub struct Broker {
     me: std::sync::Weak<Broker>,
     /// Which chat each process belongs to.
     pub jobs: jobs::Jobs,
+    /// The PowerShells chats start, until they got going (powershell.rs).
+    pub shells: crate::powershell::Shells,
 }
 
 /// What a reservation of the computer holds (requested 2026-11-27, after a measurement of frame
@@ -490,6 +498,11 @@ struct State {
     turned_away: HashMap<(String, Option<String>), Vec<TurnedAway>>,
     /// Messages their chats have not read yet, oldest first.
     messages: Vec<Message>,
+    /// The replies whose own agent read that the computer restarts, or that it does not after all
+    /// (`notices`), and of which restart.
+    heard: HashMap<(notices::Urgent, String), u64>,
+    /// Which restart is on its way, or was last.
+    restarts: u64,
     /// Messages chats' Claude sessions sent each other with Claude Code's own SendMessage
     /// (`peers`), oldest first.
     natives: Vec<Native>,
@@ -888,6 +901,7 @@ struct Running {
     label: String,
 }
 /// A message to a chat, from another chat or from Agent Studio.
+#[derive(Clone)]
 struct Message {
     from: Option<String>,
     to: String,
@@ -908,8 +922,26 @@ struct Message {
     /// for, and its chat's own agent heard of it already, though it is for another.
     branch: bool,
     own_heard: bool,
+    /// Every agent of the chat reads it, each once, and a Codex chat's at once (`notices`): it stays
+    /// until the reply ends, and `own_heard` says that the chat's own read it.
+    urgent: Option<notices::Urgent>,
+    /// The sub-agents such a message is for, where not every one is to read it.
+    among: Option<Vec<String>>,
+    /// What its reply shows of it, where that is less than its agent reads.
+    says: Option<String>,
+    /// Its reply shows it.
+    shown: bool,
     /// When it came.
     came: Instant,
+}
+/// What an agent read, as text, with the messages it was as they waited: its CLI may yet refuse it.
+pub(crate) struct Taken {
+    pub text: String,
+    messages: Vec<Message>,
+    /// What its chat's own agent hears of a restart with it (`Broker::heard`), and of which.
+    heard: HashSet<notices::Urgent>,
+    restart: u64,
+    at: Instant,
 }
 impl Message {
     /// What Agent Studio tells the own agent of the chat `to`.
@@ -925,21 +957,29 @@ impl Message {
             read_by: vec![],
             branch: false,
             own_heard: false,
+            urgent: None,
+            among: None,
+            says: None,
+            shown: false,
             came: Instant::now(),
         }
     }
     /// Whether `asker` reads it: what came for that agent. One that `waits` in `pc_wait` for a chat
     /// whose own agent may only read once it is done reads what other chats write to that chat too,
-    /// once and leaving it there, but not what Agent Studio tells the chat's own agent. That one reads
-    /// what became of a branch whose agent left it unread for a while (`UNHEARD`).
+    /// once and leaving it there, but of what Agent Studio tells the chat's own agent only what every
+    /// agent of it is to know (`notices`), waiting or not. That one reads what became of a branch whose
+    /// agent left it unread for a while (`UNHEARD`).
     fn reaches(&self, asker: Asker, waits: bool) -> bool {
         self.to == asker.chat
             && match (self.agent.as_deref(), asker.agent) {
                 (None, Some(agent)) => {
                     let of_chats = self.from.is_some() || self.about.is_some();
-                    waits && of_chats && !self.read_by.iter().any(|read| read == agent)
+                    let is_one = |own: &Vec<String>| own.iter().any(|own| own == agent);
+                    let told = self.urgent.is_some() && self.among.as_ref().is_none_or(is_one);
+                    (told || (waits && of_chats)) && !is_one(&self.read_by)
                 }
                 (Some(_), None) => self.branch && !self.own_heard && self.came.elapsed() >= UNHEARD,
+                (None, None) => !(self.urgent.is_some() && self.own_heard),
                 (its, asks) => its == asks,
             }
     }
@@ -1023,6 +1063,10 @@ struct Run {
     conversation: String,
     /// The commands it runs, by tool activity identity.
     calls: HashMap<String, Call>,
+    /// The replies whose process and work it took over.
+    before: Vec<String>,
+    /// When it took up a turn that its chat's CLI had begun by itself, whose first commands may be older.
+    took_up: Option<Instant>,
 }
 /// What a chat asks to start while another may hold the computer.
 #[derive(Clone, Copy)]
@@ -1224,6 +1268,7 @@ impl Broker {
             runner: Mutex::new(None),
             me: me.clone(),
             jobs: jobs::Jobs::default(),
+            shells: crate::powershell::Shells::default(),
         });
         let weak = Arc::downgrade(&broker);
         broker.jobs.watch(move |birth| {
@@ -1241,6 +1286,7 @@ impl Broker {
     /// it connects again. What a program or background work begun before then starts waits. A
     /// chat asked to hand over works on.
     fn born(&self, birth: jobs::Birth) {
+        self.shells.born(&birth, |chat| self.run_of(chat));
         let conversation = birth.conversation;
         let (replying, opened_at) = {
             let state = self.lock();
@@ -1569,11 +1615,14 @@ impl Broker {
     pub fn run_started(&self, run_id: &str, conversation: &str) {
         let snapshot = {
             let mut state = self.lock();
+            let before = notices::takes_on(&mut state, conversation, run_id);
             state.runs.insert(
                 run_id.into(),
                 Run {
                     conversation: conversation.into(),
                     calls: HashMap::new(),
+                    before,
+                    took_up: None,
                 },
             );
             let mut taken = false;
@@ -2182,12 +2231,14 @@ impl Broker {
         })
     }
 
-    /// Whether a message waits for `conversation` to read it.
-    fn has_mail(&self, conversation: &str) -> bool {
+    /// Whether a message waits for `conversation` to read it, of those that came `since`.
+    fn has_mail(&self, conversation: &str, since: Option<Instant>) -> bool {
         let mut state = self.lock();
         self.grant_news(&mut state, conversation.into());
         let mut messages = state.messages.iter();
-        messages.any(|m| m.reaches(conversation.into(), false))
+        messages.any(|m| {
+            m.reaches(conversation.into(), false) && since.is_none_or(|since| m.came > since)
+        })
     }
 
     /// What came for `asker` that no `pc_wait` runs to hear: its chat's window opened or turn came,
@@ -2283,15 +2334,16 @@ impl Broker {
     /// Takes the messages waiting for `asker`, as text for that agent, and shows a chat's own in its
     /// reply's Work history. None when none waits.
     pub fn deliver<'a>(&self, asker: impl Into<Asker<'a>>) -> Option<String> {
-        let taken = self.take_messages(asker.into(), false);
-        taken.map(|(text, _)| text)
+        let asker = asker.into();
+        let (taken, _) = self.take_messages(asker, false)?;
+        Some(self.heard(asker.chat, taken))
     }
 
     /// `deliver`, for one that `waits` in `pc_wait` too (`Message::reaches`), and whether any said what
-    /// became of a branch on a merge train.
-    fn take_messages(&self, asker: Asker, waits: bool) -> Option<(String, bool)> {
+    /// became of a branch on a merge train. What it hears of a restart counts once it was `heard`.
+    fn take_messages(&self, asker: Asker, waits: bool) -> Option<(Taken, bool)> {
         let conversation = asker.chat;
-        let (text, branch, sink, shown, snapshot) = {
+        let (taken, branch, sink, shown, snapshot) = {
             let mut state = self.lock();
             self.grant_news(&mut state, asker);
             let mine = |m: &Message| m.reaches(asker, waits);
@@ -2301,12 +2353,15 @@ impl Broker {
             let now = Instant::now();
             let mut texts = vec![];
             let mut shown = vec![];
+            let mut taken = vec![];
+            let mut heard = HashSet::new();
             let (mut branch, mut sent) = (false, false);
             for mut message in std::mem::take(&mut state.messages) {
                 if !mine(&message) {
                     state.messages.push(message);
                     continue;
                 }
+                taken.push(message.clone());
                 branch |= message.branch;
                 sent |= message.sent.is_some();
                 if message.about.is_some() {
@@ -2352,18 +2407,23 @@ impl Broker {
                 // What came for a sub-agent's own work is no message of the reply's, and what one of its
                 // sub-agents read shows there already.
                 let its_own = message.agent.is_some() && asker.agent.is_some();
-                if !its_own && message.read_by.is_empty() {
+                if !its_own && !std::mem::replace(&mut message.shown, true) {
+                    let says = message.says.as_ref().unwrap_or(&message.text);
                     shown.push((
                         format!("studio-message:{conversation}:{}", state.next),
                         from,
-                        message.text.clone(),
+                        says.clone(),
                         message.hand_over,
                     ));
                 }
+                let restart = |own: &notices::Urgent| *own != notices::Urgent::PowerShell;
+                let restart = message.urgent.filter(restart);
+                heard.extend(restart.filter(|_| asker.agent.is_none()));
                 // One that is another agent's of its chat stays for that one.
                 match (&message.agent, asker.agent) {
                     (None, Some(agent)) => message.read_by.push(agent.into()),
                     (Some(_), None) => message.own_heard = true,
+                    (None, None) if message.urgent.is_some() => message.own_heard = true,
                     _ => continue,
                 }
                 state.messages.push(message);
@@ -2375,7 +2435,14 @@ impl Broker {
                 .and_then(|r| r.sink.clone());
             // A chat's message read leaves the reader's row in the sidebar.
             let snapshot = sent.then(|| self.view(&state));
-            (texts.join("\n\n"), branch, sink, shown, snapshot)
+            let taken = Taken {
+                text: texts.join("\n\n"),
+                messages: taken,
+                heard,
+                restart: state.restarts,
+                at: now,
+            };
+            (taken, branch, sink, shown, snapshot)
         };
         if let Some(sink) = sink {
             for (id, from, text, hand_over) in shown {
@@ -2387,7 +2454,7 @@ impl Broker {
             Some(snapshot) => self.publish(snapshot),
             None => self.version.send_modify(|version| *version += 1),
         }
-        Some((text, branch))
+        Some((taken, branch))
     }
 
     /// `conversation`'s CLI runs the Claude session `peer` names, which takes other sessions'
@@ -4663,6 +4730,8 @@ impl Broker {
                             ..Call::of(&own, weight)
                         },
                     )]),
+                    before: vec![],
+                    took_up: None,
                 },
             );
             began(&mut state, id);
@@ -7917,4 +7986,4 @@ pub(crate) mod busy;
 #[cfg(test)]
 pub(crate) mod forgotten;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

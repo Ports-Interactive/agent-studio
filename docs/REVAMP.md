@@ -306,6 +306,11 @@ user's words on each round decide where the two differ. For the window:
   https://claude.ai/artifact/1yY7TSsHJkHGaJPBPQku9N, private). The page's copy here has none of it: its rules are in
   `native/look/context.css` alone, and `node native/pictures/mock/window.mjs <out>` with the names `context.mjs` has, as
   `context,contexttable,contextmap,contextone,contexttidy,contextprop`, pictures the window's own.
+- A chat a stop cut off ends in a card, a command that waits for a PowerShell which does not start has one below it, and
+  the restart of the computer is a dialog (asked for on 2026-12-28; "1E", "2B" and "3C" of the ways drawn with this
+  page's window, https://claude.ai/artifact/7xKw9iX48Ba8y9n9HkwkiF, private). The page's copy here has none of it: its
+  rules are in `native/look/window.css` alone, and `node native/pictures/mock/window.mjs <out>
+  cut,cuttwice,savedcut,wenton,cutnow,hangs,hangsnow,restarts,restartslater` pictures the window's own (`stopped.mjs`).
 - What says how long something took keeps its room at the end of its line (reported on 2026-12-27: "I noticed these cases
   where the time doesn't has space on the right and it gets stretched"). In the page the name of a step keeps all of its
   width, beside which the time broke into its letters, or left the chat. In the heading of a step what that came to gives

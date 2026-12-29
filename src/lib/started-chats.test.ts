@@ -174,6 +174,17 @@ describe('what its starter’s agent reads', () => {
     expect(told([asked(1), message('assistant', '', { status: 'cancelled' })])).toBe(
       `${name} was stopped. It wrote nothing before.`,
     );
+    // One a stop cut off waits to go on, though it had saved where it stood and ended its reply.
+    const cutOff = { at: '2026-12-28T20:46:00.000Z', by: 'computer' };
+    const cut = message('assistant', 'One bug', { status: 'cancelled', cutOff });
+    expect(told([asked(1), cut])).toBe(
+      `${name} was cut off as the computer or Agent Studio stopped, and waits to go on. Send it a message with chat_message to have it go on. What it wrote before:\n\nOne bug`,
+    );
+    const saved = message('assistant', 'One file left.', { cutOff: { ...cutOff, saved: true } });
+    expect(standing({ messages: [asked(1), saved] })).toBe('cancelled');
+    expect(told([asked(1), saved])).toBe(
+      `${name} saved where it stood for a restart of the computer, and waits to go on. Once that has restarted, send it a message with chat_message to have it go on. What it wrote before:\n\nOne file left.`,
+    );
     expect(told([asked(1), message('assistant', 'So far', { status: 'running' })])).toBe(
       `${name} is still working. What it wrote so far:\n\nSo far`,
     );

@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     chat_files::{Found, WORKSPACE},
-    chats, light_chats,
+    chats, cut_off, light_chats,
     providers::{take_over::Target, RunRequest},
     relay_sync::json::{get, list, number, text},
     runner::Runs,
@@ -111,8 +111,10 @@ struct State {
 #[derive(Default)]
 pub struct Watch {
     woken: tokio::sync::Notify,
-    /// How many pauses hold the app from sending by itself (`pause`).
+    /// How many pauses hold the app from sending by itself (`pause`), and how many keep back what waits in
+    /// the chats (`queues_wait`).
     paused: AtomicUsize,
+    held: AtomicUsize,
     state: Mutex<State>,
 }
 
@@ -236,7 +238,7 @@ impl Watch {
         }
     }
     /// Whether a workflow drives this chat, and so decides itself when it goes on.
-    fn driven(&self, chat: &str) -> bool {
+    pub(super) fn driven(&self, chat: &str) -> bool {
         let state = self.lock();
         state
             .workflows
@@ -307,6 +309,28 @@ pub fn pause(app: &App) -> Pause {
     Pause(app.clone())
 }
 
+/// Keeps back until it is dropped what waits in the saved chats to be sent, as while a restart of the
+/// computer waits for them: their queues, and what goes on after a usage limit. All else goes on, unlike
+/// under a `Pause`: the chats answer their users, on other devices too, and hear what they started came to,
+/// which nothing would tell them after the restart.
+pub struct Waits(App);
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        let sends = self.0.state::<Sends>();
+        sends.watch.held.fetch_sub(1, Ordering::SeqCst);
+        sends.wake();
+    }
+}
+
+pub fn queues_wait(app: &App) -> Waits {
+    app.state::<Sends>()
+        .watch
+        .held
+        .fetch_add(1, Ordering::SeqCst);
+    Waits(app.clone())
+}
+
 /// Sends what this computer's chats wait for, for the app's life.
 pub fn keep_sending(app: &App) {
     keep_looking(app, LOOK_EVERY, WINDOW_WAIT);
@@ -343,7 +367,8 @@ pub(super) fn keep_looking(app: &App, every: Duration, window: Duration) {
 /// chats that changed since end, too, which nobody waits a moment for.
 pub(super) async fn look(app: &App, timed: bool) {
     let sends = app.state::<Sends>();
-    if sends.watch.paused.load(Ordering::SeqCst) > 0 {
+    let held = [&sends.watch.paused, &sends.watch.held];
+    if held.iter().any(|own| own.load(Ordering::SeqCst) > 0) {
         return;
     }
     let Some((root, index)) = index(app).await else {
@@ -580,7 +605,9 @@ pub(super) async fn step(app: &App, chat: &str, read: &Map<String, Value>) {
     // failed.
     let last = text(&standing.last, "runId").filter(|_| running.is_empty());
     let passed = ended.iter().filter(|run| last != Some(run.as_str()));
-    for reply in passed.filter_map(|run| crate::reply_record::reply_in(&body, run)) {
+    for mut reply in passed.filter_map(|run| crate::reply_record::reply_in(&body, run)) {
+        // The chat no longer goes on from it.
+        reply.remove(cut_off::MARK);
         let reply = Value::Object(reply);
         if let Next::Hold(ids) = queue::step(Some(&reply), standing.connection(), &mine, false) {
             mine.retain(|message| !text(message, "id").is_some_and(|id| ids.contains(id)));
@@ -671,10 +698,12 @@ fn letter(app: &App, chat: &str, message: Option<Value>, at: String) -> Letter {
     }
 }
 
-/// Whether a chat still ends in the message it was decided by.
+/// Whether a chat still ends in the message it was decided by, and no stop cut that off, from which its
+/// user alone has it go on.
 fn ends_in(standing: &Standing, last: &Value) -> bool {
     text(&standing.last, "id") == text(last, "id")
         && text(&standing.last, "status") == text(last, "status")
+        && cut_off::of(&standing.last).is_none()
 }
 
 /// Sends a chat's next queued message, once the account it goes to can take it.
@@ -843,6 +872,9 @@ async fn hand_over(
         let runs = app.state::<Runs>();
         runs.forget(feed.run_id());
         runs.2.forget(&feed);
+        if let Some(records) = app.try_state::<crate::reply_record::Records>() {
+            records.forget(feed.run_id());
+        }
         refuse(&app, &chat, &run, wait, &result.err().unwrap_or_default());
         sends.wake();
     });
@@ -1161,7 +1193,9 @@ async fn next_run(
         let Some((standing, _)) = saved(app, id).await else {
             continue;
         };
-        if standing.running || !app.state::<Runs>().of(id).is_empty() {
+        // One a stop cut off goes on first, once its user says so.
+        let goes_on = standing.running || cut_off::of(&standing.last).is_some();
+        if goes_on || !app.state::<Runs>().of(id).is_empty() {
             return;
         }
         if !standing.answered && next.is_none() {

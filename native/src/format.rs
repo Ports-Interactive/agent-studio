@@ -347,6 +347,18 @@ pub fn bytes(count: u64) -> String {
     unreachable!("the last unit takes any size")
 }
 
+/// Words as they stand within a sentence. A name they begin with that has a capital further on, as
+/// PowerShell has, stays as it is.
+pub fn within(words: &str) -> String {
+    let first = words.split(' ').next().unwrap_or_default();
+    if first.chars().skip(1).any(char::is_uppercase) {
+        return words.to_owned();
+    }
+    let mut letters = words.chars();
+    let first = letters.next().into_iter().flat_map(char::to_lowercase);
+    first.chain(letters).collect()
+}
+
 /// How long a reply took (`formatReplyTime` in src/lib/replies.ts): tenths of a second only matter
 /// under a minute.
 pub fn reply_time(ms: f64) -> String {
@@ -389,6 +401,21 @@ mod tests {
     fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> Millis {
         let time = Local.with_ymd_and_hms(year, month, day, hour, minute, 9);
         time.earliest().unwrap().timestamp_millis()
+    }
+
+    #[test]
+    fn what_begins_a_sentence_goes_small_within_one_but_for_a_name() {
+        assert_eq!(within("Cut off"), "cut off");
+        assert_eq!(
+            within("Running tests of PowerShell"),
+            "running tests of PowerShell"
+        );
+        assert_eq!(
+            within("PowerShell does not start"),
+            "PowerShell does not start"
+        );
+        assert_eq!(within("MCP server"), "MCP server");
+        assert_eq!(within(""), "");
     }
 
     #[test]

@@ -1,18 +1,23 @@
 //! What a chat at work does now, for the places that show others than the one that is open. The lists hold
 //! its reply without its calls, so it is held whole for as long as one of them is on screen.
-use super::does;
-use crate::model::{Chat, HasModel};
+use super::{does, does_since};
+use crate::{
+    format::Millis,
+    model::{Chat, HasModel},
+};
 use gpui_kit::{App, Context, ElementId, Entity, SharedString, Subscription, Window};
 
 /// A chat something shows the doing of.
 struct Doing {
     /// None where it is gone.
     chat: Option<(Entity<Chat>, Subscription)>,
-    does: Option<SharedString>,
+    /// What it does, and since when.
+    does: Option<(SharedString, Option<Millis>)>,
 }
 
-fn read(chat: &Entity<Chat>, cx: &App) -> Option<SharedString> {
-    chat.read(cx).running().map(does)
+fn read(chat: &Entity<Chat>, cx: &App) -> Option<(SharedString, Option<Millis>)> {
+    let running = chat.read(cx).running()?;
+    Some((does(running), does_since(running)))
 }
 
 impl Doing {
@@ -38,9 +43,19 @@ impl Doing {
 /// What the running reply of the chat `id` does now, in a few words, and nothing while none runs. The view
 /// that asks is drawn again as it goes on to something else.
 pub fn doing_now(id: &SharedString, window: &mut Window, cx: &mut App) -> Option<SharedString> {
+    doing_since(id, window, cx).map(|(does, _)| does)
+}
+
+/// The same with when it began with that, where its calls tell.
+pub fn doing_since(
+    id: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(SharedString, Option<Millis>)> {
     let runs = |cx: &App| {
         let row = cx.model().workspace.read(cx).row(id)?;
-        Some(does(row.running()?))
+        let running = row.running()?;
+        Some((does(running), None))
     };
     let listed = runs(cx)?;
     let key = ElementId::from(SharedString::from(format!("does/{id}")));

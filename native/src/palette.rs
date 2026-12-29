@@ -7,7 +7,7 @@ use crate::{
     kit::{self, Child, El, el, icon, print, scrolled_by, typed},
     look::{self, HasLook, arranged::LOOKS},
     model::{HasModel, Place, Start},
-    screens, sidebar,
+    screens, sidebar, stops,
     ui::ModelMark,
     workflows,
 };
@@ -369,6 +369,11 @@ fn everything(cx: &mut App) -> Vec<Found> {
             kit::tell(says, cx);
         });
         all.push(shuts.note(if on { "On" } else { "" }));
+    }
+    if cx.model().computer.read(cx).restart().is_some() {
+        all.push(does("Restarting the computer", "refresh-cw", |_, cx| {
+            stops::ask_to_restart(cx);
+        }));
     }
     all.push(does("Top tabs", "app-window", |_, cx| {
         let on = cx.own().top.tabs;

@@ -49,6 +49,7 @@ The built Windows executable is `src-tauri/target/release/agent-studio.exe`. The
 - Colored arrows show quota pace and remaining allowance. Context guidance highlights limited room and rapid growth using measured readings; hover an arrow for its full meaning.
 - Provider installation/login status and workspace export to JSON in Downloads.
 - Closing the window keeps the desktop app running in the system tray (the menu bar on macOS), so replies, alerts and chats started from your phone continue. Click the tray icon to come back, or choose **Quit Agent Studio** in its menu; opening the app again shows the running window. Turn it off in **Settings → Background**. See [running in the background](docs/BACKGROUND.md).
+- A chat that a restart, a crash or quitting cut off waits for you at the next start and goes on from there with **Continue**, one or all at once, in 2.0's window and on the phone. See [after a restart](docs/BACKGROUND.md#after-a-restart).
 - Automatic, signed desktop updates from GitHub Releases that never interrupt a running reply. See [automatic updates](docs/UPDATES.md). **Settings → About** shows the running version and the [changelog](CHANGELOG.md).
 - Explicit browser-preview, missing-CLI, login, quota, timeout, and storage error states.
 

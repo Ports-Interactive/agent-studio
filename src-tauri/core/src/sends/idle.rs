@@ -2,6 +2,7 @@
 //! src/lib/idle-compact.ts, which the window followed until ticket 5 of docs/RUST-MIGRATION.md and
 //! still shows the time by. Change both together.
 use crate::background_work::OwnTurns;
+use crate::cut_off;
 use crate::relay_sync::json::{get, number, same_opt, text, time, truthy};
 use serde_json::Value;
 
@@ -71,7 +72,7 @@ fn cache(last: &Value, own: Option<&OwnTurns>) -> Option<(f64, f64)> {
 
 /// When an idle chat compacts before its prompt cache expires, or none when it does not
 /// (`idleCompactPlan`): an Active Claude chat whose last message is a reply that ended, not a
-/// compaction, with at least `tokens` of context and the hour's cache, whose next message would go
+/// compaction nor one a stop cut off, which its chat goes on from, with at least `tokens` of context and the hour's cache, whose next message would go
 /// out with exactly that reply's settings, since another process, model or thinking budget misses
 /// the cache. The turns its CLI began by itself since that reply (`own`) count as its requests do;
 /// a chat whose CLI is in one is not idle, and one that compacted left a smaller context than the
@@ -89,6 +90,7 @@ pub fn plan(chat: &Chat, tokens: f64, own: Option<&OwnTurns>) -> Option<Plan> {
         .unwrap_or(0.0);
     if text(last, "role") != Some("assistant")
         || truthy(last.get("compact"))
+        || cut_off::of(last).is_some()
         || !matches!(text(last, "status"), Some("complete" | "cancelled"))
         || get(last, "settings").is_none()
         || !same_opt(last.get("settings"), Some(chat.settings))
@@ -174,6 +176,10 @@ mod tests {
             (with(|r| r["status"] = "running".into()), false),
             (with(|r| r["status"] = "error".into()), false),
             (with(|r| r["compact"] = true.into()), false),
+            (
+                with(|r| r["cutOff"] = json!({"at": iso(AT), "by": "computer", "saved": true})),
+                false,
+            ),
             (with(|r| r["role"] = "user".into()), false),
             (with(|r| r["settings"] = Value::Null), false),
             (with(|r| r["settings"]["model"] = "sonnet".into()), false),

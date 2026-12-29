@@ -5,8 +5,9 @@
 //! names have ended, keeps which chats their starters' agents have yet to hear from, and wakes a
 //! starter whose own reply ended with what they brought. Change both together.
 use crate::{
+    cut_off,
     providers::workflow_calls::Call,
-    relay_sync::json::{list, message_text, text},
+    relay_sync::json::{list, message_text, text, time},
     sends::{limits, places::Place},
     workflows::{
         chat,
@@ -94,7 +95,7 @@ pub(crate) fn from_starter(message: &Value, starter: &str) -> bool {
 }
 
 /// Whether a reply of a started chat works for the chat that started it: it answers a message that
-/// chat's agent wrote, going on after a usage limit included (`worksForStarter`).
+/// chat's agent wrote, going on after a usage limit or a stop included (`worksForStarter`).
 fn works_for_starter(messages: &[Value], starter: &str, reply: Option<&str>) -> bool {
     let at = match reply {
         Some(reply) => messages
@@ -108,6 +109,7 @@ fn works_for_starter(messages: &[Value], starter: &str, reply: Option<&str>) -> 
     for message in messages[..at].iter().rev() {
         if text(message, "role") != Some("user")
             || text(message, "sentBy") == Some("limit")
+            || message[cut_off::MESSAGE].is_object()
             || message["idleCompact"] == true
         {
             continue;
@@ -145,6 +147,10 @@ fn standing(messages: &[Value]) -> &'static str {
             pending("questions") || pending("elicitations")
         });
         return if asks { "asking" } else { "working" };
+    }
+    // One a stop cut off has not finished, whatever it had saved for that: it waits to go on.
+    if cut_off::waits(messages) {
+        return "cancelled";
     }
     let last = messages
         .iter()
@@ -197,6 +203,7 @@ fn written(chat: &Value) -> String {
         let said = words(message);
         if text(message, "role") == Some("user") {
             let user = message.get("sentBy").is_none()
+                && message.get(cut_off::MESSAGE).is_none()
                 && message.get("senders").is_none()
                 && message.get("fromChat").is_none()
                 && message.get("fromWork").is_none();
@@ -238,6 +245,8 @@ fn result_text(chat: &Value, account: Option<&str>) -> String {
     } else {
         format!(" What it wrote so far:\n\n{said}")
     };
+    let cut_off = messages.last().and_then(cut_off::of);
+    let saved = cut_off.is_some_and(|mark| mark["saved"] == true);
     match standing(messages) {
         "working" => format!("{name} is still working.{so_far}"),
         "asking" => {
@@ -246,6 +255,12 @@ fn result_text(chat: &Value, account: Option<&str>) -> String {
         "idle" => format!("{name} has not replied yet."),
         "complete" if said.is_empty() => format!("{name} has finished without writing an answer."),
         "complete" => format!("{name} has finished. Its reply:\n\n{said}"),
+        "cancelled" if saved => format!(
+            "{name} saved where it stood for a restart of the computer, and waits to go on. Once that has restarted, send it a message with chat_message to have it go on.{wrote}"
+        ),
+        "cancelled" if cut_off::waits(messages) => format!(
+            "{name} was cut off as the computer or Agent Studio stopped, and waits to go on. Send it a message with chat_message to have it go on.{wrote}"
+        ),
         "cancelled" => format!("{name} was stopped.{wrote}"),
         "error" => {
             let error = reply
@@ -331,6 +346,34 @@ fn started_by_chat(studio: &Studio, starter: &str) -> Vec<Arc<Value>> {
         js::compare(&at(a), &at(b))
     });
     started
+}
+
+/// The chats an agent started that a stop cut off while they worked for it, the oldest first: they go
+/// on with it (sends/after_stop.rs). `since` is when its own reply began that was cut off: one that
+/// another stop cut off before that, or that its user put away, waits for them alone (`waits` in
+/// native/src/model/cut_off.rs, `waitsAfterStop` in src/lib/started-chats.ts).
+pub(crate) fn cut_off_with(app: &App, starter: &str, since: f64) -> Vec<Arc<Value>> {
+    let studio = supervisor::host(app);
+    let chats = studio.chats();
+    let started = chats
+        .iter()
+        .filter(|head| head.started_by.as_ref().and_then(|by| text(by, "chatId")) == Some(starter));
+    let mut cut: Vec<Arc<Value>> = started
+        .filter_map(|head| studio.light(&head.id))
+        .filter(|chat| {
+            let messages = list(chat, "messages");
+            let cut = messages.last().and_then(cut_off::of);
+            !apart(chat)
+                && chat["archived"] != true
+                && cut.is_some_and(|cut| time(text(cut, "at")) >= since)
+                && works_for_starter(messages, starter, None)
+        })
+        .collect();
+    cut.sort_by(|a, b| {
+        let at = |chat: &Value| text(chat, "createdAt").unwrap_or_default().to_owned();
+        js::compare(&at(a), &at(b))
+    });
+    cut
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -1465,7 +1508,10 @@ fn may_wake(app: &App, studio: &Studio, head: &Listed) -> bool {
     let Some(chat) = studio.light(&head.id) else {
         return false;
     };
-    if chat.get("rewind").is_some_and(|rewind| !rewind.is_null()) {
+    // One a stop cut off waits for its user, who has it go on with what it had saved.
+    if chat.get("rewind").is_some_and(|rewind| !rewind.is_null())
+        || cut_off::waits(list(&chat, "messages"))
+    {
         return false;
     }
     let settings = &chat["settings"];
@@ -1612,7 +1658,10 @@ pub(crate) fn new_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sends::tests::{answered, chat, said, Theater, ACCOUNT, CHAT};
+    use crate::sends::{
+        after_stop,
+        tests::{answered, chat, cut, said, saved_now, Theater, ACCOUNT, CHAT, OTHER},
+    };
 
     /// A tool call of a reply of the chat CHAT, as its CLI makes it.
     fn call(tool: &str, input: Value) -> Call {
@@ -1676,6 +1725,106 @@ mod tests {
         );
         let brought = json!([{"chatId": id, "name": "Review of the diff", "result": "complete"}]);
         assert_eq!(theater.messages(CHAT)[2]["senders"], brought);
+    }
+
+    /// A stop cut off a starter that waits for the chat it started, or had it save where it stands: it goes
+    /// on only as its user says, and hears then what the other came to. And one that saved itself has not
+    /// finished.
+    #[tokio::test]
+    async fn a_starter_that_was_cut_off_is_not_woken_and_one_that_saved_has_not_finished() {
+        let mut theater = Theater::open();
+        let app = theater.app.clone();
+        let place = json!({
+            "computerId": theater.index()["fleet"]["computers"][0]["id"],
+            "environmentId": theater.computer, "path": "",
+        });
+        let placed = |mut own: Value| {
+            own["location"] = place.clone();
+            own
+        };
+        let mut task = said("Review it.");
+        task["senders"] = json!([{"chatId": CHAT, "name": "A chat"}]);
+        let started = |mut own: Value, title: &str| {
+            own["startedBy"] = json!({"chatId": CHAT});
+            own["title"] = title.into();
+            own
+        };
+        let third = "a0000000-0000-4000-8000-00000000000c";
+        let ended = placed(started(
+            chat(OTHER, &[task.clone(), answered("Two bugs.")]),
+            "Review",
+        ));
+        let saved = placed(started(chat(third, &[task, saved_now()]), "Drawing"));
+        let starter = placed(chat(CHAT, &[said("Have it reviewed"), saved_now()]));
+        theater.save(&[starter, ended, saved], |_| {});
+        let sends = app.state::<crate::sends::Sends>();
+        sends.accounts.seen(ACCOUNT, true, "ready");
+        let chats = app.state::<StartedChats>();
+        for id in [OTHER, third] {
+            lock(&chats.unheard).insert(id.into(), uuid::Uuid::new_v4().to_string());
+        }
+        crate::workflows::window_started(&app);
+        let looks = || async {
+            let app = app.clone();
+            let looked = crate::panics::spawn_blocking_tokio(move || look(&app));
+            looked.await.unwrap();
+        };
+        looks().await;
+        assert!(theater.stage.try_recv().is_err(), "it went on by itself");
+        // Its user has it go on, whose agent had been told that the computer restarts.
+        let reply = theater.messages(CHAT).pop().unwrap()["id"].clone();
+        let asked = json!([{"chat": CHAT, "reply": reply}]);
+        let went = after_stop::go_on(&app, serde_json::from_value(asked).unwrap()).await;
+        assert_eq!(went, []);
+        // The one that had saved goes on with it, as part of its work.
+        let goes = [theater.next().await, theater.next().await];
+        let ids = goes
+            .each_ref()
+            .map(|own| own.request.conversation_id.clone().unwrap());
+        assert_eq!(ids, [third, CHAT]);
+        let [drawing, starter] = goes;
+        starter.completes();
+        theater.ends(CHAT, "complete").await;
+        looks().await;
+        let woken = theater.next().await;
+        assert_eq!(woken.request.conversation_id.as_deref(), Some(CHAT));
+        let text = woken.texts().last().unwrap().to_string();
+        assert!(
+            text.contains("has finished. Its reply:\n\nTwo bugs."),
+            "{text}"
+        );
+        assert!(!text.contains("Drawing"), "{text}");
+        drawing.completes();
+        woken.completes();
+    }
+
+    #[test]
+    fn a_chat_a_stop_cut_off_waits_to_go_on() {
+        let asked = message("user", json!({"senders": [{"chatId": "s", "name": "S"}]}));
+        let told = |reply: Value| {
+            let own = json!({"id": "c", "title": "Art", "startedBy": {"chatId": "s"},
+                "messages": [asked, reply]});
+            assert_eq!(standing(list(&own, "messages")), "cancelled");
+            result_text(&own, None)
+        };
+        let cut = told(cut("2020-12-28T23:46:00.000Z"));
+        assert!(
+            cut.contains(
+                "was cut off as the computer or Agent Studio stopped, and waits to go on."
+            ),
+            "{cut}"
+        );
+        let saved = told(saved_now());
+        assert!(
+            saved.contains(
+                "saved where it stood for a restart of the computer, and waits to go on."
+            ),
+            "{saved}"
+        );
+        assert!(
+            saved.ends_with("What it wrote before:\n\nTwo tests are left."),
+            "{saved}"
+        );
     }
 
     fn message(role: &str, extra: Value) -> Value {

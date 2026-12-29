@@ -1,5 +1,5 @@
 //! What a start of the app does to the lists (src/routes/+page.svelte as it opens): Active begins
-//! empty, so every chat but those at work, or that go on by themselves, moves to History, where the
+//! empty, so every chat but those at work, cut off, or that go on by themselves, moves to History, where the
 //! chats used until the next start are listed under this one. It happens once, as the app starts: a
 //! window built again finds its chats as they were.
 use super::sessions;
@@ -10,6 +10,7 @@ use crate::{
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext as _, SharedString};
 use serde_json::json;
+use std::collections::HashSet;
 
 /// Makes the lists ready for this start once the chats were read, and says once they are saved so.
 /// Called once, as the app starts, before they are.
@@ -50,10 +51,12 @@ fn tell_lost(lost: usize, cx: &mut App) {
     nav.update(cx, |nav, cx| nav.tell(says, cx));
 }
 
-/// Whether a start leaves the chat in Active: only its user puts away one that replies now, or that
-/// waits to go on by itself after a usage limit.
+/// Whether a start leaves the chat in Active: only its user puts away one that replies now, that waits to
+/// go on by itself after a usage limit, or that the stop before this start cut off, which waits for them. A
+/// comparison is one row, which stays with all its runs where one of them does.
 fn stays(row: &Row, replies_here: bool) -> bool {
-    (row.running().is_some() && replies_here) || limits::goes_on(row)
+    let waits = row.cut_off().is_some() || limits::goes_on(row);
+    (row.running().is_some() && replies_here) || waits
 }
 
 pub(super) fn start(id: SharedString, started_at: Millis, cx: &mut App) {
@@ -65,9 +68,22 @@ pub(super) fn start(id: SharedString, started_at: Millis, cx: &mut App) {
         let fleet = workspace.settings().fleet.clone();
         let mut put_away: Vec<SharedString> = Vec::new();
         let mut placed: Vec<(SharedString, Location)> = Vec::new();
-        for row in workspace.rows() {
+        let stays = |row: &Row| {
             let replies_here = workspace.runs_here(row.settings.connection_id.as_deref());
-            if !server && !row.archived && !stays(row, replies_here) {
+            !row.archived && stays(row, replies_here)
+        };
+        let comparisons = workspace.settings().comparisons.iter();
+        let compared: HashSet<SharedString> = comparisons
+            .map(|own| own.runs.iter().map(|run| &run.conversation_id))
+            .filter(|runs| {
+                runs.clone()
+                    .any(|run| workspace.row(run).is_some_and(stays))
+            })
+            .flatten()
+            .cloned()
+            .collect();
+        for row in workspace.rows() {
+            if !server && !row.archived && !stays(row) && !compared.contains(&row.id) {
                 put_away.push(row.id.clone());
             }
             // An old chat keeps the computer it was made on once the workspace is synced.
@@ -185,6 +201,39 @@ mod tests {
             assert_eq!(session.environment_id, "win");
             assert_eq!(session.started_at, "2026-12-22T15:00:00.000Z");
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_comparison_stays_whole_where_a_stop_cut_one_of_its_runs_off(cx: &mut TestAppContext) {
+        let now = format::parse("2026-12-22T15:00:00Z").unwrap();
+        let mut kept = workspace(false);
+        let ends = |status: &str, more: Value| {
+            let mut reply = json!({ "id": "r", "role": "assistant", "status": status,
+                "runId": "run", "createdAt": "2026-12-21T10:00:00.000Z" });
+            let more = more.as_object().cloned().unwrap();
+            reply.as_object_mut().unwrap().extend(more);
+            json!({ "messages": [reply] })
+        };
+        let cut = json!({ "cutOff": { "at": "2026-12-21T10:05:00.000Z", "by": "computer" } });
+        let more = [
+            chat("first", ends("complete", json!({}))),
+            chat("second", ends("cancelled", cut)),
+            chat("third", ends("complete", json!({}))),
+            chat("fourth", ends("complete", json!({}))),
+        ];
+        kept["conversations"].as_array_mut().unwrap().extend(more);
+        let compares = |id: &str, runs: [&str; 2]| {
+            json!({ "id": id, "createdAt": "2026-12-21T09:00:00.000Z",
+                "at": "2026-12-21T09:00:00.000Z", "isolation": "worktree",
+                "runs": runs.map(|run| json!({ "conversationId": run })) })
+        };
+        let one = compares("one", ["first", "second"]);
+        kept["comparisons"] = json!([one, compares("two", ["third", "fourth"])]);
+        cx.update(|cx| {
+            Model::stage(kept, now, cx);
+            start("session".into(), now, cx);
+        });
+        assert_eq!(active(cx), ["running", "limited", "first", "second"]);
     }
 
     #[gpui_kit::test]

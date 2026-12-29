@@ -118,6 +118,13 @@ describe('compacting an idle chat', () => {
     expect(idleCompactPlan(chat(reply({ status: 'running' })), 200_000)).toBeUndefined();
     expect(idleCompactPlan(chat(reply({ status: 'error' })), 200_000)).toBeUndefined();
     expect(idleCompactPlan(chat(reply({ compact: true })), 200_000)).toBeUndefined();
+    // One a stop cut off is what its chat goes on from.
+    const cutOff = { at: new Date(at).toISOString(), by: 'computer' };
+    for (const own of [
+      { status: 'cancelled' as const, cutOff },
+      { cutOff: { ...cutOff, saved: true } },
+    ])
+      expect(idleCompactPlan(chat(reply(own)), 200_000)).toBeUndefined();
   });
 
   it('only keeps the hour’s cache', () => {

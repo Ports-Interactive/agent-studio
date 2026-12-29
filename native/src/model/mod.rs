@@ -13,6 +13,8 @@ pub mod chat;
 pub mod cli_updates;
 pub mod clis;
 pub mod clock;
+pub mod computer;
+pub mod cut_off;
 pub mod device;
 pub mod events;
 pub mod fleet;
@@ -50,6 +52,7 @@ pub use chat::{Chat, Reading, Row, Said, Stamp, WorkingAgent, asks_the_user};
 pub use cli_updates::CliUpdates;
 pub use clis::Clis;
 pub use clock::Clock;
+pub use computer::Computer;
 pub use device::Device;
 pub use events::{Event, FileKind, file_kind};
 pub use link::{Link, Pairing};
@@ -90,6 +93,8 @@ pub struct Model {
     pub next: Entity<Next>,
     pub rounds: Entity<Rounds>,
     pub reservations: Entity<Reservations>,
+    /// Whether PowerShell starts on this computer, and a restart of it on its way.
+    pub computer: Entity<Computer>,
     pub resources: Entity<Resources>,
     pub sources: Entity<Sources>,
     pub clock: Entity<Clock>,
@@ -162,6 +167,7 @@ impl Model {
             sign_ins,
             nav,
             reservations: Reservations::new(&client, cx),
+            computer: Computer::new(&client, cx),
             resources: Resources::new(&client, cx),
             device,
             clock,

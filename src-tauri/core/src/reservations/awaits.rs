@@ -249,7 +249,8 @@ impl Broker {
         let mut guard = None;
         loop {
             // A message ends the wait: the agent reads it, and waits again when it must.
-            if let Some((messages, branch)) = self.take_messages(asker, true) {
+            if let Some((taken, branch)) = self.take_messages(asker, true) {
+                let messages = self.heard(asker.chat, taken);
                 let status = self.wait_status(asker, branch);
                 return Ok(format!("{messages}\n\n{status}"));
             }
@@ -1838,10 +1839,10 @@ mod tests {
                     broker.lock().messages[0].came = Instant::now().checked_sub(UNHEARD).unwrap()
                 };
                 broker.lock().messages[0].came = Instant::now();
-                assert!(!broker.has_mail("bench"));
+                assert!(!broker.has_mail("bench", None));
                 broker.run_ended("run-bench");
                 broker.run_started("run-bench-2", "bench");
-                assert!(broker.has_mail("bench"));
+                assert!(broker.has_mail("bench", None));
                 broker.lock().messages[0].agent = Some("one".into());
                 unread();
                 assert!(broker.deliver("bench").unwrap().contains("worktree-bags"));
@@ -1884,7 +1885,7 @@ mod tests {
         );
         // Not again, once the sub-agent leaves it unread; and that one reads it.
         broker.lock().messages[0].came = Instant::now().checked_sub(UNHEARD).unwrap();
-        assert!(!broker.has_mail("bench"));
+        assert!(!broker.has_mail("bench", None));
         let its = broker.wait(one, &CancellationToken::new(), &quiet).await;
         assert!(its
             .unwrap()

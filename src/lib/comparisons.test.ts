@@ -35,7 +35,12 @@ type Chat = {
   id: string;
   title: string;
   location?: typeof location;
-  messages: { role: string; status: string; questions?: { status: string }[] }[];
+  messages: {
+    role: string;
+    status: string;
+    questions?: { status: string }[];
+    cutOff?: { at: string; by: string };
+  }[];
 };
 const chat = (n: number, ...statuses: string[]): Chat => ({
   id: id(n),
@@ -118,6 +123,16 @@ describe('comparisons', () => {
     // Its row stands in the comparison's folder, never a worktree, with the asking run's messages.
     expect(listed[0].location).toEqual(location);
     expect(listed[0].title).toBe('Chat 11');
+    // One a stop cut off waits for its reader, whatever another run does meanwhile.
+    const cut: Chat = {
+      ...chat(13, 'cancelled'),
+      messages: [
+        { role: 'user', status: 'complete' },
+        { role: 'assistant', status: 'cancelled', cutOff: { at: 'then', by: 'app' } },
+      ],
+    };
+    const [stopped] = listedChats([chat(11, 'complete'), chat(12, 'running'), cut], list);
+    expect(stopped.messages).toBe(cut.messages);
     expect(listed[0].messages).toBe(asking.messages);
     // Without an asking run, a running one; with none of these, its own.
     expect(

@@ -1,5 +1,6 @@
 //! How a reply ended that did not finish: the usage limit that stopped it, with when the chat goes on and
-//! another account to go on with, or what went wrong. Once its chat went on, a line says it.
+//! another account to go on with, or what went wrong. Once its chat went on, a line says it. What cut it off
+//! from outside is told of by `crate::stops`.
 use super::tree::{Leaf, leaf};
 use crate::{
     chat::{Of, pick_account},
@@ -10,7 +11,7 @@ use crate::{
         HasModel, Message, Status,
         limits::{self, continue_label, limit_of},
     },
-    sidebar,
+    sidebar, stops,
     text::{Said, selectable},
     ui::{account_color, made_of},
 };
@@ -92,6 +93,9 @@ fn passed(of: &Of, cx: &mut App) -> Option<Leaf> {
 
 /// What stopped a reply, or nothing where it finished or its user stopped it.
 pub fn stopped(of: &Of, cx: &mut App) -> Option<Leaf> {
+    if let Some(cut) = stops::card(of, cx) {
+        return cut;
+    }
     if !is_open(of, cx) {
         return passed(of, cx);
     }

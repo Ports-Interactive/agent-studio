@@ -163,6 +163,8 @@ struct Message<'a> {
     #[serde(borrow)]
     senders: Option<&'a RawValue>,
     sent_by: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    after_stop: Option<&'a RawValue>,
     idle_compact: Option<bool>,
 }
 
@@ -290,8 +292,8 @@ fn run(id: &str) -> u32 {
 
 /// The words a user wrote, none where a chat's agent or the app wrote the message.
 fn words(message: &Message) -> Option<String> {
-    if message.senders.is_some() || message.sent_by.is_some() || message.idle_compact == Some(true)
-    {
+    let own = message.senders.is_some() || message.sent_by.is_some();
+    if own || message.after_stop.is_some() || message.idle_compact == Some(true) {
         return None;
     }
     let texts = message.blocks.iter().filter_map(|block| {

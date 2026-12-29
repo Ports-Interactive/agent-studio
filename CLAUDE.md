@@ -29,6 +29,7 @@ The rules of each part of the app are in `.claude/rules/`, a file for each area 
 - `agent-guidance.md`: what Agent Studio's guidance tells chat agents, and what it leaves to its tools' descriptions.
 - `native-sessions.md`: parked CLI processes, native sessions, account switches, tool access, Fast mode, structured output, chat instructions, transcript retention, reloads.
 - `sends.md`: the messages the app sends: yours, the queued ones, and the chats it goes on with by itself.
+- `stops.md`: chats a restart, a crash or a quit cut off, commands that wait for PowerShell, and the restart of the computer.
 - `codex-chats.md`: Codex's app-server threads, Persistent mode, goals and reviews.
 - `gemini-chats.md`: Gemini chats over Antigravity's Agent Client Protocol.
 - `compaction.md`: compaction, idle compaction, auto-compaction sizes and the context meter.

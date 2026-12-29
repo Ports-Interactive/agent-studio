@@ -14,9 +14,11 @@ pub mod cli_queries;
 pub mod cli_updates;
 pub mod command_kind;
 pub mod command_reads;
+pub mod computer;
 pub mod console;
 pub mod context;
 pub mod context_files;
+pub mod cut_off;
 pub mod device_settings;
 pub mod devices;
 pub mod diagnostics;
@@ -44,6 +46,7 @@ pub mod parts;
 pub mod peer_replies;
 pub mod plugins;
 pub mod pool;
+pub mod powershell;
 pub mod profiles;
 pub mod protocol;
 pub mod providers;
@@ -54,6 +57,7 @@ pub mod reply_record;
 pub mod requests;
 pub mod reservations;
 pub mod resources;
+pub mod restart;
 pub mod retention;
 pub mod runner;
 pub mod runtime;
@@ -120,6 +124,7 @@ pub fn manage_states(app: &App) {
     app.manage(notifications::Notifications::default());
     app.manage(relay::Relay::default());
     app.manage(relay_sync::Sync::default());
+    app.manage(cut_off::Stops::default());
     app.manage(reply_record::Records::default());
     app.manage(sends::Sends::default());
     app.manage(devices::Devices::default());
@@ -134,6 +139,7 @@ pub fn manage_states(app: &App) {
     app.manage(std::sync::Arc::new(screens::Screens::default()));
     app.manage(sign_in::SignIns::default());
     app.manage(shutdown::Shutdown::default());
+    app.manage(restart::Restart::default());
     app.manage(workflows::Workflows::default());
     app.manage(workflows::calls::Waits::default());
     app.manage(started_chats::StartedChats::default());
@@ -164,6 +170,8 @@ pub fn start(app: &App) {
     reservations::codex_gate::serve(reservations);
     #[cfg(not(windows))]
     drop(reservations);
+    // PowerShell may stop starting on this computer, which chats' commands would wait for in silence.
+    powershell::keep_watching(app);
     // Remove kept tool results of deleted chats and old runs once startup settles.
     let handle = app.clone();
     runtime::spawn(async move {

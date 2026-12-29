@@ -1,6 +1,6 @@
 //! The chats as the lists show them (`listedChats` in src/lib/comparisons.ts): a comparison is one
-//! row, its first run's, told by the run that needs its reader most: one that asks something, else
-//! one that runs, else one a usage limit holds back.
+//! row, its first run's, told by the run that needs its reader most: one that asks something, else one a stop
+//! cut off, else one that runs, else one a usage limit holds back.
 use crate::{
     format::Millis,
     model::{Message, Row, Status, limits, settings::Comparison},
@@ -63,9 +63,11 @@ impl Compared {
             .collect();
         let last = |run: &&&Row, wanted: fn(&Message) -> bool| run.last().is_some_and(wanted);
         let asks = runs.iter().find(|run| last(run, Message::awaits_answer));
+        let cut = || runs.iter().find(|run| run.cut_off().is_some());
         let runs_now = || runs.iter().find(|run| last(run, Message::is_running));
         let limited = || runs.iter().find(|run| limits::at_limit(run, now));
-        asks.or_else(runs_now)
+        asks.or_else(cut)
+            .or_else(runs_now)
             .or_else(limited)
             .copied()
             .unwrap_or(chat)
@@ -151,6 +153,12 @@ mod tests {
         limited
     }
 
+    fn cut() -> Value {
+        let mut cut = reply("cancelled");
+        cut["cutOff"] = json!({ "at": "2026-12-28T20:46:00.000Z", "by": "app" });
+        cut
+    }
+
     fn comparison(runs: &[&str]) -> Compared {
         let runs = runs.iter().map(|run| json!({ "conversationId": run }));
         let comparison = json!({
@@ -175,7 +183,13 @@ mod tests {
         assert_eq!(voice(&[done.clone(), running.clone(), asks]), "c");
         assert_eq!(voice(&[done.clone(), running, limit.clone()]), "b");
         assert_eq!(voice(&[done.clone(), failed.clone(), limit]), "c");
-        assert_eq!(voice(&[done, failed]), "a");
+        assert_eq!(voice(&[done.clone(), failed]), "a");
+        // A stop cut one off, which its user has go on, whatever another run does meanwhile.
+        let stopped = chat("c", json!([user(), cut()]));
+        let runs = chat("b", json!([user(), reply("running")]));
+        assert_eq!(voice(&[done.clone(), runs, stopped.clone()]), "c");
+        let asks = chat("b", json!([user(), asking()]));
+        assert_eq!(voice(&[done, asks, stopped]), "b");
         assert_eq!(compared.row(&"c".into()), "a");
         assert_eq!(compared.row(&"alone".into()), "alone");
         assert!(compared.is_later_run("b") && !compared.is_later_run("a"));

@@ -205,6 +205,8 @@ struct Glance {
     #[serde(default)]
     sent_by: Option<SharedString>,
     #[serde(default)]
+    after_stop: Option<IgnoredAny>,
+    #[serde(default)]
     from_work: Option<IgnoredAny>,
     #[serde(default)]
     from_chat: Option<IgnoredAny>,
@@ -216,10 +218,10 @@ struct Glance {
     workflow: Option<IgnoredAny>,
 }
 
-/// Whether a message asks its chat for something, rather than being a reply or the app going on by
-/// itself after a usage limit or compacting.
-fn asks(role: Role, sent_by: Option<&str>, idle_compact: bool) -> bool {
-    role == Role::User && sent_by != Some("limit") && !idle_compact
+/// Whether a message asks its chat for something, rather than being a reply or the app going on after a
+/// usage limit or a stop, or compacting.
+fn asks(role: Role, sent_by: Option<&str>, own: bool) -> bool {
+    role == Role::User && sent_by != Some("limit") && !own
 }
 
 /// What a message does to the plan its chat's agent goes through.
@@ -255,12 +257,17 @@ impl Turn {
 impl Glance {
     fn turn(&self, starter: Option<&SharedString>) -> Turn {
         Turn::of(
-            asks(self.role, self.sent_by.as_deref(), self.idle_compact),
+            self.asks(),
             self.from_work.is_some() || self.from_chat.is_some(),
             &self.senders,
             starter,
             self.plan.is_some() || self.workflow.is_some(),
         )
+    }
+
+    fn asks(&self) -> bool {
+        let own = self.idle_compact || self.after_stop.is_some();
+        asks(self.role, self.sent_by.as_deref(), own)
     }
 }
 
@@ -306,11 +313,9 @@ impl Row {
         let from = [reply, running, count.checked_sub(1)];
         let from = from.into_iter().flatten().min().unwrap_or(0);
         let whole = |at: usize| read::json::<Message>(saved.messages[at].get());
-        let asked = (0..from).rev().find(|at| {
-            known(*at).is_some_and(|glance| {
-                asks(glance.role, glance.sent_by.as_deref(), glance.idle_compact)
-            })
-        });
+        let asked = (0..from)
+            .rev()
+            .find(|at| known(*at).is_some_and(Glance::asks));
         let tail: Vec<Message> = (from..count).filter_map(whole).collect();
         let agents = working_agents(&tail, |id| {
             let at = (0..from).find(|at| known(*at).is_some_and(|glance| glance.id == id))?;
@@ -458,13 +463,7 @@ impl Row {
     pub fn asked_before(&self, reply: Option<&str>) -> Option<&Message> {
         let before = reply.and_then(|id| self.tail.iter().rposition(|message| message.id == id));
         let tail = &self.tail[..before.unwrap_or(self.tail.len())];
-        let asks = |message: &&Arc<Message>| {
-            asks(
-                message.role,
-                message.sent_by.as_deref(),
-                message.idle_compact,
-            )
-        };
+        let asks = |message: &&Arc<Message>| message.asks_its_chat();
         let asked = tail.iter().rev().find(asks).or(self.asked.as_ref());
         asked.map(|message| &**message)
     }
@@ -512,9 +511,15 @@ impl Row {
 }
 
 impl Message {
+    /// Whether it asks its chat for something (`asks`).
+    fn asks_its_chat(&self) -> bool {
+        let own = self.idle_compact || self.after_stop.is_some();
+        asks(self.role, self.sent_by.as_deref(), own)
+    }
+
     fn turn(&self, starter: Option<&SharedString>) -> Turn {
         Turn::of(
-            asks(self.role, self.sent_by.as_deref(), self.idle_compact),
+            self.asks_its_chat(),
             self.from_work.is_some() || self.from_chat.is_some(),
             &self.senders,
             starter,
@@ -813,13 +818,7 @@ impl Chat {
             .first()
             .and_then(|first| first.sent_by.as_deref());
         let (before, tail) = self.messages.split_at(from);
-        let asked = before.iter().rev().find(|message| {
-            asks(
-                message.role,
-                message.sent_by.as_deref(),
-                message.idle_compact,
-            )
-        });
+        let asked = before.iter().rev().find(|message| message.asks_its_chat());
         let agents = working_agents(tail, |id| {
             let mut before = before.iter().rev();
             before.find(|message| message.id == id).map(Cow::Borrowed)
@@ -1009,6 +1008,8 @@ fn without_work(message: &Message) -> Message {
         took_over: message.took_over.clone(),
         usage_limit: message.usage_limit.clone(),
         auto_continue: message.auto_continue.clone(),
+        cut_off: message.cut_off.clone(),
+        after_stop: message.after_stop.clone(),
         sent_by: message.sent_by.clone(),
         idle_compact: message.idle_compact,
         from_chat: message.from_chat.clone(),

@@ -15,6 +15,7 @@ import * as knew from './knew.mjs';
 import * as long from './long.mjs';
 import * as prints from './prints.mjs';
 import * as saw from './saw.mjs';
+import * as stopped from './stopped.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
@@ -191,6 +192,9 @@ const knows = (...steps) => ['knew', ['click', 'knew reply 2/after/wrote/chart-e
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
 const start = [chat('tide'), ['click', 'new-chat']];
+Object.assign(MORE, stopped.places(world));
+/** The dialog of the restart, opened from the card of the command that hangs. */
+const restarts = (later) => [chat('tide'), ['click', `${printing}/powershell/restart`], ['tell', 'studio-computer', stopped.restart(world, later)], ['away']];
 MORE.undo = { conversations: ended(), answers: { ...world.answers, undo_files: undoes([]) } };
 MORE.undone = { ...MORE.undo, conversations: ended({ undoneEdits: { revision: 1, files: ['src/lib/Wind.svelte'] } }) };
 /** The sample's accounts, with that of the chat `name` signed out. */
@@ -350,6 +354,10 @@ const PLACES = {
   palette: [chat('tide'), ['click', 'search']],
   menu: [chat('tide'), ['click', 'more']],
   ended: [chat('forecast')],
+  ...Object.fromEntries(['cut', 'cuttwice', 'savedcut', 'wenton', 'hangs'].map((name) => [name, [chat('tide')]])),
+  ...Object.fromEntries(['cutnow', 'hangsnow'].map((name) => [name, ['now']])),
+  restarts: restarts(false),
+  restartslater: restarts(true),
   compacted: [chat('forecast')],
   compactedtime: [chat('forecast'), ['click', 'strip/total'], ['away']],
   changes: [chat('tide'), ['click', 'tab/Changes']],

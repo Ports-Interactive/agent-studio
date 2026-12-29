@@ -1,6 +1,7 @@
 //! What a reply says beside its work: its notes and its answer.
 use super::steer_places;
 use crate::model::{Block, Message, Tool, limits::limit_of};
+use agent_studio_core::restart::NOTICE;
 use gpui_kit::SharedString;
 use std::borrow::Cow;
 
@@ -14,9 +15,19 @@ pub(super) const LIMIT_NOTE: &str =
 pub fn note(block: &Block) -> SharedString {
     match block {
         Block::Activity(activity) if is_limit(activity.tool.as_deref()) => LIMIT_NOTE.into(),
+        Block::Activity(activity) if activity.tool.as_deref().is_some_and(restarts) => {
+            NOTICE.into()
+        }
         Block::Activity(activity) => activity.text.clone(),
         _ => SharedString::default(),
     }
+}
+
+/// Whether the call `tool` stands for the message that the computer restarts, which the app had its agent
+/// read (the core's restart.rs).
+pub fn restarts(tool: &Tool) -> bool {
+    tool.operation.as_deref() == Some("receivedMessage")
+        && tool.facts.iter().any(|fact| fact.value == NOTICE)
 }
 
 pub(super) fn is_limit(tool: Option<&Tool>) -> bool {

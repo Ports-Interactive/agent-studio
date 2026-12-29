@@ -306,8 +306,8 @@ how it stands every ten minutes, so its agent chooses; that ends nothing.
   denied (a removal the safety check stopped as a reply refuses it), and an MCP server's form is
   cancelled; only the list of its tools and their start, which belong to the reply that launched
   the process, are left. Claude Code names an SDK callback
-  `PreToolUse:Callback`, which Work history leaves out, as it does the two others of these tools
-  (`PostToolUse` and `SubagentStop`). It also reports a call as started before
+  `PreToolUse:Callback`, which Work history leaves out, as it does the others of these tools
+  (`PostToolUse`, `PostToolUseFailure` and `SubagentStop`). It also reports a call as started before
   it asks the gate, so a call the gate refused counts for nothing: it never keeps a window closed
   nor shows in a report as work that ran. Neither does a call that has not begun because an earlier
   one of its message runs (`ToolActivity::waiting`, `Broker::tool`). Until 2026-12-24 one counted as
@@ -906,7 +906,10 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
 - **Messages.** `chat_message` writes to another chat that is replying on this computer. It reads
   the message with its next tool call: in a Claude chat, a `PostToolUse` hook callback that every
   chat process registers beside the gate answers with the message as `additionalContext` (10
-  seconds' timeout, answered with no opinion while the process is parked, as the gate is); in a
+  seconds' timeout, answered with no opinion while the process is parked, as the gate is), and one of
+  `PostToolUseFailure` with a call that fails, for which Claude Code runs no other (until 2026-12-29
+  nothing came with those: an agent whose command was stopped or had failed read its messages only
+  with a later call, or never); in a
   Codex chat, the gate before its
   next command does (`codex_gate`, `additionalContext` beside a command it lets run, which
   Codex 0.172 hands the model); and in either, the answer of any of these tools, a message

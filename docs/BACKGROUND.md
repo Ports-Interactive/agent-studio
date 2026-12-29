@@ -26,8 +26,9 @@ app does on this computer carries on:
   drafts and parked processes, so a second launch hands over and exits.
 
 **Quit Agent Studio** in the tray menu ends the app the way closing the window did before: it
-stops replies running on this computer, releases parked CLI processes, and installs a downloaded
-update when no reply runs, without reopening the app. Hiding the window never stops work or
+stops replies running on this computer, whose chats can go on at the next start
+([below](#after-a-restart)), releases parked CLI processes, and installs a downloaded update when no
+reply runs, without reopening the app. Hiding the window never stops work or
 installs an update; **Restart to update** in the sidebar still installs one at any time. macOS's
 own **Quit** (⌘Q) in the app menu is unchanged. In 2.0 it does the same as Quit in the tray menu, and so
 do **Quit** in the Dock's menu and logging out, for which macOS waits until the app has ended.
@@ -104,6 +105,96 @@ such as Waiting for 2 chats and 1 workflow. Click it again to turn it off.
 Debug builds never turn the computer off: they record the request in `shutdown-dry-run.txt` in
 the app's data folder instead, so development and native QA follow the whole path safely.
 
+## After a restart
+
+A reply ends as its computer restarts, turns off or loses its power, and as Agent Studio is quit,
+closes to update or ends by itself. Until 2.0.4 its chat then looked like one that had ended: the
+start moved it to History, and its user had to find it and write "continue" (asked for on 2026-12-28,
+after a restart that cut off eight chats; of five ways drawn they picked the one in the chat itself,
+"1E"). Now such a chat waits for you, in 2.0's window and on the phone:
+
+- **In the chat:** below what its agent said last a card says what stopped and when, and what it was
+  at, such as **Cut off as the computer restarted**, 20:46, running the tests of the core.
+  **Continue** has it go on from there, and **All 5** has every chat that waits so. Nothing goes on by
+  itself, since what a chat ran may be what stopped the computer: one cut off again within an hour
+  says **Cut off twice in 9 minutes**, and its agent is told so as well.
+- **In the lists:** the chat stays in Chats after the start, amber, and needs you as a question does:
+  its row, its tab, Now and the badge on the app's icon say so, and Now has Continue as well. A chat
+  that you moved to History stays there.
+- **What its agent hears** with Continue: what stopped, when, that its last command, its sub-agents
+  and its background work ended with it and may have left things half done, and how often it happened.
+  It hears too where the computer restarted after Agent Studio was closed, as a Mac closes it for a
+  restart, and the same where you write something of your own instead, such as "continue", from
+  whichever device.
+- **What you had queued** behind the reply waits until the chat went on, and goes after that. No idle
+  chat of these is compacted either.
+- **Chats an agent started** go on with the one that started them, before it, so that it finds them at
+  work. One whose starter had ended, that another stop had cut off before, or that you put away waits
+  for you itself.
+- **A question it had asked** can still be answered, and the chat goes on with your answer, or once you
+  answered each of several. Where it had gone on by then, as from your phone, it says that the answer
+  came too late. A plan to approve is shown again instead, by the agent that goes on.
+- **A chat of another computer** goes on there. While that one cannot be reached it says so, and the
+  chat stays as it is.
+- **A workflow's chats** go on by themselves, as their workflow runs its step again.
+
+What stopped is told from the files at the next start: the last save of a chat dates it, which a
+running one makes every few seconds, and a computer that began since then is what stopped. An app
+that ends in good order marks its replies itself. Once the chat went on a quiet line says so, **Went
+on after the restart**, or where the reply was cut off if you went on with words of your own.
+
+Not covered: what a chat had left running after its reply had ended, such as a Monitor or a server.
+
+## Restarting the computer
+
+**Restart…** stands where a restart is what helps ([below](#when-powershell-does-not-start)). It has
+each chat save first (the user's pick "3C" of the ways drawn, 2026-12-28):
+
+- **Each chat hears it** with its next call, or at once in Codex: that the computer restarts, and to
+  save where it stands and end its reply. The dialog lists them with how far each is. One that takes
+  long can be left (**Don't wait**), and one that nobody can tell, as one of Gemini's or one that
+  waits for a command that hangs, is waited for or cut off, and says which. A chat is ready once what it said last is in
+  its file: one whose reply cannot be saved, as on a full disk, says so. Where that shows only at the
+  end, with the replies the restart itself cuts off, it stops there and says **Not every chat could be
+  saved.**, and comes once you press **Restart now** again.
+- **Closing the dialog** only hides it. **Restarts soon**, above the foot of the sidebar, leads back to
+  it, and so does Ctrl K.
+- **Once all are ready** it counts down three seconds, shows itself again for that, and restarts the
+  computer, unless a chat works again by then, which is waited for. Where something you wrote cannot be
+  saved, it says what, and restarts only once you press **Restart now** yourself. That waits for nobody.
+- **Meanwhile** everything else goes on: you can write in a chat and answer what one asks, from your phone
+  too, and it is waited for. Only what you had queued, and chats that wait for a usage limit, stay as they
+  are until after the restart.
+- **Cancel** ends it at any time, also while the dialog opens and while your drafts are saved, and says
+  so once the computer does stay on: the chats that had saved go on by themselves, but for one that asks
+  you something. A chat that its own Monitor or another session wakes after it had saved is told again,
+  waited for, and waits for you after the restart all the same.
+- **After it** each chat waits with its card, **Ended for the restart**, saved where it stood. Agent
+  Studio opens again by itself once you signed in (Windows' `RunOnce`; after any other restart only
+  with Start with Windows), and Continue has them go on.
+
+The computer restarts as from its Start menu: another program with unsaved work can hold it, and where
+it does not come after all, two minutes later or as you call it off in Windows, the window says so. What
+the chats ran was ended for it by then, so they wait for you as after a restart, and their agents hear
+that the computer stayed on. Only the released app restarts it: any other build, and every test,
+records the request in `restart-dry-run.txt`. A server cannot be restarted from here, nor can a phone
+restart a computer.
+
+## When PowerShell does not start
+
+A command that waits for a PowerShell which does not start waits for good, and says nothing. On
+2026-12-28 eight chats waited an hour so ([DIAGNOSTICS.md](DIAGNOSTICS.md#powershell-does-not-start)
+has the cause and how it is noticed). Now the chat says so below the command, some 45 seconds after
+it began (the user's pick "2B"): **PowerShell does not start**, since when it waits, and that only a
+restart of the computer helps, with **Restart…** and **Stop the command**. The chat needs you
+meanwhile, in the lists, on Now and on the app's icon. A command that got going by the time you press
+is left alone, and where only one of Windows' own PowerShell and the newer one starts again, the chats
+that waited for that one say so. With the command stopped its agent and its
+sub-agents hear why and go on with what needs no PowerShell, what that reply still starts in one is
+ended as well, and Claude Code's own PowerShell tool is refused until one starts again, which the agents
+hear too. A command that could not be ended keeps its card. Windows and your phone tell you once if you
+are elsewhere.
+
 ## How it works
 
 - `src-tauri/src/tray.rs` owns the setting, the icon and its menu. The close request in
@@ -130,6 +221,11 @@ the app's data folder instead, so development and native QA follow the whole pat
   reports the chats of the replies in the run registry (`shutdown_watch`), and turns the computer
   off (`shut_down_computer`) after `release_for_shutdown` in `src-tauri/src/lib.rs`, which leaves
   replies alone. The countdown's desktop alert is the `shutdown` notification kind.
+- After a restart: `src-tauri/core/src/cut_off.rs` holds what stops an app and marks what that cuts
+  off, `server/restarted.rs` ends the replies the last stop interrupted, `sends/after_stop.rs` has
+  chats go on, for a window here and for a phone (the relay's `goOn`), and `src/lib/after-stop.ts`,
+  `src/lib/started-chats.ts` and `native/src/stops` show it. `restart.rs` is the restart, whose words reach the agents through
+  the gate (`reservations/notices.rs`), and `powershell.rs` the sensor of commands that hang.
 
 ## Development
 

@@ -69,8 +69,8 @@ pub struct Drafts {
     /// Ends as the last save did, and as all it named was kept too.
     saving: Kept,
     keeping: Kept,
-    /// The last save failed, which was told.
-    failed: bool,
+    /// The drafts a save of which failed, as they were at that time, each with why, which was told once.
+    failed: BTreeMap<Key, (Millis, SharedString)>,
 }
 
 struct Shown(Entity<Drafts>);
@@ -124,7 +124,7 @@ impl Drafts {
                 timer: None,
                 saving: Task::ready(()).shared(),
                 keeping: Task::ready(()).shared(),
-                failed: false,
+                failed: BTreeMap::new(),
             }
         });
         cx.set_global(Shown(drafts.clone()));
@@ -471,7 +471,12 @@ impl Drafts {
         cx: &mut Context<Self>,
     ) {
         let Err(error) = kept else {
-            self.failed = false;
+            // Others may have failed beside it, and what was written later in the same ones.
+            for (key, at) in &named {
+                if self.failed.get(key).is_some_and(|(failed, _)| failed <= at) {
+                    self.failed.remove(key);
+                }
+            }
             // An image no draft names any more goes, and is kept again if it is attached again.
             let drafts = self.written().filter_map(|key| self.unsent(key));
             let images = drafts.flat_map(|draft| draft.content.images);
@@ -479,13 +484,25 @@ impl Drafts {
             Images::of(cx).update(cx, |images, cx| images.hold_only(&held, cx));
             return;
         };
+        let why = format!("Unsent drafts could not be saved on this device. {error}");
+        let is_news = self.failed.is_empty();
         for (key, at) in named {
+            let failed = (at, SharedString::from(why.clone()));
+            match self.failed.get_mut(&key) {
+                Some(own) if own.0 >= at => {}
+                Some(own) => *own = failed,
+                None => drop(self.failed.insert(key.clone(), failed)),
+            }
             self.changed.entry(key).or_insert(at);
         }
-        if !std::mem::replace(&mut self.failed, true) {
-            let told = "Unsent drafts could not be saved on this device.";
-            self.tell(format!("{told} {error}"), cx);
+        if is_news {
+            self.tell(why, cx);
         }
+    }
+
+    /// Why something written here is not saved, where its last save failed.
+    pub fn unsaved(&self) -> Option<SharedString> {
+        self.failed.values().next().map(|(_, why)| why.clone())
     }
 
     /// A draft as the other devices get it: what this one saves of it, or when it was cleared.

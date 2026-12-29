@@ -7,7 +7,7 @@ use crate::{
     model::{HasModel, Location, Place, Row, StepStatus, folder_name, limits},
     questions, reservations, sidebar,
     sidebar::{Light, LightState},
-    usage,
+    stops, usage,
     work::plan,
     workflows,
 };
@@ -121,10 +121,10 @@ impl Now {
                 .key(SharedString::from(format!("now/answer/{id}")))
                 .press(move |_, _, cx| sidebar::open(&id, cx))
         };
-        let reply = row
-            .running()
-            .filter(|reply| reply.awaits_answer())
-            .map(|own| own.id.clone());
+        // One that was cut off goes on with the answer.
+        let cut = row.cut_off().filter(|last| last.still_asks().is_some());
+        let reply = row.running().filter(|reply| reply.awaits_answer());
+        let reply = reply.or(cut).map(|own| own.id.clone());
         let chat = self.hold(id, cx).map(|held| held.chat.clone());
         let Some((chat, message)) = chat.zip(reply) else {
             // A run of a comparison asks, which its own column answers.
@@ -176,6 +176,40 @@ impl Now {
                             .press(move |_, _, cx| sidebar::open(&opened, cx)),
                     ),
             )
+    }
+
+    /// What the chat `voice` was at as a stop cut it off, and what has it go on from there: it is read by when
+    /// that is pressed.
+    fn cut_off(&mut self, row: &Row, voice: &Row, cx: &mut Context<Self>) -> Vec<El> {
+        let chat = self.hold(&voice.id, cx).map(|held| held.chat.clone());
+        let last = chat.and_then(|chat| {
+            let last = chat.read(cx).messages.last()?;
+            let cut = last.cut_off()?;
+            Some(match cut.saved {
+                true => "Saved where it stood".into(),
+                false => stops::was_doing(last),
+            })
+        });
+        let own = row.id.clone();
+        let line = el("p.does")
+            .child(icon("unplug", 13.))
+            .child(el("span").child(last.unwrap_or_default()));
+        let goes = el("button.go")
+            .key(SharedString::from(format!("now/go-on/{own}")))
+            .child("Continue")
+            .press(move |_, _, cx| stops::go_on_from_row(&own, cx));
+        vec![line, el("div.acts").child(goes)]
+    }
+
+    /// A chat whose command waits for PowerShell, which does not start.
+    fn hangs(voice: &Row, cx: &mut App) -> Vec<El> {
+        let says = match cx.model().computer.read(cx).hangs_for(&voice.id) {
+            true => stops::HANGS,
+            false => stops::STARTS,
+        };
+        let key = format!("now/powershell/{}", voice.id);
+        let line = el("p.does").child(el("span").child(says));
+        vec![line, stops::acts_of(&key, &voice.id, cx)]
     }
 
     fn works(&mut self, row: &Row, light: &Light, cx: &mut Context<Self>) -> Vec<El> {
@@ -290,6 +324,11 @@ impl Now {
                 .class("is-needs")
                 .class("is-bad")
                 .child(self.failed(&row, &by, cx)),
+            LightState::CutOff => {
+                let cut = self.cut_off(&row, &by, cx);
+                tile.class("is-needs").children(cut)
+            }
+            LightState::Hangs => tile.class("is-needs").children(Self::hangs(&by, cx)),
             LightState::Works => tile.class("is-work").children(self.works(&by, light, cx)),
             LightState::Waits(_) => tile.class("is-wait").children(Self::waits(&by, light, cx)),
             LightState::Done => tile.class("is-done").children(self.done(&row, &by, cx)),

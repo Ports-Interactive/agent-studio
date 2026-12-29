@@ -15,6 +15,7 @@
 //! What another device asks for through the relay comes as a request it made itself of a chat it
 //! changed and published first (`for_device`, devices/jobs.rs).
 pub mod accounts;
+pub mod after_stop;
 pub mod idle;
 pub mod letter;
 pub mod limits;
@@ -29,7 +30,7 @@ mod differential_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use watch::{keep_sending, pause, paused, Pause, WorkflowChats};
+pub use watch::{keep_sending, pause, paused, queues_wait, Pause, Waits, WorkflowChats};
 
 use crate::{
     chats,
@@ -65,6 +66,11 @@ impl Sends {
     /// Looks now at what waits to be sent.
     pub fn wake(&self) {
         self.watch.wake();
+    }
+
+    /// Whether a workflow drives this chat, and so sends it on by itself.
+    pub fn is_driven(&self, chat: &str) -> bool {
+        self.watch.driven(chat)
     }
 }
 
@@ -309,6 +315,11 @@ async fn deliver(
                 .queued
                 .and_then(|queued| queue::without(index, &[&queued]));
         }
+        let answered = match &letter.answer {
+            Some(answer) => Some(letter::answered(text, answer)?),
+            None => None,
+        };
+        let text = answered.as_deref().unwrap_or(text);
         let made = compose(&handle, text, index, &letter)?;
         let edited = Edited {
             text: Some(letter::joined(
@@ -582,6 +593,21 @@ async fn prepared(
     Ok((request, profile))
 }
 
+/// Such a request with what its agent hears of the stop that cut off the chat's last reply, which the
+/// device that made it cannot tell (`letter::stopped_for`).
+async fn told_of_a_stop(app: &App, mut request: RunRequest) -> RunRequest {
+    let (Ok(root), Some(chat)) = (app.path().app_local_data_dir(), &request.conversation_id) else {
+        return request;
+    };
+    let (chat, run) = (chat.clone(), request.run_id.clone());
+    let stopped = crate::panics::spawn_blocking(move || {
+        let chat = crate::chat_files::WORKSPACE.find(&root, &chat).ok()??;
+        letter::stopped_for(&chat, &run)
+    });
+    request.stopped = stopped.await.ok().flatten();
+    request
+}
+
 /// The reply waiting for background work that such a request takes over.
 fn waiting(request: &RunRequest) -> Option<&str> {
     let target = request.take_over.as_ref()?;
@@ -609,6 +635,7 @@ pub async fn for_device(
 ) -> Result<String, String> {
     let runs = app.state::<Runs>();
     let (request, profile) = prepared(&app, request, connection.as_deref()).await?;
+    let request = told_of_a_stop(&app, request).await;
     let cancel = CancellationToken::new();
     let chat = request.conversation_id.clone();
     runs.begin_unfollowed(
@@ -653,6 +680,9 @@ pub async fn for_device(
         Some(joining) if !joining.done().await => {
             runs.forget(feed.run_id());
             runs.2.forget(&feed);
+            if let Some(records) = app.try_state::<crate::reply_record::Records>() {
+                records.forget(feed.run_id());
+            }
         }
         _ => finish(&app, &account, &feed, result.clone()),
     }
@@ -673,6 +703,7 @@ pub async fn requested(
 ) -> Result<String, String> {
     let runs = app.state::<Runs>();
     let (request, profile) = prepared(&app, request, connection.as_deref()).await?;
+    let request = told_of_a_stop(&app, request).await;
     let cancel = CancellationToken::new();
     let chat = request.conversation_id.as_deref();
     runs.begin(

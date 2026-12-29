@@ -2990,6 +2990,30 @@
         }
        }
       },
+      "cutOff": {
+       "type": "object",
+       "properties": {
+        "at": {
+         "type": "string"
+        },
+        "by": {
+         "type": "string"
+        },
+        "asked": {
+         "type": "boolean"
+        },
+        "saved": {
+         "type": "boolean"
+        },
+        "since": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "at",
+        "by"
+       ]
+      },
       "sentBy": {
        "type": "string",
        "enum": [
@@ -2999,6 +3023,17 @@
       },
       "idleCompact": {
        "type": "boolean"
+      },
+      "afterStop": {
+       "type": "object",
+       "properties": {
+        "by": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "by"
+       ]
       },
       "fromChat": {
        "type": "object",
@@ -5867,6 +5902,30 @@
           }
          }
         },
+        "cutOff": {
+         "type": "object",
+         "properties": {
+          "at": {
+           "type": "string"
+          },
+          "by": {
+           "type": "string"
+          },
+          "asked": {
+           "type": "boolean"
+          },
+          "saved": {
+           "type": "boolean"
+          },
+          "since": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "at",
+          "by"
+         ]
+        },
         "sentBy": {
          "type": "string",
          "enum": [
@@ -5876,6 +5935,17 @@
         },
         "idleCompact": {
          "type": "boolean"
+        },
+        "afterStop": {
+         "type": "object",
+         "properties": {
+          "by": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "by"
+         ]
         },
         "fromChat": {
          "type": "object",

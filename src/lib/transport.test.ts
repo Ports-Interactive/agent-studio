@@ -1238,6 +1238,62 @@ it('restores native pairing without sending its key through IPC and resumes hear
   ).toBe(true);
 });
 
+it('has chats a stop cut off go on through the computer of each, and says which could not', async () => {
+  const connection = crypto.randomUUID();
+  const transport = await fixture(connection);
+  await transport.resumeRelay();
+  const [here, there, other] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const reply = crypto.randomUUID();
+  const original = native.invoke.getMockImplementation()!;
+  let ended: unknown = {
+    status: 'complete',
+    events: [],
+    result: [{ chat: other, error: 'Busy.' }],
+  };
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'relay_request' && args.path.startsWith('v1/jobs/'))
+      return { status: 200, body: ended };
+    if (command === 'go_on_after_stop') return [];
+    return original(command, args);
+  });
+  const requestId = crypto.randomUUID();
+  const answer = { requestId, answers: [{ id: 'where', values: ['Disk'] }], skipped: false };
+  const settings = {
+    provider: 'claude' as const,
+    model: 'opus',
+    reasoning: '' as const,
+    instructions: '',
+  };
+  const far = { ...settings, connectionId: connection };
+  const chats = [
+    { chat: here, reply, settings },
+    { chat: there, reply, settings: far, answer },
+    { chat: other, reply, settings: { ...far, model: 'sonnet' } },
+  ];
+  expect(await transport.goOnAfterStop(chats)).toEqual([{ chat: other, error: 'Busy.' }]);
+  expect(native.invoke).toHaveBeenCalledWith('go_on_after_stop', {
+    connectionId: undefined,
+    chats: [{ chat: here, reply, settings }],
+  });
+  const asked = native.invoke.mock.calls.find(
+    ([, args]) => args?.path === 'v1/jobs' && args.method === 'POST',
+  )?.[1].body;
+  expect(asked.method).toBe('goOn');
+  expect(asked.args).toEqual({
+    connectionId: connection,
+    chats: [
+      { chat: there, reply, settings: far, answer },
+      { chat: other, reply, settings: { ...far, model: 'sonnet' } },
+    ],
+  });
+  // A computer that cannot be asked leaves its own chats where they are, and no other.
+  ended = { status: 'error', events: [], error: 'That computer is offline.' };
+  expect(await transport.goOnAfterStop(chats)).toEqual([
+    { chat: there, error: 'That computer is offline.' },
+    { chat: other, error: 'That computer is offline.' },
+  ]);
+});
+
 it('routes steering to the original remote connection without starting or falling back to a local run', async () => {
   const connection = crypto.randomUUID(),
     runId = crypto.randomUUID();

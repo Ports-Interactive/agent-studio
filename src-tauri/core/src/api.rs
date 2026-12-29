@@ -284,6 +284,7 @@ pub const EVENTS: &[&str] = &[
     "studio-account-update",
     "studio-background-work",
     "studio-cli-update",
+    "studio-computer",
     "studio-draw-model",
     "studio-peer-reply",
     "studio-pc",

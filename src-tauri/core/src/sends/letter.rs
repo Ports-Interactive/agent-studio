@@ -7,8 +7,12 @@ use super::{
     request::{self, UNREADABLE},
 };
 use crate::{
-    light,
-    providers::{take_over::Target, RunRequest},
+    cut_off, light,
+    providers::{
+        questions::{self, Answer},
+        take_over::Target,
+        RunRequest,
+    },
     relay_sync::{
         json::{text, truthy},
         schema,
@@ -48,6 +52,9 @@ pub struct Letter {
     /// window held them when the message was sent; none takes the chat's as they are saved. A choice
     /// made after the message, or not yet saved as it goes, changes only the next reply.
     pub settings: Option<Value>,
+    /// What the user answers to what the chat's last reply had asked before a stop cut it off, which
+    /// that reply keeps from then on (after_stop.rs).
+    pub answer: Option<Answer>,
 }
 
 /// Why a letter with no message goes nowhere: its chat does not end in one it could answer.
@@ -177,6 +184,7 @@ pub fn compose(
     let model = text(&settings, "model").unwrap_or_default().to_owned();
     let connection = text(&settings, "connectionId").map(str::to_owned);
     let ended = letter.takes_over.as_ref().map(|(reply, _)| reply.as_str());
+    let stopped = stopped_before(&messages);
     let earlier = request::earlier(&messages, connection.as_deref(), ended)?;
     let instructions = text(&settings, "instructions").unwrap_or_default();
 
@@ -266,6 +274,7 @@ pub fn compose(
         }
         written["lastReply"] = reply;
     }
+    asked.stopped = stopped;
     asked.messages = earlier.messages;
     asked.last_reply = earlier.last_reply;
     asked.take_over = letter.takes_over.as_ref().map(|(_, target)| target.clone());
@@ -276,6 +285,38 @@ pub fn compose(
         written,
         connection,
     })
+}
+
+/// What the agent that answers the last of these messages hears of a stop that cut off the reply before
+/// it, where its user goes on with words of their own: the app's own message says so itself.
+fn stopped_before(messages: &[&RawValue]) -> Option<String> {
+    let (asked, before) = messages.split_last()?;
+    match truthy(head(asked)?.get(cut_off::MESSAGE)) {
+        true => None,
+        false => stopped_at(before),
+    }
+}
+
+/// The same of the reply these messages end in.
+fn stopped_at(messages: &[&RawValue]) -> Option<String> {
+    cut_off::of(&head(messages.last()?)?)?;
+    let messages: Vec<Value> = messages.iter().filter_map(|own| head(own)).collect();
+    super::after_stop::note(&messages)
+}
+
+/// The same for the reply of `run`, which another device added to the chat with the message it answers and
+/// asks this computer for: only this one knows whether it had stopped. Where these have yet to come here,
+/// as they may while the relay is slow, they follow what the chat ends in.
+pub fn stopped_for(chat: &str, run: &str) -> Option<String> {
+    let fields = light::fields(chat)?;
+    let messages = request::messages(&fields).ok()?;
+    let is_its = |message: &&RawValue| {
+        head(message).is_some_and(|message| text(&message, "runId") == Some(run))
+    };
+    match messages.iter().rposition(is_its) {
+        Some(at) => stopped_before(&messages[..at]),
+        None => stopped_at(&messages),
+    }
 }
 
 /// The name this model had in the chat's latest reply that ran it, which a catalog gave.
@@ -375,11 +416,45 @@ fn plan_ended(message: &str, at: &str) -> Option<String> {
 
 /// The chat's text with this plan to go on after a usage limit in its last message.
 pub fn planned(chat: &str, plan: &Value) -> Option<String> {
+    ending(chat, |last| {
+        last.as_object_mut()
+            .ok_or(UNREADABLE)?
+            .insert("autoContinue".into(), plan.clone());
+        Ok(())
+    })?
+    .ok()
+}
+
+/// The chat's text with the user's answer to one of the questions its last reply had asked before a stop
+/// cut it off, or why it takes none.
+pub fn answered(chat: &str, answer: &Answer) -> Result<String, String> {
+    ending(chat, |last| answer_late(last, answer)).ok_or(UNREADABLE)?
+}
+
+/// Takes that answer into the reply `last`, which is saved with it.
+pub fn answer_late(last: &mut Value, answer: &Answer) -> Result<(), String> {
+    let waits = cut_off::asks(last)
+        .iter()
+        .any(|asked| text(asked, "id") == Some(&answer.request_id));
+    if !waits {
+        return Err("This question was already answered or is no longer waiting.".into());
+    }
+    let mut asked = last["questions"].as_array_mut().into_iter().flatten();
+    let asked = asked.find(|asked| text(asked, "id") == Some(&answer.request_id));
+    asked.map_or(Ok(()), |asked| questions::answered_late(asked, answer))
+}
+
+/// The chat's text with its last message as `change` leaves it, or none when it cannot be taken apart.
+fn ending(
+    chat: &str,
+    change: impl FnOnce(&mut Value) -> Result<(), String>,
+) -> Option<Result<String, String>> {
     let fields = light::fields(chat)?;
     let messages = request::messages(&fields).ok()?;
     let mut last: Value = serde_json::from_str(messages.last()?.get()).ok()?;
-    last.as_object_mut()?
-        .insert("autoContinue".into(), plan.clone());
+    if let Err(error) = change(&mut last) {
+        return Some(Err(error));
+    }
     let last = serde_json::to_string(&last).ok()?;
     let mut body = String::with_capacity(chat.len() + last.len());
     light::array(
@@ -397,7 +472,33 @@ pub fn planned(chat: &str, plan: &Value) -> Option<String> {
             _ => (name.as_str(), value.get()),
         }),
     );
-    Some(out)
+    Some(Ok(out))
+}
+
+/// A message without the work it recorded, which a long reply holds thousands of.
+fn head(message: &RawValue) -> Option<Value> {
+    let fields = light::fields(message.get())?;
+    Some(Value::Object(
+        fields
+            .iter()
+            .filter(|(name, _)| !matches!(name.as_str(), "blocks" | "fileChanges" | "memory"))
+            .filter_map(|(name, value)| {
+                Some((name.clone(), serde_json::from_str(value.get()).ok()?))
+            })
+            .collect(),
+    ))
+}
+
+/// A chat's messages without their work, or none when the chat cannot be taken apart.
+pub fn heads(chat: &str) -> Option<Vec<Value>> {
+    let fields = light::fields(chat)?;
+    let messages = request::messages(&fields).ok()?;
+    Some(
+        messages
+            .iter()
+            .filter_map(|message| head(message))
+            .collect(),
+    )
 }
 
 /// How a saved chat ends, as far as tells whether the app goes on with it.
@@ -415,7 +516,7 @@ pub struct Standing {
     /// Any reply is in it.
     pub answered: bool,
     /// It works for the chat whose agent started it: the last message written there is that
-    /// agent's, going on after a usage limit included (`worksForStarter` in
+    /// agent's, going on after a usage limit or a stop included (`worksForStarter` in
     /// src/lib/started-chats.ts; change both together).
     pub for_starter: bool,
 }
@@ -426,20 +527,6 @@ impl Standing {
         let fields = light::fields(chat)?;
         let field = |name: &str| parsed(light::field(&fields, name));
         let messages = request::messages(&fields).ok()?;
-        let head = |message: &RawValue| -> Option<Value> {
-            let fields = light::fields(message.get())?;
-            Some(Value::Object(
-                fields
-                    .iter()
-                    .filter(|(name, _)| {
-                        !matches!(name.as_str(), "blocks" | "fileChanges" | "memory")
-                    })
-                    .filter_map(|(name, value)| {
-                        Some((name.clone(), serde_json::from_str(value.get()).ok()?))
-                    })
-                    .collect(),
-            ))
-        };
         let end: Vec<Value> = messages
             .iter()
             .rev()
@@ -453,7 +540,9 @@ impl Standing {
             written
                 .filter(|message| text(message, "role") == Some("user"))
                 .find(|message| {
-                    text(message, "sentBy") != Some("limit") && !truthy(message.get("idleCompact"))
+                    text(message, "sentBy") != Some("limit")
+                        && !truthy(message.get(cut_off::MESSAGE))
+                        && !truthy(message.get("idleCompact"))
                 })
                 .zip(text(&by, "chatId"))
                 .is_some_and(|(message, starter)| from_starter(&message, starter))

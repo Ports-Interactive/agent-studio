@@ -32,6 +32,8 @@ export function forkConversation(source: Conversation, messageId?: string): Conv
     }
     // A fork sends nothing by itself, also once a usage limit that stopped its source resets.
     delete message.autoContinue;
+    // Nor does it wait to go on from where a stop cut its source off.
+    delete message.cutOff;
     // The prompt cache a reply left is its source's, whose CLI holds it: the fork's first reply
     // starts a CLI of its own, so nothing compacts the fork before then (src/lib/idle-compact.ts).
     if (message.usage?.cache) {

@@ -187,7 +187,8 @@ pub(in crate::sidebar) fn chat(
             open(&opened, apart, window, cx);
         });
     let middle = id.clone();
-    let archivable = !row.archived && actions::can_archive(id, cx);
+    let goes_on = light.state == Some(lights::State::CutOff);
+    let archivable = !goes_on && !row.archived && actions::can_archive(id, cx);
     let whole = customize::part(el("div.row"), "row", customize::of(id), current);
     // What asks is out of sight there, and its row says so in its place.
     let whole = match (of.shown.scope, asks_below) {
@@ -231,7 +232,8 @@ pub(in crate::sidebar) fn chat(
             },
         )
     });
-    let whole = whole.children(back).children(away);
+    let on = goes_on.then(|| super::goes_on(&format!("chat:{id}/go-on"), id, &row.title));
+    let whole = whole.children(back).children(away).children(on);
     peeked(answers(whole, Of::Chat(id.clone()), of), id)
 }
 

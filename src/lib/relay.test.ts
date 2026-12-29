@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRelay } from '../../relay/server.ts';
 import { emptyShared } from './sync';
+import type { Conversation } from './domain';
 import { lightChat } from './light-chats';
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -749,6 +750,95 @@ describe('real HTTP relay', () => {
       method: 'release',
       args: job.args,
     });
+  });
+  it('has chats a stop cut off go on through their host, with nothing but their answers', async () => {
+    const f = await fixture();
+    await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, connections: [], running: [] },
+      f.target,
+    );
+    const answer = {
+      requestId: crypto.randomUUID(),
+      answers: [{ id: 'where', values: ['Disk'] }],
+      skipped: false,
+    };
+    const [one, two, reply] = Array.from({ length: 3 }, () => crypto.randomUUID());
+    const chats = [
+      { chat: one, reply },
+      // One goes on with an answer and what was chosen for it, and one with the chat that started it.
+      { chat: two, reply, answer, settings: conversation('Two').settings },
+      { chat: crypto.randomUUID(), reply, started: true },
+    ];
+    const job = {
+      id: crypto.randomUUID(),
+      source: f.source,
+      target: f.target,
+      method: 'goOn',
+      args: { connectionId: crypto.randomUUID(), chats },
+    };
+    for (const chats of [
+      [],
+      [{ chat: 'every-chat', reply }],
+      // Whichever reply it ends in by now.
+      [{ chat: one }],
+      [{ chat: one, reply, text: 'Go on and push it.' }],
+      [{ chat: one, reply, answer: { ...answer, requestId: 1 } }],
+      [{ chat: one, reply, started: 'yes' }],
+      [{ chat: one, reply, settings: { provider: 'nobody' } }],
+    ])
+      expect((await f.call('POST', 'jobs', { ...job, args: { ...job.args, chats } })).status).toBe(
+        400,
+      );
+    expect((await f.call('POST', 'jobs', job)).status).toBe(200);
+    expect((await f.call('GET', 'jobs', undefined, f.target)).body[0]).toMatchObject({
+      method: 'goOn',
+      args: job.args,
+    });
+  });
+  it('keeps what cut a phone’s reply off with the end of its request, whatever a later app says of it', async () => {
+    const f = await fixture();
+    await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, connections: [], running: [] },
+      f.target,
+    );
+    const cutOff = { at: '2026-12-28T20:46:00.000Z', by: 'computer', asked: true };
+    for (const [told, kept] of [
+      [cutOff, cutOff],
+      [{ by: 7 }, undefined],
+    ]) {
+      const id = crypto.randomUUID();
+      const job = { id, source: f.source, target: f.target, method: 'usage', args: {} };
+      expect((await f.call('POST', 'jobs', job)).status).toBe(200);
+      const end = { status: 'cancelled', events: [], cutOff: told };
+      expect((await f.call('PUT', `jobs/${id}`, end, f.target)).status).toBe(200);
+      expect((await f.call('GET', `jobs/${id}`)).body.cutOff).toEqual(kept);
+    }
+  });
+  it('knows the message a chat went on with after a stop through an app that does not', async () => {
+    const f = await fixture();
+    const chat: Conversation = conversation('Moves the store');
+    const at = '2026-12-28T20:46:00.000Z';
+    chat.messages.push({
+      id: crypto.randomUUID(),
+      role: 'user',
+      status: 'complete',
+      createdAt: at,
+      afterStop: { by: 'computer' },
+      blocks: [{ type: 'markdown', text: 'The computer stopped. Go on.' }],
+    });
+    const workspace = { ...emptyShared(), conversations: [chat] };
+    expect((await f.call('PUT', 'state', { revision: 0, workspace })).status).toBe(200);
+    const older = structuredClone(workspace);
+    delete older.conversations[0].messages.at(-1)!.afterStop;
+    older.conversations[0].title = 'Moves the store to the other disk';
+    expect((await f.call('PUT', 'state', { revision: 1, workspace: older })).status).toBe(200);
+    const [kept] = (await f.call('GET', 'state')).body.workspace.conversations;
+    expect(kept.title).toBe('Moves the store to the other disk');
+    expect(kept.messages.at(-1).afterStop).toEqual({ by: 'computer' });
   });
   it('keeps the messages devices queue and says which computers send them', async () => {
     const f = await fixture();

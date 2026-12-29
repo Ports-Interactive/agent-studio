@@ -33,7 +33,7 @@ pub mod visual;
 
 pub use agent::agent_part;
 pub use changes::edited;
-pub use doing::doing_now;
+pub use doing::{doing_now, doing_since};
 pub use ends::{can_end, end};
 pub use footer::{Parted, agents, asides, edited_by, edited_in};
 pub use kept::{gone_through, let_go, work as worked_out, worked_before};
@@ -44,6 +44,7 @@ pub use opened::{arrived, came, comes, generation, generation_of, opened, opens,
 
 use crate::{
     chat::Of,
+    format::{self, Millis},
     model::{
         ActivityStatus, Agent, Block, HasModel, Message, Tool, background::RunKind,
         limits::limit_of,
@@ -124,6 +125,25 @@ pub fn does(reply: &Message) -> SharedString {
         Block::Markdown { .. } => Some("Writing".into()),
     });
     last.unwrap_or("Thinking".into())
+}
+
+/// Since when the running reply `reply` does what it does now: the call it is at, or what it thinks or writes
+/// since the last one ended.
+pub fn does_since(reply: &Message) -> Option<Millis> {
+    let began = format::parse(&reply.created_at)?;
+    let own = reply.tools().filter(|tool| tool.parent_id.is_none());
+    let mut ended = 0.;
+    let mut running = None;
+    for tool in own {
+        let Some(start) = tool.start_ms.map(|at| at as f64) else {
+            continue;
+        };
+        match tool.status {
+            ActivityStatus::Running => running = Some(start),
+            _ => ended = f64::max(ended, start + tool.elapsed_ms.unwrap_or_default() as f64),
+        }
+    }
+    Some(began + running.unwrap_or(ended) as Millis)
 }
 
 /// Whether a later reply that runs took the message over: its sub-agents and its background work

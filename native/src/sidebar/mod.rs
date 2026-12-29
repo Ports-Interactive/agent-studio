@@ -45,7 +45,7 @@ pub use actions::{
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
     Light, State as LightState, active_chats, alone as light_alone, finished, next_that_needs,
-    of as light_of, of_flow as flow_light_of, step, waiting, working,
+    of as light_of, of_flow as flow_light_of, stands_for, step, under, waiting, working,
 };
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;
@@ -62,6 +62,7 @@ use crate::{
     kit::{Child, El, el, ib, kept, scrolled, standing},
     look::{HasLook, arranged::SideKind},
     model::HasModel,
+    stops,
     ui::{Drags as _, draws},
 };
 use flights::Flights;
@@ -200,6 +201,7 @@ impl Sidebar {
             .detach();
         cx.observe(&model.reservations, |_, _, cx| cx.notify())
             .detach();
+        cx.observe(&model.computer, |_, _, cx| cx.notify()).detach();
         let watched = watch::watch(cx);
         cx.observe(&watched, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |_, _, cx| {
@@ -350,6 +352,7 @@ impl Render for Sidebar {
             .child(tabs)
             .put(list)
             .children(foot::update(window, cx))
+            .children(stops::coming(cx))
             .child(foot)
             .still(self.flights.clone())
             .still(top::pending(cx))

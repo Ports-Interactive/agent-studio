@@ -9,6 +9,7 @@ use std::{sync::Arc, time::Duration};
 pub(super) const CALLS: &[Entry] = entries![
     Acts send_message,
     Acts hold_queued,
+    Acts go_on_after_stop,
     Reads workflow_chats,
     Acts run_agent,
     Reads live_runs,
@@ -33,6 +34,13 @@ pub(super) const CALLS: &[Entry] = entries![
 async fn send_message(app: App, call: Call) -> Result<Answer, String> {
     arguments!(call, ask: sends::Ask);
     json(sends::send(&app, call.interface(), ask).await)
+}
+
+/// Goes on with chats a stop of the computer or of the app cut off, as their user says
+/// (sends/after_stop.rs), and answers those that could not, each with why.
+async fn go_on_after_stop(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, chats: Vec<sends::after_stop::GoOn>);
+    json(Ok(sends::after_stop::go_on(&app, chats).await))
 }
 
 /// Holds queued messages an interface takes back into a composer, and answers those it held: one

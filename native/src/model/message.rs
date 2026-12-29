@@ -1,7 +1,10 @@
 //! A chat's messages as the window shows them, with everything a reply recorded
 //! (`messageSchema` in src/lib/domain.ts). A part that is not what this version knows is left out,
 //! as the page's schemas leave it out: a later release's kind of record never hides its message.
-use super::read::{each, maybe};
+use super::{
+    cut_off::{AfterStop, CutOff},
+    read::{each, maybe},
+};
 use agent_studio_core::command_reads::{self, Act, Reads};
 use gpui_kit::SharedString;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -80,7 +83,7 @@ pub enum ActivityStatus {
     Unknown,
 }
 
-fn no(value: &bool) -> bool {
+pub(super) fn no(value: &bool) -> bool {
     !value
 }
 
@@ -1360,6 +1363,19 @@ pub struct Message {
         skip_serializing_if = "Option::is_none"
     )]
     pub auto_continue: Option<AutoContinue>,
+    #[serde(
+        default,
+        deserialize_with = "maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cut_off: Option<CutOff>,
+    /// On the app's own message with which a chat goes on after a stop.
+    #[serde(
+        default,
+        deserialize_with = "maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub after_stop: Option<AfterStop>,
     /// `workflow` or `limit`, for a message the user did not write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_by: Option<SharedString>,

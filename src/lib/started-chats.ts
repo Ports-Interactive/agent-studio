@@ -1,3 +1,4 @@
+import { cutOffReply, workSince } from './cut-off.ts';
 import type { Conversation, Message } from './domain.ts';
 import { limitedReply, limitWait } from './limit-resets.ts';
 import { awaitingAnswer } from './notifications.ts';
@@ -121,7 +122,13 @@ export function worksForStarter(
   const at = replyId ? messages.findLastIndex((m) => m.id === replyId) : messages.length;
   for (let index = at - 1; index >= 0; index--) {
     const message = messages[index];
-    if (message.role !== 'user' || message.sentBy === 'limit' || message.idleCompact) continue;
+    if (
+      message.role !== 'user' ||
+      message.sentBy === 'limit' ||
+      message.afterStop ||
+      message.idleCompact
+    )
+      continue;
     return fromStarter(message, startedBy.chatId);
   }
   return false;
@@ -145,6 +152,8 @@ export type Standing = 'working' | 'asking' | 'idle' | ResultKind;
 export function standing(chat: Pick<Conversation, 'messages'>): Standing {
   const running = chat.messages.filter((m) => m.role === 'assistant' && m.status === 'running');
   if (running.length) return running.some(awaitingAnswer) ? 'asking' : 'working';
+  // One a stop cut off has not finished, whatever it had saved for that: it waits to go on.
+  if (cutOffReply(chat)) return 'cancelled';
   const last = latestReply(chat);
   if (!last) return 'idle';
   if (limitedReply(chat)?.id === last.id) return 'limited';
@@ -179,7 +188,12 @@ function written({ messages, startedBy }: Told): string {
   for (const message of messages.slice(asked < 0 ? last : asked + 1)) {
     const text = words(message);
     if (message.role === 'user') {
-      const user = !message.sentBy && !message.senders && !message.fromChat && !message.fromWork;
+      const user =
+        !message.sentBy &&
+        !message.afterStop &&
+        !message.senders &&
+        !message.fromChat &&
+        !message.fromWork;
       theirs = user ? text : '';
     } else if (message.role === 'assistant' && !message.compact && text) {
       if (theirs) parts.push(`The user then wrote there:\n\n${theirs}`, `Its reply:\n\n${text}`);
@@ -211,7 +225,11 @@ export function resultText(chat: Told, account?: string): string {
         ? `${name} has finished. Its reply:\n\n${text}`
         : `${name} has finished without writing an answer.`;
     case 'cancelled':
-      return `${name} was stopped.${wrote}`;
+      if (cutOffReply(chat)?.cutOff?.saved)
+        return `${name} saved where it stood for a restart of the computer, and waits to go on. Once that has restarted, send it a message with chat_message to have it go on.${wrote}`;
+      return cutOffReply(chat)
+        ? `${name} was cut off as the computer or Agent Studio stopped, and waits to go on. Send it a message with chat_message to have it go on.${wrote}`
+        : `${name} was stopped.${wrote}`;
     case 'error':
       return `${name} failed: ${reply?.error?.trim() || 'no reason was reported.'}${wrote}`;
     case 'limited': {
@@ -240,3 +258,19 @@ const startedChat = "Another chat's agent started this chat";
 /** Whether a chat still has those instructions, which a copy of its own has no use for. */
 export const hasStarterInstructions = (instructions: string) =>
   instructions.startsWith(startedChat);
+
+/**
+ * Whether a chat waits for its user to go on from a stop. One that works for a chat goes on with that one,
+ * which `find` finds by its id, where the stop that cut that one off, or one since its reply began, cut it
+ * off too (`cut_off_with` in the core's started_chats.rs).
+ */
+export function waitsAfterStop(
+  chat: Pick<Conversation, 'archived' | 'startedBy' | 'messages'>,
+  find: (id: string) => Pick<Conversation, 'messages'> | undefined,
+): boolean {
+  const cut = chat.archived ? undefined : cutOffReply(chat)?.cutOff;
+  if (!cut) return false;
+  const starter = worksForStarter(chat) ? find(chat.startedBy!.chatId) : undefined;
+  const reply = starter && cutOffReply(starter);
+  return !reply || !(Date.parse(cut.at) >= Date.parse(workSince(reply)));
+}

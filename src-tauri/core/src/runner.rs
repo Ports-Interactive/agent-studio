@@ -34,6 +34,7 @@ const STOPPING_WAIT: Duration = Duration::from_secs(20);
 pub struct Run {
     pub conversation: Option<String>,
     pub cancel: CancellationToken,
+    began: std::time::Instant,
     /// The reply is over and its CLI's process back with the conversation: the app only reads its
     /// account's usage once more, for which a CLI starts and takes seconds, and saves it.
     over: bool,
@@ -46,6 +47,7 @@ impl Run {
     pub fn new(conversation: Option<&str>, cancel: CancellationToken) -> Self {
         Self {
             conversation: conversation.map(Into::into),
+            began: std::time::Instant::now(),
             over: false,
             reads: cancel.child_token(),
             gone: CancellationToken::new(),
@@ -78,6 +80,17 @@ impl Runs {
         let active = self.0.lock().unwrap_or_else(|own| own.into_inner());
         let mut own = active.values().filter(|run| !run.over);
         own.any(|run| run.conversation.as_deref() == Some(conversation))
+    }
+
+    /// The chats that reply here now, each with the run of its reply: the later one where a message
+    /// takes over a reply that waits.
+    pub fn replying(&self) -> HashMap<String, String> {
+        let active = self.0.lock().unwrap_or_else(|own| own.into_inner());
+        let mut own: Vec<_> = active.iter().filter(|(_, run)| !run.over).collect();
+        own.sort_by_key(|(_, run)| run.began);
+        own.into_iter()
+            .filter_map(|(id, run)| Some((run.conversation.clone()?, id.clone())))
+            .collect()
     }
 
     /// The document of the interface `interface`, which a reload of its page replaces.
@@ -749,6 +762,9 @@ async fn run_reply(
     if let (Some(broker), Some(conversation)) = (&reservations, request.conversation_id.as_deref())
     {
         broker.run_started(&request.run_id, conversation);
+        if adopted.is_some() {
+            broker.takes_up(&request.run_id);
+        }
     }
     // A panic in the turn ends the reply with its error, and what follows still runs: its
     // reservations end, its time and file changes are kept (panics.rs). `caught` boxes the turn,
@@ -2073,8 +2089,8 @@ async fn take_turn(
             }
             // Another chat wrote to this one while it only waits: it reads that now. After the
             // output branch too, so a turn the CLI already began takes it with its next call.
-            _ = async { match mail.as_mut() { Some(mail) => mail.arrives().await, None => std::future::pending().await } }, if only_waits && !interrupting => {
-                let Some(messages) = mail.as_ref().and_then(|mail| mail.take()) else { continue };
+            _ = async { match mail.as_mut() { Some(mail) => mail.arrives(false).await, None => std::future::pending().await } }, if only_waits && !interrupting => {
+                let Some(messages) = mail.as_ref().and_then(|mail| mail.read()) else { continue };
                 if waiting.take().is_none() {
                     questions.as_ref().unwrap().workflow.end_waits(crate::providers::workflow_calls::Writer::Chat, Some(&messages));
                     continue;

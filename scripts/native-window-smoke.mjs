@@ -152,11 +152,15 @@ try {
   const above = (rows) => rows.filter((part) => part.y <= group.y && isChat(part));
   assert(above(all).length > 5, `only ${above(all).length} rows are above the last group`);
   await window.press(group);
-  const unfolded = await listed();
-  assert(unfolded.length > all.length, 'the day unfolds nothing');
+  // The first time takes it a moment longer.
+  const unfolded = await until('What the day holds', async () => {
+    const now = await listed();
+    return now.length > all.length && now;
+  });
   assert.deepEqual(above(unfolded), above(all), 'something above moved as it unfolded');
   await picture('day-unfolded');
   await window.press(group);
+  await until('The day folded', async () => (await listed()).length === all.length);
   assert.deepEqual(await listed(), all, 'something moved as it folded');
   await desktop.wheel(...middle, 60);
   await sleep(1000);

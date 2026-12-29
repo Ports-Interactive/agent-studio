@@ -31,7 +31,10 @@ export function pack({ config = {}, bundles, sign = true, env = {} } = {}) {
   const whole = merged(base, config);
   const change = JSON.stringify(config);
   const target = resolve(process.env.CARGO_TARGET_DIR ?? join(native, 'target'));
-  const building = { ...process.env, ...env, CARGO_TARGET_DIR: target };
+  // Without an identity of Apple's a Mac's app is sealed by its own hash, as 1.x's is: what the linker signs is the
+  // program alone, and macOS calls such an app damaged once it was downloaded.
+  const seals = process.platform === 'darwin' && { APPLE_SIGNING_IDENTITY: '-' };
+  const building = { ...seals, ...process.env, ...env, CARGO_TARGET_DIR: target };
   // What the web views show, which the binary holds.
   execFileSync(process.execPath, [join(root, 'scripts/native-web.mjs')], { stdio: 'inherit' });
   execFileSync('cargo', ['build', '--release', '--locked', '--bin', 'agent-studio'], {

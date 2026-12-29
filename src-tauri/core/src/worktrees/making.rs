@@ -53,6 +53,15 @@ impl Makings {
         if let Some(own) = all.get(file) {
             return own.made.clone();
         }
+        // Another chat's, whose id begins alike, and its message as well.
+        let is_there = |own: &Making| {
+            let is_same = own.place.inside(root, &own.root) && own.place.inside(&own.root, root);
+            own.environment_id == environment_id && is_same
+        };
+        if all.values().any(is_there) {
+            let taken = Err(format!("{root} is another chat's."));
+            return futures_util::future::ready(taken).boxed().shared();
+        }
         let (makings, key) = (self.clone(), file.to_owned());
         let task = crate::runtime::spawn(async move {
             let made = crate::panics::caught(work).await;
@@ -83,15 +92,26 @@ impl Makings {
     /// Waits until the folder `path` is there, where it lies in a worktree that is being made. Answers
     /// whether it does.
     async fn ready(&self, environment_id: &str, path: &str) -> bool {
-        let own = {
+        self.first(environment_id, |own| own.place.inside(path, &own.root))
+            .await
+    }
+
+    /// Waits until the worktree that is `called` so is there, where it is being made.
+    pub(super) async fn called(&self, environment_id: &str, called: &str) {
+        let is_it = |own: &Making| own.root.rsplit(['/', '\\']).next() == Some(called);
+        self.first(environment_id, is_it).await;
+    }
+
+    /// Waits for the first of an environment that is the one, and answers whether there was any.
+    async fn first(&self, environment_id: &str, is_it: impl Fn(&Making) -> bool) -> bool {
+        let made = {
             let all = self.lock();
-            let mut all = all.values();
-            let own = all.find(|own| {
-                own.environment_id == environment_id && own.place.inside(path, &own.root)
-            });
-            own.map(|own| own.made.clone())
+            let mut all = all
+                .values()
+                .filter(|own| own.environment_id == environment_id);
+            all.find(|own| is_it(own)).map(|own| own.made.clone())
         };
-        let Some(made) = own else {
+        let Some(made) = made else {
             return false;
         };
         // Whoever reads a folder that could not be made hears so from reading it.
@@ -105,8 +125,12 @@ impl Makings {
 pub async fn ready(app: &crate::App, environment_id: &str, path: &str) {
     let makings = Makings::of(app);
     for _ in 0..LOOKS.1 {
-        let waited = makings.ready(environment_id, path).await;
-        if waited || !super::chats::is_to_come(app, environment_id, path).await {
+        if makings.ready(environment_id, path).await {
+            return;
+        }
+        if !super::chats::is_to_come(app, environment_id, path).await {
+            // It is there, or it began between the two looks.
+            makings.ready(environment_id, path).await;
             return;
         }
         tokio::time::sleep(LOOKS.0).await;
@@ -160,6 +184,16 @@ mod tests {
         // Nothing holds back what lies elsewhere, or has the same path in another environment.
         makings.ready("e", &format!("{ROOT}-2")).await;
         makings.ready("other", &within("app")).await;
+        makings.called("e", "app").await;
+        // And nobody else makes another there meanwhile.
+        let other = makings.make(Path::new("other.json"), of(), work(None, Ok(())));
+        assert_eq!(other.await, Err(format!("{ROOT} is another chat's.")));
+        let elsewhere = ("other", Place::Here, ROOT);
+        let elsewhere = makings.make(Path::new("elsewhere.json"), elsewhere, work(None, Ok(())));
+        assert_eq!(elsewhere.await, Ok(()));
+        let named = makings.clone();
+        let mut named = std::pin::pin!(async move { named.called("e", "fix").await });
+        assert!((&mut named).now_or_never().is_none());
         let reads = makings.clone();
         let mut reads = std::pin::pin!(async move { reads.ready("e", &within("app")).await });
         assert!((&mut reads).now_or_never().is_none());
@@ -169,10 +203,15 @@ mod tests {
         assert_eq!(first.await, Err("No room.".into()));
         assert_eq!(second.await, Err("No room.".into()));
         reads.await;
-        assert_eq!(begun.load(Ordering::SeqCst), 1);
+        named.await;
+        assert_eq!(
+            begun.load(Ordering::SeqCst),
+            2,
+            "the first and the one elsewhere"
+        );
         assert!(makings.under_way(file).is_none());
         assert_eq!(makings.make(file, of(), work(None, Ok(()))).await, Ok(()));
-        assert_eq!(begun.load(Ordering::SeqCst), 2);
+        assert_eq!(begun.load(Ordering::SeqCst), 3);
         makings.ready("e", &within("app")).await;
     }
 

@@ -223,6 +223,16 @@ impl Starts {
         }
     }
 
+    /// Forgets where worktrees go, which was read with each repository: until one is read again, its
+    /// computer makes a chat's worktree before the chat starts, and says where.
+    pub fn forget_places(&mut self, cx: &mut Context<Self>) {
+        for known in self.known.values_mut() {
+            Arc::make_mut(&mut known.repository).apart = None;
+        }
+        self.shown = None;
+        self.follow(cx);
+    }
+
     /// Reads a folder's repository. One that cannot be read stays as it was.
     fn read(&mut self, folder: &Location, cx: &mut Context<Self>) -> Reading {
         let key = folder.key();

@@ -35,6 +35,12 @@ pub fn prepare(text: &str, cx: &mut App) -> Task<Result<Option<Prepared>, String
     starts.update(cx, |starts, cx| starts.prepare(text, cx))
 }
 
+/// New worktrees go to another folder from now on, which their computer tells with each repository.
+pub fn moved(cx: &mut App) {
+    let starts = Starts::of(cx);
+    starts.update(cx, |starts, cx| starts.forget_places(cx));
+}
+
 /// What is being prepared for the new chat the window shows. Until it is over, that chat's text,
 /// tools, folder and send button wait.
 pub fn preparing(cx: &App) -> Option<Preparing> {

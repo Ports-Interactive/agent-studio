@@ -65,8 +65,9 @@ sent, by its name. One the repository has no more gives way to the folder's own 
   the folder's own branch says where the chats without a worktree start.
 
 A message sent before the folder's repository was read waits for the reading, which alone tells where
-the folder is. Where that fails, a branch or a worktree that was asked for is not passed over: the
-message stays in the composer, with the reason.
+the folder is. Where it cannot be read, a branch or a worktree that was asked for is not passed over:
+the message stays in the composer, with the reason. A folder that turns out to be in no repository any
+more starts its chats as they are, since nothing of this shows for it.
 
 A draft goes on from the branch it began with (`lastBranch` of its scratch chat), whatever is chosen
 for others meanwhile, through a restart and on other devices too.
@@ -121,17 +122,26 @@ worktree, and looks like any whose CLI starts.
   the folder tells where a chat's worktree of it goes (`apart`: what stands before and after its
   name), and a window knows that name, from the message and the chat's id (`named` in `chats.rs`, which
   2.0's window calls, and `worktreeAt` in `src/lib/chat-worktrees.ts`). So the chat has its folder and its
-  `worktree` as it is made, for good, and is saved, synced and sent as every other.
+  `worktree` as it is made, for good, and is saved, synced and sent as every other. A message sent
+  before a window has read the folder's repository for the first time waits for that reading, some tenths
+  of a second, and for nothing else.
 - **Its first reply has the worktree made.** The reply's request says what the chat asked for
-  (`own_worktree`), and the computer that runs it makes it before the CLI starts, beside what a reply
-  reads first (`worktrees::for_reply`): it counts as the reply's start-up. It makes one only under the
-  name of that id and in the folders the app keeps worktrees in, the ones it removes them from, and
-  finds out about the branch, the folder in it and the room before it writes anything (`plan`).
-  Whatever reads the chat's folder there meanwhile, such as its files, a console, Model context or its
-  branch, waits for it (`making::ready`).
-- **It is made once**, however many wait for it, and goes on though none does. Stop ends the reply at
-  once and leaves the worktree to the chat's next message; a chat that is deleted takes it along as
-  soon as git let go of it.
+  (`own_worktree`; where an app of before does not, the saved chat does), and the computer that runs it
+  makes it before the CLI starts, beside what a reply reads first (`worktrees::for_reply`): it counts as
+  the reply's start-up. It makes one only under the name of that id and in the folders the app keeps
+  worktrees in, the ones it removes them from, and finds out about the branch, the folder in it and the
+  room before it writes anything (`plan`). Whatever reads the chat's folder there meanwhile, such as its
+  files, a console, Model context or its branch, waits for it (`making::ready`), and for up to three
+  seconds for it to begin, since the chat shows a moment before its reply does.
+- **It is made once**, however many wait for it, and goes on though none does. It is known to be on its
+  way before anything else of the reply goes on, so Stop ends the reply at once and leaves the worktree
+  to the chat's next message, and a chat that is deleted, however soon, takes it along once git let go
+  of it.
+- **Its folder is its own.** The app makes it itself, and only where there is none, before git fills it
+  (`make_folder`), so what it clears after a checkout that failed is what git left there. Of two chats
+  whose ids begin alike, and their messages as well, the second is told that the folder is another
+  chat's. A folder of which this computer has no record is worked in only where git says that it is a
+  checkout of the chat's own project.
 - **One that could not be made** ends the reply with the reason: git's, that its branch is gone, or
   that it does not fit. Retry or the next message has it made anew.
 - **An app that ends while git works** goes on at the chat's next message with a worktree that git
@@ -139,7 +149,8 @@ worktree, and looks like any whose CLI starts.
   there is the app's only while the worktree's record says that it was being made (`making`) and git
   answers there for that repository and branch (`stands`). Anything else, as what somebody put where a
   worktree was removed, stays: the chat's next message says that it is there, and deleting the chat
-  leaves it, another worktree of the same repository with its files too.
+  leaves it, another worktree of the same repository with its files too. What names of its own the app
+  uses beside a worktree, `<name>.removing` and `<name>.copying`, it takes for its own.
 
 An app of before 2.0.5 does not tell where a worktree goes, so a chat on such a computer starts as
 every one did: the composer says that the worktree is being made, with Cancel, which removes what was
@@ -165,7 +176,7 @@ to 4 KiB blocks. It compares that, times the worktrees to make, with the free sp
 the disk's, and in a WSL distribution the less of the distribution's own and that of the Windows
 drive holding its virtual disk (the `BasePath` Windows registered it in), which grows into it.
 Worktrees that cannot fit are refused in seconds, before anything is written, with what they need
-and what is free, and, on this computer's own system, that Settings → Worktrees can keep them on
+and what is free, and, on this computer's own system, that Settings → Worktrees can keep new ones on
 another disk. A measurement that fails decides nothing. Git's own failures name a full disk once
 and, past three reasons, count the rest (`git_error`).
 
@@ -177,7 +188,10 @@ there or is inside a git repository, whose checkout would hold the worktrees, is
 reason, in the picker. The choice is the computer's own, in app data `worktree-folder.json`, never
 synced or exported; WSL distributions keep theirs in the distribution. Worktrees made before stay
 where they are, and they are still removed from there: a removal reaches the app's own folder and
-any `agent-studio-worktrees` above the worktree, and nothing outside them (`made_here`).
+any `agent-studio-worktrees` above the worktree, and nothing outside them (`made_here`). The window
+that changes the folder forgets where it was at once; another device learns it as it next reads the
+repository, and a chat it starts before that goes where they were kept until then. A chat that has begun
+stays with the disk it began on, also where that had no room for its worktree.
 
 ## The chat
 
@@ -219,7 +233,9 @@ worktrees no chat works in, as when its window closed while one was made, unless
 ## Other computers
 
 The computer that has the folder keeps a record of each worktree it made in app data
-`chat-worktrees/<id>.json`, so a window names a worktree by its id, never by a path. Other devices
+`chat-worktrees/<id>.json`, so a window names a worktree by its id, never by a path. The one path it
+says is that of a chat whose worktree is yet to be made, which its computer takes only as described
+[above](#the-chat-shows-at-once). Other devices
 ask it through the relay's `repository` job, checked strictly by the relay and by that computer
 (`repositoryRequestSchema`), and only once its heartbeat says `repositories`, which needs both its
 app and the relay to know of them.

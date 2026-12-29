@@ -557,10 +557,11 @@ async fn run_reply(
     connection_id: Option<String>,
     adopted: Option<crate::pool::Process>,
 ) -> Result<String, String> {
-    // A turn the CLI began by itself runs in its folder already.
-    let worktree = match adopted {
-        Some(_) => None,
-        None => crate::worktrees::for_reply(&app, &request),
+    // A turn the CLI began by itself runs in its folder already, and one that was stopped by now, as with
+    // its chat's deletion, needs none.
+    let worktree = match adopted.is_some() || cancel.is_cancelled() {
+        true => None,
+        false => crate::worktrees::for_reply(&app, &request),
     };
     let usage_revision = AtomicU64::new(0);
     let changes = Arc::new(Mutex::new(None));

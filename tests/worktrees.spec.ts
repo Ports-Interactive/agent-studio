@@ -223,6 +223,25 @@ test('a new chat shows as it is sent, before its worktree is there', async ({ pa
   expect(await folders(page)).toEqual(['studio']);
 });
 
+test('a new chat goes where worktrees are kept once Settings changed that', async ({ page }) => {
+  const kept = (folder: string) => ({ ...repository, apart: { before: `${folder}\\`, after: '' } });
+  await open(page, kept('D:\\Trees\\studio'));
+  await chooseWorktree(page);
+  await keep(page, 'test-repository', kept(worktrees));
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  const section = page.getByRole('region', { name: 'Worktrees', exact: true });
+  await section.getByRole('button', { name: 'Change', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Choose a folder' });
+  await dialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await settings.click();
+  await composer(page).fill('Fix it');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect((await requests(page))[0].location?.path).toContain(`${worktrees}\\fix-it-`);
+});
+
 test('a worktree chosen is not passed over where its folder could not be read', async ({ page }) => {
   await open(page);
   await chooseWorktree(page);

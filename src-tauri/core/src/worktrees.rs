@@ -317,6 +317,33 @@ async fn contents(place: &Place, path: &str) -> Option<String> {
     }
 }
 
+/// Makes the folder `path`, and tells whether it did: not where there is one already, whoever made that.
+async fn make_folder(place: &Place, path: &str) -> Result<bool, ()> {
+    match place {
+        Place::Here => {
+            let path = Path::new(path);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|_| ())?;
+            }
+            match std::fs::create_dir(path) {
+                Ok(()) => Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+                Err(_) => Err(()),
+            }
+        }
+        Place::Wsl(distribution) => {
+            const MAKES: &str = r#"mkdir -p -- "$(dirname -- "$1")" && mkdir -- "$1""#;
+            if wsl_run(distribution, "sh", &["-c", MAKES, "sh", path]).await {
+                return Ok(true);
+            }
+            match exists(place, path).await {
+                true => Ok(false),
+                false => Err(()),
+            }
+        }
+    }
+}
+
 /// Whether a program works in the folder `path` or below it, as far as Linux tells. Windows moves no such
 /// folder, which tells by itself.
 async fn is_in_use(place: &Place, path: &str) -> bool {
@@ -1098,16 +1125,21 @@ pub fn for_reply(
     app: &crate::App,
     request: &crate::providers::RunRequest,
 ) -> Option<tokio::task::JoinHandle<Result<Option<String>, String>>> {
-    if !request.tools_enabled() || request.conversation_id.is_none() {
-        return None;
-    }
-    let (app, location, own) = (
-        app.clone(),
-        request.location.clone()?,
-        request.own_worktree.clone(),
-    );
+    let chat = request.conversation_id.clone();
+    let chat = chat.filter(|_| request.tools_enabled())?;
+    let location = request.location.clone()?;
+    let own = request.own_worktree.as_ref();
+    // On its way from here on: whoever stops this reply and deletes its chat finds it so.
+    let (made, is_told) = (chats::restore(app, &location, own), own.is_some());
+    let app = app.clone();
     Some(crate::runtime::spawn(crate::panics::caught(async move {
-        chats::restore(&app, &location, own.as_ref()).await?;
+        made.await?;
+        // An app of before 2.0.5 does not say in its request what the chat asked for.
+        let at = (&*location.environment_id, &*location.path);
+        if !is_told && chats::is_to_come(&app, at.0, at.1).await {
+            let own = chats::saved(&app, &chat).await;
+            chats::restore(&app, &location, own.as_ref()).await?;
+        }
         Ok(note(&data(&app)?, &location))
     })))
 }
@@ -1626,7 +1658,7 @@ mod tests {
         assert!(
             error.starts_with("3 worktrees of this folder need ")
                 && error.ends_with(
-                    " has 1 MB free. Settings → Worktrees can keep them on another disk."
+                    " has 1 MB free. Settings → Worktrees can keep new ones on another disk."
                 ),
             "{error}"
         );

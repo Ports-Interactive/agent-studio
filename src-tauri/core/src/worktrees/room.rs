@@ -270,7 +270,7 @@ fn refusal(count: u64, needed: u64, free: u64, disk: &str, elsewhere: bool) -> S
         size(free)
     );
     if elsewhere {
-        text.push_str(" Settings → Worktrees can keep them on another disk.");
+        text.push_str(" Settings → Worktrees can keep new ones on another disk.");
     }
     text
 }
@@ -327,7 +327,7 @@ mod tests {
     fn a_refusal_says_what_is_needed_and_where() {
         assert_eq!(
             refusal(3, 107_800_000_000, 28_100_000_000, "C:", true),
-            "3 worktrees of this folder need 100.4 GB, and C: has 26.2 GB free. Settings → Worktrees can keep them on another disk."
+            "3 worktrees of this folder need 100.4 GB, and C: has 26.2 GB free. Settings → Worktrees can keep new ones on another disk."
         );
         assert_eq!(
             refusal(1, 2_000_000, 1_000_000, "Ubuntu", false),

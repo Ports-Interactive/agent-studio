@@ -39,6 +39,7 @@
     saveAutoCompactDefault,
     idleCompactTokens,
     setIdleCompactTokens,
+    worktreesMoved,
   }: {
     paired: boolean;
     workspaceSession?: number;
@@ -71,6 +72,8 @@
     /** From which context this computer's idle Claude chats compact; the desktop app only. */
     idleCompactTokens?: number;
     setIdleCompactTokens: (tokens: number | undefined) => Promise<void>;
+    /** New worktrees of this computer go to another folder from now on. */
+    worktreesMoved: () => void;
   } = $props();
   let busy = $state(false);
   let error = $state('');
@@ -101,7 +104,7 @@
         />{/if}
       {#if desktop()}<BackgroundSettings />
         <ReservationSettings />
-        <WorktreeSettings />
+        <WorktreeSettings moved={worktreesMoved} />
         <AppUpdates status={appUpdate} restart={restartToUpdate} />
         <CliUpdates updates={cliUpdates} apply={applyCliUpdates} {environmentName} />{/if}
       <NewChatSettings

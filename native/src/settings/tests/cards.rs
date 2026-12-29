@@ -2,11 +2,12 @@
 use super::*;
 use crate::{
     identity::{PRODUCT_NAME, VERSION},
-    model::{Place, next::Start},
+    model::{Location, Place, next::Start},
     settings::{Tells, changelog, tells_of},
     testing::{dead, focused, silent},
     updates::{Channel, Phase},
 };
+use futures::FutureExt as _;
 use std::time::Duration;
 
 /// tests/desktop-notifications.spec.ts
@@ -134,6 +135,53 @@ fn worktrees_go_back_to_the_apps_own_folder(cx: &mut TestAppContext) {
     // Another is chosen as a chat's folder is.
     click("change-folder", cx);
     assert_eq!(over(cx), 1);
+}
+
+/// A chat that is sent before its folder was read again goes to no folder of before.
+#[gpui_kit::test]
+fn a_new_chat_goes_where_worktrees_are_kept_from_then_on(cx: &mut TestAppContext) {
+    let mut workspace = computer();
+    workspace["answers"]["worktree_folder"] =
+        json!({ "chosen": "D:\\Trees", "path": "D:\\Trees\\agent-studio-worktrees" });
+    workspace["preferences"]["worktreeFolders"] = json!(["pc/win/win/C:\\code"]);
+    let (Behind { app, .. }, cx) = open("computer", workspace, cx);
+    app.answers("set_worktree_folder", |_| {
+        Ok(json!({ "path": "C:\\Data\\worktrees" }))
+    });
+    app.answers("manage_repository", |_| {
+        Ok(
+            json!({ "repository": true, "current": "main", "branches": [{ "name": "main" }],
+            "apart": { "before": "D:\\Trees\\agent-studio-worktrees\\code\\", "after": "" } }),
+        )
+    });
+    // Whether a chat that is sent now starts at once, where its worktree is to be.
+    let starts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let model = cx.model().clone();
+            let start = Start {
+                location: Some(Location {
+                    computer_id: "pc".into(),
+                    environment_id: "win".into(),
+                    path: "C:\\code".into(),
+                    ..Location::default()
+                }),
+                ..Start::default()
+            };
+            model.next.update(cx, |next, cx| next.start(start, cx));
+            model.nav.update(cx, |nav, cx| nav.go(Place::NewChat, cx));
+            crate::worktrees::look_again(cx);
+        });
+        settle(cx);
+        let start = cx.update(|_, cx| crate::worktrees::prepare("Fix it", cx).now_or_never());
+        start.is_some_and(|start| start.unwrap().unwrap().worktree.is_some())
+    };
+    assert!(starts(cx));
+    app.holds("manage_repository");
+    assert!(starts(cx), "it was read before");
+    cx.update(|_, cx| frame::go_setting("computer", cx));
+    settle(cx);
+    click("default-folder", cx);
+    assert!(!starts(cx), "its computer is asked first");
 }
 
 /// tests/app-updates.spec.ts

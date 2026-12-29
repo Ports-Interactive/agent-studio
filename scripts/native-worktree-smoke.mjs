@@ -214,6 +214,8 @@ try {
   await until('The end of the making', () => !record(chat.id).removed, 60_000);
   const made = Date.now() - at;
   assert(began < 1_000, `the window had the chat after ${began} ms`);
+  const late = seen - without.seen;
+  assert(late < 1_000, `its chat showed ${late} ms later than one with no worktree`);
   pass(
     `the window had the chat ${began} ms after the press and it was seen by ${seen} ms, one with no ` +
       `worktree after ${without.began} and by ${without.seen}; the worktree, which it waited for until now, ` +

@@ -7853,6 +7853,11 @@
   $effect(() => {
     if (branchPickerOpen) untrack(() => startFolder && void repositories.read(startFolder));
   });
+  // New worktrees go to another folder from now on, which their computer tells with each repository.
+  function worktreesMoved() {
+    repositories.clear();
+    if (startFolder) void repositories.read(startFolder);
+  }
   function chooseWorktree(apart: boolean) {
     if (!startFolder) return;
     draftWorktree = apart;
@@ -13669,6 +13674,7 @@
           idleCompactTokens={workspace.preferences.idleCompactTokens}
           {setIdleCompactTokens}
           importChats={desktop() ? openImport : undefined}
+          {worktreesMoved}
         />
       {/key}
       </div>

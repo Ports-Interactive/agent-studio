@@ -1,4 +1,4 @@
-//! Workflows (docs/WORKFLOWS.md), run by the app: ticket 7 of docs/RUST-MIGRATION.md. The window
+//! Workflows (docs/promises/workflows.md), run by the app: docs/decisions/one-core.md. The window
 //! drove them until then (src/lib/workflow-client.svelte.ts and the engine it runs), and still does
 //! in an app that does not say it runs them, as the browser tests' mocks. Change both together:
 //! `differential_tests.rs` compares this module with the window's rules and engine.

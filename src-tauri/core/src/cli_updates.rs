@@ -1,4 +1,5 @@
-//! Keep the Claude Code, Codex and Antigravity CLIs current on this computer. See docs/UPDATES.md.
+//! Keep the Claude Code, Codex and Antigravity CLIs current on this computer. See
+//! docs/promises/updates.md.
 //!
 //! Claude Code and Codex update themselves only from their interactive terminals, and Agent Studio
 //! always runs them headless, so one used through Agent Studio alone kept the version it was
@@ -13,7 +14,9 @@
 //! of this app runs them. Antigravity CLI updates itself, but its updater opens a console window
 //! on Windows each time it runs, so every agy this app starts has it off
 //! (`providers::AGY_NO_AUTO_UPDATE`) and `agy update` runs here instead, for this computer's agy
-//! only: an agy inside WSL keeps its own updater.
+//! only: an agy inside WSL keeps its own updater. It takes no notice of that switch, and waits for
+//! nothing: it renames the agy that runs, puts the new one in its place, and deletes the renamed
+//! one the next time.
 use crate::providers::Executable;
 use crate::App;
 use serde::{Deserialize, Serialize};

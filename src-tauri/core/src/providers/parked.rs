@@ -1,11 +1,11 @@
 //! What a parked Claude process asks while no reply runs (`pool::Lent`). Between replies the CLI
 //! can start a turn of its own, for a background task's report or a message from another session,
-//! which nobody follows: its text is never shown. Whatever such a turn asks the host is answered
-//! here as a running reply would refuse it, so that the turn never waits for an answer that cannot
-//! come (requested 2026-11-25): hook callbacks with no opinion, so its commands run; calls of Agent
-//! Studio's own tools with an error that says why; permission prompts denied; and an MCP server's
-//! form cancelled. What only the reply that launched the process can give, the list of its tools
-//! and their start, is left unanswered.
+//! which becomes a reply of the chat once what began it shows (`peer_replies`). Whatever a turn asks
+//! before that, or one that no reply takes, is answered here as a running reply would refuse it, so
+//! that the turn never waits for an answer that cannot come (requested 2026-11-25): hook callbacks
+//! with no opinion, so its commands run; calls of Agent Studio's own tools with an error that says
+//! why; permission prompts denied; and an MCP server's form cancelled. What only the reply that
+//! launched the process can give, the list of its tools and their start, is left unanswered.
 use serde_json::{json, Value};
 
 /// What the turn hears when it asks for what only a reply can give.

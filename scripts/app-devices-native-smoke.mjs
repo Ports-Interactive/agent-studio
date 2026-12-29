@@ -1,5 +1,5 @@
 // Opt-in check, in a real build, of the app answering the other devices itself
-// (docs/RUST-MIGRATION.md, ticket 6; src-tauri/core/src/devices.rs): a phone on the relay starts a
+// (docs/decisions/one-core.md; src-tauri/core/src/devices.rs): a phone on the relay starts a
 // chat on this computer, which the window shows as it goes; then the window holds no page, and the
 // phone starts another, stops a third, lists a folder and opens a sign-in all the same; then the
 // app starts again with a window that runs nothing, connects to the relay by itself and answers

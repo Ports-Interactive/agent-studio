@@ -1,4 +1,4 @@
-// Release tooling for signed desktop updates. See docs/UPDATES.md.
+// Release tooling for signed desktop updates. See docs/standards/releases.md.
 //
 //   node scripts/release.ts version                 Print the app version; fail if files disagree.
 //   node scripts/release.ts version <x.y.z|patch|minor|major>
@@ -237,7 +237,7 @@ const kinds: {
   },
   {
     // The server built without a webview (src-tauri/server), which the VPS runs as its host
-    // (docs/DEPLOYMENT.md). No installed app updates from it, but the VPS accepts it only signed
+    // (docs/standards/vps.md). No installed app updates from it, but the VPS accepts it only signed
     // for its version, as it does the installer.
     kind: 'server',
     pattern: /^agent-studio-server$/,

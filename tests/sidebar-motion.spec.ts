@@ -541,7 +541,7 @@ test('the computer marks move while their state lasts: the hourglass turns and t
 
 // How many times the window works out its styles in a second. What moves on the window's own
 // thread, such as an icon by itself or a box that two animations turn, has it do so at every frame,
-// with the rest of what a frame takes (docs/PERFORMANCE.md).
+// with the rest of what a frame takes (docs/standards/performance.md).
 async function restyles(page: Page) {
   const session = await page.context().newCDPSession(page);
   await session.send('Performance.enable');

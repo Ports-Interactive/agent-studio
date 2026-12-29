@@ -1,7 +1,7 @@
 // Whether the desktop app still answers this window. On 2026-10-08 every call from the page went
 // unanswered for an hour while replies ran on in the app: saves, sends, the window's own buttons.
 // The page then only looked alive. These checks show it at once, and keep a record of the calls
-// left waiting for docs/DIAGNOSTICS.md (src-tauri/src/watchdog.rs keeps the app's own).
+// left waiting for docs/standards/diagnostics.md (src-tauri/src/watchdog.rs keeps the app's own).
 import { invoke as tauriInvoke, type InvokeOptions } from '@tauri-apps/api/core';
 
 type Waiting = { command: string; since: number };

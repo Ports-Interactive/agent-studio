@@ -11,7 +11,7 @@ paths:
 
 # Rewind, undo of edits, fork and import
 
-docs/NATIVE-SESSIONS.md has the whole of it.
+docs/promises/sessions.md has what its user counts on, docs/decisions/rewind-and-fork-from-a-copy.md why. Try a change with a real CLI: `installed_claude_rewinds_and_forks_keep_their_native_context`, and the same of Codex.
 
 **Rewind** goes back at once, without a question, puts the message back into the composer ahead of any draft, and can be undone until the next message.
 

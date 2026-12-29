@@ -2,9 +2,9 @@
 //!
 //! On Windows the count is a taskbar overlay set through Explorer's taskbar (ITaskbarList3),
 //! which waits for Explorer to answer. The window thread never makes that call: while it waits,
-//! the window's buttons, its dragging and every call from the page wait with it
-//! (docs/DIAGNOSTICS.md). A thread of its own sets the newest count; a count asked for while one
-//! is being set waits for that call, and the counts in between are skipped.
+//! the window's buttons, its dragging and every call from the page wait with it. A thread of its
+//! own sets the newest count; a count asked for while one is being set waits for that call, and the
+//! counts in between are skipped.
 #[cfg(any(windows, test))]
 use std::sync::{
     atomic::{AtomicIsize, Ordering},

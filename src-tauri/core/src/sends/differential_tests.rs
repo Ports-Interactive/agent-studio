@@ -1,5 +1,5 @@
 //! The window's rules for sending a message and this module's, on the same cases
-//! (docs/RUST-MIGRATION.md): each line of a file names a rule, what it was given and what the
+//! (docs/decisions/one-core.md): each line of a file names a rule, what it was given and what the
 //! window's answered. `node scripts/send-cases.mjs <file.jsonl>` records those the window's unit tests
 //! ask, and src/lib/send-cases.test.ts what the window makes of a copy of real chats, whose folder
 //! `SEND_CASES_CHATS` names; then `SEND_CASES=<file.jsonl> cargo test -p agent-studio-core

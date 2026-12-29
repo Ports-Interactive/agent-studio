@@ -4,7 +4,7 @@ paths:
   - "src/service-worker.ts"
   - "relay/{server,web,downloads,sessions}.ts"
   - "src/lib/components/{WorkspaceLogin,InstallOptions,BrowserStatus}.svelte"
-  - "docs/MOBILE.md"
+  - "docs/promises/sync-and-phone.md"
 ---
 
 # Agent Studio Viewer, the page on the phone

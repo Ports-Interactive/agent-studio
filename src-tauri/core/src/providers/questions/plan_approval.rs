@@ -1,5 +1,7 @@
 //! Native plan-mode decisions use the existing authenticated question channel,
 //! with a strict two-action contract and no caller-supplied permission rules.
+//! What else Claude Code asks for is refused, without a button to allow it:
+//! docs/decisions/a-dangerous-removal-stays-refused.md.
 use super::*;
 
 #[derive(Clone, Debug, Serialize)]

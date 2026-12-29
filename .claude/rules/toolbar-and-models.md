@@ -12,7 +12,7 @@ paths:
 # The chat's toolbar, pickers and model marks
 
 - **Every dropdown is the app's own picker** (`ChoicePicker`, `kit::pick`), never a native `select`, with its keys and accessible names.
-- **Agent offers what the chosen computer has.** Leave out what is known not to be there, say No agents when there is none, and never show an empty button or an option nobody chose. A chat that has begun keeps its agent.
+- **Agent offers what the chosen computer has.** Leave out what is known not to be there, say No agents when there is none, and never show an empty button or an option nobody chose. Several accounts of an agent are chosen within it, never in a row of their own. A chat that has begun keeps its agent.
 - **Model and Reasoning stand beside the send button** (the owner's words), in that order, and never move from under the pointer as a reply begins or ends. They choose for the next message.
 - **The send button stops a running reply** while nothing is written, and queues once something is. A double click does one thing: Stop answers only half a second after it shows.
 - **Reasoning is a slider** of the model's own levels. Each step counts at once, and a level the model no longer has stays in its place for a chat that has it.

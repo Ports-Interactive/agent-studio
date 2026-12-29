@@ -6,7 +6,7 @@ import type { ResultKind } from './started-by.ts';
 export type { ResultKind, Sender, StartedBy } from './started-by.ts';
 
 /**
- * Chats agents start (docs/CAPABILITIES.md, Chats agents start; requested 2026-12-20: "I would like
+ * Chats agents start (docs/promises/agents-and-chats.md; requested 2026-12-20: "I would like
  * the agents to be able to start new chats, but they would show as subchats by default
  * (associated), in this way they can start reviews, make assets or call other providers, use other
  * account models when usage limit is near, without needing to use a entire workflow for this"). An

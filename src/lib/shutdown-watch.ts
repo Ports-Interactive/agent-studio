@@ -5,8 +5,8 @@ import type { AutoContinue } from './usage-limits';
 /**
  * Shut down when chats finish (requested 2026-11-03: "Create a button that watches when enabled,
  * wait for all chats to finish then turn off the PC automatically", to leave the computer working
- * through the night; docs/BACKGROUND.md). While the watch is on, the window looks at the work this
- * computer still has to do; once none is left it counts down for a minute, which new work or
+ * through the night; docs/promises/desktop.md). While the watch is on, the window looks at the work
+ * this computer still has to do; once none is left it counts down for a minute, which new work or
  * Cancel ends, then saves and asks the app to turn the computer off (src-tauri/core/src/shutdown.rs),
  * which refuses while a reply runs here.
  */

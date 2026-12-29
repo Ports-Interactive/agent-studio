@@ -1,4 +1,4 @@
-//! Agent Studio as a server, with no window (docs/RUST-MIGRATION.md, ticket 8): the app's core
+//! Agent Studio as a server, with no window (docs/decisions/one-core.md): the app's core
 //! alone, built without Tauri, so a server runs it with neither a webview nor a display. It is the
 //! desktop app's server mode (`AGENT_STUDIO_SERVER=1`, src-tauri/core/src/server.rs) without the
 //! window around it: the same settings from its service, the same data folder, and the same answers

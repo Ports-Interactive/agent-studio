@@ -9,7 +9,7 @@ import type { Conversation, Message } from '../src/lib/domain';
 
 // The Viewer holds chats without the work their replies recorded, nor the source of the pages
 // they showed, which the relay keeps, and reads a chat whole to show it (src/lib/light-chats.ts,
-// docs/MOBILE.md).
+// docs/decisions/the-phone-is-only-a-viewer.md).
 const command = 'npm run build -- --mode viewer-check';
 const changed = 'src/viewer-check.ts';
 const pageText = 'The whole report, kept on the relay.';

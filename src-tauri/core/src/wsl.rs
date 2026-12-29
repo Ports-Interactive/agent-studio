@@ -1,4 +1,5 @@
-//! Read-only WSL inventory. Listing distributions never starts a Linux environment.
+//! The WSL distributions of this computer. Listing them never starts one. Whatever runs in one does,
+//! looking for its CLIs (`installations`) too, which the windows do for every distribution at once.
 use serde::Serialize;
 use std::future::Future;
 use std::sync::Arc;

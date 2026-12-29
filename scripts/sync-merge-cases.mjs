@@ -1,5 +1,5 @@
 // Records every merge the window's unit tests make, for the app's port of the merge rules to be
-// compared with (src-tauri/core/src/relay_sync/differential_tests.rs, docs/RUST-MIGRATION.md):
+// compared with (src-tauri/core/src/relay_sync/differential_tests.rs, docs/decisions/one-core.md):
 //
 //   node scripts/sync-merge-cases.mjs <cases.jsonl>
 //   RELAY_SYNC_CASES=<cases.jsonl> cargo test -p agent-studio-core differential -- --ignored

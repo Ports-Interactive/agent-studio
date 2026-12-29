@@ -1,4 +1,4 @@
-//! A server with no window (docs/RUST-MIGRATION.md, ticket 8): what its start changes in the chats
+//! A server with no window (docs/decisions/one-core.md): what its start changes in the chats
 //! it saved before anything runs, the computer a new server registers, and a reply nothing runs that
 //! it ends, through a relay that answers as relay/server.ts does. A stage stands in the place of the
 //! agents' CLIs (sends/tests.rs).

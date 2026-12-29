@@ -3,7 +3,7 @@
 
   Components read semantic tokens only (surfaces, text, borders, accent, status).
   Raw hex values belong here, never in component styles. Settings → Appearance writes the tokens
-  the user changed over these on the root element. See docs/DESIGN-SYSTEM.md.
+  the user changed over these on the root element. See docs/standards/design-system.md.
 */
 @import './fonts.css';
 

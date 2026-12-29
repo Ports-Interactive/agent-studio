@@ -1,5 +1,9 @@
 // Isolated native app only. Two connection identities share the existing CLI login;
 // the separate protocol probe covers physically distinct profile stores without model calls.
+// Takes one of three words: `switch` (what a tool found is known after two changes of account), `compact`
+// (also after a compaction), or `shared` (a source's instructions, memories and skills are read, and gone once
+// sharing ends), with STUDIO_QA_DATA naming the app's data folder and STUDIO_QA_WSL a distribution to write
+// its sources through where the calling shell keeps an AppData of its own. Real replies, so it costs.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, readFile, writeFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

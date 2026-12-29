@@ -10,8 +10,7 @@ paths:
   - "native/src/settings/worktrees.rs"
   - "scripts/native-worktree-smoke.mjs"
   - "src/lib/components/{ComparisonView,ComparisonDialog,CompareRuns,ChatStart,WorktreeDialog,WorktreeSettings,SwitchBranchDialog}.svelte"
-  - "docs/WORKTREES.md"
-  - "docs/COMPARISONS.md"
+  - "docs/promises/worktrees.md"
 ---
 
 # Comparisons, branches and worktrees
@@ -40,6 +39,6 @@ paths:
 
 - No judge and no scores, at most the owner's pick (the owner's words).
 - Runs in a project start from one snapshot of the folder, made through an index of its own: the user's index, stash, branches and files stay untouched. Apply puts a run's changes into the folder whole or not at all.
-- The lists, the badge and alerts treat a comparison as one. Move to history and deletion take every run.
+- The lists, the badge and alerts treat a comparison as one. Move to history and deletion take every run, and deletion their worktrees and branches by force.
 
-Run `node scripts/native-worktree-smoke.mjs`, a real Claude over a checkout that takes git seconds, after a change to any of this.
+Run `node scripts/native-worktree-smoke.mjs`, a real Claude over a checkout that takes git seconds, after a change to any of this. In 1.x's window it is `scripts/chat-worktrees-native-smoke.mjs`, for comparisons `scripts/comparisons-native-smoke.mjs`.

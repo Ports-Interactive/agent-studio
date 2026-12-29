@@ -1,6 +1,6 @@
 // Records what the window's rules for sending a message answer in its unit tests, for the app's port
 // of those rules to be compared with (src-tauri/core/src/sends/differential_tests.rs,
-// docs/RUST-MIGRATION.md):
+// docs/decisions/one-core.md):
 //
 //   node scripts/send-cases.mjs <cases.jsonl>
 //   SEND_CASES=<cases.jsonl> cargo test -p agent-studio-core sends::differential -- --ignored

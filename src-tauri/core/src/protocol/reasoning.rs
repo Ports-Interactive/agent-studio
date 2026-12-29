@@ -1,5 +1,7 @@
 //! Only provider-exposed parent reasoning text. Signatures, encrypted and redacted
 //! payloads never enter the display channel or the answer/prompt text.
+//! Claude Code counts thinking tokens of some models without handing on their text
+//! (anthropics/claude-code#82896). Nothing stands in for what is missing.
 use super::RunEvent;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};

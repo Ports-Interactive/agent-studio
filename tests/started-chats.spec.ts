@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 
-// Chats agents start (docs/CAPABILITIES.md, Chats agents start; src/lib/started-chats.ts), on the
+// Chats agents start (docs/promises/agents-and-chats.md; src/lib/started-chats.ts), on the
 // desktop mock, whose replies wait until a test finishes them: a chat's agent starts others with
 // chat_start, which lie under its row, and goes on with what they bring.
 

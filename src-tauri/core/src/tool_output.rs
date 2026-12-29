@@ -2,6 +2,7 @@
 //! for as long as their conversation exists. Commands and result sizes travel with the synced
 //! activity record; text and images stay here and are read on demand through transport, so the
 //! workspace and relay sync never carry them.
+//! Why not: docs/decisions/results-stay-on-their-computer.md.
 //!
 //! Layout: `tool-output/<run id>/run.json` (conversation, start, bytes) and one folder per
 //! call, named by a name-based UUID of the call's activity ID, holding `stdout.txt` and

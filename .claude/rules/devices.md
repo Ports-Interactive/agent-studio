@@ -20,3 +20,4 @@ paths:
 - The device that asks for a reply publishes the chat first. The app lets a sync bring it, for ten seconds at most, and runs the reply whatever comes.
 - A window does for it only what a window can, such as drawing a 3D model.
 - The page's own path (`relayTail`, `executeJob`, `retainRunEvent`) stays for an app that says it does not answer devices. Change both together: `node scripts/job-event-cases.mjs` records the page's and `devices/differential_tests.rs` compares them, only when asked.
+- **A new request, or a new field of one, reaches another computer only once the VPS runs a release that knows it:** until then the relay refuses it. Say so where a development build is tried with the phone.

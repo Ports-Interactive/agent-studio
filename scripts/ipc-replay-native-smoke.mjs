@@ -1,11 +1,11 @@
-// Isolated native app -> a call the window sends twice runs once (docs/DIAGNOSTICS.md). A real
-// reply whose `run_agent` fetch fails partway, as every call in flight did on 2026-10-11, is sent
-// again by Tauri through postMessage and still finishes as one reply; the page records the move
-// as an ipcFallback report; and images still store and read back through postMessage. Build with
-// scripts/native-ipc-replay.tauri.json and pass the executable in IPC_REPLAY_QA_EXECUTABLE. The
-// reply uses the first signed-in Codex or Claude login on this computer, in a disposable folder.
-// IPC_REPLAY_QA_KILL=network fails the fetch the way it may have failed then instead, by ending
-// the QA app's WebView2 network service.
+// Isolated native app -> a call the window sends twice runs once (docs/standards/diagnostics.md). A
+// real reply whose `run_agent` fetch fails partway, as every call in flight did on 2026-10-11, is
+// sent again by Tauri through postMessage and still finishes as one reply; the page records the
+// move as an ipcFallback report; and images still store and read back through postMessage. Build
+// with scripts/native-ipc-replay.tauri.json and pass the executable in IPC_REPLAY_QA_EXECUTABLE.
+// The reply uses the first signed-in Codex or Claude login on this computer, in a disposable
+// folder. IPC_REPLAY_QA_KILL=network fails the fetch the way it may have failed then instead, by
+// ending the QA app's WebView2 network service.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';

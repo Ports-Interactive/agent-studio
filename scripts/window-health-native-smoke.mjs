@@ -1,9 +1,9 @@
 // Opt-in check, in a real window, of what the window tells the app about itself and what the app
-// does with it (src-tauri/src/window_health.rs, docs/DIAGNOSTICS.md, 2026-12-09). First on a
-// desktop of its own, which never shows: the page reports the frames it draws, and none while its
-// WebView2's GPU process is held still, which leaves the page running, as the picture froze that
-// evening; Ctrl+R stays every other app's, since the window is in front of nobody there; a window
-// whose WebView2 browser process ends comes back with its chat open; and quitting writes the
+// does with it (src-tauri/src/window_health.rs, docs/standards/diagnostics.md, 2026-12-09). First
+// on a desktop of its own, which never shows: the page reports the frames it draws, and none while
+// its WebView2's GPU process is held still, which leaves the page running, as the picture froze
+// that evening; Ctrl+R stays every other app's, since the window is in front of nobody there; a
+// window whose WebView2 browser process ends comes back with its chat open; and quitting writes the
 // record of the window's last minutes. With --on-screen the same app then starts on the user's
 // own desktop and, once nobody has used the keyboard or pointer for a while, comes to the front
 // for some seconds: Ctrl+R and Reload window in its tray menu build the window again with its

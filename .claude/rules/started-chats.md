@@ -31,7 +31,7 @@ An agent starts another chat with `chat_start`: an ordinary chat, the user's to 
 - A starter whose reply ended has not finished while a chat works for it or ended unheard. It goes on with a message of the results as soon as it may. That message never joins the queue, which is the user's.
 - What it has yet to hear is kept from the moment the chat is seen at work, never from its end: one on another computer ends only by sync, and the starter would count as finished for a moment, with an alert.
 - Never wake an agent over a chat the user stopped, or for one they put away or stopped, or over a workflow's own chats.
-- The app does all of this itself (`started_chats.rs`). The window's copy stays for an app that says it does not: change both together.
+- The app does all of this itself (`started_chats.rs`). The window's copy stays for an app that says it does not: change both together. What a starter has yet to hear is in memory alone and ends with the app.
 
 **The tools.**
 

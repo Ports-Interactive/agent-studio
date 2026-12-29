@@ -2,7 +2,7 @@
 //! it is dark or light, and the fonts this computer has. The page keeps what the user chose
 //! (src/lib/appearance.svelte.ts) and tells the window, which app data keeps for the next start:
 //! the window then opens that way, instead of showing another color until the page has loaded.
-//! See docs/DESIGN-SYSTEM.md.
+//! See docs/standards/design-system.md.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,

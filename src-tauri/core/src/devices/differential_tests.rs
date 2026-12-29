@@ -1,8 +1,8 @@
 //! The window's rules for the events a relay request keeps and this module's, on the same events in
-//! the same order (docs/RUST-MIGRATION.md): each case of a file holds the events a request kept,
-//! the next one and what `retainRunEvent` (src/lib/activity.ts) kept then, or with `follows` the
-//! next event of the case before it. `node scripts/job-event-cases.mjs <file.jsonl>` records those
-//! the window's unit tests keep, then every event those tests apply to a reply, one after the
+//! the same order (docs/decisions/one-core.md): each case of a file holds the events a request
+//! kept, the next one and what `retainRunEvent` (src/lib/activity.ts) kept then, or with `follows`
+//! the next event of the case before it. `node scripts/job-event-cases.mjs <file.jsonl>` records
+//! those the window's unit tests keep, then every event those tests apply to a reply, one after the
 //! other, as a long reply reports them; then `JOB_EVENT_CASES=<file.jsonl> cargo test -p
 //! agent-studio-core devices::differential -- --ignored`.
 use super::events::retain;

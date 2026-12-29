@@ -1,4 +1,6 @@
 //! Context metadata only. Never return file bodies, settings, account data, or transcripts.
+//! Claude's own report is asked for with hooks and tools off, so it lacks what a hook would add. What is found
+//! on the disk is a candidate alone: policies, trust and size limits decide in the CLI whether it is loaded.
 use crate::{folders::ChatLocation, providers::Executable};
 use serde::Serialize;
 use serde_json::{json, Value};

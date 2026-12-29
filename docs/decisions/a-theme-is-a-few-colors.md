@@ -1,0 +1,25 @@
+# A theme is a few colors over two whole looks
+
+Holds since 7 December 2026, in 1.x, on the phone and in 2.0.
+
+**What was decided.** The owner asked to "add full support for interface customization, be it theme (and colors), font, font size, etc". How it is
+built was an agent's choice. The stylesheet holds two looks whole, Graphite and Paper. A theme names an accent, a background and a text color, and up
+to seventeen more if it wants. Everything else is worked out from these, in the proportions the two looks have.
+
+**Why.**
+
+- A color added to the app later is there in every theme, also in one that somebody made themselves.
+- Changing one color never asks for thirty others.
+- **Text stays readable whatever is picked,** since what is worked out is held to a contrast. No choice can hide the controls that take it back.
+
+**What was left out.** Reading the theme files of other editors. How dense the window is and whether anything moves came with 2.0, whose design has
+them.
+
+**What follows.**
+
+- What tells something apart from others is no theme's: accounts, models and providers have the same colors everywhere, and so have the parts of the
+  time and cost reports.
+- A picked color can give way to a readable one. 1.x says so in its picker.
+- A built-in theme never changes. What a user changes in one is theirs.
+- Each device has a look of its own, which goes to another one as text. Never confirmed by the owner, and neither are the 22 themes and the six fonts
+  beside Geist.

@@ -3,9 +3,9 @@
  *
  * `workspace.json` held every conversation, so saving any change wrote all of them, and the relay
  * answered nobody meanwhile: 914 MB by 2026-12-07, when the owner's was away for eight to ten
- * seconds with each upload, more than half of the time (docs/PERFORMANCE.md). It now names the
- * conversations and holds everything else, the folder `chats` holds them, and a save writes those
- * that changed.
+ * seconds with each upload, more than half of the time (docs/decisions/a-file-for-each-chat.md). It
+ * now names the conversations and holds everything else, the folder `chats` holds them, and a save
+ * writes those that changed.
  *
  * A save writes each of them beside its file, whose place it then takes, and the list after them
  * in the same way. Cut short in between, it leaves conversations that are newer than the list, as

@@ -1,9 +1,9 @@
-//! The git worktree a chat starts in when its reader asks for one (docs/WORKTREES.md): a checkout
-//! of the folder's repository of its own, on a branch of its own, so what the chat changes stays
-//! apart from the folder and from other chats. It lives in this app's data, or in the folder its
-//! user chose for worktrees, never in the repository, and stays until its chat is deleted or its
-//! reader removes it. This computer records the worktrees it made, so a window names one by its
-//! id, never by a path.
+//! The git worktree a chat starts in when its reader asks for one
+//! (docs/decisions/a-chat-before-its-worktree.md): a checkout of the folder's repository of its
+//! own, on a branch of its own, so what the chat changes stays apart from the folder and from other
+//! chats. It lives in this app's data, or in the folder its user chose for worktrees, never in the
+//! repository, and stays until its chat is deleted or its reader removes it. This computer records
+//! the worktrees it made, so a window names one by its id, never by a path.
 use super::{branches, exists, git, remove_folder, text, Place};
 use crate::folders::ChatLocation;
 use serde::{Deserialize, Serialize};

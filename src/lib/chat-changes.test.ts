@@ -1,5 +1,5 @@
 // The changes the window asks this computer's app to make to its chats, which the app alone saves
-// (src-tauri/core/src/chats.rs, docs/RUST-MIGRATION.md).
+// (src-tauri/core/src/chats.rs, docs/decisions/one-core.md).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';

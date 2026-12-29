@@ -1,6 +1,6 @@
 //! The reports this computer keeps in app data `diagnostics/`, which never leave it: the desktop
 //! window's watchdog's (src-tauri/src/watchdog.rs) and a panic's (panics.rs). See
-//! docs/DIAGNOSTICS.md.
+//! docs/standards/diagnostics.md.
 use serde::Serialize;
 use std::{path::Path, time::Duration};
 

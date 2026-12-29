@@ -1,5 +1,5 @@
 //! Processes that other chats' programs start while a measurement's window is open wait, frozen
-//! at birth, until that reservation ends (docs/RESERVATIONS.md). A program a chat left running,
+//! at birth, until that reservation ends. A program a chat left running,
 //! such as an editor compiling shaders or a server rebuilding after a change, starts work that no
 //! command gate sees. On Windows each chat's job (`jobs`) tells of every process that begins in
 //! it, and `Broker::born` decides whether it waits. A process that waits is suspended as a

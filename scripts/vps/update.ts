@@ -1,4 +1,5 @@
-// Automatic production updates for the Agent Studio relay and web viewer. See docs/DEPLOYMENT.md.
+// Automatic production updates for the Agent Studio relay and web viewer. See
+// docs/standards/vps.md.
 //
 // agent-studio-update.timer runs this as root on the VPS every five minutes:
 //
@@ -31,7 +32,7 @@
 //
 // The server also runs Agent Studio as a host for its workspace (requested 2026-10-10), so the
 // other devices can start chats on it: the release's server built without a webview
-// (agent-studio-server, docs/RUST-MIGRATION.md ticket 9), authenticated like the installer and
+// (agent-studio-server, docs/decisions/one-core.md), authenticated like the installer and
 // asked by the build user whether it runs as a server, runs as agent-studio-host.service with
 // neither a display nor a session bus. The updater provisions what it needs once (its user,
 // optional passwordless sudo, Claude Code and Codex, the pairing key, the unit) and switches it
@@ -858,7 +859,7 @@ async function stageHost(
 
 /**
  * The host runs the version, and stays up with the same process through its start and a while
- * after it. That its app reached the relay is not checked: see docs/DEPLOYMENT.md.
+ * after it. That its app reached the relay is not checked: see docs/standards/vps.md.
  */
 async function hostUp(system: System, version: string): Promise<boolean> {
   await system.sleep(10_000);
@@ -2055,7 +2056,8 @@ export type BackupEntry = {
 /**
  * What was backed up and the archive that holds it, written beside the archive, on the disk
  * before the state names the backup: enough to tell that an archive is the one that was made
- * and that what it unpacks to is everything that was there.
+ * and that what it unpacks to is everything that was there. That tar ended well says neither: it
+ * does so on an archive that was cut at the end of a file, and unpacks the files before the cut.
  */
 export type BackupManifest = {
   version: 1;

@@ -1,5 +1,6 @@
 // Records every event the window's unit tests apply to a reply, for the app's port of those rules to
-// be compared with (src-tauri/core/src/reply_record/differential_tests.rs, docs/RUST-MIGRATION.md):
+// be compared with (src-tauri/core/src/reply_record/differential_tests.rs,
+// docs/decisions/one-core.md):
 //
 //   node scripts/reply-record-cases.mjs <cases.jsonl>
 //   REPLY_RECORD_CASES=<cases.jsonl> cargo test -p agent-studio-core reply_record::differential -- --ignored

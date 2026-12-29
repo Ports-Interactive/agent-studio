@@ -6,9 +6,9 @@ import { asksReader, failedLast, pendingChatCount } from './notifications.ts';
 import { startedRows, withStarted, worksForStarter } from './started-chats.ts';
 
 /**
- * A comparison (docs/COMPARISONS.md): one task sent as several runs, each a chat of its own with
- * its own agent, account, model and reasoning, or the same ones again, shown side by side. In a
- * project folder each run works in a git worktree of its own that the computer running it made
+ * A comparison (docs/promises/worktrees.md): one task sent as several runs, each a chat of its own
+ * with its own agent, account, model and reasoning, or the same ones again, shown side by side. In
+ * a project folder each run works in a git worktree of its own that the computer running it made
  * from one snapshot of the folder; without a folder each works in its own Standalone folder.
  * The workspace keeps one per comparison, so every device lists it and its pick.
  */

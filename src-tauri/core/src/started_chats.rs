@@ -1,9 +1,10 @@
-//! The chats agents start (docs/CAPABILITIES.md, Chats agents start), followed by the app of the
-//! computer running their starters, which the window did until ticket 7 of docs/RUST-MIGRATION.md
-//! (`ChatCalls` in src/lib/chat-calls.ts, the tools of src/lib/chat-tools.ts and the rules of
-//! src/lib/started-chats.ts): it answers the agents' calls, holds each chat_wait until the chats it
-//! names have ended, keeps which chats their starters' agents have yet to hear from, and wakes a
-//! starter whose own reply ended with what they brought. Change both together.
+//! The chats agents start (docs/promises/agents-and-chats.md), followed by the app of the
+//! computer running their starters, which the window did before the app took it over
+//! (docs/decisions/one-core.md) (`ChatCalls` in src/lib/chat-calls.ts, the tools of
+//! src/lib/chat-tools.ts and the rules of src/lib/started-chats.ts): it answers the agents' calls,
+//! holds each chat_wait until the chats it names have ended, keeps which chats their starters'
+//! agents have yet to hear from, and wakes a starter whose own reply ended with what they brought.
+//! Change both together.
 use crate::{
     providers::workflow_calls::Call,
     relay_sync::json::{list, message_text, text},

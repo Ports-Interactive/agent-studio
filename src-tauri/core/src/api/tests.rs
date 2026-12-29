@@ -1,5 +1,5 @@
 //! The API on its own: what it declares, how it reads a call's arguments, and calls of its
-//! interfaces with no window. `drives_a_chat_from_start_to_end_with_no_window` is ticket 11's test.
+//! interfaces with no window. `drives_a_chat_from_start_to_end_with_no_window` holds that whole.
 use super::*;
 use serde_json::json;
 

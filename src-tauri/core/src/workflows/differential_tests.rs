@@ -1,9 +1,10 @@
 //! The window's workflow rules and engine and this module's, on the same cases
-//! (docs/RUST-MIGRATION.md). `node scripts/workflow-cases.mjs <file.jsonl>` records what the window's
-//! unit tests ask of them, and workflows made at random (src/lib/workflow-cases.test.ts): each line
-//! names a rule, what it was given and what it answered, or one operation of a run's driver, with
-//! the run before and after, what the page showed it, what it did to the page and the ids it made.
-//! Then `WORKFLOW_CASES=<file.jsonl> cargo test -p agent-studio-core workflows::differential --
+//! (docs/decisions/one-core.md). `node scripts/workflow-cases.mjs <file.jsonl>` records what the
+//! window's unit tests ask of them, and workflows made at random (src/lib/workflow-cases.test.ts):
+//! each line names a rule, what it was given and what it answered, or one operation of a run's
+//! driver, with the run before and after, what the page showed it, what it did to the page and the
+//! ids it made. Then `WORKFLOW_CASES=<file.jsonl> cargo test -p agent-studio-core
+//! workflows::differential --
 //! --ignored`; `WORKFLOW_DIFFERENCES` names a file for the cases that differ.
 use super::{
     chat::{self, Chat},

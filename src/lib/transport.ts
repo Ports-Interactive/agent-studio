@@ -378,7 +378,7 @@ const createdWorktreesSchema = z.object({
 });
 /**
  * Has this computer make a git worktree for each run of a comparison in a project folder, from
- * one snapshot of the folder (src-tauri/core/src/worktrees.rs, docs/COMPARISONS.md).
+ * one snapshot of the folder (src-tauri/core/src/worktrees.rs).
  */
 export async function createComparisonWorktrees(
   environmentId: string,
@@ -504,7 +504,7 @@ function notifyDesktop(workspace: Pick<Workspace, 'conversations'>) {
     )
       continue;
     // A workflow's chats end quietly, and the chats of its runs ask nothing of their own: the
-    // workflow alerts for what matters (docs/WORKFLOWS.md).
+    // workflow alerts for what matters (docs/promises/workflows.md).
     if (
       notice.conversationId &&
       (isolatedChats().has(notice.conversationId) ||
@@ -518,7 +518,7 @@ function notifyDesktop(workspace: Pick<Workspace, 'conversations'>) {
 }
 let notificationConversationId: () => string | undefined = () => undefined;
 // Chats read together with the one on screen, such as the runs of a comparison shown side by side,
-// whose alerts the reader needs no more than its own (docs/COMPARISONS.md).
+// whose alerts the reader needs no more than its own.
 let shownTogether: (id: string) => readonly string[] = () => [];
 export function setShownTogether(chats: (id: string) => readonly string[]) {
   shownTogether = chats;
@@ -674,7 +674,7 @@ function tellMonitoring() {
 let badgeQueue = Promise.resolve();
 let lastBadgeCount: number | undefined;
 // The chats the chat lists leave out, a workflow's, which the app's icon leaves out of its count as
-// the sidebar does (docs/WORKFLOWS.md).
+// the sidebar does (docs/promises/workflows.md).
 let unlistedChats: () => ReadonlySet<string> = () => new Set();
 export function setUnlistedChats(chats: () => ReadonlySet<string>) {
   unlistedChats = chats;
@@ -869,8 +869,8 @@ type RuntimeContext = {
 };
 type RelayState = { instanceId: string; revision: number; workspace: SharedWorkspace };
 // Whether this computer's app syncs the chats with the relay itself (src-tauri/core/src/relay_sync.rs,
-// docs/RUST-MIGRATION.md), as it says by answering `relay_sync`. The window then only takes in what
-// the app's sync saved (`adoptSynced`); a change it asks for meanwhile is merged there with the
+// docs/decisions/one-core.md), as it says by answering `relay_sync`. The window then only takes in
+// what the app's sync saved (`adoptSynced`); a change it asks for meanwhile is merged there with the
 // sync's. An app that does not answer, as the browser tests' mocks, and a relay without
 // per-conversation revisions leave the sync to this file, as the Viewer's is.
 let appSyncs = false;
@@ -1049,8 +1049,8 @@ export const relayHolds = (messageId: string) => relayHeld.has(messageId);
 // Whether this window holds its conversations light, as the Viewer does, with this computer's app
 // keeping the work of every reply in the conversation's file (src-tauri/core/src/light.rs). Almost all
 // of a workspace is that work, 851 of 878 MB on 2026-12-07, in chats nobody has open, and the
-// window held all of it several times over (docs/PERFORMANCE.md). Decided as the workspace is
-// read: an app that reads conversations light, and a workspace it can take apart. The window
+// window held all of it several times over (docs/standards/performance.md). Decided as the workspace
+// is read: an app that reads conversations light, and a workspace it can take apart. The window
 // then holds whole only the conversations it shows and those replying; a sync reads the ones it
 // looks at whole from the files, and a save names the messages whose work the files keep.
 let storeLight = false;
@@ -1193,8 +1193,8 @@ const LIGHTEN_CHECKPOINT_AFTER = 15_000;
 // sends those, with the order of them all, and this computer's app keeps the others as they are
 // saved (src-tauri/core/src/sync_state.rs): the checkpoint holds every conversation, and sending all
 // 86 MB of it blocked the page for half a second or more once a minute while a reply ran
-// (docs/PERFORMANCE.md). `undefined` when the others are not known to be saved, so the next write
-// sends everything.
+// (docs/standards/performance.md). `undefined` when the others are not known to be saved, so the
+// next write sends everything.
 let checkpointStale: Set<string> | undefined;
 const needsWholeCheckpoint = 'The whole sync checkpoint is needed to save this change.';
 // Relays before v1/state/revision answer it with 404; they get the full state each poll.
@@ -1205,9 +1205,9 @@ let revisionEndpoint = true;
 const uploadBudget = 48_000_000;
 // A conversation goes to the relay whole, and a long one takes seconds to upload and for the
 // relay to store. Published again with every poll while its reply ran, a 9.8 MB chat kept the
-// link and the relay busy with it alone, 118 MB in half a minute (docs/PERFORMANCE.md). So each
-// conversation waits its turn, by this page's clock: its uploads take at most a third of the
-// time (the next comes `publishShare` times as long after one as that one took) and average at
+// link and the relay busy with it alone, 118 MB in half a minute (docs/standards/performance.md).
+// So each conversation waits its turn, by this page's clock: its uploads take at most a third of
+// the time (the next comes `publishShare` times as long after one as that one took) and average at
 // most `publishRate` bytes a second, and a poll within `turnSlack` of a turn takes it. A chat
 // under a megabyte or so still goes out with every poll, and a change the reader waits for (a
 // reply's end, a question) goes out at once (`urgent`). Nothing is left out: what waits is
@@ -1256,8 +1256,8 @@ const replyFeeds = createReplyFeeds({
 const jobsToResume = new Set<string>();
 // Whether this computer's app tells the other devices that it is online and does what they ask of
 // it itself, as it says by answering `app_answers_devices` (src-tauri/core/src/devices.rs,
-// docs/RUST-MIGRATION.md): the window then sends no heartbeat and takes no work, and hears from the
-// app how the relay knows the devices and what is under way here for them. It does so where it
+// docs/decisions/one-core.md): the window then sends no heartbeat and takes no work, and hears from
+// the app how the relay knows the devices and what is under way here for them. It does so where it
 // syncs the chats too; an app that does not know the question, as the browser tests' mocks, and one
 // whose relay the window syncs with leave both to the window.
 let appAnswers = false;
@@ -4736,7 +4736,7 @@ export async function listFolders(environmentId: string, path = ''): Promise<Fol
   return routed('folders', { environmentId, path });
 }
 /**
- * A request about a folder's git repository, or about a chat's worktree (docs/WORKTREES.md),
+ * A request about a folder's git repository, or about a chat's worktree,
  * answered by the computer that has it: this one directly, another through its relay job.
  */
 async function repositoryRequest(
@@ -4993,10 +4993,10 @@ export function forgetChatCopies(ids?: Iterable<string>) {
   } else for (const id of ids) sentChats.delete(id);
 }
 // Whether this computer's app records the replies it runs in their chats itself, as it says by
-// answering `app_records_replies` (src-tauri/core/src/reply_record.rs, docs/RUST-MIGRATION.md): the
-// window then shows what each reports and saves none of it, and its changes leave each reply out
-// while it runs (`recordingReply`). An app that does not know the question, as the browser tests'
-// mocks, leaves recording to the window.
+// answering `app_records_replies` (src-tauri/core/src/reply_record.rs, docs/decisions/one-core.md):
+// the window then shows what each reports and saves none of it, and its changes leave each reply
+// out while it runs (`recordingReply`). An app that does not know the question, as the browser
+// tests' mocks, leaves recording to the window.
 let appRecords = false;
 /** Whether this computer's app records the replies it runs, rather than this window. */
 export const appRecordsReplies = () => appRecords;
@@ -5011,9 +5011,9 @@ export async function askRecordsReplies(): Promise<boolean> {
   return appRecords;
 }
 // Whether this computer's app starts the replies of its chats itself, as it says by answering
-// `app_sends_messages` (src-tauri/core/src/sends.rs, docs/RUST-MIGRATION.md): the window then asks it
-// to send (`sendMessage`), and leaves it what its chats wait to send. An app that does not know the
-// question, as the browser tests' mocks, leaves sending to the window.
+// `app_sends_messages` (src-tauri/core/src/sends.rs, docs/decisions/one-core.md): the window then
+// asks it to send (`sendMessage`), and leaves it what its chats wait to send. An app that does not
+// know the question, as the browser tests' mocks, leaves sending to the window.
 let appSends = false;
 /** Whether this computer's app starts the replies of its chats, rather than this window. */
 export const appSendsMessages = () => appSends;
@@ -5527,7 +5527,7 @@ export async function closeConversation(conversationId: string, connectionId?: s
 /**
  * Ends a chat's parked CLI process on the computer that runs it, asked through a relay job from
  * another device, while what its work holds stays (its lease folder, its turns): a workflow's chat
- * between its replies (docs/RESERVATIONS.md).
+ * between its replies (docs/promises/reservations.md).
  */
 export async function releaseChatProcess(conversationId: string, connectionId?: string) {
   if (!connectionId || !remoteTarget(connectionId)) return releaseConversation(conversationId);
@@ -6122,7 +6122,8 @@ export const windowFocused = () =>
 /** Whether the page took focus back from a claude.ai pane just now, rather than from another app. */
 export const backFromClaudePage = () => pageFocus.focused || Date.now() - pageFocus.left < 1000;
 
-// ---- Workflows (docs/WORKFLOWS.md) ------------------------------------------------------------
+// ---- Workflows (docs/promises/workflows.md)
+// ------------------------------------------------------------
 
 /** The relay's workflow store revision from its revision answer, or undefined without one. */
 let relayWorkflows: number | undefined;

@@ -1,4 +1,4 @@
-//! Programs chats left running on this computer (docs/RESERVATIONS.md): processes in a chat's job
+//! Programs chats left running on this computer: processes in a chat's job
 //! (`jobs`) outside its CLI's own process tree, such as an editor, a game or a server a command
 //! started and let go. Each program is the topmost such process with the processes it started.
 //! A chat may stop its own before a measurement, any chat those of a chat that is not replying

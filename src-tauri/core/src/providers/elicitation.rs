@@ -1,5 +1,8 @@
 //! Private request bodies live only for their originating run. Portable events
 //! contain receipts, never schemas, form values, messages or URL query tokens.
+//!
+//! Claude Code's request names no tool call, so that of a sub-agent is known only where its line names a
+//! parent. A request to open a page never got here from 2.1.277, which refused it (elicitation_native_tests.rs).
 use super::elicitation_schema::{self as schema, Field};
 use crate::{protocol::RunEvent, runner::EventSink};
 use serde::{Deserialize, Serialize};

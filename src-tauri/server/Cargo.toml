@@ -5,7 +5,7 @@ description = "Agent Studio as a server, with no window"
 authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
 edition = "2021"
 
-# The app's core alone, built without Tauri (docs/RUST-MIGRATION.md, ticket 8): a server runs it
+# The app's core alone, built without Tauri (docs/decisions/one-core.md): a server runs it
 # with neither a webview nor a display.
 
 [[bin]]

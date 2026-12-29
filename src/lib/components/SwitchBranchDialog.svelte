@@ -1,6 +1,6 @@
 <script lang="ts">
   // Puts a new chat's folder on another branch when that is the reader's to decide: uncommitted
-  // changes are in the way, or other chats work in the folder (docs/WORKTREES.md).
+  // changes are in the way, or other chats work in the folder.
   import type { ChangesHandling, Switched } from '$lib/chat-worktrees';
   import type { ChatLocation } from '$lib/domain';
   import { switchBranch } from '$lib/transport';

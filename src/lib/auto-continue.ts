@@ -5,15 +5,15 @@ import { replyUsageLimit, type AutoContinue } from './usage-limits';
 import { exhaustedUntil } from './workflow-usage';
 
 /**
- * A chat a usage limit stopped goes on by itself once the limit resets (docs/USAGE.md). The
- * computer that runs the chat plans when, from the account's usage reading and the provider's
- * own line, reads the account's usage again when the time comes, and sends `continueText` as the
- * chat's next message through the ordinary reply path. The plan is saved with the reply that
- * stopped, so every device shows it and any of them can cancel it. A chat the user moved to
- * History or snoozed while it waited is held for them instead (requested 2026-12-05): it never goes
- * on by itself, and once its limit resets it waits atop the Active tab to be continued or dismissed.
- * Only the user puts such a chat away: the app's own move of every chat to History as it starts
- * leaves one that waits to go on in Active.
+ * A chat a usage limit stopped goes on by itself once the limit resets
+ * (docs/decisions/a-chat-goes-on-after-its-limit.md). The computer that runs the chat plans when,
+ * from the account's usage reading and the provider's own line, reads the account's usage again when
+ * the time comes, and sends `continueText` as the chat's next message through the ordinary reply
+ * path. The plan is saved with the reply that stopped, so every device shows it and any of them can
+ * cancel it. A chat the user moved to History or snoozed while it waited is held for them instead
+ * (requested 2026-12-05): it never goes on by itself, and once its limit resets it waits atop the
+ * Active tab to be continued or dismissed. Only the user puts such a chat away: the app's own move
+ * of every chat to History as it starts leaves one that waits to go on in Active.
  */
 
 /** What the chat is sent once its limit resets. */

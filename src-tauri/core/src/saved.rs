@@ -6,7 +6,7 @@
 //! registry is kept in memory as the file holds it. Until 2026-12-07 every lookup of an account read
 //! the file again: 907 MB by then, for 0.8 seconds and as much memory each time. The two dozen
 //! account checks of a start did so at once, which took 23 GB, and each message sent did three or
-//! four times over before its CLI started (docs/PERFORMANCE.md).
+//! four times over before its CLI started (docs/standards/performance.md).
 use crate::chat_files::{Found, WORKSPACE};
 use crate::parts::Split;
 use crate::protocol::plan::{self, Plans, Step};

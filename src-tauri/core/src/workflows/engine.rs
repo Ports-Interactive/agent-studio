@@ -1,9 +1,9 @@
-//! The workflow engine (docs/WORKFLOWS.md): the port of src/lib/workflow-engine.ts, by which a
-//! window drove runs until ticket 7 of docs/RUST-MIGRATION.md, and by which the browser tests' pages
-//! still do. Change both together. The computer holding a run's lease (`supervisor.rs`) advances it
-//! through a `Driver`, which keeps the run in memory, moves it on at every tick and writes it back
-//! with compare-and-set, merging what others wrote meanwhile. Everything a run does to chats,
-//! accounts, screens and computers goes through a `Host`.
+//! The workflow engine: the port of src/lib/workflow-engine.ts, by which a
+//! window drove runs before the app took it over (docs/decisions/one-core.md), and by which the
+//! browser tests' pages still do. Change both together. The computer holding a run's lease
+//! (`supervisor.rs`) advances it through a `Driver`, which keeps the run in memory, moves it on at
+//! every tick and writes it back with compare-and-set, merging what others wrote meanwhile.
+//! Everything a run does to chats, accounts, screens and computers goes through a `Host`.
 mod steps;
 
 #[cfg(test)]
@@ -393,8 +393,8 @@ impl Driver {
 
     /// Lets go of the chats of a run that ended: their processes, and what the work of the chats it
     /// started held on their computers, which they keep between their replies while the run goes on
-    /// (docs/RESERVATIONS.md). An orchestrator's chat, and a chat of yours a dynamic workflow wrote
-    /// to, stay yours and keep theirs.
+    /// (docs/promises/reservations.md). An orchestrator's chat, and a chat of yours a dynamic
+    /// workflow wrote to, stay yours and keep theirs.
     pub fn close_chats(&self) {
         for agent in &self.run.agents {
             if agent.role == Role::Orchestrator {

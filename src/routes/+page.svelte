@@ -810,7 +810,7 @@
   // chats), which it does until an account is chosen for it.
   let draftBalanced = $state(false);
   let draftLocation = $state<ChatLocation>();
-  // Where a new chat in a git repository starts (docs/WORKTREES.md): the branch chosen for it, or
+  // Where a new chat in a git repository starts: the branch chosen for it, or
   // the one its folder is on, and whether it gets a worktree of its own, or as the last new chat
   // in that folder did.
   let draftBranch = $state<string>();
@@ -832,9 +832,9 @@
     if (folded) delete earlierSubchats[key];
   }
   let conversationScope = $state<'active' | 'history' | 'screens'>('active');
-  // Screens (docs/SCREENS.md): each computer keeps its own and lists them when asked. This window
-  // keeps the lists it read for the session, by the host that answered, with the groups it files
-  // them in (none from a computer of a release before groups).
+  // Screens (docs/promises/screens.md): each computer keeps its own and lists them when asked. This
+  // window keeps the lists it read for the session, by the host that answered, with the groups it
+  // files them in (none from a computer of a release before groups).
   type ScreenShelf = {
     screens: ScreenSummary[];
     groups?: ScreenGroup[];
@@ -848,7 +848,7 @@
   // while another chat, screen or page is on screen (requested 2026-10-30); its key names the
   // workspace session it belongs to. Reload, deletion and a workspace change end one.
   let keptScreens = $state<{ key: string; environmentId: string; id: string }[]>([]);
-  // The workflow or run the main area shows as a page (docs/WORKFLOWS.md).
+  // The workflow or run the main area shows as a page.
   let openedWorkflow = $state<string>();
   // The run of it the page shows in its place, and the run each workflow shows beside its chat,
   // by workflow.
@@ -897,7 +897,7 @@
     relayPending: () => relayRestorePending,
   });
   // The chats agents start with chat_start, as this computer follows them for the chats that
-  // started them (src/lib/chat-calls.ts, docs/CAPABILITIES.md).
+  // started them (src/lib/chat-calls.ts, docs/promises/agents-and-chats.md).
   const chatCallsState = $state<ChatCallsState>({ waits: [], unheard: {} });
   const chatCalls = new ChatCalls({
     state: chatCallsState,
@@ -912,7 +912,7 @@
       ? new Set([...workflowChats, ...laterRuns(workspace.comparisons)])
       : workflowChats,
   );
-  // Comparisons by the chats of their runs (src/lib/comparisons.ts, docs/COMPARISONS.md).
+  // Comparisons by the chats of their runs (src/lib/comparisons.ts).
   const comparisonsByChat = $derived(comparisonIndex(workspace.comparisons));
   let modelGeneration = 0;
   let models = $state<ModelCatalog>(structuredClone(fallbackModels));
@@ -3993,7 +3993,7 @@
     });
   }
 
-  // ---- Workflows (docs/WORKFLOWS.md) -----------------------------------------------------------
+  // ---- Workflows -----------------------------------------------------------
   const activeWorkflow = $derived(active ? workflows.runOf(active.id) : undefined);
   // The chats each run in progress started are listed under the row it works for (requested
   // 2026-12-20: "Show subchats on the left sidemenu like it's a subitem of the chat, also count
@@ -4568,13 +4568,13 @@
     return { replyId: beginWorkflowReply(conversation, now) };
   }
   // Workflow chats whose process goes once their running reply ends, such as an orchestrator
-  // that completed its mission from that reply (docs/WORKFLOWS.md), with whether their run ended
+  // that completed its mission from that reply, with whether their run ended
   // meanwhile, which closes them then.
   const releaseAfterReply = new Map<string, boolean>();
   /**
    * Ends a workflow chat's process between its replies, keeping what its work holds on its
    * computer (a worktree it claimed, a landing turn, its place on a merge train;
-   * docs/RESERVATIONS.md) until `closed`, when its run ended, lets go of that too.
+   * docs/promises/reservations.md) until `closed`, when its run ended, lets go of that too.
    */
   function releaseWorkflowChat(id: string, closed = false) {
     const conversation = workspace.conversations.find((c) => c.id === id);
@@ -5731,7 +5731,7 @@
         startSaved = true;
         await restoreRelayConnection();
         followNotification();
-        // Workflows read their store once the relay connection is known (docs/WORKFLOWS.md).
+        // Workflows read their store once the relay connection is known.
         workflows.start();
       } catch (e) {
         storageError = `Could not load your workspace. ${String(e)} No saved data has been overwritten.`;
@@ -5789,9 +5789,9 @@
     };
   });
   // Whether the desktop app still answers this window: a banner while it does not, and a record
-  // of the calls left waiting for its diagnostics (docs/DIAGNOSTICS.md). Each check-in also tells
-  // the app how the window fares and the chat it shows, for the record of its last minutes and a
-  // window built again (src-tauri/src/window_health.rs).
+  // of the calls left waiting for its diagnostics (docs/standards/diagnostics.md). Each check-in
+  // also tells the app how the window fares and the chat it shows, for the record of its last
+  // minutes and a window built again (src-tauri/src/window_health.rs).
   /**
    * Takes in conversations and settings a sync brought: each replaces the window's copy in place,
    * light where the window holds its chats light, and the chats on screen and at work are given
@@ -7682,7 +7682,7 @@
   // below it in its folder, else above it there (a search match first), or to a new chat in that
   // folder when none is left, never to another folder's chat. From the sidebar, the view and the
   // phone drawer stay as they are.
-  // Comparisons (docs/COMPARISONS.md): one task sent as several runs, each a chat of its own,
+  // Comparisons: one task sent as several runs, each a chat of its own,
   // shown side by side.
   type CompareDraft = {
     choices: { id: string; settings: ChatSettings; count: number }[];
@@ -7699,7 +7699,7 @@
   const compareDraft = $derived(
     !active && !currentScratch?.workflow ? compareDrafts[scratchId] : undefined,
   );
-  // New chats that start on a branch or in a worktree of their own (docs/WORKTREES.md), from the
+  // New chats that start on a branch or in a worktree of their own, from the
   // repositories of their folders.
   const repositories = new Repositories(readRepository);
   let branchPickerOpen = $state(false);
@@ -10004,7 +10004,7 @@
     });
   }
   /**
-   * What a workflow chat's first message makes (docs/WORKFLOWS.md): a new workflow whose
+   * What a workflow chat's first message makes: a new workflow whose
    * assistant the chat becomes, the assistant of an existing one, or a mission the chat
    * orchestrates. A mission another computer runs starts there, without this chat.
    */
@@ -11095,7 +11095,7 @@
       : '';
   async function exportWorkspace() {
     try {
-      // Workflows go with the export, from their own store (docs/WORKFLOWS.md).
+      // Workflows go with the export, from their own store.
       const workflowStore = await workflows.exportAll().catch(() => undefined);
       if (desktop()) {
         // Queued messages wait for replies on this workspace's computers, so they stay out. The

@@ -1,4 +1,4 @@
-//! Sync with the relay, done by the app (docs/RUST-MIGRATION.md, ticket 3): this computer's chats
+//! Sync with the relay, done by the app (docs/decisions/one-core.md): this computer's chats
 //! and the relay's are kept the same, and the changes two devices made to one chat are merged by the
 //! rules the window's TypeScript follows (src/lib/sync.ts), which the Viewer still runs itself.
 //!

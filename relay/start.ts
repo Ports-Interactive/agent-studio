@@ -1,3 +1,9 @@
+/**
+ * Runs the relay: `npm run build` once for the phone's page, then `npm run relay`, with a random key of
+ * at least 32 characters in AGENT_STUDIO_RELAY_TOKEN. One process for each data folder. The key and that
+ * folder whole are the relay's identity, which every computer keeps to: to move a relay, stop it, take
+ * the folder, key and address along, and never let paired computers meet an empty one instead.
+ */
 import { resolve } from 'node:path';
 import { createRelay } from './server.ts';
 const token = process.env.AGENT_STUDIO_RELAY_TOKEN ?? '';

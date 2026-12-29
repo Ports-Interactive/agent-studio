@@ -2,7 +2,7 @@
 // workflow tools, runs it (its Agent step starts a chat of its own) and reads its result, then
 // starts a mission whose orchestrator plans, spawns a worker and completes once the worker
 // answers. Everything goes through this computer's own workflow store, as an unpaired desktop
-// keeps it. Build with scripts/native-workflows.tauri.json (docs/WORKFLOWS.md). No credentials
+// keeps it. Build with scripts/native-workflows.tauri.json. No credentials
 // are copied; the chats work in disposable folders.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

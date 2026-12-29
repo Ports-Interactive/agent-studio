@@ -1,5 +1,5 @@
 //! The branches a new chat can start from in its folder's repository, and the folder's checkout
-//! put on one of them (docs/WORKTREES.md).
+//! put on one of them.
 use super::{exists, git, text, Place};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

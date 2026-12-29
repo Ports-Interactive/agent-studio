@@ -17,8 +17,8 @@ paths:
 
 **Persistent mode:** the agent works on by itself for hours, and rests between its checks without using the model.
 
-- It counts from the next message and is never remembered for new chats. A drag past the levels stops at the highest one: choosing it takes a rest there, a click or one more key.
-- It is saved beside the level (`persistent`), `false` once off and never left out, so that a copy without it is known to come from an older app. Never save it as the level: earlier releases would refuse the whole chat.
+- It counts from the next message and is never remembered for new chats. A drag past the levels stops at the highest one: choosing it takes a rest there, a click or one more key. (2.0 still chooses it as a drag comes over it, a fault.)
+- It is saved beside the level (`persistent`), `false` once off and never left out, so that a copy without it is known to come from an older app, and keeps the one a device knows (`samePersistence`). Never save it as the level: earlier releases would refuse the whole chat.
 - What the agent says on the way is a comment that alerts as an end does. Its questions hold nothing up. What the user sends goes at once and wakes it.
 - **Only a message to the turn ends a rest before its time.** So an answer, another chat's message, the end of a call and a chat that waits for what this one holds each send one.
 - A rest never ticks, so a reply at rest saves and syncs nothing. The computer stays awake for it, and an update and Shut down when chats finish wait for its end.

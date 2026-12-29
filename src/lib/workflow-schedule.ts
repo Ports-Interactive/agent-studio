@@ -1,7 +1,7 @@
 import type { Schedule } from './workflow-model';
 
 /**
- * When a workflow's schedule starts runs (docs/WORKFLOWS.md): every N minutes or hours, daily at
+ * When a workflow's schedule starts runs: every N minutes or hours, daily at
  * a time, or weekly on chosen days, in the time zone the editor saved. Each slot's run has an id
  * derived from the workflow, schedule and time, so two computers never start one slot twice.
  */

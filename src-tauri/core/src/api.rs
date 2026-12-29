@@ -1,4 +1,4 @@
-//! The app's one interface API (docs/RUST-MIGRATION.md, ticket 11): everything an interface does
+//! The app's one interface API (docs/decisions/one-core.md): everything an interface does
 //! goes through it. An interface connects (`connect`) and from then on hears what changes, the
 //! stream of the app's events (app.rs), and makes calls (`Connection::call`): a name and its
 //! arguments in, an answer out, with what a call reports as it goes, as a reply it follows, told to

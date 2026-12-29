@@ -4,7 +4,7 @@ import { jsonEqual } from './json-equal';
 import { locationKey } from './locations';
 
 /**
- * The git repositories of the folders new chats start in (docs/WORKTREES.md), as their computers
+ * The git repositories of the folders new chats start in, as their computers
  * last read them. A reading stays until the next one, in this window's memory alone.
  */
 export class Repositories {

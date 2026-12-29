@@ -3,7 +3,7 @@ import { called, desktop, loading, memoryWorkflows } from './app-helper';
 import { installation } from './large-workspace';
 
 // A desktop whose app runs the workflows itself (src-tauri/core/src/workflows/supervisor.rs,
-// docs/RUST-MIGRATION.md, ticket 7): the window reads and writes their store through the app,
+// docs/decisions/one-core.md): the window reads and writes their store through the app,
 // shows what it tells of them, and leaves it the runs, their schedules and triggers, the tools of
 // the replies and the chats agents start.
 const workflow = '44444444-4444-4444-8444-444444444444';

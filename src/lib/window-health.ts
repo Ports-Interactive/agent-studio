@@ -3,8 +3,8 @@
 // nothing said why): whether it drew a frame since the last check-in, how long it was busy, how
 // much input reached it and whether it had focus. The app keeps ten minutes of it for its
 // diagnostics and builds again a window that stops drawing while in use
-// (src-tauri/src/window_health.rs, docs/DIAGNOSTICS.md). It costs one animation frame asked for
-// per check-in and a counter per input event: nothing runs at every frame.
+// (src-tauri/src/window_health.rs, docs/standards/diagnostics.md). It costs one animation frame
+// asked for per check-in and a counter per input event: nothing runs at every frame.
 
 export type WindowHealth = {
   /**

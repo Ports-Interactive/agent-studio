@@ -1,4 +1,4 @@
-//! What dynamic workflows tell their orchestrator and agents (docs/WORKFLOWS.md): the orchestrator's
+//! What dynamic workflows tell their orchestrator and agents: the orchestrator's
 //! conversation keeps the instructions, each session begins with the brief, and each later turn
 //! with what happened since. The messages are src/lib/workflow-prompts.ts's, whose fixed texts
 //! `workflow.texts.json` holds (src/lib/workflow-schema.test.ts).

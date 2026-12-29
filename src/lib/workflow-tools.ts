@@ -34,7 +34,7 @@ import { newMission } from './workflow-mission';
 import type { PutResult } from './workflow-store';
 
 /**
- * The workflow tools every saved Claude and Codex chat gets (docs/WORKFLOWS.md), answered by the
+ * The workflow tools every saved Claude and Codex chat gets, answered by the
  * window of the computer running the chat: definitions to list, read and save, runs to start
  * and follow, and dynamic workflows to start.
  */

@@ -6,7 +6,8 @@ import { createRelay } from '../relay/server';
 import { installation, largeWorkspace } from './large-workspace';
 import { mockAppCalls } from './desktop-helper';
 
-// A desktop with a heavy saved workspace, paired with a real relay. See docs/PERFORMANCE.md.
+// A desktop with a heavy saved workspace, paired with a real relay. See
+// docs/standards/performance.md.
 const token = 'synthetic-performance-relay-key-for-browser-checks';
 // The longest main-thread task each interaction may take in the development build. With this
 // workspace, relay polls that merged and saved everything took 370–440 ms each and fleet
@@ -339,18 +340,18 @@ test('an idle relay connection neither saves nor syncs the whole workspace', asy
     expect(count('POST v1/heartbeat')).toBeGreaterThanOrEqual(2);
     expect(
       host.requests.filter((r) => r.endsWith(' v1/state')),
-      'Idle polls fetched or sent the whole workspace. See docs/PERFORMANCE.md.',
+      'Idle polls fetched or sent the whole workspace. See docs/standards/performance.md.',
     ).toEqual([]);
     // Each poll asks only for the relay's revision; nothing moved, so it needs no manifest.
     expect(count('GET v1/state/revision')).toBeGreaterThanOrEqual(2);
     expect(count('GET v1/state/manifest')).toBe(0);
     expect(
       host.requests.filter((r) => r.startsWith('POST v1/state')),
-      'Idle polls sent conversations. See docs/PERFORMANCE.md.',
+      'Idle polls sent conversations. See docs/standards/performance.md.',
     ).toEqual([]);
     expect(
       await page.evaluate(() => (window as any).saves),
-      'Idle polls saved the workspace or its sync checkpoint. See docs/PERFORMANCE.md.',
+      'Idle polls saved the workspace or its sync checkpoint. See docs/standards/performance.md.',
     ).toEqual(saves);
   } finally {
     await host.close();
@@ -412,11 +413,11 @@ test('a reply waiting on a tool call neither downloads nor rewrites the whole wo
       host.requests.filter(
         (r) => r.endsWith(' v1/state') || r.startsWith('POST v1/state'),
       ),
-      'A waiting reply fetched or sent conversations. See docs/PERFORMANCE.md.',
+      'A waiting reply fetched or sent conversations. See docs/standards/performance.md.',
     ).toEqual([]);
     expect(
       await page.evaluate(() => (window as any).saves),
-      'A waiting reply saved the workspace or its sync checkpoint. See docs/PERFORMANCE.md.',
+      'A waiting reply saved the workspace or its sync checkpoint. See docs/standards/performance.md.',
     ).toEqual(saves);
   } finally {
     await host.close();
@@ -470,7 +471,7 @@ test('a streaming reply saves the whole workspace far less often than it reports
     if (timed)
       expect(
         tasks[0] ?? 0,
-        'Longest task while a reply streams; see docs/PERFORMANCE.md to profile it',
+        'Longest task while a reply streams; see docs/standards/performance.md to profile it',
       ).toBeLessThan(budgets.streaming);
   } finally {
     await host.close();
@@ -522,11 +523,11 @@ test('a reply with thousands of calls streams and opens its history within budge
     if (timed) {
       expect(
         streaming[0] ?? 0,
-        'Longest task while a reply with 3,000 calls makes 100 more; see docs/PERFORMANCE.md',
+        'Longest task while a reply with 3,000 calls makes 100 more; see docs/standards/performance.md',
       ).toBeLessThan(budgets.streaming);
       expect(
         history[0] ?? 0,
-        'Longest task opening the Work history of 3,100 calls; see docs/PERFORMANCE.md',
+        'Longest task opening the Work history of 3,100 calls; see docs/standards/performance.md',
       ).toBeLessThan(budgets.selection);
     }
   } finally {
@@ -612,7 +613,7 @@ test('an open sub-agent conversation of 300 messages stays responsive while it s
     if (timed)
       expect(
         average,
-        'Average time per update of an open 300-message sub-agent conversation; see docs/PERFORMANCE.md',
+        'Average time per update of an open 300-message sub-agent conversation; see docs/standards/performance.md',
       ).toBeLessThan(25);
   } finally {
     await host.close();
@@ -639,7 +640,7 @@ test('a reply streaming only its answer reaches other devices before it ends', a
     await expect
       .poll(() => host.relayHas('part 39'), {
         timeout: 10_000,
-        message: 'The relay never received the streamed answer. See docs/PERFORMANCE.md.',
+        message: 'The relay never received the streamed answer. See docs/standards/performance.md.',
       })
       .toBe(true);
   } finally {
@@ -693,7 +694,7 @@ test('sending a message saves and syncs only its conversation', async ({ page })
     if (timed)
       expect(
         tasks[0] ?? 0,
-        'Longest task after sending; see docs/PERFORMANCE.md to profile it',
+        'Longest task after sending; see docs/standards/performance.md to profile it',
       ).toBeLessThan(budgets.streaming);
   } finally {
     await host.close();
@@ -814,7 +815,7 @@ test('a large workspace stays responsive while idle, in Connections and when sel
       for (const [phase, tasks] of Object.entries(measured))
         expect(
           tasks[0] ?? 0,
-          `Longest ${phase} task; see docs/PERFORMANCE.md to profile it`,
+          `Longest ${phase} task; see docs/standards/performance.md to profile it`,
         ).toBeLessThan(budgets[phase as keyof typeof budgets]);
   } finally {
     await host.close();

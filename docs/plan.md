@@ -1,145 +1,357 @@
 # What is next
 
-What was decided and is not built, what waits for the owner, which faults are known, and which choices nobody has confirmed. A line goes as
-it is done. The way to 2.0 itself is still in [MIGRATION-2.0.md](MIGRATION-2.0.md) and [REVAMP.md](REVAMP.md).
+What was decided and is not built, what waits for the owner, which faults are known, and which choices nobody has confirmed. A line goes as it is
+done. Why something is the way it is stands in the decisions, what must stay true in the promises ([the map](README.md)).
+
+**Due on 1 January 2027:** Gemini 3.8 Flash and 3.6 Flash cost twice as much from then ($1.50, $0.15 and $7.50 a million tokens), and both price
+tables have December's (`GEMINI_RATES` in `src/lib/limit-replies.ts`, `GEMINI` in `native/src/usage/estimate/rates.rs`). A reply's price has to go by
+its day, or every older reply is priced anew.
+
+## 2.0 becomes the stable release
+
+2.0 goes out on the Beta channel since 24 December 2026, for Windows, while 1.x is the stable release. A push of `2.0` to `main` publishes nothing
+until `systems` in `scripts/release.ts` says `all`. Before that:
+
+- **The packages for macOS and Linux** come back into the workflow of the releases. A package for a Mac was made and updated itself on 29 December
+  2026. The window has never run on Linux, where it has no icon in the tray yet (`native/src/tray.rs`), so closing it quits.
+- **An AppImage of 2.0 has to update itself.** `native/src/updates/bundle.rs` takes it for a package of a distribution, so one that came from 1.x
+  would stay where it is for good.
+- **The relay's key has to be kept on a Mac and on Linux.** It is saved on Windows alone (`src-tauri/core/src/relay/credentials.rs`), so the app
+  forgets its relay each time it closes there, and no phone reaches that computer until the key is entered again.
+- **Web content on a Mac and on Linux.** GPUI has no views for it on Linux: until it has, web content opens there in windows of its own, or Linux
+  stays on 1.x.
+- **The owner has worked in it for a while,** and every check passes on the commit that goes out. 1.x stays there to download, and can read the chats.
+- **A person offers GPUI's makers what the fork changed,** if anybody does: they want to talk with one before any code (`native/FORK.md`).
 
 ## Picked by the owner, being built
 
-- **The rows of the chat list, and a new Customize around them** (picked on 28 and 29 December 2026). The grey names of chats at work go.
-  What works has its name in the color of its state with a light passing over it (1C, 1D), what ended or asks a tag with its time and a mark
-  on its icon (2C, 2E), working is blue and finished green (3A), with a strip of light at the right edge that reaches 35 (4B), and what was read
-  already has the same, quieter (5A). Every other way stays a choice for everybody. Customize becomes a workbench: the part in a drawn
-  window, dimmed around it or alone, zoom by the wheel and a Center button (6A with the window of 6B), the choices drawn in tabs (8A), and
-  beside them templates that show as one points at them (7E). The phone's list gets the rows too.
-- **A sub-agent opens like a chat** in 2.0, and not in the side panel (picked on 28 December 2026): a line under the head says whose it is, for
-  the chats agents start as well (1B); a message box goes straight to a sub-agent of Claude's that runs, and through its chat to any
-  other (2B); a small robot or speech bubble on the print tells the two apart (3B).
-- **Worktrees that go from chat to chat, already built** (picked on 29 December 2026): turned on for a project in Settings (1B), free once its
-  chat is closed (2C), kept while the disk has 50 GB free and for three days (3A with 3C). No chat ever waits for one, and none with uncommitted
-  files, or with a chat or a program at work in it, is taken.
-- **Web content on a Mac** in 2.0, by WebKit's views (yes on 29 December 2026). No other keys there for Option with a letter, and the Dock's
-  number stays as it is.
+- **The rows of the chat list, and a new Customize around them** (picked on 28 and 29 December 2026). The names of chats at work are grey mixed with
+  the color of Working, and a light in that color passes over them (Grey, 1C, 1D). What ended or asks has a tag with its time and a mark on its icon
+  (2C, 2E), working is blue and finished green (3A), with a strip of light at the right edge that reaches 35 (4B), and what was read already has the
+  same, quieter (5A). Every other way stays a choice for everybody. Customize becomes a workbench: the part in a drawn window, dimmed around it or
+  alone, zoom by the wheel and a Center button (6A with the window of 6B), the choices drawn in tabs (8A), and beside them templates that show as one
+  points at them (7E). Nothing in the drawn window can be pressed. The phone's list gets the rows too.
+- **A sub-agent opens like a chat** in 2.0, and not in the side panel (picked on 28 December 2026): a line under the head says whose it is, for the
+  chats agents start as well (1B); a message box goes straight to a sub-agent of Claude's that runs, and through its chat to any other (2B); a small
+  robot or speech bubble on the print tells the two apart (3B).
+- **Worktrees that go from chat to chat, already built** (picked on 29 December 2026): turned on for a project in Settings (1B), free once its chat is
+  closed (2C), kept while the disk has 50 GB free and for three days (3A with 3C). No chat ever waits for one, and none with uncommitted files, or
+  with a chat or a program at work in it, is taken.
+- **An agent writes to a chat at rest that it did not start** in 2.0 (picked on 29 December 2026): what needs something of that chat has it go on
+  (1E). A note that needs nothing is not sent at all, and the agent hears that.
+- **Web content on a Mac** in 2.0, by WebKit's views (yes on 29 December 2026). No other keys there for Option with a letter, and the Dock's number
+  stays as it is.
+
+## In the design of 2.0, and not built
+
+- **Of a workflow's settings:** the exit codes that count as done, a worktree for each step, limits of money and of time, "Reached when" and "Asks
+  you" of a goal, "On the phone too", and a Wait step that waits for a usage limit. The core has none of them yet.
+- **How far** a working chat or a running check is: nothing tells it to the window.
+- **Files dropped on a web page,** as an artifact or a screen, do not reach it. A screen reader finds nothing inside one.
 
 ## Waits for the owner's pick
 
-- **An agent writes to a chat at rest that it did not start,** and so has it go on. Two steps are drawn; nothing is built.
-- **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in
-  `native/src/sidebar/actions.rs`), and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another
-  folder's chat".
-- **Limits nobody asked for** in a workflow's Merge step: text over 128 MiB fails the step, and JSON deeper than 64 levels becomes text
-  (`src-tauri/core/src/workflows/engine/steps.rs`).
-- **A Mac or a Linux package of 2.0:** none is published, and 2.0 cannot become stable before.
+- **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in `native/src/sidebar/actions.rs`),
+  and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another folder's chat".
+- **Folders in 1.x still go by the latest chat.** 2.0 and the phone keep them in place since 26 December 2026. Bring it to `development`
+  (`src/lib/sidebar-order.ts`, `src/lib/locations.ts`), or leave 1.x as it is until 2.0 is stable.
+- **Limits nobody asked for.**
+  - A workflow's Merge step: text over 128 MiB fails the step, and JSON deeper than 64 levels becomes text
+    (`src-tauri/core/src/workflows/engine/steps.rs`).
+  - A merge train is stopped after three hours, and takes 32 branches at most (`LONGEST` and `config` in `src-tauri/core/src/reservations/train.rs`).
+  - In the page code longer than 65,536 characters has no colors (`src/lib/markdown.ts`), and the links of a session's 501st site have no mark
+    (`src/lib/link-marks.ts`). 2.0 has neither.
+  - Zoom in 2.0's Customize goes from 80 to 125% and the sizes of letters to 17, 20 and 16 pixels, where the keys zoom from 50 to 300% and 1.x's
+    letters go to 20, 28 and 24 (`native/src/customize/choices.rs`).
+- **What a screen runs** is waited for by an update, but not by Quit, and Shut down when chats finish neither waits for it nor names it, so a build
+  that a screen started is cut off (`release_for_shutdown` in `src-tauri/core/src/lib.rs`).
+
+## Not built, and nobody has decided
+
+- **Comparing:** in project folders of other computers; the same next message to every run; a command for each folder before the runs start, as
+  `npm ci`; the runs' files side by side; a list of all comparisons with who was picked, and tasks kept to run again as a model comes out. On the
+  phone every column but the first shows its run without the work it recorded.
+- **Worktrees:** fetching before a start; submodules, which Git leaves empty in a new one; a command before a chat starts. 1.x and the phone have
+  neither a new branch to start on nor a way to move a chat that has begun into one.
+- **1.x and the phone:** a run that failed goes on from its failed step in 2.0 alone.
+- Nothing tells an agent that its own account nears its limit. It learns so only from `chat_accounts`.
 
 ## Known faults
 
-Found on the way and mended by nobody. Most were seen in December 2026: look whether one is still there before you begin.
+Found on the way and mended by nobody. Most were seen in December 2026, many by reading alone: look whether one is still there before you begin.
 
-**What a user can meet**
+### What can cost somebody their work
 
-- A chat renamed on one computer can get its old name back where its reply went on on another (`same_run` in `relay_sync/chats.rs`, and
-  `sameRun`).
+- **Deleting a comparison takes all work of its runs without a word.** Every run's worktree goes by force and its branch with it, commits included
+  (`remove_trees` in `src-tauri/core/src/worktrees.rs`). The question before names neither the other runs nor the worktrees (`along` in
+  `native/src/sidebar/deletion.rs`, and the dialog in `+page.svelte`), and where 2.0 is told not to ask, it asks nothing.
+- **Deleting a chat deletes the chats its agent started first.** If its own reply cannot be stopped then, it stays, and they are gone (`delete` in
+  `native/src/sidebar/deletion.rs`, `deleteChats` in `+page.svelte`). Stop all of them first, then delete.
+- **An agent that saves a workflow without naming the version it read** writes over what its user changed meanwhile: `revision` is optional in
+  `workflow_save`.
+- **1.x on a Mac** ends at once with the system's own Quit: it waits for no save and no reply (`src-tauri/src/lib.rs`).
+- A phone that signs out, or whose access is taken while it is open, loses what was changed on it and had not gone out yet (`endBrowserSession` in
+  `transport.ts`).
 - One missing file under `sync-chats/` makes the whole baseline count for nothing, and chats deleted elsewhere come back.
 - A server whose disk refuses a write can lose a reply that ended, or send a queued message twice.
+- What is typed in 2.0 in the first moment, before the chats are read, is lost as they come.
+- **Pasting a look in 2.0** also replaces what the window does and its keys, by the first ones where the text names none, and so turns alerts on again
+  for whoever had them off (`Paste::wear` in `native/src/customize/looks.rs`). Undo brings them back.
+
+### Accounts and other computers
+
+- **2.0's Stop of a WSL distribution starts it again:** right after `wsl --terminate` the window looks for the CLIs of every distribution, which runs
+  a shell in it (`Matrix::set_running`, `clis.refreshed`), and so does each return to the window while no reply runs. Leave out what Windows says is
+  stopped.
+- **"Sign out" in 2.0 signs nobody out.** It lets go of the account, and its login stays on that computer's disk (`letting_go.rs`; 1.x says
+  "Disconnect"). Once the Undo is gone nothing leads back to that folder, and nothing ever deletes it. The claude.ai login of the account's pages
+  stays as well (`claude-ai/<account>`).
+- The only account of an agent on a computer cannot be let go of where it is the terminal's login: the next look at the CLIs adds it again.
 - What a CLI in WSL renews can be cut off: `Executable::renewal_lock` knows no lock there (`providers.rs`), so a login can end.
 - A Codex login of Windows that another account took the place of is still lent to WSL.
-- What is typed in 2.0 in the first moment, before the chats are read, is lost as they come.
-- 2.0 does not follow Windows' switch for animations: nothing calls `set_reduce_motion`.
-- 2.0's Find covers the chat alone, where 1.x's browser also found in Settings, Connections, Costs, workflows, screens, files and sub-agents.
-- With 2.0's sidebar hidden, its Chats button opens a list 52 pixels wide, without names. In a window under 640 pixels the pages of Settings
-  past Look and behavior are out of the mouse's reach. In a low window with Customize open and many lines written the message box has no room.
+- **Stop from another device reaches only replies asked for through the relay.** One that its computer sent itself, as every message that waited,
+  can't be ended from the phone, and the relay then names a wrong reason, that it "may have restarted" (`relay/server.ts`, `v1/jobs/<id>/cancel`).
+- **A relay that gets another address is refused by every computer that knew it** (`bind_workspace` in `relay.rs`), so the server can't move to
+  another name.
+- Anybody can keep everybody from signing in to a relay behind a proxy: ten attempts a minute are counted by the address of the connection, which is
+  the proxy's for all (`relay/web.ts`). Read the client's address from the proxy, and only from it.
+- A comparison deleted on another device leaves its worktrees on the computer that made them, for good: a whole checkout for each run (`deleted` in
+  `native/src/comparisons/mod.rs`, `removeWorktreesOf` in `+page.svelte`).
+- "Check for updates" of the CLIs leaves out a WSL distribution that does not run, and says nothing of it (`installations` in `cli_updates.rs`).
+
+### Chats and replies
+
+- A chat renamed on one computer can get its old name back where its reply went on on another (`same_run` in `relay_sync/chats.rs`, and `sameRun`).
+- **A Codex chat whose session is gone can't go on at all.** Claude's and Gemini's begin anew from the saved messages (`codex_chat.rs`).
+- A chat whose last account was removed can't go on on another one: `source_profile` in `providers/sessions.rs` finds no profile. A fork of it can.
+- **A changed text under Instructions for every Claude chat** starts the CLI of every open Claude chat anew with its next message
+  (`pool::fingerprint`), which ends what that had left running. And for nothing: Claude Code keeps the prompt a session began with, so a chat begun
+  before never hears the change.
+- **One file that can't be taken back takes Undo edits from its whole reply** (private, a link, outside the folder, no text): `checkpoint` in
+  `undo.rs` gives up at the first.
+- In 2.0 a drag on Reasoning chooses each level it comes over, Persistent too, so one that goes too far sets the chat to work for hours
+  (`native/src/composer/engine/stairs.rs`).
+- What a chat had left running after its reply ended, such as a server its user tries or a Monitor, ends with a restart or a quit, and nothing says so
+  afterwards. Restart to update ends it as well, and is open while it runs (`install_gate`).
+- What an agent has yet to hear of a chat it started is kept in memory alone (`unheard` in `started_chats.rs`): where that chat ended while the app
+  was closed, nothing wakes it.
+- A start of the app on one computer moves a chat to History in which another computer is just replying (`stays` in `native/src/sidebar/opening.rs`).
+- A message that begins with a path of one part, as `/tmp is full`, is taken for an unknown command and stays in the box (`token` in
+  `native/src/composer/commands.rs`, `commandToken` in `src/lib/commands.ts`). A skill can't be steered into a Codex reply by the Steer button, though
+  the core takes it (`is_held`, `steerHeld`).
+- 1.x and the phone: one file that is no image keeps all that were dropped with it from being attached (`readAttachments` in `+page.svelte`).
 - In a Codex goal, what an earlier turn said stands below the next turn's steps. A first wait can show its note twice.
-- A draft that was emptied on another device is kept (`takeEntry` in `draft-exchange.ts`), and a chat turned into a workflow stays read-only
-  until a reload (1.x).
-- `ScreenView.svelte` has a function that is never called where an `$effect` was meant, so the sidebar never hears of a screen's running
-  jobs (1.x).
+- A draft that was emptied on another device is kept (`takeEntry` in `draft-exchange.ts`), and a chat turned into a workflow stays read-only until a
+  reload (1.x and the phone).
+- A build or a test run that waits at the gate says in 2.0 "Starts once earlier calls end.", though no call holds it (`Holds::of` in
+  `native/src/chat/story/inside.rs`).
+- In 1.x and on the phone nobody sees any more what they answered to a question, but where Claude used its own tool to ask: the form goes once it is
+  sent. A link to a mail address does nothing there.
+- 2.0 says "No file has changed." also of a chat whose agent changed files by commands (`draw` and `tile` in `native/src/panel/changes.rs`), where
+  only the edit tools' changes are known.
+- 2.0 begins a visual anew once it was out of sight while more than four other pages were live (`KEPT` in `native/src/web/pool.rs`): a slider somebody
+  set is back at its start.
+- **A screen or a visual that a chat of 2.0 made may not work in 1.x:** `development` has no `src/lib/kit`, so the page's script ends at its first
+  call of `kit`. 1.x could carry the kit without telling its agents of it.
+- A link to another site does nothing in a page of the app, and neither the reader nor the agent is told. On the phone a shown file can't be saved at
+  all, in 1.x only a picture.
 
-**Inside**
+### Limits, costs and workflows
 
-- A command that gets no processor on a full computer counts as idle (`machine::IDLE_CORE`), so a measurement may open beside it.
-- Opening a chat (1.7 to 2.6% of its frames) and resizing (2 to 3.2%, a third over Connections) are later than 1 in 100. Each start works for
-  some five seconds of a processor, and nobody looked at what.
+- In 2.0 the disc of a chat at its limit runs down over the last five hours only, so one that waits for a weekly limit stays whole for days
+  (`FIVE_HOURS` in `native/src/sidebar/lights.rs`). 1.x's shows the share of the whole wait.
+- In 2.0 the sum of a chat's cost does not say that some of its replies told none (`chat_total` in `native/src/usage/mod.rs`), a reply from before 22
+  September 2026 shows what its chat had cost as its own (`native/src/usage/reply.rs`), and time that nobody recorded counts as "The rest"
+  (`native/src/panel/time.rs`).
+- 2.0's Compact meters show the whole computer alone (`native/src/resources/mod.rs`), where the owner had asked for the app's part apart. A screen
+  reader hears only "This computer" of them. On a Mac Usage → Computer says "Reads this computer…" for good.
+- **A step that uses a screen of a computer that is off fails its run,** where every other step waits: the relay answers `host_offline`
+  (`relay/server.ts`).
+- A chat whose worktree did not fit keeps the disk it began on. The refusal names Settings → Worktrees, but another folder there helps new chats
+  alone.
+
+### Measurements and builds
+
+- **A message sent to a chat that measures in the background ends its reservation:** the reply it takes over ends, and only turns go on with the next
+  one (`run_ended` in `reservations.rs`). The measurement runs on, the others begin beside it, and its agent is not told.
+- **Gemini chats have no gate and no `pc_*` tools** (`runner.rs`), so their builds run into other chats' measurements. And `chat_message` says "Sent"
+  for one that replies, though it can read none: asked to hand over, it keeps a measurement closed until its reply ends.
+- 1.x alone: a message to a reply that only waits costs the landing turn after five minutes, and its agents are still offered the graphics card alone
+  for frame times.
+
+### Windows, looks and the rest
+
+- 2.0's Find covers the chat alone, where 1.x's browser also found in Settings, Connections, Costs, workflows, screens, files and sub-agents.
+- With 2.0's sidebar hidden, its Chats button opens a list 52 pixels wide, without names. In a window under 640 pixels the pages of Settings past Look
+  and behavior are out of the mouse's reach. In a low window with Customize open and many lines written the message box has no room.
+- A window whose own thread stands still for good gets a report and no way out: the tray's menu, Ctrl+R and Quit are all answered by that very thread.
+  The watch has a thread of its own and could offer to end the app in good order. On a Mac a window that stopped drawing is never built again.
+- **Taking out or turning off a plugin says less than it does.** On an account that shares this computer's Claude or Codex it goes for all of them and
+  for the terminal (`plugins.rs`, `mcp.rs`). 2.0 asks "It goes from this profile.", 1.x "from this CLI profile?".
+- Somebody who had the font "System" in 1.x may get another one in 2.0 (`taken_over` keeps the word as if it were a family). A theme of one's own that
+  is deleted in 2.0 gives way to Graphite or Paper, in 1.x to the one it began as. A color that would not be readable shows as another in 2.0 without
+  a word.
+- `ScreenView.svelte` has a function that is never called where an `$effect` was meant, so the sidebar never hears of a screen's running jobs (1.x and
+  the phone).
+
+### In 1.x alone, mended in 2.0
+
+- What an agent's CLI begins by itself while the app still saves the reply before it goes unseen (`Runs::adopt` in `runner.rs`; 7d6bdab65).
+- An Undo of edits that breaks off half way leaves some files as before and others not, until it is pressed again (`apply` in `undo.rs`; f74191d64).
+
+### Inside
+
+- **A release build under another identity turns the owner's computer off** with Shut down when chats finish: `shutdown.rs` goes by
+  `cfg!(debug_assertions)`, while the restart beside it goes by what only the released app says of itself (`Restarts` in `native/src/start.rs`). Have
+  both go by that.
+- **The signing key can't be changed.** The app and the VPS are made for a release signed with the old key that brings the new public one, and the
+  workflow refuses it: `release.ts assets` checks each package against the key in its own files.
+- The desktop asks for the icon of any site a reply links to, also at an address of the own network, without a press (`site_icons.rs`). The relay
+  refuses such addresses.
+- While Claude plans, a command that writes runs without a question: only its own tools for editing are refused.
+- A command that gets no processor on a full computer counts as idle (`machine::IDLE_CORE`), so a measurement may open beside it. An app that was made
+  to stand still during one stays so while its chat is asked to hand over (`Reservation::frozen`).
+- Opening a chat (1.7 to 2.6% of its frames) and resizing (2 to 3.2%, a third over Connections) are later than 1 in 100. Each start works for some
+  five seconds of a processor, and nobody looked at what.
+- An account that shares with another one whose `autoMemoryDirectory` begins with `~/` gets no context from it, but an error (`shared_context.rs`).
+- What a release that failed on the VPS had written stays there for good, as large as all chats each time. No backup of the relay's data leaves the
+  VPS.
+- `look::crosses_since` always answers None, so `motion::crossing` never runs: both can go, or a theme fades over again as in 1.x. 2.0's waves of the
+  last ten minutes draw a line across the time in which the window was hidden (`wave` in `native/src/resources/page.rs`).
+- Both import dialogs can still say that they list the 5,000 most recent chats of each place. The core has no such cut any more, so the words and
+  `truncated` can go.
 - The window's crate still has the server's branches the server no longer runs (`SERVER_SILENCE` in `watchdog.rs`, `tray.rs`, `updates.rs`).
-- The page stands on Svelte 5.57, behind a workaround for a fault that 5.63 no longer has (`.claude/rules/artifacts.md`).
-- Some 110 files were never formatted with Prettier, and nothing checks it.
-- `scripts/desktop-notification-controls.mjs` looks for the notifications where they no longer are.
+- The page stands on Svelte 5.57, behind a workaround for a fault that 5.63 no longer has (`.claude/rules/artifacts.md`). Some 110 files were never
+  formatted with Prettier, and nothing checks it.
+- `scripts/desktop-notification-controls.mjs` looks for the notifications where they no longer are. `scripts/context-wsl-native-smoke.mjs` tries the
+  way WSL was reached before each distribution became a computer: `scripts/wsl-computers-native-smoke.mjs` took its place, so it can go.
+- The script that prints why WebView2 crashed, `artifacts/desktop-oom/crashpad-keys.mjs`, is only in the owner's checkout. It belongs into `scripts/`.
+- The front page, `README.md`, was only mended where it was wrong. Much of it describes 1.x and the code.
 
-**Tests that fail now and then, their cause not found**
+### Tests that fail now and then, their cause not found
 
 - `tests/notifications.spec.ts`, an alert that is taken back on the phone: about one in six beside other work, in Edge.
 - `tests/model-viewer.spec.ts`, a double click that flies there, in WebKit with four workers: one in four.
 - `tests/compare-files.spec.ts` reads two panes across a jump: the file viewer draws its content for two frames before its heading is measured.
 - `tests/screens.spec.ts`: a click that misses once in 300, in WebKit.
-- `a_command_past_its_time_is_stopped_with_what_it_printed` (`screens/run.rs`) gives PowerShell two seconds to start, which it does not keep
-  beside hundreds of tests. Count from its first output.
+- `a_command_past_its_time_is_stopped_with_what_it_printed` (`screens/run.rs`) gives PowerShell two seconds to start, which it does not keep beside
+  hundreds of tests. Count from its first output.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card.
 - `scripts/native-window-smoke.mjs` stops at a menu that assistive technology is not told of, on a full computer.
-- Unit tests that start programs, and those that read the whole source, as `performance-guards.test.ts` (1 s alone, 5 to 8 s beside builds), run
-  past their five seconds on a full computer: `--testTimeout=60000` tells that from a fault.
+- Unit tests that start programs, and those that read the whole source, as `performance-guards.test.ts` (1 s alone, 5 to 8 s beside builds), run past
+  their five seconds on a full computer: `--testTimeout=60000` tells that from a fault.
 
-**Left as they are, with a review that named them**
+## Left as they are, with a review that named them
 
 Rare, mostly older than the change whose review found them, and here so that the next review need not find them again.
 
-- **Sync and the relay:** a queued message can reach the computer that runs its chat before the account or model that was changed with it; 64
-  chats that wait for an image nobody here has, or one above 48 MB, hold back what else would be sent; settings changed during a first sync wait
-  for its end; Stop from another device reaches only replies asked for through the relay.
+- **Sync and the relay:** a queued message can reach the computer that runs its chat before the account or model that was changed with it; 64 chats
+  that wait for an image nobody here has, or one above 48 MB, hold back what else would be sent; settings changed during a first sync wait for its
+  end.
 - **Replies:** one that another turn follows within a second has no last reading of its account; a message that takes a waiting reply over and is
-  refused at the limit in that moment leaves its chat without a plan to go on; a chat moved to another account whose first reply there was
-  stopped before it began takes a message for the old account's session; a CLI that stops reading while it is written to hears no Stop.
+  refused at the limit in that moment leaves its chat without a plan to go on; a chat moved to another account whose first reply there was stopped
+  before it began takes a message for the old account's session; a CLI that stops reading while it is written to hears no Stop; an edit that a
+  sub-agent is making at the very moment a message takes its reply over stands with neither reply, so no Undo knows it; what Undo edits took comes
+  back only while its toast stands; a Gemini chat goes on from its saved messages after a rewind and on a fork.
 - **After a restart:** a reply that begins in the last moment before it is cut off as any other; a chat that saved for it can still be woken by its
   own Monitor, and is told and waited for again.
 - **Worktrees:** one reached by hand through its real path is not known to be in use; two devices that act on one within the same moment.
-- **Artifacts and panels in 2.0:** a reply of another computer does not say which publish asked to be opened, nor their order; the panel over a
-  narrow page and the one beside a wide one are closed each for itself; where all chats share one panel, a file opened beside one chat keeps
-  another's artifact away.
+- **Artifacts and panels in 2.0:** a reply of another computer does not say which publish asked to be opened, nor their order; the panel over a narrow
+  page and the one beside a wide one are closed each for itself; where all chats share one panel, a file opened beside one chat keeps another's
+  artifact away.
 - **The sidebar of 2.0:** within the 180 ms in which rows slide a press may miss its row; a line whose chat goes during a drag is blank.
 - **The chat of 2.0:** text shown as it grows can be chosen from the line before for a frame or two; under 200 pixels of width a time leaves its
-  step's heading; whoever goes to another chat before their message shows is followed there slowly; a grouped label with a part in red can wrap
-  with room to spare.
-- **Marks and names:** a phone's row of a comparison goes by its first run alone; a session in a terminal with the very name of a chat is taken
-  for that chat; the badge is blurred on a second display of another scale until the next count.
-- **Reservations:** a Codex build whose question ran out of time holds no memory; what a sub-agent sends to the background after a message took
-  over its reply is followed by nobody.
-- **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys
-  sorted in the app and as they came in the page.
+  step's heading; whoever goes to another chat before their message shows is followed there slowly; a grouped label with a part in red can wrap with
+  room to spare.
+- **Marks and names:** a phone's row of a comparison goes by its first run alone; a session in a terminal with the very name of a chat is taken for
+  that chat; the badge is blurred on a second display of another scale until the next count.
+- **Usage:** an attempt at a reset credit whose outcome is unclear is known only while the app is open; only Codex says that another login took an
+  account's place.
+- **Reservations:** a Codex build whose question ran out of time holds no memory; what a sub-agent sends to the background after a message took over
+  its reply is followed by nobody; a message between chats that nobody read is lost without a word where its sender's reply has ended too; an agent
+  whose own call hangs hears that its work may have stalled only once that call ends; the history keeps every merge train and every wait for a slot,
+  and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
+- **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys sorted
+  in the app and as they came in the page.
 - **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own.
-- The core's own tests do not build on Linux (`wsl.rs`). Emphasis in Geist shows upright, since its italics are not bundled.
-- A chat's context (`context_history`): a record whose earlier lines were changed by hand is not read again until the app starts; two scripts of
-  Codex that run at once are both called after the later one.
-- What agents are told (`context_files`): a file replaced by one as large and of the very same time counts as the same; between the last look at
-  a file and its writing another program may still write it; the chats of all proposals share one folder, so one's script could change another's
-  copies; instructions further down that git does not track are not found.
+- The core's own tests do not build on Linux (`wsl.rs`). Emphasis in Geist shows upright in 1.x and on the phone, which load the font without its
+  italics.
+- A chat's context (`context_history`): a record whose earlier lines were changed by hand is not read again until the app starts; two scripts of Codex
+  that run at once are both called after the later one.
+- What agents are told (`context_files`): a file replaced by one as large and of the very same time counts as the same; between the last look at a
+  file and its writing another program may still write it; the chats of all proposals share one folder, so one's script could change another's copies;
+  instructions further down that git does not track are not found.
 
-**Never tried**
+## Never tried
 
 What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing at hand looks at it there once.
 
 - **A Mac:** 2.0 ran there first on 29 December 2026, on one MacBook with macOS 26. Never tried on it: alerts, a real reply from the check's own
-  login, a real touchpad, Split View, sleep, 2.0 installed over 1.x, an Intel Mac, an older macOS.
-- **2.0 on Linux;** a touch screen; a real screen reader; a second taskbar.
-- **A real iPhone** with most of what reaches the phone since December: WebKit on Windows stood for it.
-- **A real restart** of the computer by the app, and what Windows says to an app then.
-- The MSI of 2.0 over an installed 1.x MSI. A pull request changed on GitHub from the window.
+  login, a real touchpad, Split View, sleep, 2.0 installed over 1.x, an Intel Mac, an older macOS, chats of Claude and Codex that measure and build
+  side by side.
+- **2.0 on Linux;** on Windows a touchpad, a touch screen, a real screen reader, a second taskbar.
+- **A real iPhone** with most of what reaches the phone since December: WebKit on Windows stood for it. A phone's sign-in on a real server with a
+  second person's workspace.
+- **A real restart** of the computer by the app, and what Windows says to an app then. The permission prompt of Windows on a real first start.
+- The MSI of 2.0 over an installed 1.x MSI. A pull request changed on GitHub from the window. Going back from a beta to a stable release on the VPS,
+  and the withdrawal of a release.
 - **Another real computer over the real relay** for: what a chat's context holds, all that agents are told, skills and memories, live output of a
   command, a started chat there.
 - **Codex and Gemini** in the restart's dialog, as agents of a workflow, and in a reply another device asks for. An orchestrator on a real model with
   the app as its engine. A webhook and a Watch trigger's command on a real computer.
-- A real usage limit reached and reset, and a real compaction of an idle chat, in 2.0.
+- **Rewind, fork, compaction, answers as JSON and a steer with a real CLI in WSL,** on a Mac, on Linux, with a separate profile and asked for by a
+  phone. Fast mode really served fast, a busy Claude model that gave way to the next, an imported Claude chat that goes on by the dialog.
+- A real usage limit reached and reset, and a real compaction of an idle chat, in 2.0. A real quota that ends in a Gemini chat. Codex's own estimate
+  of a thread's credits, which was empty for every account so far.
+- **Codex's apps by `$`** with a real catalog: Codex's service answered 403 to the app in September 2026, while the same CLI listed them from a
+  terminal.
+- **Pages:** comments on a claude.ai page, a page's own data store and publishing from WSL, each with a real login; what Codex is told of its page on
+  a Mac, on Linux and on a server; a claude.ai page whose browser process ends while it shows.
+- **Run** in a terminal of macOS and Linux, in PowerShell 7, and on a Windows without Git. A real server that asks for a page to be opened, answered
+  with yes. A paid evaluation of a plugin. An MCP sign-in whose browser is on another device.
 
 ## Chosen by an agent, never confirmed
 
 They hold until the owner says otherwise. Ask before you take one for their wish.
 
 - **Memories of a reply:** a folder's list counts for none; one both read and written counts as written; Edit changes a file whole.
-- **A chat's context:** the two pictures and the two lists are switched by icons and begin with 1B and 2A; Compact now looks at the last reply
-  and always asks; replies that only compacted have no number; closing the panel leaves an opened page. In the web of memories a project's name
-  brings it close, and a dot that is let go of goes back.
-- **What agents are told:** one count of chats stands for every kind of file; switches go into the user's own settings; a change can be taken
-  back for a month; the agents of proposals have no tools of other servers.
-- **After a restart:** a hang of PowerShell is known after some 45 seconds, and only there Restart… is offered; what was asked stays
-  answerable; the phone has Continue and nothing of the restart.
+- **A chat's context:** the two pictures and the two lists are switched by icons and begin with 1B and 2A; Compact now looks at the last reply and
+  always asks; replies that only compacted have no number; closing the panel leaves an opened page. In the web of memories a project's name brings it
+  close, and a dot that is let go of goes back.
+- **What agents are told:** one count of chats stands for every kind of file; switches go into the user's own settings; a change can be taken back for
+  a month; the agents of proposals have no tools of other servers, and their chats share a folder Context in the sidebar.
+- **After a restart:** a hang of PowerShell is known after some 45 seconds, and only there Restart… is offered; what was asked stays answerable; the
+  phone has Continue and nothing of the restart.
 - **Worktrees:** Stop leaves one that is being made to the next message; a second chat on its branch joins it.
+- **The list of 2.0:** three seconds for a pointer that rests; what ends closes up at once; room at the end of a scrolled list stays while the pointer
+  is on a row. Folders go by first use, with Standalone last and a new one at the end. Snoozed chats of History hold those that are back as well, and
+  pinned ones.
+- **Messages that wait** go to the account the chat was moved to, wait while its account cannot answer, and can be taken back on any device. The
+  button that sends queues rather than stops as soon as something is written, and no key stops a reply. Two drafts written at once are put together
+  rather than one chosen.
 - **Scrolling:** what changes elsewhere may show a quarter of a second later while something moves; a screen reader hears of it every two seconds.
 - **Find:** F3 with the bar closed opens it on the last words, and Escape closes it only while the keyboard is in it.
-- **A workflow's chat in a narrow panel:** its row of tools goes on in a second line.
+- **Commands that only read:** a question to Git counts as a read; a read its agent described keeps a row of its own; what a read printed shows only
+  once its row is opened. Pictures an agent looked at show without a press in 2.0, eight at most. What a running command prints has its error lines in
+  red until it went well.
+- **An answer from its top:** the chat stays at the answer while a queued message's reply works below it; one this window has not shown since it
+  started opens at its end.
+- **New chats on the account with the most room:** 30 points of the 5-hour limit count as room on a week's last day, and accounts within 5 points of
+  each other take turns.
+- **After a limit:** a minute past the reset, and twice as long each time it comes to nothing, to 32 minutes.
+- **Time and costs:** what comes first where several things hold a reply up at once: its user, a compaction, the model, hooks, calls and sub-agents,
+  background work. Hours against normal are read with 100 points of normal use beside each.
+- **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, a build is held without a word
+  for two minutes (20 seconds in Codex), and a forgotten server is told of after 20 seconds.
+- **Workflows:** an orchestrator at its limit goes on with another account of its agent, also where the user chose its account, and may read and write
+  to every chat. In 2.0 deleting a run takes its chats along unless one turns that off. A workflow's chat in a narrow panel has its row of tools go on
+  in a second line.
+- **Screens and artifacts:** a connected tool that the screen's own account lacks is called as any other account of that place that has it. Closed and
+  opened again, an artifact begins at its top in 1.x and where it was left in 2.0.
+- **Looks (1.x, December):** each device keeps a look of its own; the 22 themes and the six fonts beside Geist; visuals go by the chat's letters and
+  screens by the window's, while artifact pages keep their own. In 2.0 the badge's amber of a failure ends as it was seen, and a workflow that asks
+  counts too.
+- **Accounts:** the switch for renewing a name everywhere is on unless both logins are known to differ; a separate name keeps the color of the old
+  account; a reply that nothing runs is ended after two looks 20 seconds apart.
+- **The server:** it is published as a lone program outside `latest.json`, and a first one that does not stay up is stopped.
 - **Previews built for the owner** alert nobody either, until that is turned on in them.

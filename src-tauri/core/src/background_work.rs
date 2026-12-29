@@ -7,8 +7,8 @@
 //! native workflows still run leaves their records here: the replies after it route the lines
 //! about that work here, and its saved reply receives their calls, messages and outcomes.
 //! A parked CLI also begins turns by itself, for a Monitor's event or expiry or a background
-//! command's end, which no reply follows: the Monitors and background commands such a turn
-//! starts are listed from the CLI's own lines, under the last reply, until they end.
+//! command's end. Where no reply takes one over (`peer_replies`), the Monitors and background
+//! commands it starts are listed from the CLI's own lines, under the last reply, until they end.
 //! A chat whose Monitor runs has not finished (requested 2026-12-08), so each list also says
 //! whether the chat is monitored: while a Monitor runs, and through the turns the CLI begins for
 //! what one reported, in which its agent often arms it again.

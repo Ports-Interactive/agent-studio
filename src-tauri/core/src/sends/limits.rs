@@ -1,7 +1,7 @@
 //! Going on with a chat a usage limit stopped, once the limit resets: the rules of
 //! src/lib/auto-continue.ts, src/lib/limit-resets.ts (`namedReset`) and src/lib/workflow-usage.ts
-//! (`exhaustedUntil`), which the window followed until ticket 5 of docs/RUST-MIGRATION.md and still
-//! shows the plans by. Change both together.
+//! (`exhaustedUntil`), which the window followed before the app took it over
+//! (docs/decisions/one-core.md) and still shows the plans by. Change both together.
 //!
 //! The computer that runs the chat plans when it goes on, from the account's usage reading and the
 //! provider's own line, reads the account's usage again when the time comes, and sends `CONTINUE`

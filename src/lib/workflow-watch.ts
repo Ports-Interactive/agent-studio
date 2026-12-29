@@ -3,7 +3,7 @@ import { valueAt } from './workflow-templates';
 import { runActive, type Overlap, type WorkflowSummary } from './workflow-model';
 
 /**
- * Watch triggers and overlapping runs (docs/WORKFLOWS.md). A Watch trigger runs a command every
+ * Watch triggers and overlapping runs. A Watch trigger runs a command every
  * so often on the computer that runs its workflow's triggered runs, reads the list of items it
  * prints and starts a run for each item that is new or changed since the last look. What it saw,
  * the runs each trigger started and the events waiting for an earlier run to end are kept on

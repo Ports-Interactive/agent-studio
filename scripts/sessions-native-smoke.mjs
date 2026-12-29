@@ -1,6 +1,8 @@
 // Run against the isolated native-sessions.tauri.json app, never the user's app.
 // First phase reads disposable facts through real tools. Restart the QA app,
 // then run `second` to prove recall comes from the CLI-owned transcript on disk.
+// Each try of `cancel` has a file of its own: told to read the same one once again, a resumed
+// agent rightly goes by what it read before, which proves nothing.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

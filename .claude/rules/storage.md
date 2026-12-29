@@ -14,7 +14,7 @@ paths:
 
 **The user's chats survive whatever happens.**
 
-- Each chat is a file of its own, and `workspace.json` lists them. A save writes new files, then replaces the list in one step, then lets old files go. Keep that order, on the relay too, and never write over a chat's file.
+- Each chat is a file of its own, and `workspace.json` lists them. A save writes the chats first, then replaces the list in one step, then lets old files go: keep that order, on the relay too. On the computer a changed chat gets a new file, never the old one written over. On the relay it keeps its name and is replaced in one step, since the updater copies the folder while the relay saves.
 - **A missing list or file is never "no chats".** Chats without their list refuse to open, and nothing is saved or synced meanwhile: an empty list once written over them made the sync delete every chat on every device.
 - Only the app changes saved chats. A window asks for changes, by what differs from the copy it had, and a message it did not name stays as the app holds it. Never save less of what a rewind took out than is saved.
 - A window may hold chats without their work ("light"). Read a chat whole before recording work in it, and never take a light message for one without work.

@@ -32,7 +32,7 @@ async fn set_worktree_folder(app: App, call: Call) -> Result<Answer, String> {
     json(worktrees::set_folder(app, folder).await)
 }
 
-/// The git worktrees that keep a comparison's runs apart (worktrees.rs, docs/COMPARISONS.md).
+/// The git worktrees that keep a comparison's runs apart (worktrees.rs).
 async fn create_comparison_worktrees(app: App, call: Call) -> Result<Answer, String> {
     arguments!(
         call,
@@ -54,8 +54,7 @@ async fn remove_comparison_worktrees(app: App, call: Call) -> Result<Answer, Str
     json(worktrees::remove(app, comparison_id).await)
 }
 
-/// The branches of a folder's repository, and the worktree a chat starts in (worktrees/chats.rs,
-/// docs/WORKTREES.md).
+/// The branches of a folder's repository, and the worktree a chat starts in (worktrees/chats.rs).
 async fn manage_repository(app: App, call: Call) -> Result<Answer, String> {
     arguments!(call, environment_id: String, request: worktrees::chats::Request);
     json(worktrees::chats::manage(app, environment_id, request).await)

@@ -1,4 +1,4 @@
-//! Holding a Codex chat's commands while another chat holds this computer (docs/RESERVATIONS.md),
+//! Holding a Codex chat's commands while another chat holds this computer,
 //! as Claude chats' own gate does (`tools::Session::gate`). Codex runs `preToolUse` hooks before a
 //! shell command and blocks the command when one denies it with a reason. Each Windows Codex chat
 //! starts its app-server with one such hook given as a session flag (`-c hooks.PreToolUse=...`):
@@ -12,7 +12,9 @@
 //! executable and hook command, an app-server started with the hook and no thread lists its hooks
 //! (`hooks/list`), and the key and hash it reports go with every launch after
 //! (`-c hooks.state={...}`, which Codex merges with the user's own trust entries). Both are kept
-//! in memory and in app data `reservations/codex-gate.json`. Found 2026-11-24 on Codex 0.172.
+//! in memory and in app data `reservations/codex-gate.json`. Found 2026-11-24 on Codex 0.172. There is no
+//! other way in: `thread/start`'s `config` registers no hooks, and the `untrusted` approval mode, whose
+//! requests the app could have held, is gone since that version.
 //!
 //! A Codex chat in a WSL distribution this computer manages gets the same hook, run by the
 //! distribution's shell: this Windows program at the path the distribution reaches it by

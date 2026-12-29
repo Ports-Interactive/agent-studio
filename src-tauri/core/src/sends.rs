@@ -1,4 +1,4 @@
-//! The app starts every reply this computer runs (docs/RUST-MIGRATION.md, ticket 5): the messages
+//! The app starts every reply this computer runs (docs/decisions/one-core.md): the messages
 //! the user sends, the ones queued behind a running reply (queue.rs), and the chats it goes on with
 //! by itself, after a usage limit (limits.rs), before a prompt cache expires (idle.rs) and as a
 //! comparison's run before it ends.
@@ -178,10 +178,10 @@ pub async fn send(app: &App, interface: u64, ask: Ask) -> Result<Answer, String>
     }
 }
 
-/// A message of Agent Studio's own, which a workflow sends (docs/WORKFLOWS.md) or another chat's
-/// agent (`chat_calls`): its reply runs here or on the computer that runs the chat's account, and the
-/// answer is the reply's id, at once, while it runs on. `mission` names the dynamic workflow the chat
-/// orchestrates, whose tools its agent gets.
+/// A message of Agent Studio's own, which a workflow sends (docs/promises/workflows.md) or another
+/// chat's agent (`chat_calls`): its reply runs here or on the computer that runs the chat's account,
+/// and the answer is the reply's id, at once, while it runs on. `mission` names the dynamic workflow
+/// the chat orchestrates, whose tools its agent gets.
 pub async fn by_app(
     app: &App,
     chat: &str,
@@ -490,9 +490,9 @@ pub fn changed(app: &App, chats: &[String], settings: bool) {
     }
 }
 
-/// The chats the app's workflows work in (docs/WORKFLOWS.md, workflows/supervisor.rs), which never go
-/// on by themselves, and which of them orchestrate a dynamic workflow or assist with a static one.
-/// The app goes on with chats by itself once it knows them and a window started.
+/// The chats the app's workflows work in (docs/promises/workflows.md, workflows/supervisor.rs),
+/// which never go on by themselves, and which of them orchestrate a dynamic workflow or assist with
+/// a static one. The app goes on with chats by itself once it knows them and a window started.
 pub fn workflow_chats(app: &App, chats: WorkflowChats) {
     app.state::<Sends>().watch.workflows(chats);
 }

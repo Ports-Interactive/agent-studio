@@ -11,7 +11,7 @@ import {
 import { exhaustedUntil } from './workflow-usage';
 
 /**
- * Triggers that watch what happens (docs/WORKFLOWS.md): a chat's reply ending or asking, a run
+ * Triggers that watch what happens: a chat's reply ending or asking, a run
  * ending, a computer coming online or going offline, an account whose usage limit reset. The
  * computer that runs a workflow's triggered runs watches, keeping what it saw last; what it saw
  * when it began watching starts nothing, so a restart never replays the past. Each event has a

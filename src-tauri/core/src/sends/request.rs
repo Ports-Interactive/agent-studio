@@ -1,10 +1,10 @@
 //! What a chat's agent reads of it, as the chat is saved: the history a run request carries
 //! (`historyFor` in src/lib/domain.ts), the reply it follows (`lastReplyOf`), whether an earlier
 //! reply ran on another account, and how large the request is (`estimatePromptTokens` in
-//! src/lib/usage.ts). The window built these until ticket 5 of docs/RUST-MIGRATION.md, and the Viewer
-//! and a desktop sending to another computer's account still do, so both must write a chat's history
-//! alike: a native session tells by it whether the chat is the one it answered (sessions.rs).
-//! `differential_tests.rs` compares them on real chats.
+//! src/lib/usage.ts). The window built these before the app took it over
+//! (docs/decisions/one-core.md), and the Viewer and a desktop sending to another computer's account
+//! still do, so both must write a chat's history alike: a native session tells by it whether the
+//! chat is the one it answered (sessions.rs). `differential_tests.rs` compares them on real chats.
 //!
 //! A message is read a field at a time from its saved text, and the work its reply recorded, which
 //! is most of a chat, is passed over without being read into memory.

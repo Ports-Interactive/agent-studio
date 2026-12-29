@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
 
-// Comparisons (docs/COMPARISONS.md): one task sent as several runs side by side.
+// Comparisons: one task sent as several runs side by side.
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 const send = (page: Page) => page.getByRole('button', { name: 'Send message', exact: true });

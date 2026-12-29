@@ -1,6 +1,6 @@
 [Unit]
 Description=Install new Agent Studio releases
-Documentation=https://github.com/Ports-Interactive/agent-studio/blob/main/docs/DEPLOYMENT.md
+Documentation=https://github.com/Ports-Interactive/agent-studio/blob/main/docs/standards/vps.md
 Wants=network-online.target
 After=network-online.target
 
@@ -14,7 +14,7 @@ ExecStart=/opt/agent-studio/runtimes/node-v24.20.0-linux-x64/bin/node /opt/agent
 # long as its own code runs or the commands it waits for use the CPU or the disk, and stops
 # answering after fifteen minutes of neither. A run that is ended here, or any other way, loses
 # nothing: each step of an activation is written to the state before it is taken, and the next
-# run goes on from there.
+# run goes on from there. Not oneshot: systemd takes no notice of a watchdog there (257).
 Type=notify
 NotifyAccess=all
 WatchdogSec=5min

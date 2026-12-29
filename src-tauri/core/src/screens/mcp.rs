@@ -1,4 +1,4 @@
-//! The MCP tools a screen's page and a chat's `call_mcp_tool` call (docs/SCREENS.md). A call goes
+//! The MCP tools a screen's page and a chat's `call_mcp_tool` call. A call goes
 //! through the CLI of an account in the place it names, started under that account's profile in
 //! the screen's folder as that place reaches it, with the MCP servers a chat of that account
 //! loads there: Claude Code answers its `mcp_call` control request and Codex its app-server's

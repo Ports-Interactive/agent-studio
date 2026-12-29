@@ -1,6 +1,6 @@
 //! Compacting an idle Claude chat before its prompt cache expires, by the rules of
-//! src/lib/idle-compact.ts, which the window followed until ticket 5 of docs/RUST-MIGRATION.md and
-//! still shows the time by. Change both together.
+//! src/lib/idle-compact.ts, which the window followed before the app took it over
+//! (docs/decisions/one-core.md) and still shows the time by. Change both together.
 use crate::background_work::OwnTurns;
 use crate::relay_sync::json::{get, number, same_opt, text, time, truthy};
 use serde_json::Value;

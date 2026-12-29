@@ -6,7 +6,7 @@
  * and a signal for its version, all kept as long as the workspace is. Reading every conversation
  * that way to copy, save or sync it made the whole workspace reactive: on 2026-11-10 a 399 MB
  * workspace kept 2 GB of proxies and signals beside its data, the page reached the 4 GB its
- * JavaScript can hold, and the window crashed several times a day (docs/PERFORMANCE.md).
+ * JavaScript can hold, and the window crashed several times a day (docs/standards/performance.md).
  *
  * A proxy's property descriptor holds the same current value, its signal's where it has one and
  * otherwise the value as it was saved, and listing its keys gives the keys it now has, without

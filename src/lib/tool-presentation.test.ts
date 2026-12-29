@@ -203,7 +203,7 @@ describe('tool presentation', () => {
       ['compose.yaml', 'container'],
       ['.gitattributes', 'git'],
       ['Makefile', 'build'],
-      ['docs/CAPABILITIES.md', 'file'],
+      ['docs/README.md', 'file'],
       ['LICENSE', 'file'],
       ['notes.unknown', 'file'],
       ['static/favicon.svg', 'image'],

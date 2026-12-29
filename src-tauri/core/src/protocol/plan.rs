@@ -1,3 +1,7 @@
+//! A reply's plan, as its own agent reports it through a tool, never as its text has it. Claude Code
+//! has its task tools off for current models, so each chat turns them on for its own process alone
+//! (`CLAUDE_CODE_ENABLE_TODO_TOOLS`), and Codex offers its own planner with some models only, so a
+//! chat brings one along (`studio_update_plan`, providers/codex_chat.rs).
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};

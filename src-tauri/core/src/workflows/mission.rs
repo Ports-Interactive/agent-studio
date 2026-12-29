@@ -1,4 +1,4 @@
-//! Dynamic workflows (docs/WORKFLOWS.md), as src/lib/workflow-mission.ts drives them: an
+//! Dynamic workflows, as src/lib/workflow-mission.ts drives them: an
 //! orchestrator agent's chat on the computer driving the run, woken with what happened since its
 //! last turn, and the agents it starts. The driver keeps everything that outlives a session in the
 //! run: plan, agents, notes, questions, timers and what the orchestrator has not heard yet.

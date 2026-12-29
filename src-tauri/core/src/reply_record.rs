@@ -1,7 +1,8 @@
-//! What a reply records in its chat, written by the app as the reply goes (docs/RUST-MIGRATION.md,
-//! ticket 4). The window used to write it: it applied each event of a reply to the reply's message
-//! and saved the chat, so a reply no window followed, as on a server without one or while a window
-//! was being built again, was never saved, nor the outcome of the background work a reply left.
+//! What a reply records in its chat, written by the app as the reply goes
+//! (docs/decisions/one-core.md). The window used to write it: it applied each event of a reply to
+//! the reply's message and saved the chat, so a reply no window followed, as on a server without
+//! one or while a window was being built again, was never saved, nor the outcome of the background
+//! work a reply left.
 //!
 //! Now every event that goes to a window (reply_feed.rs) goes first into the reply's message as
 //! the app holds it, by the window's own rules ported (`apply`), and the app saves that message
@@ -556,8 +557,8 @@ impl Record {
         }
     }
 
-    /// A save that failed, kept in app data `diagnostics/` once for each reply (docs/DIAGNOSTICS.md).
-    /// What it did not save waits for the next save.
+    /// A save that failed, kept in app data `diagnostics/` once for each reply
+    /// (docs/standards/diagnostics.md). What it did not save waits for the next save.
     fn report(&self, error: &str) {
         let Ok(data) = self.app.path().app_local_data_dir() else {
             return;

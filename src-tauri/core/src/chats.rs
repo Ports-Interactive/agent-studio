@@ -1,4 +1,4 @@
-//! The chats of this computer, which the app keeps and changes (docs/RUST-MIGRATION.md, ticket 2).
+//! The chats of this computer, which the app keeps and changes (docs/decisions/one-core.md).
 //!
 //! The window used to save them itself: it held every chat, changed it, and sent the chats that
 //! changed whole, to be written as it sent them. Now the app is the only one that changes what is

@@ -11,7 +11,7 @@ paths:
 
 # Start on the least used account
 
-Off unless its user turns it on, on that device alone. docs/USAGE.md has the whole of it.
+Off unless its user turns it on, on that device alone. docs/decisions/which-account-a-new-chat-takes.md has why.
 
 - **How accounts compare** is the owner's own wish, changed twice before it was right. It stands twice, in `account-balance.ts` and in `workflows/usage.rs`, by which 2.0 and the workflows go. Ask them before you change how the two limits weigh, and never let one alone decide:
   - An account's room is what its week has left for each day until the reset, times the share of its 5-hour limit the new chat would have there, divided among the replies running on it.
@@ -22,5 +22,5 @@ Off unless its user turns it on, on that device alone. docs/USAGE.md has the who
 - It chooses for whatever begins without an account: a new chat, a workflow's step, a chat an agent starts. Chats that exist, retries, queued messages and forks stay where they are.
 - It never moves the account under a draft with text or images, or while the picker is open. A choice by hand ends it for that chat, and one it made is never remembered as the user's.
 - It chooses at once from the readings there are, and once more when fresh ones came.
-- Overall usage shows what the checked accounts of one computer used together, on average, each counting the same.
+- Overall usage shows what the checked accounts of one computer, in 2.0 also of all, used together, on average, each account counting once.
 - In 2.0 Settings can also name one account for the new chats of an agent.

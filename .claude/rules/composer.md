@@ -11,7 +11,7 @@ paths:
 
 **What its user wrote is never lost.**
 
-- It is saved somewhere at every moment: in its message once the app saved that, until then as the draft. A message nothing could keep comes back to its composer with the reason. In 2.0 a message on its way stays the draft until then (`composer/drafts/going.rs`), and one that begins a workflow or a comparison is saved before anything is made of it.
+- It is saved somewhere at every moment: in its message once the app saved that, until then as the draft. A message nothing could keep comes back to its composer with the reason in 2.0, and stays in its chat with it in the page. In 2.0 a message on its way stays the draft until then (`composer/drafts/going.rs`), and one that begins a workflow or a comparison is saved before anything is made of it.
 - Drafts belong to a chat, or to a new chat not sent yet, which stands in its folder as a row of its own and is no conversation: no count, no badge, no History. Several can stand in one folder. Emptying one or sending it takes it away.
 - Never put drafts into the workspace, its exports or its sync: the relay keeps them in a store of their own. That store takes a draft only from a device that had seen the one it replaces. A device that had not puts both texts together and sends that.
 - A draft that was sent, emptied or discarded is remembered for a month, so that a device that missed it does not bring it back. Clocks differ, so a change is stamped after every version its device knows.

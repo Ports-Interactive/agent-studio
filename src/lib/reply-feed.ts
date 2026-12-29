@@ -13,7 +13,7 @@ export type Delivery = { events: RunEvent[]; seq: number };
 /** A channel as Tauri's: its callback's id, and what it calls with each message. */
 export type FeedChannel = { id: number; onmessage: (delivery: Delivery) => void };
 
-/** Trouble with a reply's events, for the app's diagnostics (docs/DIAGNOSTICS.md). */
+/** Trouble with a reply's events, for the app's diagnostics (docs/standards/diagnostics.md). */
 export type FeedTrouble = {
   kind: 'followedAgain' | 'eventFailed';
   noticedAt: number;

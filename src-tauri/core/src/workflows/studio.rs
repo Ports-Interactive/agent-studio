@@ -1,7 +1,7 @@
 //! What a run does to chats, accounts, screens and computers in the app, and what it reads of them:
-//! the `Host` of the app's workflows, which the window's page was until ticket 7 of
-//! docs/RUST-MIGRATION.md (`workflowHost` in src/routes/+page.svelte). Its rules of accounts and
-//! computers are the page's (`workflowReadiness`, `workflowLeastUsed`, `environmentOnline`,
+//! the `Host` of the app's workflows, which the window's page was before the app took it over
+//! (docs/decisions/one-core.md) (`workflowHost` in src/routes/+page.svelte). Its rules of accounts
+//! and computers are the page's (`workflowReadiness`, `workflowLeastUsed`, `environmentOnline`,
 //! `connectionStatus`), ported one by one; change both together.
 use super::{
     calls,

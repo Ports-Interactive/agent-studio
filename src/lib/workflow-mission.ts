@@ -25,7 +25,7 @@ import {
 import { exhaustedUntil, usageReport } from './workflow-usage';
 
 /**
- * Dynamic workflows (docs/WORKFLOWS.md): an orchestrator agent's conversation on the computer
+ * Dynamic workflows: an orchestrator agent's conversation on the computer
  * driving the run, woken with what happened since its last turn, and the agents it starts. The
  * driver keeps everything that outlives a session in the run: plan, agents, notes, questions,
  * timers and what the orchestrator has not heard yet. Internally, and in saved runs, a dynamic

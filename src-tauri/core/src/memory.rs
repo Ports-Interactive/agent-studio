@@ -4,7 +4,7 @@
 //! memory it has promised reaches its commit limit, which it raises by growing the page file only
 //! as programs press against it. On 2026-10-20 the computer stood at 87.2 of 87.7 GB with its
 //! page file growing, a save of the 170 MB workspace asked for 256 MiB, and the app closed in the
-//! middle of a reply, as Explorer and RustDesk did that minute (docs/DIAGNOSTICS.md). The app's
+//! middle of a reply, as Explorer and RustDesk did that minute. The app's
 //! allocator (`Patient`, installed on Windows by main.rs) asks again after growing pauses, for up
 //! to a minute, before it lets the refusal stand, and the watchdog reports each wait as a
 //! `memoryWait` report.

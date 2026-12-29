@@ -1,6 +1,6 @@
 // A saved workspace shaped like a heavy real one, about 2.5 MB: two long chats among two dozen,
 // with tool activity, progress comments, reasoning and recorded file diffs, plus a dozen ready
-// connections on this computer. See docs/PERFORMANCE.md.
+// connections on this computer. See docs/standards/performance.md.
 export const installation = {
   id: '11111111-1111-4111-8111-111111111111',
   computerId: '22222222-2222-4222-8222-222222222222',

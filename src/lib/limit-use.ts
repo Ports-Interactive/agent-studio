@@ -6,17 +6,17 @@
  *
  * No provider says how much of a limit a request used: Claude Code and Codex report only the
  * account's share used, in whole points. Every reply saves a reading of its account before and
- * after it runs (`accountUsage`, docs/USAGE.md), so the readings of all the replies of an account
- * trace that share as it climbs. Each climb goes to the replies that ran while it built up, from
- * the reading where the share last moved to the one where it moved again, in proportion to what
- * each cost meanwhile, spread evenly over the time it worked: Claude's API-equivalent cost, the
- * credits a Codex reply used as Codex estimates them or at its model's rates, and how long each
- * worked when one cost is unknown. A chat running alone on its account so gets the climb the
- * account reports, within a point that evens out over the chat, and chats running side by side
- * share each climb by cost. No rate is assumed, since limits differ: a weekly point cost $20 to
- * $26 of Opus in every week since mid-October on five of the user's accounts and $11 to $13 on two.
- * What built up since the share last moved, under a point, is estimated at the rate of the
- * account's recent climbs.
+ * after it runs (`accountUsage`, docs/decisions/what-a-chat-used-of-a-limit.md), so the readings of
+ * all the replies of an account trace that share as it climbs. Each climb goes to the replies that
+ * ran while it built up, from the reading where the share last moved to the one where it moved
+ * again, in proportion to what each cost meanwhile, spread evenly over the time it worked: Claude's
+ * API-equivalent cost, the credits a Codex reply used as Codex estimates them or at its model's
+ * rates, and how long each worked when one cost is unknown. A chat running alone on its account so
+ * gets the climb the account reports, within a point that evens out over the chat, and chats
+ * running side by side share each climb by cost. No rate is assumed, since limits differ: a weekly
+ * point cost $20 to $26 of Opus in every week since mid-October on five of the user's accounts and
+ * $11 to $13 on two. What built up since the share last moved, under a point, is estimated at the
+ * rate of the account's recent climbs.
  *
  * That day nearly all of the user's limit use came through the app (2.7% of the 5-hour points and
  * 3.5% of the weekly ones built up while none of the account's replies ran), and 70% of replies

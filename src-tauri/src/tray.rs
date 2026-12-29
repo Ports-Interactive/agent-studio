@@ -3,7 +3,7 @@
 //! menu ends the app the way closing the window did before, and Reload window builds the window
 //! again with replies running on, whatever froze it (requested 2026-12-09, after a window whose
 //! picture froze and took no input could only be quit, which stopped its replies;
-//! window_recovery.rs). See docs/BACKGROUND.md.
+//! window_recovery.rs). See docs/promises/desktop.md.
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,

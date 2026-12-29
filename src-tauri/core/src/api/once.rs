@@ -3,7 +3,7 @@
 //! process restarts, Tauri sends the same call again through `postMessage`, which the page then
 //! uses until it reloads. On 2026-10-11 the second copies of two replies' `run_agent` calls, 13 and
 //! 57 minutes into those replies, were refused as second replies to their conversations: both
-//! replies showed as failed while their CLIs worked on (docs/DIAGNOSTICS.md). The page names every
+//! replies showed as failed while their CLIs worked on. The page names every
 //! call (`src/lib/window-answers.ts`), which the copy carries too, and a call that acts runs its work
 //! once per name: a copy that arrives while the work runs, or after it ended, receives the same
 //! answer. Any interface that may send a call again names it the same way (`Call::named`).

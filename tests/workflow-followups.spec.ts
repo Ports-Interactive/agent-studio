@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 
-// Workflows that follow things up over many runs (docs/WORKFLOWS.md): the Review requests
+// Workflows that follow things up over many runs: the Review requests
 // template's Watch trigger looks at a command's list of pull requests, starts a run for each that
 // is new or changed, reviews each in a chat of its own kept for it across runs, which stays with
 // the workflow, and skips a change while that pull request's run still waits; and a Command

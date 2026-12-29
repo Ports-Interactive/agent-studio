@@ -1,4 +1,4 @@
-// Opt-in real-provider proof of comparisons (docs/COMPARISONS.md). Run against the isolated QA
+// Opt-in real-provider proof of comparisons. Run against the isolated QA
 // build of scripts/native-comparisons.tauri.json: only that
 // identity's data and a disposable repository change. The same task and Codex model run twice in
 // worktrees of one snapshot of the repository; the second run is picked, applied to the folder,

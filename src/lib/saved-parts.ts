@@ -7,7 +7,7 @@
  * holds a text of at most 536,870,888 characters and 4 GB in all, and writing the live workspace as
  * text made every part of it reactive besides (src/lib/detached.ts): on 2026-11-13 a 465 MB
  * workspace filled that memory during its first save, the window loaded again, and the next page did
- * the same, in a loop (docs/DIAGNOSTICS.md).
+ * the same, in a loop.
  *
  * So the app hands a file over opened (src-tauri/core/src/parts.rs): everything but its
  * conversations, with the id and size of each, which the page then reads in lists of about

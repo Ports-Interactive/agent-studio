@@ -1,4 +1,4 @@
-//! The files of this computer's own workflow store (docs/WORKFLOWS.md), under app data
+//! The files of this computer's own workflow store, under app data
 //! `workflows/`: a desktop without a relay that keeps workflows reads and writes its definitions
 //! and runs here, through the same store code the relay runs (`src/lib/workflow-store.ts`).
 //! Beside them, `triggers.json` keeps what this computer's triggers saw and started

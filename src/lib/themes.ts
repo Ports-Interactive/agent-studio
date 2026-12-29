@@ -1,6 +1,7 @@
 // Themes: the colours a theme names and the design tokens (theme.css) they become. theme.css holds
 // the two built-in looks whole, and every other theme writes over one of them only the tokens its
-// colours decide, so a token added there later shows in every theme. See docs/DESIGN-SYSTEM.md.
+// colours decide, so a token added there later shows in every theme. See
+// docs/standards/design-system.md.
 import { z } from 'zod';
 import {
   black,

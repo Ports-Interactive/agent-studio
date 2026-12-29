@@ -4,7 +4,7 @@ const size = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 /** Which releases a device installs: GitHub's latest release, or pre-releases too. */
 export const updateChannels = ['stable', 'beta'] as const;
 export type UpdateChannel = (typeof updateChannels)[number];
-/** Desktop update state reported by the native updater. See docs/UPDATES.md. */
+/** Desktop update state reported by the native updater. See docs/promises/updates.md. */
 export const appUpdateStatusSchema = z.object({
   currentVersion: z.string(),
   phase: z.enum([

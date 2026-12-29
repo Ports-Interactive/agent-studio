@@ -1,6 +1,6 @@
 //! The window's rules for what a reply's events do to its message and this module's, on the same
-//! messages and events (docs/RUST-MIGRATION.md): each case of a file holds a message as it was, an
-//! event, what `applyRunEvent` (src/lib/activity.ts) answered and the message it left.
+//! messages and events (docs/decisions/one-core.md): each case of a file holds a message as it was,
+//! an event, what `applyRunEvent` (src/lib/activity.ts) answered and the message it left.
 //! `node scripts/reply-record-cases.mjs <file.jsonl>` records those the window's unit tests apply;
 //! then `REPLY_RECORD_CASES=<file.jsonl> cargo test -p agent-studio-core
 //! reply_record::differential -- --ignored`. `REPLY_RECORD_DIFFERENCES` names a file for the cases

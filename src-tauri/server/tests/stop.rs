@@ -1,4 +1,4 @@
-//! The server as its service runs it on Linux (docs/RUST-MIGRATION.md, ticket 8): started with no
+//! The server as its service runs it on Linux (docs/decisions/one-core.md): started with no
 //! display, nor any other setting but its own, it holds its data folder and ends with code 0, as a
 //! window's close does, once its service stops it.
 #![cfg(unix)]

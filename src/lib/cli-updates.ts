@@ -11,7 +11,7 @@ export const cliName = (provider: UpdatedCli) =>
   updatedClis.find((cli) => cli.provider === provider)!.name;
 
 const time = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-/** One installation's last update check, reported by the desktop host. See docs/UPDATES.md. */
+/** One installation's last update check, reported by the desktop host. See docs/promises/updates.md. */
 export const cliUpdateStatusSchema = z.object({
   provider: z.enum(['claude', 'codex', 'gemini']),
   environmentId: z.string(),

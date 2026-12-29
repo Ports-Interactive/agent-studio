@@ -5,7 +5,7 @@
 //! nothing less, as the first save after every start did. The page's JavaScript holds a text of at
 //! most 536,870,888 characters and 4 GB in all: on 2026-11-13 a 465 MB workspace filled that memory
 //! while one save was written as text, the window loaded again, and the next page did the same, in
-//! a loop (docs/DIAGNOSTICS.md). So the app tells the window the ids and sizes of the conversations
+//! a loop. So the app tells the window the ids and sizes of the conversations
 //! and hands their texts over a few megabytes at a time; a save that carries many conversations
 //! sends them ahead in calls of that size, under a name its last call gives.
 use serde::{de, Deserialize, Deserializer, Serialize};

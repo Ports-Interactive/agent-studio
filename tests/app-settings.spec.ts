@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 
 // A desktop whose app keeps this device's settings in app data (src-tauri/core/src/device_settings.rs,
-// docs/RUST-MIGRATION.md, ticket 10): it hands them to its window's page in a script that runs before
+// docs/decisions/one-core.md): it hands them to its window's page in a script that runs before
 // the page's own (src-tauri/src/page_settings.rs), as they were when the window was made, and keeps
 // each change the page asks for. A fresh WebView2 profile then loses none of them, and the first
 // page after the update copies over what an earlier release kept in WebView2's storage, once.

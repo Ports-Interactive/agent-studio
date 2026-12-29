@@ -9,12 +9,12 @@ paths:
   - "native/web/**"
   - "native/pictures/samples/**"
   - "src/lib/components/{ScreenView,ScreenTree,ScreenTreeMenu,ScreenJobs}.svelte"
-  - "docs/SCREENS.md"
+  - "docs/promises/screens.md"
 ---
 
 # Screens
 
-Lasting pages an agent builds, with the commands and MCP tools they call. docs/SCREENS.md has the whole of it.
+Lasting pages an agent builds, with the commands and MCP tools they call. docs/promises/screens.md has what a user counts on. All a page can ask for is in the description of `save_screen` (`screens/tools.rs`), which is what agents read: tell of a new call there, or none uses it.
 
 - **Nothing asks for permission** (the owner: "forget permissions, it can do anything"). Never bring an approval back.
 - They stay on the computer whose CLI made them: never in the workspace, exports, sync or prompts. Their environment and folder are recorded there as they are made, never taken from a request.
@@ -28,6 +28,6 @@ Lasting pages an agent builds, with the commands and MCP tools they call. docs/S
 
 **The kit** (`src/lib/kit`) is what screens and visuals are drawn with, on every device.
 
-- It reaches only a page that names some of it, so one saved before stays as it was, and a page's own class wins over it. It loads nothing into a page and changes nothing of what a page may do.
+- It reaches only a page that names some of it, so one saved before stays as it was, and a page's own class wins over it. It loads nothing into a page and changes nothing of what a page may do. A part keeps its name and its data for good, since saved pages use it. 1.x has no kit.
 - Agents learn of it from one short text that goes with every request (`page_kit!`): name a part there only if they need it.
 - After a change picture `native/pictures/samples/{road,parts,late}.html` in the looks (`node scripts/native-web.mjs`, then `node native/pictures/mock/samples.mjs <out>`) and run `tests/kit.spec.ts`.

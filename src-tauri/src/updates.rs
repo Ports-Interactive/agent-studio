@@ -1,4 +1,4 @@
-//! Signed application updates published on GitHub Releases. See docs/UPDATES.md.
+//! Signed application updates published on GitHub Releases. See docs/promises/updates.md.
 //!
 //! Release installations check in the background and keep a verified package in memory.
 //! Installing replaces the running app, so it waits for an explicit restart or an idle
@@ -25,7 +25,7 @@ const SETTINGS_FILE: &str = "updates.json";
 /// The configured feed reads GitHub's latest release, which is never a pre-release.
 const STABLE_FEED: &str = "/releases/latest/download/";
 /// The release whose `latest.json` the release workflow replaces with the newest release's,
-/// beta or stable, at every publish (docs/UPDATES.md).
+/// beta or stable, at every publish (docs/promises/updates.md).
 const BETA_FEED: &str = "/releases/download/beta-channel/";
 const NOT_READY: &str = "No update is ready to install.";
 const INSTALLING: &str = "Installing the update…";
@@ -117,7 +117,7 @@ pub struct Updates {
 impl Updates {
     pub fn new(current_version: String) -> Self {
         let bundle = tauri::utils::platform::bundle_type();
-        // A server's releases are installed by the service that runs it (docs/DEPLOYMENT.md).
+        // A server's releases are installed by the service that runs it (docs/standards/vps.md).
         let availability = if crate::server::active() {
             Err("This server's releases are installed by its updater.")
         } else {

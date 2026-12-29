@@ -14,13 +14,13 @@ paths:
 
 # Costs, estimated limit use and the time report
 
-docs/USAGE.md has the whole of it.
+docs/promises/usage.md has what is promised, docs/decisions/what-a-chat-used-of-a-limit.md why it is told as it is.
 
 **Costs.**
 
 - **The CLIs report running totals, never a reply's own cost.** Claude's go on across a process and a resumed session, Codex's across its whole thread. A reply's cost is the change since it began (`costFrom`), and unknown where the total dropped. Where its start is not known a Claude reply keeps the whole total, which may hold what its session had cost before.
 - Read a Claude reply's cost through `claude-costs.ts` (`claude_costs.rs`), never its saved `costUsd`: older replies hold what their session had cost before as well.
-- Codex is priced by its credits, Gemini by its list prices, and both are estimates. An unknown stays unknown and is never guessed or worked out of a subscription's limits.
+- Codex is priced by its credits, Gemini by its list prices, and both are estimates. An unknown stays unknown and is never guessed or worked out of a subscription's limits. A new price needs a date: one changed in `limit-replies.ts` and `rates.rs` prices every older reply anew.
 
 **How much of a limit a chat used** is an estimate, and says so with ≈. Each climb of an account's share goes to the replies that worked meanwhile, by what each cost, and never for the time they waited. A line of models weighs what the limit's own climbs show, and only where that predicted later climbs better than cost alone. It is worked out in a thread of its own, since on the window's it made it stutter, and never saved.
 

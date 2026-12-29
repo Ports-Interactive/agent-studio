@@ -3,8 +3,8 @@
 //! Almost all of a saved workspace is that work: each reply's tool calls, reasoning and file diffs
 //! were 851 of 878 MB on 2026-12-07, in 1,147 conversations of History out of 1,154. The window
 //! held all of it, several times over, and reached the 4 GB a page's JavaScript can hold
-//! (docs/PERFORMANCE.md). So the window reads conversations light, as the Viewer does
-//! (src/lib/light-chats.ts): a message keeps its text and every other field and leaves out its
+//! (docs/decisions/a-file-for-each-chat.md). So the window reads conversations light, as the Viewer
+//! does (src/lib/light-chats.ts): a message keeps its text and every other field and leaves out its
 //! blocks that are not Markdown and its file changes. The files keep everything. A window reads a
 //! conversation whole when it shows it, and a save that sends a message light names it, so the
 //! work the file holds for it stays (`restore`).

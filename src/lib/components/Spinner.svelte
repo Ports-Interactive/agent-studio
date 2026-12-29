@@ -2,7 +2,7 @@
   // An icon that turns while something is under way. The box around it turns, never the icon
   // itself: browsers animate an SVG element on the window's own thread, which for that draws the
   // whole window again at every frame of the display, and an HTML element beside it, at no cost to
-  // the window (found 2026-12-07, docs/PERFORMANCE.md).
+  // the window (found 2026-12-07, docs/standards/performance.md).
   import { LoaderCircle } from '@lucide/svelte';
 
   let {

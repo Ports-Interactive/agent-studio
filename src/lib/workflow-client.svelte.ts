@@ -93,11 +93,11 @@ import { deviceStorage } from './device-storage';
 import type { QuestionAnswer } from './questions';
 
 /**
- * The page's side of workflows (docs/WORKFLOWS.md): which store it uses (this computer's own,
+ * The page's side of workflows: which store it uses (this computer's own,
  * or the relay's once it has one), the summaries lists show, the documents views open, and on a
  * desktop whose app does not run them itself the supervisor that claims, drives and hands over
  * runs and answers the workflow tools of the replies this computer runs. Where the app runs them
- * (src-tauri/core/src/workflows/supervisor.rs, ticket 7 of docs/RUST-MIGRATION.md), the page reads
+ * (src-tauri/core/src/workflows/supervisor.rs, docs/decisions/one-core.md), the page reads
  * and writes the store the app chose through it and shows what it tells: change both together.
  */
 
@@ -327,7 +327,7 @@ export class WorkflowClient {
   }
   /**
    * Chats that belong to a run: they raise no alerts of their own, since the run alerts for
-   * what matters (docs/WORKFLOWS.md).
+   * what matters.
    */
   get isolated(): Set<string> {
     const chats = new Set(this.ownChats);

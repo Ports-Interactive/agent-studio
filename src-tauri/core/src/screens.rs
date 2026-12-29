@@ -1,5 +1,6 @@
-//! Screens (docs/SCREENS.md): lasting pages a chat saves in Agent Studio, each with its own HTML
-//! interface, the actions it runs and the MCP tools it calls on the computer that keeps it.
+//! Screens (docs/promises/screens.md): lasting pages a chat saves in Agent Studio, each with its
+//! own HTML interface, the actions it runs and the MCP tools it calls on the computer that keeps
+//! it.
 //!
 //! A screen lives on that computer alone, under app data `screens/`, never in the workspace,
 //! exports or relay sync. Windows and other devices read it, run its actions and commands and
@@ -1057,7 +1058,7 @@ pub enum Request {
         #[serde(default)]
         keep: bool,
     },
-    /// Starts a workflow's command (docs/WORKFLOWS.md: a Command step's, a Watch trigger's) as a
+    /// Starts a workflow's command (a Command step's, a Watch trigger's) as a
     /// job kept under `id`, the run or workflow it belongs to, in a folder of this computer or of
     /// a WSL distribution it manages, and answers with the job at once. Its output goes once read.
     Command {

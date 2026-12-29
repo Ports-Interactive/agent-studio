@@ -877,7 +877,8 @@ export async function mockDesktop(page: Page, mode = 'success') {
             if (list.includes(undefined)) throw 'The saved file changed while it was read.';
             return new TextEncoder().encode(JSON.stringify(list)).buffer;
           }
-          // The app keeps the chats: the window never saves one itself (docs/RUST-MIGRATION.md).
+          // The app keeps the chats: the window never saves one itself
+          // (docs/decisions/one-core.md).
           if (command === 'save_workspace' || command === 'save_workspace_patch')
             throw 'The window saved its chats itself.';
           // The app applies the changes the window asks for to the chats it saved, and asks for
@@ -1162,7 +1163,7 @@ export async function mockDesktop(page: Page, mode = 'success') {
                 ...(made ? { group: made } : {}),
               };
             }
-            // A workflow's command (docs/WORKFLOWS.md): a job of the run or workflow its id names,
+            // A workflow's command: a job of the run or workflow its id names,
             // printing what `workflowCommandResult` says, by default nothing. Its jobs answer as
             // a screen's do.
             if (request.op === 'command') {

@@ -1,4 +1,4 @@
-//! A server's life with no window (docs/RUST-MIGRATION.md, ticket 8): the app's core alone, with no
+//! A server's life with no window (docs/decisions/one-core.md): the app's core alone, with no
 //! interface to tell what changed, so it needs neither a webview nor a display. What the window did
 //! as it started and while it ran is the app's: it ends the replies its last stop interrupted before
 //! anything runs (restarted.rs), registers this computer and finds its CLIs and accounts (fleet.rs),

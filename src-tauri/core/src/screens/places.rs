@@ -1,4 +1,4 @@
-//! Where a screen runs an action or calls an MCP tool (docs/SCREENS.md): the place of the chat
+//! Where a screen runs an action or calls an MCP tool: the place of the chat
 //! that created it, unless the action, the tool or the page names another place of the same
 //! computer: `windows`, the Windows computer itself, `wsl`, its default WSL distribution, or a
 //! distribution by its name. A screen of a Windows chat can so call the MCP servers signed in

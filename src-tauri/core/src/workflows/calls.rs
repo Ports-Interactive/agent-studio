@@ -1,6 +1,7 @@
 //! The workflow tools of the replies this computer runs, answered by the app itself
-//! (`WorkflowClient.answer` in src/lib/workflow-client.svelte.ts, which a window did until ticket 7 of
-//! docs/RUST-MIGRATION.md), and what a window asks of the workflow store, which goes through the app.
+//! (`WorkflowClient.answer` in src/lib/workflow-client.svelte.ts, which a window did before the app
+//! took it over (docs/decisions/one-core.md)), and what a window asks of the workflow store, which
+//! goes through the app.
 use super::{
     backend::Backend,
     engine::Driver,

@@ -1,6 +1,6 @@
 // Opt-in: merge scenarios built from a copy of real chats, each recorded with what mergeShared gave,
 // for the app's port of the rules to be compared with (src-tauri/core/src/relay_sync/
-// differential_tests.rs, docs/RUST-MIGRATION.md). SYNC_CASES_REAL names a copy of an app data
+// differential_tests.rs, docs/decisions/one-core.md). SYNC_CASES_REAL names a copy of an app data
 // folder (its workspace.json, chats/, sync-state.json and sync-chats/, never the live ones),
 // SYNC_CASES_OUT the file of cases, and SYNC_CASES_CHUNK an optional range of chats, smallest first:
 //   SYNC_CASES_REAL=<copy> SYNC_CASES_OUT=<file.jsonl> npx vitest run src/lib/sync-cases.test.ts

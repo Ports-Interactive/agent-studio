@@ -12,7 +12,7 @@
 //! too, on Windows, and so is one that stops drawing while in front and in use, while the watch
 //! keeps the window's last minutes for the record written as the app quits or the window is built
 //! again (window_health.rs). Nothing here leaves this computer: not the workspace, sync, exports
-//! or prompts. See docs/DIAGNOSTICS.md.
+//! or prompts. See docs/standards/diagnostics.md.
 use crate::diagnostics::{millis, now_ms, prune, rfc3339, save, stamp, FOLDER};
 use crate::window_health::{self, Draw, Drawing, Minutes, PageHealth, PageSample, Reason, Sample};
 use serde::{Deserialize, Serialize};

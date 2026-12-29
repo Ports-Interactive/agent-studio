@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-// Guards against the freezes described in docs/PERFORMANCE.md. Each failure names the code that
-// needs a decision; update an allowlist only for work that stays off the hot paths listed there.
+// Guards against the freezes described in docs/standards/performance.md. Each failure names the
+// code that needs a decision; update an allowlist only for work that stays off the hot paths listed
+// there.
 
 // Whole-workspace copies by file and enclosing function, and why each one is acceptable.
 const allowedWorkspaceCopies: [site: string, reason: string][] = [
@@ -159,7 +160,7 @@ describe('performance guards', () => {
       workspaceCopies(),
       'Whole-workspace copies changed. Each costs about 100 ms with a large workspace, so relay ' +
         'polls, timers, effects, navigation, typing and selection must read only the part they ' +
-        'need, such as runtime.fleet() or one conversation. See docs/PERFORMANCE.md.',
+        'need, such as runtime.fleet() or one conversation. See docs/standards/performance.md.',
     ).toEqual(allowedWorkspaceCopies.map(([site]) => site).sort());
   });
 
@@ -177,7 +178,7 @@ describe('performance guards', () => {
         'while one waits, on a lock, a file or another program such as Explorer, the buttons ' +
         'of the window and every call from the page wait too. Declare commands async and move file, ' +
         'process and network work into tauri::async_runtime::spawn_blocking. See ' +
-        'docs/PERFORMANCE.md and docs/DIAGNOSTICS.md.',
+        'docs/standards/performance.md and docs/standards/diagnostics.md.',
     ).toEqual([]);
   });
 

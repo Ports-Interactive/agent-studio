@@ -5,10 +5,10 @@
 //!
 //! The window used to send all of it for each write: 86 MB of text written in the page and parsed
 //! on this process's window thread once a minute while replies ran, with the page blocked for half
-//! a second or more each time (docs/PERFORMANCE.md). A write now carries the conversations that
-//! changed since the last one, as bytes (sent.rs), and names every conversation in order; the rest
-//! stay as they are. A conversation neither sent nor saved fails the write with `NEEDS_WHOLE`, and
-//! the window then sends everything, as it does the first time.
+//! a second or more each time (docs/standards/performance.md). A write now carries the
+//! conversations that changed since the last one, as bytes (sent.rs), and names every conversation
+//! in order; the rest stay as they are. A conversation neither sent nor saved fails the write with
+//! `NEEDS_WHOLE`, and the window then sends everything, as it does the first time.
 //!
 //! Neither does the window read or send all of it as one text any more (parts.rs): it opens
 //! the checkpoint and reads its conversations a few megabytes at a time, and a write of many

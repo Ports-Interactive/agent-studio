@@ -1,11 +1,11 @@
-//! Git worktrees that keep the runs of a comparison apart (docs/COMPARISONS.md). Each run of the
+//! Git worktrees that keep the runs of a comparison apart (docs/promises/worktrees.md). Each run of the
 //! same task works in a worktree of its own, made from one snapshot of the chosen folder that
 //! holds its uncommitted and untracked files, so every run starts from what the user sees and none
 //! touches another's files or the folder itself. Worktrees live in this app's data, never in the
-//! repository, each on a branch of its own. The host records the worktrees it made, so a window
-//! names a comparison and a run, never a path. The branch or worktree a chat starts in is in
-//! `branches` and `chats` (docs/WORKTREES.md). On this computer's own system the user can keep new
-//! worktrees in a folder of their own instead, on a disk with room for them (Settings →
+//! repository, where a dev server that watches it would react to them, each on a branch of its own.
+//! The host records the worktrees it made, so a window names a comparison and a run, never a path. The branch or worktree a chat starts in is in
+//! `branches` and `chats` (docs/promises/worktrees.md). On this computer's own system the user can keep
+//! new worktrees in a folder of their own instead, on a disk with room for them (Settings →
 //! Worktrees), and none starts that cannot fit (`room`).
 mod branches;
 pub mod chats;

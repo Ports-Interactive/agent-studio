@@ -1,4 +1,4 @@
-//! The documents of workflows (docs/WORKFLOWS.md), as src/lib/workflow-model.ts reads and writes them:
+//! The documents of workflows, as src/lib/workflow-model.ts reads and writes them:
 //! a saved workflow, its graph of steps and their settings, a run and all it keeps, and the summary
 //! lists show. What a document may hold, and what is filled in where it leaves something out, are the
 //! window's zod schemas, which `workflow.schema.json` is written from (src/lib/workflow-schema.test.ts);

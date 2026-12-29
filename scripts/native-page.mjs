@@ -103,8 +103,8 @@ export async function nativePage(port, expectedUrl) {
     on: (method, handler) => listeners.set(method, [...(listeners.get(method) ?? []), handler]),
     close: () => socket.close(),
     invoke,
-    // Closing the window keeps the app in the system tray by default (docs/BACKGROUND.md), so a
-    // driver that ends the app from the title bar turns that off for its QA identity once it
+    // Closing the window keeps the app in the system tray by default (docs/promises/desktop.md), so
+    // a driver that ends the app from the title bar turns that off for its QA identity once it
     // connects. Builds from before the tray have no such command and quit on close anyway.
     quitOnClose: () => invoke('set_close_to_tray', { enabled: false }).catch(() => {}),
   };

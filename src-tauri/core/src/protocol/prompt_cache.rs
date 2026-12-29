@@ -7,7 +7,7 @@
 //! it would have cost before. Each request says which lifetime it wrote with
 //! (`cache_creation.ephemeral_1h_input_tokens` or `ephemeral_5m_input_tokens`); one that wrote
 //! nothing keeps the one before. The page reads the reading to show when the cache lapses and to
-//! compact an idle chat before it does (src/lib/idle-compact.ts, docs/USAGE.md).
+//! compact an idle chat before it does (src/lib/idle-compact.ts).
 
 use serde::Serialize;
 use serde_json::Value;

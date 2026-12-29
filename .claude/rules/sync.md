@@ -12,7 +12,7 @@ paths:
   - "native/src/connections/{sync,pair}.rs"
   - "native/src/model/link.rs"
   - "native/src/administration/**"
-  - "docs/PRIVATE-WORKSPACES.md"
+  - "docs/promises/sync-and-phone.md"
 ---
 
 # Sync over the relay, and private workspaces
@@ -41,4 +41,4 @@ paths:
 - The checkpoint is written after the workspace and names the revisions it stands for, so that a crash between the two never lets an old copy win.
 - In the page, change a message by replacing its parts, never in place, and mark the message: the copies share what did not change.
 
-**The rules stand twice,** in `relay_sync/` for the desktop and in TypeScript for the phone and older relays: change both together. `node scripts/sync-merge-cases.mjs` records the page's merges and `relay_sync/differential_tests.rs` compares them, only when asked; `sync-schema.test.ts` holds the schemas together at every run.
+**The rules stand twice,** in `relay_sync/` for the desktop and in TypeScript for the phone and older relays: change both together. `node scripts/sync-merge-cases.mjs` records the page's merges and `relay_sync/differential_tests.rs` compares them, only when asked; `sync-schema.test.ts` holds the schemas together at every run. A mistake in a merge deletes chats on every device: run the tests of `relay_sync/tests.rs` that take `RELAY_SYNC_REAL=<a copy of the app's data>` as well, never over the data itself.

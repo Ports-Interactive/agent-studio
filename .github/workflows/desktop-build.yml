@@ -1,10 +1,10 @@
 name: Desktop builds
 
 # Hosted runs only package and publish releases and run no tests; the local pipeline documented
-# in docs/DEVELOPMENT.md verifies every push. A push to beta publishes its version as a beta, a
-# pre-release that only copies on the Beta channel install. A push to main publishes a stable
-# release or, when its version is already a beta of the same files, makes that beta the stable
-# release as it is. See docs/UPDATES.md.
+# in docs/standards/development.md verifies every push. A push to beta publishes its version as a
+# beta, a pre-release that only copies on the Beta channel install. A push to main publishes a
+# stable release or, when its version is already a beta of the same files, makes that beta the
+# stable release as it is. See docs/standards/releases.md.
 on:
   push:
     branches: [main, beta]
@@ -91,7 +91,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets. See docs/UPDATES.md."
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets. See docs/standards/releases.md."
             exit 1
           fi
       - name: Build installers
@@ -107,7 +107,7 @@ jobs:
       - name: Build the server
         # The server built without a webview (src-tauri/server), which the VPS runs as its host,
         # signed for its version as the packages are: the VPS accepts nothing else. See
-        # docs/DEPLOYMENT.md.
+        # docs/standards/vps.md.
         if: runner.os == 'Linux'
         shell: bash
         env:
@@ -140,7 +140,7 @@ jobs:
   release:
     name: Publish release
     # Publish only after every platform build succeeds. The production VPS then installs it by
-    # itself; see docs/DEPLOYMENT.md.
+    # itself; see docs/standards/vps.md.
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result != 'failure' }}
     runs-on: ubuntu-latest

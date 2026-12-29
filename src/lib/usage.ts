@@ -373,7 +373,7 @@ export function contextFor(
   // The estimate of the next request reads the text of every message, so it is worked out only
   // when asked for. The usage panel shows measured counts alone, and with the estimate made on
   // every reading, each streamed event of a reply read a long conversation whole: 8 ms an event
-  // in a 9.8 MB chat (docs/PERFORMANCE.md).
+  // in a 9.8 MB chat (docs/standards/performance.md).
   let forecast: { withoutDraft: number; withDraft: number } | undefined;
   const estimates = () => {
     if (forecast) return forecast;

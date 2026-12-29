@@ -1,6 +1,6 @@
 //! What Agent Studio does, apart from the interface that shows it: its chats and replies, the CLIs
-//! they run, sync, workflows, screens and reservations (docs/RUST-MIGRATION.md). It builds and runs
-//! its tests without Tauri: what it asks of the interface goes through `App` (app.rs), and the
+//! they run, sync, workflows, screens and reservations (docs/decisions/one-core.md). It builds and
+//! runs its tests without Tauri: what it asks of the interface goes through `App` (app.rs), and the
 //! desktop window's crate (src-tauri/src) implements that with Tauri.
 pub mod api;
 pub mod app;

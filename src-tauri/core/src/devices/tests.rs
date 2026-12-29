@@ -1,4 +1,4 @@
-//! A phone reaching a computer whose app runs with no window (docs/RUST-MIGRATION.md, ticket 6): it
+//! A phone reaching a computer whose app runs with no window (docs/decisions/one-core.md): it
 //! starts a chat there, follows its reply, stops it and asks for folders, through a relay that
 //! answers as relay/server.ts does. A stage stands in the place of the agents' CLIs, and the opt-in
 //! test at the end does the same with the installed Claude and the relay itself.

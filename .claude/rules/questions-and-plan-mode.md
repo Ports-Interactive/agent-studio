@@ -7,7 +7,7 @@ paths:
   - "src/lib/{questions,question-drafts,elicitations,plan-implementation,proposed-plans}.ts"
   - "src/lib/components/{QuestionForm,ElicitationForm,PlanApproval,PlanModePicker,ProposedPlan,ImplementPlan}.svelte"
   - "native/src/questions/**"
-  - "docs/PLAN-MODE.md"
+  - "docs/promises/questions-and-plans.md"
 ---
 
 # Questions, forms of MCP servers and Plan mode
@@ -26,8 +26,9 @@ paths:
 **Plan mode.**
 
 - It counts for the next message and leaves the draft and the choice of agent alone.
+- While Claude plans the app refuses its tools for editing, but no command: those only the CLI's own words hold back.
 - Leaving it needs its user's yes, with the whole plan before their eyes. Never take a plan, or an old receipt, for that yes.
 - A finished plan of Codex that is still the last message offers Implement this plan?, as Codex's own app does, and sends the message that app sends.
 - Gemini plans in Antigravity's own mode, asks in its text whether to go on, and gets no question tool.
 
-**What Claude Code still asks with permissions bypassed,** such as `rm` on `$D/*.png`, nobody answers in a chat. The owner wants this as Claude's desktop app has it: refuse with the words Claude Code uses there, its reason included, with no Allow button and nothing allowed by itself. Speak of planning only while the CLI says it is in plan mode.
+**What Claude Code still asks with permissions bypassed,** such as `rm` on `$D/*.png`, nobody answers in a chat. The owner wants this as Claude's desktop app has it: refuse with the words Claude Code uses there, its reason included, with no Allow button and nothing allowed by itself. Speak of planning only while the CLI says it is in plan mode. docs/decisions/a-dangerous-removal-stays-refused.md has why.

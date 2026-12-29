@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { called, desktop, loading, openChat, type Chat } from './app-helper';
 
 // A desktop whose app tells the other devices that this computer is online and does what they ask
-// of it (src-tauri/core/src/devices.rs, docs/RUST-MIGRATION.md, ticket 6): the window sends no
+// of it (src-tauri/core/src/devices.rs, docs/decisions/one-core.md): the window sends no
 // heartbeat and takes no work, and follows the replies the app runs for a phone as it follows its
 // own.
 const row = (page: Page, title: string) =>

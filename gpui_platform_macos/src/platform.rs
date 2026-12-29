@@ -33,10 +33,10 @@ use objc2::{
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark,
     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
-    NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
-    NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSApplicationOcclusionState, NSApplicationTerminateReply, NSControlStateValueOn, NSCursor,
+    NSDocumentController, NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse,
+    NSModalResponseOK, NSOpenPanel, NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace,
+    NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
@@ -47,6 +47,7 @@ use semver::Version;
 use std::{
     cell::Cell,
     ffi::{CStr, OsStr, c_void},
+    mem,
     os::{raw::c_char, unix::ffi::OsStrExt},
     path::{Path, PathBuf},
     ptr,
@@ -89,6 +90,11 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(applicationShouldHandleReopen:hasVisibleWindows:),
                 should_handle_reopen as extern "C-unwind" fn(_, Sel, *mut AnyObject, Bool) -> Bool,
+            );
+            decl.add_method(
+                sel!(applicationShouldTerminate:),
+                should_terminate
+                    as extern "C-unwind" fn(_, Sel, *mut AnyObject) -> NSApplicationTerminateReply,
             );
             decl.add_method(
                 sel!(applicationWillTerminate:),
@@ -185,6 +191,11 @@ pub(crate) struct MacPlatformState {
     on_system_wake: Option<Box<dyn FnMut()>>,
     system_power_observers_registered: bool,
     quit: Option<Box<dyn FnMut() -> bool>>,
+    quit_requested: Option<Box<dyn FnMut()>>,
+    /// The system asked whether the app may end, and waits to hear that it may.
+    awaits_quit: bool,
+    /// The app itself ends, whatever the system would ask.
+    quits: bool,
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     will_open_menu: Option<Box<dyn FnMut()>>,
@@ -248,6 +259,9 @@ impl MacPlatform {
             find_pasteboard: Pasteboard::find(),
             reopen: None,
             quit: None,
+            quit_requested: None,
+            awaits_quit: false,
+            quits: false,
             menu_command: None,
             validate_menu_command: None,
             will_open_menu: None,
@@ -586,14 +600,27 @@ impl Platform for MacPlatform {
         // this, we make quitting the application asynchronous so that we aren't holding borrows to
         // the app state on the stack when we actually terminate the app.
 
+        let awaited = {
+            let mut state = self.0.lock();
+            state.quits = true;
+            mem::take(&mut state.awaits_quit)
+        };
+        let ends: extern "C" fn(*mut c_void) = if awaited { answer } else { quit };
         unsafe {
-            DispatchQueue::main().exec_async_f(ptr::null_mut(), quit);
+            DispatchQueue::main().exec_async_f(ptr::null_mut(), ends);
         }
 
         extern "C" fn quit(_: *mut c_void) {
             unsafe {
                 let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                 let _: () = msg_send![app, terminate: ptr::null_mut::<AnyObject>()];
+            }
+        }
+
+        extern "C" fn answer(_: *mut c_void) {
+            unsafe {
+                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::YES];
             }
         }
     }
@@ -1044,6 +1071,10 @@ impl Platform for MacPlatform {
         self.0.lock().quit = Some(callback);
     }
 
+    fn on_quit_requested(&self, callback: Box<dyn FnMut()>) {
+        self.0.lock().quit_requested = Some(callback);
+    }
+
     fn on_reopen(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().reopen = Some(callback);
     }
@@ -1434,6 +1465,28 @@ extern "C-unwind" fn should_handle_reopen(
         }
     }
     Bool::YES
+}
+
+/// The system asks before it ends the app, whoever wished for that. Whoever heard of it by
+/// `on_quit_requested` calls `quit` once the app may, for which the system waits.
+extern "C-unwind" fn should_terminate(
+    this: &AnyObject,
+    _: Sel,
+    _: *mut AnyObject,
+) -> NSApplicationTerminateReply {
+    let platform = unsafe { get_mac_platform(this) };
+    let mut lock = platform.0.lock();
+    if lock.quits {
+        return NSApplicationTerminateReply::TerminateNow;
+    }
+    let Some(mut callback) = lock.quit_requested.take() else {
+        return NSApplicationTerminateReply::TerminateNow;
+    };
+    lock.awaits_quit = true;
+    drop(lock);
+    callback();
+    platform.0.lock().quit_requested.get_or_insert(callback);
+    NSApplicationTerminateReply::TerminateLater
 }
 
 extern "C-unwind" fn will_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject) {

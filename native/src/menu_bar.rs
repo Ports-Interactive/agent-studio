@@ -120,8 +120,8 @@ fn menus() -> [Menu; 5] {
             MenuItem::action("Zoom Out", ZoomOut),
             line(),
             MenuItem::action("Reload Window", ReloadWindow),
+            // macOS adds Enter Full Screen below, and Exit Full Screen there.
             line(),
-            MenuItem::action("Toggle Full Screen", FullScreen),
         ]),
         // macOS adds what it does with windows to the menu of this name.
         Menu::new("Window").items([

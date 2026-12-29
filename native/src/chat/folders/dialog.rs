@@ -5,10 +5,10 @@ use super::{Entry, FolderAsk, Listing, NAME, Place, paths};
 use crate::model::{HasModel, Location, settings::Environment};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment,
-    ListState, SharedString, Task, Window, base::input::InputState, px,
+    ListState, ScrollHandle, SharedString, Task, Window, base::input::InputState, px,
 };
 use serde_json::json;
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 /// Whether hidden folders show, as this device keeps it.
 const HIDDEN: &str = "studio-folder-browser-hidden";
@@ -35,6 +35,8 @@ pub struct FolderDialog {
     environment: SharedString,
     /// The folder asked for, whose way is told even where it could not be opened.
     path: SharedString,
+    /// Where the way to it is scrolled to, and whether that goes to its end as it is laid out next.
+    way: (ScrollHandle, Rc<Cell<bool>>),
     listing: Option<Listing>,
     /// Where one goes to most, by environment.
     places: HashMap<SharedString, Vec<Place>>,
@@ -87,6 +89,7 @@ impl FolderDialog {
             recent,
             environment,
             path: SharedString::default(),
+            way: Default::default(),
             listing: None,
             places: HashMap::new(),
             loading: None,
@@ -143,7 +146,7 @@ impl FolderDialog {
             "list_folders",
             json!({ "environmentId": environment, "path": path }),
         );
-        self.path = path;
+        self.go(path);
         self.error = None;
         // One opened after it takes its place.
         self.loading = Some(cx.spawn_in(window, async move |this, cx| {
@@ -152,6 +155,12 @@ impl FolderDialog {
         }));
         self.relist();
         cx.notify();
+    }
+
+    /// Tells the way to `path`, whose end is in sight.
+    fn go(&mut self, path: SharedString) {
+        self.path = path;
+        self.way.1.set(true);
     }
 
     fn loaded(
@@ -163,7 +172,7 @@ impl FolderDialog {
         self.loading = None;
         match found {
             Ok(listing) => {
-                self.path = listing.path.clone();
+                self.go(listing.path.clone());
                 if !listing.places.is_empty() {
                     let places = listing.places.clone();
                     self.places.insert(self.environment.clone(), places);

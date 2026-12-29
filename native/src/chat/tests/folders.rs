@@ -101,6 +101,39 @@ fn projects_are_chosen_by_their_places(cx: &mut TestAppContext) {
     assert!(!choose(count - 1, &mut shown));
 }
 
+/// A way that is longer than its dialog is wide.
+#[gpui_kit::test]
+fn a_long_way_to_a_folder_is_told_whole(cx: &mut TestAppContext) {
+    let mut shown = browse(cx);
+    shown.app.answers("list_folders", |asked| {
+        Ok(json!({ "path": asked["path"], "entries": [] }))
+    });
+    let mut path = String::from("C:");
+    let mut ways = Vec::new();
+    for name in ["a-folder-with-a-name", "one-with-another"].repeat(4) {
+        path = format!(r"{path}\{name}");
+        ways.push(format!("folders/crumb/{path}"));
+    }
+    keys("ctrl-l", shown.cx);
+    shown.cx.simulate_input(&path);
+    settle(shown.cx);
+    click("folders/jump", shown.cx);
+    let at: Vec<_> = ways
+        .iter()
+        .map(|way| shown.place(way).unwrap_or_else(|| panic!("no {way}")))
+        .collect();
+    for two in at.windows(2) {
+        assert!(two[0].right() < two[1].left(), "{two:?}");
+    }
+    // Its end is in sight, before the places, and the way up stays.
+    let (first, last) = (at[0], at[at.len() - 1]);
+    let places = shown.place("folders/places").unwrap();
+    let up = shown.place("folders/parent").unwrap();
+    assert!(last.right() <= places.left(), "{last:?} {places:?}");
+    assert!(last.left() > up.right(), "{last:?} {up:?}");
+    assert!(first.left() < up.left(), "it is longer than there is room");
+}
+
 #[gpui_kit::test]
 fn the_folder_dialog_goes_by_the_keyboard(cx: &mut TestAppContext) {
     let mut shown = browse(cx);

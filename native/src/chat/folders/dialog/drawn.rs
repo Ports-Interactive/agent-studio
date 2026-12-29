@@ -6,15 +6,15 @@ use super::{
 };
 use crate::{
     kit::{
-        Child, El, Press, cancel, dialog, el, field, go, ib_of, icon, item, menu, sideways, switch,
-        tabs,
+        Child, El, Press, cancel, dialog, el, field, go, ib_of, icon, item, menu, sideways_by,
+        switch, tabs,
     },
     model::HasModel,
     ui::scroll_list,
 };
 use gpui_kit::{
     AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, Render,
-    SharedString, Styled as _, Window, list,
+    SharedString, Styled as _, Window, list, point, px,
 };
 
 impl FolderDialog {
@@ -113,17 +113,20 @@ impl FolderDialog {
                     .ends()
                     .open(holds, window, cx);
             });
-        let path = el("div.f-path")
-            .role("navigation")
-            .says("Folder")
-            .child(up)
-            .children(crumbs);
-        sideways(
-            "folders/way",
-            path.child(el("span.gap")).child(places),
-            window,
-            cx,
-        )
+        let path = el("div.f-path").role("navigation").says("Folder").child(up);
+        // Only the way itself scrolls, so that what stands at its ends stays.
+        let (scroll, ends) = self.way.clone();
+        let own = scroll.clone();
+        let crumbs = el("div.f-way")
+            .children(crumbs)
+            .laid(move |seen, crumbs, _, _| {
+                if let Some(last) = crumbs.last().filter(|_| ends.take()) {
+                    let past = (seen.right() - last.right()).min(px(0.));
+                    own.set_offset(point(past, px(0.)));
+                }
+            });
+        path.child(sideways_by("folders/way", &scroll, crumbs, window, cx))
+            .child(places)
     }
 
     /// The folders chosen last, and the computer's own places.

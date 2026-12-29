@@ -6990,6 +6990,15 @@ impl Window {
         });
     }
 
+    /// Whether the graphics hold a frame of an image already, so that it costs nothing to show.
+    pub fn holds_image(&self, image: &RenderImage, frame_index: usize) -> bool {
+        let params = RenderImageParams {
+            image_id: image.id,
+            frame_index,
+        };
+        self.image_atlas_cache.resident_tiles.contains_key(&params)
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         self.image_atlas_cache.request_drop(
@@ -13132,9 +13141,11 @@ mod tests {
             }
         });
 
+        assert!(!cx.update(|window, _| window.holds_image(&image, 1)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(child_render_count.get(), 1);
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+        assert!(cx.update(|window, _| window.holds_image(&image, 0)));
 
         cx.update(|_, cx| cx.drop_image(image.clone(), None));
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
@@ -13150,6 +13161,7 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+        assert!(!cx.update(|window, _| window.holds_image(&image, 0)));
         drop(image);
     }
 

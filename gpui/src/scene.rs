@@ -481,20 +481,22 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
-        self.replay_moved(range, prev_scene, None);
+        self.replay_moved(range, prev_scene, None, None);
     }
 
     /// As `replay`, with what was painted while there was a `clip` moved so far, by whole pixels of
-    /// the display, to show within another.
+    /// the display, to show within another. What a `cut` leaves out of it is gone from there on, as if
+    /// it had been painted within that.
     pub(crate) fn replay_moved(
         &mut self,
         range: Range<usize>,
         prev_scene: &Scene,
         moved: Option<SceneMove>,
+        cut: Option<Bounds<ScaledPixels>>,
     ) {
         let replaying = std::mem::replace(&mut self.replaying, true);
         let clip = self.clip;
-        self.replay_operations(range, prev_scene, moved);
+        self.replay_operations(range, prev_scene, moved, cut);
         self.clip = clip;
         self.replaying = replaying;
     }
@@ -504,6 +506,7 @@ impl Scene {
         range: Range<usize>,
         prev_scene: &Scene,
         moved: Option<SceneMove>,
+        cut: Option<Bounds<ScaledPixels>>,
     ) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
@@ -513,6 +516,7 @@ impl Scene {
                         Some(moved) => primitive.clone().moved(moved.by),
                         None => primitive.clone(),
                     };
+                    let primitive = primitive.clipped_to(cut);
                     // Animation ids index the scene they were inserted into.
                     if let Primitive::MonochromeSprite(sprite) = &primitive
                         && let Some(animation) =

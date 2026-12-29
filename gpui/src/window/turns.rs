@@ -40,6 +40,8 @@ pub(crate) struct Turns {
     moved: Option<Instant>,
     moved_by_hand: Option<Instant>,
     tells: Tells,
+    /// Nobody has a turn in this drawing: what is pressed is what shows.
+    held: bool,
     /// How long this frame has drawn such views by now.
     spent: Duration,
     /// Those that stayed as they were drawn, and wait for the next.
@@ -138,9 +140,17 @@ impl Window {
         self.turns.spent = Duration::ZERO;
     }
 
+    /// Has nobody have a turn, or everybody again.
+    pub(crate) fn holds_turns(&mut self, held: bool) {
+        self.turns.held = held;
+    }
+
     /// Whether a view that news has out of date is drawn in this frame, which has waited since then through so many. Or
     /// one of which assistive technology was not `told` as it was drawn, which nobody sees wait.
     pub(crate) fn has_turn(&self, waited: Option<(Instant, u32)>, told: bool, cx: &App) -> bool {
+        if self.turns.held {
+            return false;
+        }
         let now = cx.background_executor().now();
         let is_over = |from: Instant, long| now - from > long;
         let moved = self.turns.moved;

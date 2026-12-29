@@ -1701,10 +1701,12 @@ pub struct Window {
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     /// Where the view that slides and is drawn now shows, of all it draws.
-    slide_clip: Option<ContentMask<Pixels>>,
-    /// The views that slid since they were drawn, with those of them in sight, how many frames none
-    /// did, and whether one is waited for.
+    pub(crate) slide_clip: Option<ContentMask<Pixels>>,
+    /// The views that slid since they were drawn, and those that show another part of themselves
+    /// where they were, with those of both in sight, how many frames none did, and whether one is
+    /// waited for.
     slid: FxHashSet<EntityId>,
+    recut: FxHashSet<EntityId>,
     slid_in_sight: Vec<EntityId>,
     slid_rests: usize,
     slid_waits: bool,
@@ -2977,6 +2979,7 @@ impl Window {
             content_mask_stack: Vec::new(),
             slide_clip: None,
             slid: FxHashSet::default(),
+            recut: FxHashSet::default(),
             slid_in_sight: Vec::new(),
             slid_rests: 0,
             slid_waits: false,
@@ -3946,8 +3949,8 @@ impl Window {
     pub fn drawn_texts(&self) -> Vec<(String, Bounds<Pixels>)> {
         let texts = self.rendered_frame.drawn_texts.iter();
         let seen = texts.filter(|text| {
-            let mut masks = text.masks.iter().flatten();
-            masks.all(|mask| text.bounds.intersects(mask))
+            let masks = text.masks.iter().flatten();
+            !masks.fold(text.bounds, |seen, mask| seen.intersect(mask)).is_empty()
         });
         seen.map(|text| (text.text.clone(), text.bounds)).collect()
     }
@@ -4656,6 +4659,7 @@ impl Window {
         self.frame_number += 1;
         cx.entities.clear_accessed();
         self.slid.clear();
+        self.recut.clear();
         self.slid_in_sight.clear();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
@@ -5270,7 +5274,7 @@ impl Window {
                 });
                 deferred_draw.accessed_entities.extend(accessed_entities);
             } else {
-                self.reuse_paint(deferred_draw.paint_range.clone(), None);
+                self.reuse_paint(deferred_draw.paint_range.clone(), None, false);
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
@@ -5344,24 +5348,52 @@ impl Window {
         let can = is_whole(|at| at.x)
             && is_whole(|at| at.y)
             && range.start.deferred_draws_index == range.end.deferred_draws_index;
+        // Within one that slides it shows as far as that does.
+        let scene_clip = self.next_frame.scene.clip;
         can.then(|| Slide {
             by,
-            clip: self.content_mask(),
+            clip: self.slide_clip.unwrap_or_else(|| self.content_mask()),
             scene: SceneMove {
                 by: whole.map(ScaledPixels),
-                clip: self.snapped_content_mask().bounds,
+                clip: scene_clip.unwrap_or_else(|| self.snapped_content_mask().bounds),
             },
         })
     }
 
+    /// How a view that goes as `slide` has it, or stays, shows as far as the one around it does that
+    /// slides: that may be less than its prepaint knew of, as while something around both fades in.
+    pub(crate) fn shows_within_clip(&self, slide: Option<Slide>) -> Slide {
+        let (by, scene_by) = slide.map(|slide| (slide.by, slide.scene.by)).unwrap_or_default();
+        let scene_clip = self.next_frame.scene.clip;
+        Slide {
+            by,
+            clip: self.slide_clip.unwrap_or_else(|| self.content_mask()),
+            scene: SceneMove {
+                by: scene_by,
+                clip: scene_clip.unwrap_or_else(|| self.snapped_content_mask().bounds),
+            },
+        }
+    }
+
     /// Notes that a view shows as it was drawn elsewhere: whatever in it knows where it is, as what
     /// answers a press there, is out of date until it is drawn anew. That is once nothing slides any
-    /// more, a view in sight with each frame, or as a press or a key comes.
-    pub(crate) fn note_slid(&mut self, view: EntityId, slides_now: bool, in_sight: bool) {
+    /// more, a view in sight with each frame, or as a press or a key comes. One that did not `slide`,
+    /// but shows another part of itself where it was, is not drawn anew for a press: that is meant
+    /// for what shows, and what is there by then may be something else. Assistive technology has it
+    /// drawn, which asks for something by its name.
+    pub(crate) fn note_slid(
+        &mut self,
+        view: EntityId,
+        slides_now: bool,
+        (did_slide, in_sight): (bool, bool),
+    ) {
         if slides_now {
             self.slid_rests = 0;
         }
-        self.slid.insert(view);
+        match did_slide {
+            true => self.slid.insert(view),
+            false => self.recut.insert(view),
+        };
         if in_sight {
             self.slid_in_sight.push(view);
             self.wait_for_rest();
@@ -5390,6 +5422,7 @@ impl Window {
     #[cfg(not(target_family = "wasm"))]
     fn tell_now(&mut self, cx: &mut App) {
         let is_behind = self.a11y.later || self.a11y.lacking > 0;
+        self.slid.extend(mem::take(&mut self.recut));
         if !is_behind && self.slid.is_empty() {
             return;
         }
@@ -5410,7 +5443,10 @@ impl Window {
         for view in mem::take(&mut self.slid) {
             self.mark_view_dirty(view);
         }
+        // Nothing else has its turn before the press: that is meant for what shows.
+        self.holds_turns(true);
         self.draw(cx).clear(cx);
+        self.holds_turns(false);
     }
 
     /// Takes over what was prepainted within `range` of the frame before, moved where it slid.
@@ -5551,8 +5587,15 @@ impl Window {
         }
     }
 
-    /// Takes over what was painted within `range` of the frame before, moved where it slid.
-    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, slide: Option<&Slide>) {
+    /// Takes over what was painted within `range` of the frame before, moved where it slid. Where it
+    /// is `cut` it comes out as if it was painted within the content mask of now.
+    pub(crate) fn reuse_paint(
+        &mut self,
+        range: Range<PaintIndex>,
+        slide: Option<&Slide>,
+        is_cut: bool,
+    ) {
+        let cut = is_cut.then(|| (self.content_mask(), self.snapped_content_mask().bounds));
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
@@ -5574,6 +5617,9 @@ impl Window {
                     own.origin += slide.by;
                     *clip = Some(slide.clip.bounds);
                 }
+            }
+            if let (Some((cut, _)), [Some(own), _]) = (&cut, &mut text.masks) {
+                *own = own.intersect(&cut.bounds);
             }
             self.next_frame.drawn_texts.push(text);
         }
@@ -5612,6 +5658,7 @@ impl Window {
             range.start.scene_index..range.end.scene_index,
             &self.rendered_frame.scene,
             slide.map(|slide| slide.scene),
+            cut.map(|(_, cut)| cut),
         );
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
@@ -7608,6 +7655,11 @@ impl Window {
         };
         if self.last_input_modality != old_modality || self.last_press_was_keyboard != showed_focus
         {
+            // What slid is drawn anew for a press before all of it is, with which everything would
+            // have its turn.
+            if matches!(event, PlatformInput::MouseDown(_) | PlatformInput::KeyDown(_)) {
+                self.draw_slid(cx);
+            }
             self.refresh();
         }
 

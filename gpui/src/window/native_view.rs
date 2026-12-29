@@ -119,6 +119,12 @@ impl NativeView {
     /// view's frame, whether it is hidden, and its order among the window's other
     /// views, so the caller must leave those alone and must not move the view to
     /// another superview.
+    ///
+    /// A view that no frame paints is hidden with GPUI's view around it, and one that
+    /// goes by that stops drawing, as a web view does. On macOS the caller can have such
+    /// a view go on unseen, as one that is to be ready once it is painted: it shows
+    /// GPUI's view, the view's superview, with an `alphaValue` of 0 and a frame of the
+    /// caller's choice, for as long as nothing paints the view.
     pub unsafe fn new(view: NonNull<c_void>, window: &mut Window, cx: &mut App) -> Result<Self> {
         let id = NativeViewId(window.next_native_view_id);
         // SAFETY: The caller upholds the platform's requirements for `view`.

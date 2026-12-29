@@ -43,8 +43,19 @@ pub(crate) struct Held {
     /// Uploads refused because another came first, and those taken.
     refused: usize,
     patches: usize,
-    /// Another device's upload lands just before the next one.
+    /// Another device's upload lands just before the next one, and the chats and queued messages it
+    /// brings.
     race: bool,
+    overtakes: Vec<Value>,
+    overtaking_queue: Option<Value>,
+    /// How many chats an answer holds, as the relay's budget for one cuts it, and all without it.
+    answers: Option<usize>,
+    /// Another device writes while an answer with chats is on its way.
+    busy: bool,
+    /// The chat whose reply goes on there while an answer with chats is on its way.
+    moving: Option<String>,
+    /// Chats asked for never come, as where the network is gone meanwhile.
+    broken: bool,
     /// The chats asked for, sent and removed, and the manifests read.
     asked: Vec<String>,
     sent: Vec<String>,
@@ -350,27 +361,53 @@ fn answer(state: &StdMutex<Held>, method: &str, path: &str, body: Value) -> (u16
             answer["meta"] = Value::Object(held.meta.clone());
             (200, answer)
         }
+        ("POST", "/v1/state/chats") if held.broken => (500, json!({"error": "Broken."})),
         ("POST", "/v1/state/chats") => {
             let mut answer = manifest(&held);
             let revisions = answer["chats"].clone();
             answer.as_object_mut().unwrap().remove("chats");
             answer["chatRevisions"] = revisions;
-            answer["rest"] = json!([]);
             for id in body["ids"].as_array().into_iter().flatten() {
                 held.asked.push(id.as_str().unwrap_or("").to_owned());
             }
-            let chats: Vec<Value> = body["ids"]
+            let mut found: Vec<(&str, Value)> = body["ids"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|id| held.chats.get(id.as_str()?).map(|(_, chat)| chat.clone()))
+                .filter_map(|id| {
+                    let id = id.as_str()?;
+                    held.chats.get(id).map(|(_, chat)| (id, chat.clone()))
+                })
                 .collect();
-            answer["chats"] = Value::Array(chats);
+            let rest = found.split_off(held.answers.unwrap_or(usize::MAX).min(found.len()));
+            answer["rest"] = rest.into_iter().map(|(id, _)| id).collect();
+            answer["chats"] = found.into_iter().map(|(_, chat)| chat).collect();
+            if held.busy {
+                held.revision += 1;
+            }
+            if let Some(id) = held.moving.clone() {
+                held.revision += 1;
+                let revision = held.revision;
+                let (at, chat) = held.chats.get_mut(&id).unwrap();
+                *at = revision;
+                chat["messages"][1]["blocks"][0]["text"] = format!("Step {revision:03}").into();
+            }
             (200, answer)
         }
         ("POST", "/v1/state/patch") => {
             if std::mem::take(&mut held.race) {
                 held.revision += 1;
+            }
+            for chat in std::mem::take(&mut held.overtakes) {
+                held.revision += 1;
+                let revision = held.revision;
+                let id = chat["id"].as_str().unwrap().to_owned();
+                held.chats.insert(id, (revision, chat));
+            }
+            if let Some(queue) = held.overtaking_queue.take() {
+                held.revision += 1;
+                held.meta_revision = held.revision;
+                held.meta.insert("queuedMessages".into(), queue);
             }
             if body["revision"].as_u64() != Some(held.revision) {
                 held.refused += 1;
@@ -716,7 +753,7 @@ async fn a_workspace_whose_list_is_gone_deletes_no_chat() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_upload_refused_for_another_devices_goes_out_with_the_next_poll() {
+async fn an_upload_refused_for_another_devices_goes_out_again_at_once() {
     let relay = Relay::start().await;
     let first = chat(
         CHAT,
@@ -725,16 +762,541 @@ async fn an_upload_refused_for_another_devices_goes_out_with_the_next_poll() {
     );
     let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
     desktop.sync_all().await;
-    // Another device writes between this computer's read and its upload.
+    // Another device writes something else between this computer's read and its upload.
     let mut changed = first.clone();
     changed["title"] = "Mine".into();
     desktop.change(std::slice::from_ref(&changed));
     relay.held.lock().unwrap().race = true;
-    let refused = desktop.sync().await;
-    assert!(refused.changed.is_empty());
+    let sent = desktop.sync().await;
+    assert!(sent.changed.is_empty());
     assert_eq!(relay.held.lock().unwrap().refused, 1);
-    assert_eq!(relay.chat(CHAT).unwrap()["title"], "Plan");
-    // The next poll reads what that device stored and sends the change again.
+    assert_eq!(relay.chat(CHAT).unwrap()["title"], "Mine");
+    // Nothing is left to do.
+    let patches = relay.held.lock().unwrap().patches;
+    desktop.sync().await;
+    assert_eq!(relay.held.lock().unwrap().patches, patches);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_written_there_during_an_upload_waits_and_is_read_next() {
+    let relay = Relay::start().await;
+    let mut chats = numbered(3);
+    chats[1] = replied(&chats[1], "running");
+    let ids: Vec<String> = chats
+        .iter()
+        .map(|chat| chat["id"].as_str().unwrap().to_owned())
+        .collect();
+    let desktop = Computer::new(&relay, &chats).await;
+    desktop.sync_all().await;
+    // One chat gets another title here and a reply ends in the second. As that goes out, another
+    // device moves the second to History and changes the third.
+    let with = |chat: &Value, key: &str, value: Value| {
+        let mut chat = chat.clone();
+        chat[key] = value;
+        chat
+    };
+    let mine = with(&chats[0], "title", "Mine".into());
+    let ended = replied(&chats[1], "complete");
+    desktop.change(&[mine, ended, chats[2].clone()]);
+    relay.held.lock().unwrap().overtakes = vec![
+        with(&chats[1], "archived", true.into()),
+        with(&chats[2], "title", "Theirs".into()),
+    ];
+    desktop.sync().await;
+    assert_eq!(
+        relay.chat(&ids[0]).unwrap()["title"],
+        "Mine",
+        "sent at once"
+    );
+    let there = relay.chat(&ids[1]).unwrap();
+    assert_eq!(
+        there["messages"][1]["status"], "running",
+        "not written over"
+    );
+    assert_eq!(desktop.chat(&ids[2]).unwrap()["title"], "Chat 3");
+    // Neither is taken for read: the next poll reads both, and what waited goes with it.
+    desktop.sync().await;
+    assert_eq!(desktop.chat(&ids[2]).unwrap()["title"], "Theirs");
+    for chat in [relay.chat(&ids[1]), desktop.chat(&ids[1])] {
+        let chat = chat.unwrap();
+        assert_eq!(chat["archived"], true);
+        assert_eq!(chat["messages"][1]["status"], "complete");
+    }
+    assert_eq!(relay.held.lock().unwrap().chats.len(), 3);
+    assert_eq!(desktop.saved().len(), 3);
+    let restarted = started_again(&desktop.app, &relay).await;
+    let outcome = poll(&restarted, false).await.unwrap();
+    assert!(outcome.changed.is_empty() && outcome.left == 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_of_a_later_upload_written_there_meanwhile_is_not_written_over() {
+    let relay = Relay::start().await;
+    // Two of its chats take an upload each.
+    let chats: Vec<Value> = numbered(3)
+        .iter()
+        .map(|chat| replied(chat, "running"))
+        .collect();
+    let desktop = Computer::new(&relay, &chats).await;
+    desktop.sync_all().await;
+    let large = |chat: &Value| {
+        let mut chat = replied(chat, "complete");
+        chat["messages"][1]["blocks"][0]["text"] = "text ".repeat(5_000_000).into();
+        chat
+    };
+    desktop.change(&[large(&chats[0]), large(&chats[1]), chats[2].clone()]);
+    // As the first goes out, another device moves the second to History.
+    let id_of = |chat: &Value| chat["id"].as_str().unwrap().to_owned();
+    let mut there = chats[1].clone();
+    there["archived"] = true.into();
+    relay.held.lock().unwrap().overtakes = vec![there];
+    desktop.sync().await;
+    let first = relay.chat(&id_of(&chats[0])).unwrap();
+    assert_eq!(first["messages"][1]["status"], "complete");
+    let second = relay.chat(&id_of(&chats[1])).unwrap();
+    assert_eq!(second["archived"], true, "not written over");
+    assert_eq!(second["messages"][1]["status"], "running");
+    desktop.sync().await;
+    let second = relay.chat(&id_of(&chats[1])).unwrap();
+    assert_eq!(second["archived"], true);
+    assert_eq!(second["messages"][1]["status"], "complete");
+    assert_eq!(desktop.saved().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_do_not_go_again_while_a_chat_that_changed_here_is_yet_to_be_read() {
+    let relay = Relay::start().await;
+    let chats: Vec<Value> = numbered(2)
+        .iter()
+        .map(|chat| replied(chat, "running"))
+        .collect();
+    let asked = chats[0]["id"].as_str().unwrap().to_owned();
+    let phone = Computer::new(&relay, &chats).await;
+    phone.sync_all().await;
+    // A message is queued with its chat's next model, and another chat goes to History. Both replies
+    // move on there, and an answer holds one chat: the other, which moved last.
+    let mut changed = chats.clone();
+    changed[0]["settings"]["model"] = "haiku".into();
+    changed[1]["archived"] = true.into();
+    phone.queues(&changed, queue(&asked));
+    relay.publish(replied(&chats[0], "complete"));
+    relay.publish(replied(&chats[1], "complete"));
+    {
+        let mut held = relay.held.lock().unwrap();
+        held.answers = Some(1);
+        held.busy = true;
+    }
+    phone.sync().await;
+    let there = |relay: &Relay| {
+        let queued = queued(relay.held.lock().unwrap().meta.get("queuedMessages"));
+        let model = relay.chat(&asked).unwrap()["settings"]["model"].clone();
+        (queued, model.as_str().unwrap().to_owned())
+    };
+    assert_eq!(there(&relay), (0, "opus".into()));
+    phone.sync_all().await;
+    phone.sync().await;
+    assert_eq!(there(&relay), (1, "haiku".into()));
+    assert_eq!(phone.saved().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_taken_in_are_in_the_checkpoint_whatever_was_written_meanwhile() {
+    let relay = Relay::start().await;
+    let chats = numbered(3);
+    let laptop = Computer::new(&relay, &chats).await;
+    laptop.sync_all().await;
+    // One chat changes there and one here, as another device queues a message, which this poll does
+    // not read.
+    let asked = chats[0]["id"].as_str().unwrap();
+    relay.publish(chat_titled(&chats[1], "Theirs"));
+    laptop.change(&[
+        chat_titled(&chats[0], "Mine"),
+        chats[1].clone(),
+        chats[2].clone(),
+    ]);
+    relay.held.lock().unwrap().overtaking_queue = Some(queue(asked));
+    laptop.sync().await;
+    // The next one does, and sends a template made here, as another chat is written there.
+    let mut index = laptop.index();
+    index["inputTemplates"] =
+        json!([{"id": "f0000000-0000-4000-8000-000000000002", "name": "Mine", "body": "Do it"}]);
+    let kept: Vec<Value> = laptop
+        .saved()
+        .iter()
+        .map(|chat| json!({"id": chat["id"], "whole": chat}))
+        .collect();
+    laptop.ask(index, &kept).unwrap();
+    relay.held.lock().unwrap().overtakes = vec![chat_titled(&chats[2], "Theirs")];
+    laptop.sync().await;
+    assert_eq!(queued(laptop.index().get("queuedMessages")), 1);
+    // The message is sent elsewhere, and this computer starts again: it does not come back.
+    {
+        let mut held = relay.held.lock().unwrap();
+        held.revision += 1;
+        held.meta_revision = held.revision;
+        held.meta.insert("queuedMessages".into(), json!([]));
+    }
+    let restarted = started_again(&laptop.app, &relay).await;
+    sync_until_done(&restarted).await;
+    let held = relay.held.lock().unwrap();
+    assert_eq!(queued(held.meta.get("queuedMessages")), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_refused_wait_with_the_chats_that_changed_with_them() {
+    let relay = Relay::start().await;
+    let mut chats = numbered(2);
+    chats[0] = replied(&chats[0], "running");
+    let asked = chats[0]["id"].as_str().unwrap().to_owned();
+    let phone = Computer::new(&relay, &chats).await;
+    phone.sync_all().await;
+    let there = |relay: &Relay| {
+        let queued = queued(relay.held.lock().unwrap().meta.get("queuedMessages"));
+        let model = relay.chat(&asked).unwrap()["settings"]["model"].clone();
+        (queued, model.as_str().unwrap().to_owned())
+    };
+    // A message is queued with its chat's next model, whose reply ends there as both go out.
+    let mut chosen = chats.clone();
+    chosen[0]["settings"]["model"] = "haiku".into();
+    phone.queues(&chosen, queue(&asked));
+    relay.held.lock().unwrap().overtakes = vec![replied(&chats[0], "complete")];
+    phone.sync().await;
+    assert_eq!(there(&relay), (0, "opus".into()));
+    phone.sync().await;
+    assert_eq!(there(&relay), (1, "haiku".into()));
+    // So do they where another chat alone is written meanwhile: more may have changed here since.
+    let mut chosen = phone.saved();
+    let chat = chosen.iter_mut().find(|chat| chat["id"] == asked).unwrap();
+    chat["settings"]["model"] = "sonnet".into();
+    phone.queues(&chosen, json!([]));
+    relay.held.lock().unwrap().overtakes = vec![chat_titled(&chats[1], "Theirs")];
+    phone.sync().await;
+    assert_eq!(there(&relay), (1, "haiku".into()));
+    phone.sync().await;
+    assert_eq!(there(&relay), (0, "sonnet".into()));
+    // Settings written there meanwhile hold neither chats back that go without settings, nor are
+    // they taken for read.
+    phone.sync().await;
+    let mut renamed = phone.saved();
+    for chat in &mut renamed {
+        chat["title"] = "Mine".into();
+    }
+    phone.change(&renamed);
+    relay.held.lock().unwrap().overtaking_queue = Some(queue(&asked));
+    phone.sync().await;
+    assert_eq!(relay.chat(&asked).unwrap()["title"], "Mine");
+    assert_eq!(queued(phone.index().get("queuedMessages")), 0);
+    phone.sync().await;
+    assert_eq!(queued(phone.index().get("queuedMessages")), 1);
+}
+
+/// Chats the relay holds, each changed after the one before.
+fn numbered(count: usize) -> Vec<Value> {
+    (1..=count)
+        .map(|n| {
+            let id = format!("a0000000-0000-4000-8000-{n:012}");
+            chat(&id, &format!("Chat {n}"), vec![])
+        })
+        .collect()
+}
+
+/// A relay that holds `there` and sends two chats at a time, while another device writes as each
+/// answer is on its way, as one with replies running does every few seconds.
+async fn busy_relay(there: &[Value]) -> Relay {
+    let relay = Relay::start().await;
+    for chat in there {
+        relay.publish(chat.clone());
+    }
+    let mut held = relay.held.lock().unwrap();
+    held.answers = Some(2);
+    held.busy = true;
+    drop(held);
+    relay
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_computer_sends_a_reply_that_ends_on_it_before_it_has_every_chat() {
+    let there = numbered(8);
+    let relay = busy_relay(&there).await;
+    let laptop = Computer::new(&relay, &[]).await;
+    assert_eq!(laptop.sync().await.left, 6);
+    // A reply ends in the newest chat, which the first part brought.
+    let id = there[7]["id"].as_str().unwrap().to_owned();
+    let mut taken = laptop.saved();
+    let ended = taken.iter_mut().find(|chat| chat["id"] == id).unwrap();
+    ended["messages"] = json!([
+        message(ASK, "user", "Do it", "complete"),
+        message(REPLY, "assistant", "Done.", "complete"),
+    ]);
+    let ended = ended.clone();
+    laptop.change(&taken);
+    let outcome = laptop.sync().await;
+    assert_eq!(
+        relay.chat(&id),
+        Some(ended.clone()),
+        "sent before the next part was read"
+    );
+    assert_eq!(outcome.left, 4, "and that part read all the same");
+    // The rest comes as before, with nothing lost, doubled or taken for deleted on either side.
+    laptop.sync_all().await;
+    assert_eq!(laptop.saved().len(), 8);
+    assert_eq!(laptop.chat(&id), Some(ended));
+    let held = relay.held.lock().unwrap();
+    assert_eq!(held.chats.len(), 8);
+    assert!(held.removed.is_empty());
+    assert_eq!(held.sent, [id]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_moves_on_elsewhere_holds_back_no_other() {
+    let mut there = numbered(8);
+    there[7] = replied(&there[7], "running");
+    there[6] = replied(&there[6], "running");
+    let relay = busy_relay(&there).await;
+    let id_of = |chat: &Value| chat["id"].as_str().unwrap().to_owned();
+    let (ends, moves) = (id_of(&there[6]), id_of(&there[7]));
+    relay.held.lock().unwrap().moving = Some(moves.clone());
+    let laptop = Computer::new(&relay, &[]).await;
+    assert_eq!(laptop.sync().await.left, 6);
+    // One chat goes to History here while its reply goes on there, and a reply ends here in another.
+    let change = |id: &str, change: &dyn Fn(&mut Value)| {
+        let mut taken = laptop.saved();
+        change(taken.iter_mut().find(|chat| chat["id"] == id).unwrap());
+        laptop.change(&taken);
+    };
+    change(&moves, &|chat| chat["archived"] = true.into());
+    change(&ends, &|chat| *chat = replied(chat, "complete"));
+    laptop.sync().await;
+    assert_eq!(
+        relay.chat(&ends).unwrap()["messages"][1]["status"],
+        "complete"
+    );
+    laptop.sync_all().await;
+    // Nor once that one alone is left to read, and has to be read before its own change goes.
+    change(&ends, &|chat| chat["title"] = "Renamed here".into());
+    laptop.sync().await;
+    assert_eq!(relay.chat(&ends).unwrap()["title"], "Renamed here");
+    // Both changes to it stand once it rests, and no copy of it is made.
+    relay.held.lock().unwrap().moving = None;
+    laptop.sync_all().await;
+    laptop.sync().await;
+    let both = relay.chat(&moves).unwrap();
+    assert_eq!(both["archived"], true);
+    assert_ne!(both["messages"][1]["blocks"][0]["text"], "Working on it");
+    assert_eq!(laptop.chat(&moves), Some(both));
+    assert_eq!(relay.held.lock().unwrap().chats.len(), 8);
+}
+
+/// The chat with a reply that runs, or ended.
+fn replied(chat: &Value, status: &str) -> Value {
+    let mut chat = chat.clone();
+    chat["messages"] = json!([
+        message(ASK, "user", "Do it", "complete"),
+        message(REPLY, "assistant", "Working on it", status),
+    ]);
+    chat
+}
+fn chat_titled(chat: &Value, title: &str) -> Value {
+    let mut chat = chat.clone();
+    chat["title"] = title.into();
+    chat
+}
+/// The messages queued in some settings.
+fn queued(settings: Option<&Value>) -> usize {
+    settings.and_then(Value::as_array).map_or(0, Vec::len)
+}
+fn queue(chat: &str) -> Value {
+    json!([{
+        "id": "d0000000-0000-4000-8000-000000000001", "conversationId": chat, "text": "Next",
+        "from": "d0000000-0000-4000-8000-000000000002", "at": "2026-12-29T00:00:00.000Z",
+    }])
+}
+impl Computer {
+    /// Saves these chats, all it holds, and the messages queued with them.
+    fn queues(&self, chats: &[Value], queued: Value) {
+        let mut index = self.index();
+        index["queuedMessages"] = queued;
+        let changes: Vec<Value> = chats
+            .iter()
+            .map(|chat| json!({"id": chat["id"], "whole": chat}))
+            .collect();
+        self.ask(index, &changes).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_message_goes_and_comes_with_the_settings_its_chat_got() {
+    let mut there = numbered(2);
+    there[0] = replied(&there[0], "running");
+    let relay = Relay::start().await;
+    for chat in &there {
+        relay.publish(chat.clone());
+    }
+    let id_of = |chat: &Value| chat["id"].as_str().unwrap().to_owned();
+    let (asked, other) = (id_of(&there[0]), id_of(&there[1]));
+    let phone = Computer::new(&relay, &[]).await;
+    phone.sync_all().await;
+    let of_relay = |relay: &Relay| queued(relay.held.lock().unwrap().meta.get("queuedMessages"));
+    let broken = |state: bool| relay.held.lock().unwrap().broken = state;
+    let model = |chat: Option<Value>| chat.unwrap()["settings"]["model"].clone();
+    // Its user changes a chat's next model and queues a message, as the chat's reply ends there.
+    let mut chats = phone.saved();
+    for chat in chats.iter_mut().filter(|chat| chat["id"] == asked) {
+        chat["settings"]["model"] = "haiku".into();
+    }
+    phone.queues(&chats, queue(&asked));
+    relay.publish(replied(&there[0], "complete"));
+    // The chat has to be read first, and while it does not come the message does not go.
+    broken(true);
+    assert!(poll(&phone.app, true).await.is_err());
+    assert_eq!(of_relay(&relay), 0);
+    broken(false);
+    phone.sync().await;
+    assert_eq!(of_relay(&relay), 1);
+    assert_eq!(model(relay.chat(&asked)), "haiku");
+    // The other way round: both change there, and something else changes here.
+    let mut chats = phone.saved();
+    for chat in chats.iter_mut().filter(|chat| chat["id"] == other) {
+        chat["messages"] = json!([message(ASK, "user", "Do it", "complete")]);
+    }
+    phone.change(&chats);
+    let mut changed = relay.chat(&asked).unwrap();
+    changed["settings"]["model"] = "sonnet".into();
+    relay.publish(changed);
+    {
+        let mut held = relay.held.lock().unwrap();
+        held.revision += 1;
+        held.meta_revision = held.revision;
+        held.meta.insert("queuedMessages".into(), json!([]));
+    }
+    broken(true);
+    assert!(poll(&phone.app, true).await.is_err());
+    assert_eq!(queued(phone.index().get("queuedMessages")), 1);
+    broken(false);
+    phone.sync().await;
+    assert_eq!(queued(phone.index().get("queuedMessages")), 0);
+    assert_eq!(model(phone.chat(&asked)), "sonnet");
+    assert_eq!(
+        relay.chat(&other).unwrap()["messages"][0]["id"],
+        ASK,
+        "and what changed here is there"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_message_waits_for_its_chat_while_parts_are_left() {
+    let mut there = numbered(8);
+    there[7] = replied(&there[7], "running");
+    let relay = busy_relay(&there).await;
+    let laptop = Computer::new(&relay, &[]).await;
+    laptop.sync().await;
+    // The newest gets another model and a queued message here, its reply ends there, and it does not
+    // come.
+    let asked = there[7]["id"].as_str().unwrap();
+    let mut chats = laptop.saved();
+    for chat in chats.iter_mut().filter(|chat| chat["id"] == asked) {
+        chat["settings"]["model"] = "haiku".into();
+    }
+    laptop.queues(&chats, queue(asked));
+    relay.publish(replied(&there[7], "complete"));
+    relay.held.lock().unwrap().broken = true;
+    assert!(poll(&laptop.app, true).await.is_err());
+    let of_relay = |relay: &Relay| queued(relay.held.lock().unwrap().meta.get("queuedMessages"));
+    assert_eq!(of_relay(&relay), 0);
+    relay.held.lock().unwrap().broken = false;
+    laptop.sync_all().await;
+    laptop.sync().await;
+    assert_eq!(of_relay(&relay), 1);
+    let chat = relay.chat(asked).unwrap();
+    assert_eq!(chat["settings"]["model"], "haiku");
+    assert_eq!(chat["messages"][1]["status"], "complete");
+    assert_eq!(laptop.saved().len(), 8);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_deleted_here_goes_there_before_every_chat_came() {
+    let there = numbered(8);
+    let relay = busy_relay(&there).await;
+    let laptop = Computer::new(&relay, &[]).await;
+    laptop.sync().await;
+    // Its first part brought two, of which the user deletes one: nothing else changes.
+    let deleted = there[7]["id"].as_str().unwrap();
+    let mut kept = laptop.saved();
+    kept.retain(|chat| chat["id"] != deleted);
+    laptop.change(&kept);
+    let outcome = laptop.sync().await;
+    assert!(relay.chat(deleted).is_none());
+    assert_eq!(outcome.left, 4, "and the next part came all the same");
+    laptop.sync_all().await;
+    assert_eq!(relay.held.lock().unwrap().removed, [deleted]);
+    assert_eq!(laptop.saved().len(), 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waits_to_go_counts_as_left_when_the_last_part_is_read() {
+    let relay = busy_relay(&numbered(4)).await;
+    // More chats of its own than two uploads look at.
+    let own: Vec<Value> = (0..140)
+        .map(|n| chat(&format!("e0000000-0000-4000-8000-{n:012}"), "Mine", vec![]))
+        .collect();
+    let laptop = Computer::new(&relay, &own).await;
+    laptop.sync().await;
+    let outcome = laptop.sync().await;
+    assert_eq!(laptop.saved().len(), 144, "it has every chat");
+    let unsent = 144 - relay.held.lock().unwrap().chats.len();
+    assert!(unsent > 0);
+    assert_eq!(outcome.left, unsent, "so the next poll follows at once");
+    laptop.sync_all().await;
+    assert_eq!(relay.held.lock().unwrap().chats.len(), 144);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_this_version_cannot_read_is_named_though_others_go_on() {
+    let there = numbered(8);
+    let relay = busy_relay(&there).await;
+    let laptop = Computer::new(&relay, &[]).await;
+    laptop.sync().await;
+    // Both chats it has change here, and a later release wrote one of them there.
+    let mut taken = laptop.saved();
+    for chat in &mut taken {
+        chat["messages"] = json!([message(ASK, "user", "Do it", "complete")]);
+    }
+    laptop.change(&taken);
+    let mut newer = there[7].clone();
+    newer["messages"] = json!([message(REPLY, "user", "Later", "paused")]);
+    relay.publish(newer.clone());
+    let id = newer["id"].as_str().unwrap();
+    let outcome = laptop.sync().await;
+    assert!(
+        outcome.notice.contains("needs a newer version"),
+        "{:?}",
+        outcome.notice
+    );
+    assert_eq!(
+        outcome.left, 6,
+        "it had a place in the part, and is counted once"
+    );
+    assert_eq!(relay.chat(id), Some(newer.clone()), "left as it is there");
+    assert_eq!(
+        relay.chat(there[6]["id"].as_str().unwrap()).unwrap()["messages"][0]["id"],
+        ASK
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_goes_out_though_a_poll_before_could_not_read_the_workspace() {
+    let relay = Relay::start().await;
+    let first = chat(CHAT, "Plan", vec![]);
+    let desktop = Computer::new(&relay, std::slice::from_ref(&first)).await;
+    desktop.sync_all().await;
+    let mut changed = first.clone();
+    changed["title"] = "Mine".into();
+    desktop.change(std::slice::from_ref(&changed));
+    let list = desktop.app.path().app_local_data_dir().unwrap();
+    let (list, away) = (list.join("workspace.json"), list.join("away.json"));
+    std::fs::rename(&list, &away).unwrap();
+    assert!(poll(&desktop.app, true).await.is_err());
+    std::fs::rename(&away, &list).unwrap();
     desktop.sync().await;
     assert_eq!(relay.chat(CHAT).unwrap()["title"], "Mine");
 }
@@ -1184,6 +1746,118 @@ async fn chats_sync_through_the_real_relay() {
         assert_eq!(chat["archived"], true);
         assert_eq!(chat["messages"][1]["status"], "complete");
     }
+}
+
+/// The app changes a chat it holds itself, as the record of a reply does.
+async fn changes_own(app: &App, id: &str, change: impl FnOnce(&mut Value) + Send + 'static) {
+    let changed = changes::change_own(app, Some(id), changes::By::App, move |text, _| {
+        let mut chat: Value = serde_json::from_str(text).map_err(|_| "Unreadable chat")?;
+        change(&mut chat);
+        let text = Some(chat.to_string());
+        Ok((workspace_file::Edited { text, index: None }, ()))
+    });
+    assert!(changed.await.unwrap().is_some(), "it holds {id}");
+}
+
+/// The chat `id` as this app saved it.
+fn saved_chat(app: &App, id: &str) -> Option<Value> {
+    let root = app.path().app_local_data_dir().unwrap();
+    let Found::Listed(listed) = WORKSPACE.read(&root).unwrap() else {
+        return None;
+    };
+    let entry = listed.chats.iter().find(|chat| chat.id == id)?;
+    serde_json::from_str(&WORKSPACE.text(&root, entry).ok()?).ok()
+}
+
+/// A reply ends on a computer that takes in a large workspace for the first time, while another
+/// one writes all the time, as with replies running: that one has the end well before the first has
+/// every chat.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts relay/server.ts with node: cargo test -p agent-studio-core a_reply_that_ends_during -- --ignored --nocapture"]
+async fn a_reply_that_ends_during_a_first_sync_comes_through_the_real_relay() {
+    let relay = RealRelay::start();
+    // 180 MB, which the relay sends in six parts or so. The newest holds the reply.
+    let mut there = numbered(61);
+    for (n, chat) in there.iter_mut().enumerate().skip(1) {
+        let id = format!("b0000000-0000-4000-8000-{n:012}");
+        chat["messages"] = json!([message(&id, "user", &"text ".repeat(600_000), "complete")]);
+    }
+    let id_of = |chat: &Value| chat["id"].as_str().unwrap().to_owned();
+    let (busy, newest) = (id_of(&there[0]), id_of(&there[60]));
+    there[60]["messages"] = json!([
+        message(ASK, "user", "Do it", "complete"),
+        message(REPLY, "assistant", "Wor", "running"),
+    ]);
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let desktop = computer_at(one.path(), &relay.url).await;
+    let workspace = json!({
+        "version": 3,
+        "preferences": {"lastProvider": "claude", "modelByProvider": {}, "reasoningByProvider": {}},
+        "fleet": {"computers": [], "environments": [], "accounts": [], "connections": []},
+        "conversations": there,
+    });
+    crate::with_workspace(&desktop, |root, held| {
+        workspace_file::save_whole(root, held, workspace)
+    })
+    .unwrap();
+    sync_until_done(&desktop).await;
+    // The newest is the last the relay heard of.
+    changes_own(&desktop, &newest, |chat| chat["title"] = "Newest".into()).await;
+    sync_until_done(&desktop).await;
+    let laptop = computer_at(two.path(), &relay.url).await;
+    for _ in 0..3 {
+        poll(&laptop, false).await.unwrap();
+        if saved_chat(&laptop, &newest).is_some() {
+            break;
+        }
+    }
+    let writer = tokio::spawn({
+        let desktop = desktop.clone();
+        async move {
+            let mut step = 0;
+            loop {
+                step += 1;
+                changes_own(&desktop, &busy, move |chat| {
+                    chat["title"] = format!("Step {step}").into()
+                })
+                .await;
+                poll(&desktop, true).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+        }
+    });
+    changes_own(&laptop, &newest, |chat| {
+        chat["messages"][1] = message(REPLY, "assistant", "Working on it. Done.", "complete");
+    })
+    .await;
+    let ended = std::time::Instant::now();
+    let arrives = tokio::spawn({
+        let desktop = desktop.clone();
+        async move {
+            let there = || saved_chat(&desktop, &newest).unwrap()["messages"][1]["status"].clone();
+            while there() != "complete" {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            ended.elapsed()
+        }
+    });
+    let polls = sync_until_done(&laptop).await;
+    let synced = ended.elapsed();
+    // It polls on for a while, as every app does, should the end not be there by then.
+    for _ in 0..10 {
+        if arrives.is_finished() {
+            break;
+        }
+        poll(&laptop, false).await.unwrap();
+        tokio::time::sleep(POLL_EVERY).await;
+    }
+    writer.abort();
+    assert!(arrives.is_finished(), "the end never came");
+    let arrived = arrives.await.unwrap();
+    eprintln!("the end came after {arrived:?}, and every chat after {synced:?} in {polls} polls");
+    assert!(arrived < synced / 2, "{arrived:?} of {synced:?}");
+    assert_eq!(saved_texts(&laptop).len(), 61);
+    assert_eq!(saved_texts(&desktop).len(), 61);
 }
 
 /// A copy of real chats, as this computer's app holds them, taken in whole by a computer that

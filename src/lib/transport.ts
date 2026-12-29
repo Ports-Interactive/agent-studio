@@ -2372,6 +2372,13 @@ const askedAtOnce = () => (lightSession ? 1000 : 100);
  */
 const wholeAtOnce = 64;
 /**
+ * How often a poll sends again what the relay refused since another device wrote first, unless the
+ * upload took longer than `resendWithin`, in milliseconds, and would likely be refused again. What is
+ * refused still goes with the next poll.
+ */
+const resends = 2;
+const resendWithin = 3000;
+/**
  * Publishes and takes in only the conversations that moved. Returns `false` when this relay has
  * no incremental routes, so the whole-state path below runs instead; `null` when the connection
  * changed while it worked.
@@ -2382,6 +2389,10 @@ const wholeAtOnce = 64;
  * what it can, the first conversations show within seconds, and a sync that is cut short goes on
  * from there. Such a computer used to ask for the whole workspace in one answer, which failed above
  * 512 MB (2026-12-07).
+ *
+ * The relay refuses what a poll sends once any device wrote since the poll began, which reading a
+ * part leaves time for: a computer that synced for the first time kept what changed on it until it
+ * held every conversation (2026-12-28). What did not move there meanwhile is sent again at once.
  */
 async function syncIncremental(
   generation: number,
@@ -2666,7 +2677,10 @@ async function syncIncremental(
       remoteChat,
       remoteMeta,
     });
-    let current = relayed;
+    // The relay's revisions of what this poll read, with those of what the relay took from it since.
+    // Once it refused any of that, its newest too, which name what other devices wrote meanwhile.
+    let seen = relayed;
+    let newest: Manifest | undefined;
     // Uploads go out in turns of about the upload budget, a conversation larger than that in one
     // of its own, and removals a thousand at a time.
     const { send, held } = await publishable(plan.send);
@@ -2677,31 +2691,58 @@ async function syncIncremental(
       removals.push(plan.remove.slice(at, at + 1000));
     const rounds = Math.max(batches.length, removals.length, plan.sendMeta ? 1 : 0);
     const accepted = new Set<string>();
-    let refused = false;
-    for (let round = 0; round < rounds; round++) {
-      const upsert = batches[round] ?? [];
-      const remove = removals[round] ?? [];
-      const started = performance.now();
-      const response = await relayPatch({
-        revision: current.revision,
-        ...(round === 0 && plan.sendMeta ? { meta: plan.sendMeta } : {}),
-        ...(upsert.length ? { upsert } : {}),
-        ...(remove.length ? { remove } : {}),
-      });
-      if (response.status === 409) {
-        const moved = manifestSchema.safeParse(response.body);
-        if (moved.success && moved.data.instanceId !== relayInstance)
-          throw new Error(relayReplaced);
-        // Another device wrote first. What this poll read stands, and what it sends waits for the
-        // next one, which reads what that device stored rather than guess.
-        refused = true;
-        break;
+    let metaSent = false;
+    let refusals = 0;
+    let waits = false;
+    for (let round = 0; round < rounds && !waits; round++) {
+      const meta = round === 0 ? plan.sendMeta : undefined;
+      let upsert = batches[round] ?? [];
+      let remove = removals[round] ?? [];
+      let started = performance.now();
+      let answer: Manifest | undefined;
+      while (!answer) {
+        // What moved there since this poll read it waits for the next one, in every upload.
+        const { chats: there } = newest ?? seen;
+        const stays = (id: string) => there[id] === seen.chats[id];
+        upsert = upsert.filter((c) => stays(c.id));
+        remove = remove.filter(stays);
+        if (!meta && !upsert.length && !remove.length) break;
+        started = performance.now();
+        const response = await relayPatch({
+          revision: (newest ?? seen).revision,
+          ...(meta ? { meta } : {}),
+          ...(upsert.length ? { upsert } : {}),
+          ...(remove.length ? { remove } : {}),
+        });
+        if (response.status === 409) {
+          const found = manifestSchema.safeParse(response.body);
+          if (found.success && found.data.instanceId !== relayInstance)
+            throw new Error(relayReplaced);
+          // Another device wrote first. What this poll read stands, and what it sends goes again. With
+          // settings it all waits for the next poll: they belong with the conversations that changed
+          // with them, as a message queued as its chat's next model changed does, of which more may
+          // have moved or changed since.
+          const slow = performance.now() - started >= resendWithin;
+          waits = !found.success || !!meta || slow || ++refusals > resends;
+          if (waits) break;
+          newest = found.data;
+          continue;
+        }
+        if (response.status === 413) throw new Error(tooLarge);
+        if (response.status !== 200)
+          throw new Error(response.body?.error ?? 'Workspace sync failed.');
+        answer = manifestSchema.parse(response.body);
+        if (answer.instanceId !== relayInstance) throw new Error(relayReplaced);
       }
-      if (response.status === 413) throw new Error(tooLarge);
-      if (response.status !== 200)
-        throw new Error(response.body?.error ?? 'Workspace sync failed.');
-      current = manifestSchema.parse(response.body);
-      if (current.instanceId !== relayInstance) throw new Error(relayReplaced);
+      if (!answer) continue;
+      if (meta) metaSent = true;
+      if (newest) {
+        const chats = { ...seen.chats };
+        for (const { id } of upsert) chats[id] = answer.chats[id];
+        for (const id of remove) delete chats[id];
+        seen = { ...seen, chats };
+        newest = answer;
+      } else seen = answer;
       // When each conversation's next turn comes. Its share of this upload's time is by size.
       const ended = performance.now();
       const sent = upsert.reduce((sum, c) => sum + (plan.sizes.get(c.id) ?? 0), 0);
@@ -2722,11 +2763,19 @@ async function syncIncremental(
     }
     published = true;
     syncNotice = heldNotice(held);
+    // What other devices wrote meanwhile is yet to be read, and the baseline does not name it.
+    const last = newest ?? seen;
+    const written = newest ? Object.keys(newest.chats) : [];
+    const behind =
+      !!newest &&
+      (seen.metaRevision !== newest.metaRevision ||
+        written.length !== Object.keys(seen.chats).length ||
+        written.some((id) => last.chats[id] !== seen.chats[id]));
     // What the relay did not take is tried again on the next poll: conversations whose images may
-    // reach it later, and everything after a refusal.
-    const unsent = [...held, ...(refused ? send.filter((c) => !accepted.has(c.id)) : [])];
-    const unremoved = refused ? plan.remove.filter((id) => !accepted.has(id)) : [];
-    const metaUnsent = refused && !!plan.sendMeta && current === relayed;
+    // reach it later, and what is refused still.
+    const unsent = [...held, ...send.filter((c) => !accepted.has(c.id))];
+    const unremoved = plan.remove.filter((id) => !accepted.has(id));
+    const metaUnsent = !!plan.sendMeta && !metaSent;
     // What this poll did not look at still counts as changed here, where it did.
     const here = new Set(localIds);
     const waiting = [...left].filter((id) => (changes.chats ?? here).has(id));
@@ -2848,15 +2897,15 @@ async function syncIncremental(
       return !was || !now || (was !== now && !jsonEqual(was, now));
     });
     // What is left is at the revision it was last read at, if it was.
-    const chats = { ...current.chats };
+    const chats = { ...seen.chats };
     for (const id of left)
       if (id in baselineChats) chats[id] = baselineChats[id];
       else delete chats[id];
     await saveCheckpoint(
       generation,
       next,
-      left.size ? 0 : current.revision,
-      { chats, metaRevision: current.metaRevision },
+      left.size || behind ? 0 : last.revision,
+      { chats, metaRevision: seen.metaRevision },
       structural,
       moved,
       storeLight ? result : undefined,
@@ -2864,10 +2913,10 @@ async function syncIncremental(
     if (generation !== relayGeneration) return null;
     baseline = next;
     noteBaseline();
-    baselineRevision = left.size ? undefined : current.revision;
+    baselineRevision = left.size || behind ? undefined : last.revision;
     baselineChats = chats;
-    baselineMetaRevision = current.metaRevision;
-    baselineManifest = !left.size;
+    baselineMetaRevision = seen.metaRevision;
+    baselineManifest = !left.size && !behind;
     settledRevision = undefined;
     for (const id of fetched.keys()) caughtUp.add(id);
     leaveForNextPoll(left.size);

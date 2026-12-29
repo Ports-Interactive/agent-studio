@@ -8,6 +8,10 @@
 //!   sync once the window saved it, and each change it asks for marks its chats (`Marks`).
 //! - A chat the merge changed here is saved over the copy the merge read from, merged again with
 //!   one the window saved meanwhile, and the window hears of it (`window.rs`).
+//! - The relay refuses what a poll sends once any device wrote since the poll began, which reading a
+//!   part of a sync leaves time for. What did not move there meanwhile is sent again at once: a
+//!   computer that synced for the first time kept a reply that had ended on it until it held every
+//!   chat (2026-12-28).
 use super::{chats, json::same, schema, settings, Marks, Outcome, Sync, RELAY_REPLACED};
 use crate::chat_files::{Entry, Found, Listed, CHECKPOINT, WORKSPACE};
 use crate::{relay, App};
@@ -28,6 +32,11 @@ const READ_AT_ONCE: usize = 64;
 const PUBLISH_SHARE: f64 = 2.0;
 const PUBLISH_RATE: f64 = 512_000.0;
 const TURN_SLACK: Duration = Duration::from_secs(1);
+/// How often a poll sends again what the relay refused since another device wrote first, unless the
+/// upload took longer than `RESEND_WITHIN` and would likely be refused again. What is refused still
+/// goes with the next poll.
+const RESENDS: usize = 2;
+const RESEND_WITHIN: Duration = Duration::from_secs(3);
 /// How often the checkpoint is written while only replies move on.
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(60);
 const TOO_LARGE: &str = "This workspace change is too large to sync.";
@@ -133,6 +142,20 @@ pub struct Poller {
     revision_route: bool,
     /// Whether the relay keeps images in its image store.
     stores_images: bool,
+}
+
+/// What a poll took of what changed here, handed back unless it published: it may end early, as where
+/// a file cannot be read.
+struct Taken<'a> {
+    sync: &'a Sync,
+    marks: Marks,
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        let marks = std::mem::replace(&mut self.marks, Marks::none());
+        self.sync.restore(marks);
+    }
 }
 
 /// A relay request and its answer: the status and the body.
@@ -570,10 +593,13 @@ async fn run(
         .map(|i| i.id)
         .unwrap_or_default();
     // What this poll publishes of what changed here.
-    let mut taken = sync.take();
+    let mut taken = Taken {
+        sync,
+        marks: sync.take(),
+    };
     let first = poller.first_look;
     if first {
-        taken.chats = None;
+        taken.marks.chats = None;
     }
     poller.first_look = false;
     let (root, lists) = {
@@ -591,12 +617,12 @@ async fn run(
             .is_some_and(|baseline| !baseline.ids.is_empty() || !baseline.chats.is_empty())
     {
         poller.baseline = Some(Baseline::empty());
-        taken.chats = None;
+        taken.marks.chats = None;
     }
     let baseline = poller.baseline.as_ref().ok_or(UNREADABLE)?;
     // Where nothing names what changed here, as after a start of the app, the files tell: those
     // saved otherwise than the checkpoint holds them, and those whose baseline it does not hold yet.
-    if taken.chats.is_none() && !first && baseline.saved {
+    if taken.marks.chats.is_none() && !first && baseline.saved {
         if let Some(there) = &lists.there {
             let (here, there, root) = (lists.here.chats.clone(), there.chats.clone(), root.clone());
             let changed = crate::panics::spawn_blocking(move || {
@@ -606,19 +632,14 @@ async fn run(
             .map_err(|_| UNREADABLE)?;
             let mut chats: HashSet<String> = changed.into_iter().collect();
             chats.extend(baseline.unwritten.keys().cloned());
-            taken.chats = Some(chats);
+            taken.marks.chats = Some(chats);
         }
     }
-    // Handed back when this poll publishes nothing.
-    let mut unpublished = Marks {
-        chats: taken.chats.clone(),
-        meta: taken.meta,
-    };
     let mut changes = Marks {
-        chats: taken.chats.clone(),
-        meta: taken.meta,
+        chats: taken.marks.chats.clone(),
+        meta: taken.marks.meta,
     };
-    if let Some(chats) = &taken.chats {
+    if let Some(chats) = &taken.marks.chats {
         let now = Instant::now();
         let moved =
             |id: &str| manifest.chats.get(id).map(|r| *r as i64) != baseline.chats.get(id).copied();
@@ -627,7 +648,6 @@ async fn run(
         };
         let (later, now_chats): (HashSet<String>, HashSet<String>) =
             chats.iter().cloned().partition(|id| waits(id));
-        unpublished.chats = Some(now_chats.clone());
         changes.chats = Some(now_chats);
         if !later.is_empty() {
             sync.restore(Marks {
@@ -651,8 +671,8 @@ async fn run(
         &mut published,
     )
     .await;
-    if !published {
-        sync.restore(unpublished);
+    if published {
+        taken.marks = Marks::none();
     }
     result
 }
@@ -1042,72 +1062,117 @@ async fn publish(
         .len()
         .max(removals.len())
         .max(usize::from(send_meta.is_some()));
-    let mut current = relayed.clone();
+    // The relay's revisions of what this poll read, with those of what the relay took from it since.
+    // Once it refused any of that, its newest too, which name what other devices wrote meanwhile.
+    let mut seen = relayed.clone();
+    let mut newest: Option<Manifest> = None;
     let mut accepted: HashSet<String> = HashSet::new();
-    let mut refused = false;
-    for round in 0..rounds {
-        let upsert = batches.get(round).map(Vec::as_slice).unwrap_or(&[]);
-        let gone = removals.get(round).copied().unwrap_or(&[]);
-        let mut body = format!(r#"{{"revision":{}"#, current.revision);
-        if round == 0 {
-            if let Some(meta) = &send_meta {
+    let mut meta_sent = false;
+    let mut refusals = 0;
+    'rounds: for round in 0..rounds {
+        let meta = send_meta.as_ref().filter(|_| round == 0);
+        let mut upsert: Vec<&(String, String)> = batches.get(round).into_iter().flatten().collect();
+        let mut gone: Vec<&String> = removals.get(round).copied().into_iter().flatten().collect();
+        loop {
+            // What moved there since this poll read it waits for the next one, in every upload.
+            if let Some(newest) = &newest {
+                let stays = |id: &String| newest.chats.get(id) == seen.chats.get(id);
+                upsert.retain(|(id, _)| stays(id));
+                gone.retain(|id| stays(id));
+            }
+            if meta.is_none() && upsert.is_empty() && gone.is_empty() {
+                break;
+            }
+            let revision = newest.as_ref().unwrap_or(&seen).revision;
+            let mut body = format!(r#"{{"revision":{revision}"#);
+            if let Some(meta) = meta {
                 body.push_str(r#","meta":"#);
                 body.push_str(&serde_json::to_string(meta).map_err(|_| UNREADABLE)?);
             }
-        }
-        if !upsert.is_empty() {
-            body.push_str(r#","upsert":"#);
-            body.push_str(&joined(
-                &upsert.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(),
-            ));
-        }
-        if !gone.is_empty() {
-            body.push_str(r#","remove":"#);
-            body.push_str(&serde_json::to_string(gone).map_err(|_| UNREADABLE)?);
-        }
-        body.push('}');
-        let started = Instant::now();
-        let (status, answer) =
-            ask(relay, "POST", "v1/state/patch", Some(body.into_bytes())).await?;
-        if status == 409 {
-            if Manifest::read(&answer).is_some_and(|m| m.instance != instance) {
+            if !upsert.is_empty() {
+                body.push_str(r#","upsert":"#);
+                body.push_str(&joined(
+                    &upsert.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(),
+                ));
+            }
+            if !gone.is_empty() {
+                body.push_str(r#","remove":"#);
+                body.push_str(&serde_json::to_string(&gone).map_err(|_| UNREADABLE)?);
+            }
+            body.push('}');
+            let started = Instant::now();
+            let (status, answer) =
+                ask(relay, "POST", "v1/state/patch", Some(body.into_bytes())).await?;
+            if status == 409 {
+                let found = Manifest::read(&answer);
+                if found.as_ref().is_some_and(|m| m.instance != instance) {
+                    return Err(RELAY_REPLACED.into());
+                }
+                // Another device wrote first: what this poll read stands, and what it sends goes
+                // again. With settings it all waits for the next poll: they belong with the chats
+                // that changed with them, of which more may have moved or changed since.
+                refusals += 1;
+                let slow = started.elapsed() >= RESEND_WITHIN;
+                let again = meta.is_none() && !slow && refusals <= RESENDS;
+                let Some(found) = found.filter(|_| again) else {
+                    break 'rounds;
+                };
+                newest = Some(found);
+                continue;
+            }
+            if status == 413 {
+                return Err(TOO_LARGE.into());
+            }
+            if status != 200 {
+                return Err(refusal(status, &answer, "Workspace sync failed"));
+            }
+            let answered = Manifest::read(&answer).ok_or("Relay returned an invalid response")?;
+            if answered.instance != instance {
                 return Err(RELAY_REPLACED.into());
             }
-            // Another device wrote first: what this poll read stands, and what it sends waits.
-            refused = true;
+            // When each conversation's next turn comes: its share of this upload's time is by size.
+            let ended = Instant::now();
+            let took = ended.duration_since(started).as_secs_f64();
+            let sent: usize = upsert.iter().map(|(_, t)| t.len()).sum();
+            for (id, text) in &upsert {
+                let share = took * text.len() as f64 / sent.max(1) as f64;
+                let next = Duration::from_secs_f64(PUBLISH_SHARE * share).max(
+                    Duration::from_secs_f64(text.len() as f64 / PUBLISH_RATE)
+                        .saturating_sub(ended.duration_since(started)),
+                );
+                poller.turns.insert(
+                    id.clone(),
+                    (ended + next).checked_sub(TURN_SLACK).unwrap_or(ended),
+                );
+                accepted.insert(id.clone());
+            }
+            for id in &gone {
+                poller.turns.remove(*id);
+                accepted.insert((*id).clone());
+            }
+            meta_sent |= meta.is_some();
+            if newest.is_none() {
+                // Nobody else wrote since this poll read.
+                seen = answered;
+                break;
+            }
+            for (id, _) in &upsert {
+                if let Some(revision) = answered.chats.get(id) {
+                    seen.chats.insert(id.clone(), *revision);
+                }
+            }
+            for id in &gone {
+                seen.chats.remove(*id);
+            }
+            newest = Some(answered);
             break;
         }
-        if status == 413 {
-            return Err(TOO_LARGE.into());
-        }
-        if status != 200 {
-            return Err(refusal(status, &answer, "Workspace sync failed"));
-        }
-        current = Manifest::read(&answer).ok_or("Relay returned an invalid response")?;
-        if current.instance != instance {
-            return Err(RELAY_REPLACED.into());
-        }
-        // When each conversation's next turn comes: its share of this upload's time is by size.
-        let ended = Instant::now();
-        let took = ended.duration_since(started).as_secs_f64();
-        let sent: usize = upsert.iter().map(|(_, t)| t.len()).sum();
-        for (id, text) in upsert {
-            let share = took * text.len() as f64 / sent.max(1) as f64;
-            let next = Duration::from_secs_f64(PUBLISH_SHARE * share).max(
-                Duration::from_secs_f64(text.len() as f64 / PUBLISH_RATE)
-                    .saturating_sub(ended.duration_since(started)),
-            );
-            poller.turns.insert(
-                id.clone(),
-                (ended + next).checked_sub(TURN_SLACK).unwrap_or(ended),
-            );
-            accepted.insert(id.clone());
-        }
-        for id in gone {
-            poller.turns.remove(id);
-            accepted.insert(id.clone());
-        }
     }
+    // What other devices wrote meanwhile is yet to be read, and the baseline does not name it.
+    let behind = newest.as_ref().is_some_and(|newest| {
+        seen.meta_revision != newest.meta_revision || seen.chats != newest.chats
+    });
+    let revision = newest.as_ref().unwrap_or(&seen).revision;
     *published = true;
     let held_chats: Vec<&Value> = result
         .iter()
@@ -1148,23 +1213,17 @@ async fn publish(
         .collect();
     let mut unsent: HashSet<String> = held.clone();
     unsent.extend(invalid_ids.iter().cloned());
-    if refused {
-        unsent.extend(
-            send.iter()
-                .map(|(id, _)| id.clone())
-                .filter(|id| !accepted.contains(id)),
-        );
-    }
-    let unremoved: Vec<String> = if refused {
-        remove
-            .iter()
-            .filter(|id| !accepted.contains(*id))
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let meta_unsent = refused && send_meta.is_some() && current == *relayed;
+    unsent.extend(
+        send.iter()
+            .map(|(id, _)| id.clone())
+            .filter(|id| !accepted.contains(id)),
+    );
+    let unremoved: Vec<String> = remove
+        .iter()
+        .filter(|id| !accepted.contains(*id))
+        .cloned()
+        .collect();
+    let meta_unsent = send_meta.is_some() && !meta_sent;
     // What this poll did not look at still counts as changed here, where it did.
     let here: HashSet<&String> = local_ids.iter().collect();
     let waiting: Vec<String> = left
@@ -1269,7 +1328,7 @@ async fn publish(
         }
     }
     // What is left is at the revision it was last read at, if it was.
-    let mut revisions: HashMap<String, i64> = current
+    let mut revisions: HashMap<String, i64> = seen
         .chats
         .iter()
         .map(|(id, r)| (id.clone(), *r as i64))
@@ -1284,11 +1343,12 @@ async fn publish(
             }
         }
     }
+    let complete = left.is_empty() && !behind;
     let mut next_baseline = Baseline {
-        revision: left.is_empty().then_some(current.revision),
+        revision: complete.then_some(revision),
         chats: revisions,
-        meta_revision: current.meta_revision,
-        manifest: left.is_empty(),
+        meta_revision: seen.meta_revision,
+        manifest: complete,
         meta: if meta_unsent {
             remote_meta
         } else {
@@ -1305,9 +1365,10 @@ async fn publish(
         || next_baseline
             .written_at
             .is_none_or(|at| at.elapsed() >= CHECKPOINT_INTERVAL);
-    if due && next_baseline.revision != next_baseline.written
-        || due && !next_baseline.unwritten.is_empty()
-    {
+    // Settings taken in move neither of these where the baseline names no revision before nor after.
+    let behind =
+        next_baseline.revision != next_baseline.written || !next_baseline.unwritten.is_empty();
+    if structural || due && behind {
         let link = poller.link.as_ref().ok_or(UNREADABLE)?;
         let (url, instance) = (link.url.clone(), link.instance.clone());
         write_checkpoint(app, &mut next_baseline, &url, &instance, structural).await?;

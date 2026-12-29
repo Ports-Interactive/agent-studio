@@ -2953,7 +2953,7 @@ it('resumes from its checkpoint without syncing the whole workspace again', asyn
   await transport.disconnectRelay();
 });
 
-it('keeps a conversation unpublished when another device wrote first', async () => {
+it('publishes a conversation at once though another device wrote something else first', async () => {
   const { transport, workspace, relay, local, polls, marks } = await incrementalRelay();
   const [first] = workspace.conversations;
   first.title = 'Renamed here';
@@ -2961,20 +2961,170 @@ it('keeps a conversation unpublished when another device wrote first', async () 
   marks.mark(first.id);
   // The relay moves between this poll's manifest and its patch, so the patch is refused.
   const original = native.invoke.getMockImplementation()!;
-  let moved = false;
+  let writes: (() => void) | undefined = () => {};
   native.invoke.mockImplementation(async (command, args) => {
-    if (command === 'relay_request' && args.path === 'v1/state/patch' && !moved) {
-      moved = true;
+    if (command === 'relay_request' && args.path === 'v1/state/patch' && writes) {
       relay.revision++;
-      return original(command, { ...args, body: { ...args.body, revision: -1 } });
+      writes();
+      writes = undefined;
     }
     return original(command, args);
   });
-  expect((await polls(1)).state).toEqual(['GET v1/state/revision', 'POST v1/state/patch']);
-  expect(relay.workspace.conversations.find((c) => c.id === first.id)?.title).toBe('First');
-  // The next poll tries again with a fresh manifest and the change is still there.
-  expect((await polls(1)).state).toContain('POST v1/state/patch');
-  expect(relay.workspace.conversations.find((c) => c.id === first.id)?.title).toBe('Renamed here');
+  const patch = 'POST v1/state/patch';
+  expect((await polls(1)).state).toEqual(['GET v1/state/revision', patch, patch]);
+  const there = (id: string) => relay.workspace.conversations.find((c) => c.id === id)!;
+  const theirs = (id: string, change: Partial<Conversation>) => {
+    const conversations = relay.workspace.conversations.map((c) =>
+      c.id === id ? { ...c, ...change } : c,
+    );
+    relay.workspace = { ...relay.workspace, conversations };
+    relay.chats[id] = relay.revision;
+  };
+  expect(there(first.id).title).toBe('Renamed here');
+  expect(await polls(1)).toEqual({ state: ['GET v1/state/revision'], reads: 0 });
+  // What that device wrote meanwhile is not taken for read, and is not written over.
+  const [, second] = workspace.conversations.map((c) => c.id);
+  workspace.conversations = workspace.conversations.map((c) => ({ ...c, title: 'Again' }));
+  local.changes++;
+  marks.mark(first.id);
+  marks.mark(second);
+  writes = () => theirs(second, { title: 'Theirs' });
+  await polls(1);
+  expect(there(first.id).title).toBe('Again');
+  expect(there(second).title).toBe('Theirs');
+  await polls(1);
+  // Both edits of the second stand, one of them as a conflict copy, as with any two devices.
+  const all = ['Again', 'Again (conflict copy)', 'Theirs'];
+  expect(titles(workspace).sort()).toEqual(all);
+  expect(titles(relay.workspace).sort()).toEqual(all);
+  await transport.disconnectRelay();
+});
+
+it('never writes over a conversation of a later upload that another device wrote to', async () => {
+  parts.budget = Number.MAX_SAFE_INTEGER;
+  const { transport, workspace, relay, local, polls, marks } = await incrementalRelay();
+  const [first, second] = workspace.conversations.map((c) => c.id);
+  // Both take an upload each, and as the first goes out another device renames the second.
+  workspace.conversations = workspace.conversations.map((c, n) => ({
+    ...c,
+    title: `Mine ${n}`,
+    messages: [
+      {
+        id: crypto.randomUUID(),
+        role: 'user' as const,
+        blocks: [{ type: 'markdown' as const, text: 'text '.repeat(5_000_000) }],
+        status: 'complete' as const,
+        createdAt: '2026-12-29',
+      },
+    ],
+  }));
+  local.changes++;
+  marks.mark(first);
+  marks.mark(second);
+  const original = native.invoke.getMockImplementation()!;
+  let written = false;
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'relay_request' && args.path === 'v1/state/patch' && !written) {
+      written = true;
+      relay.workspace = {
+        ...relay.workspace,
+        conversations: relay.workspace.conversations.map((c) =>
+          c.id === second ? { ...c, title: 'Theirs' } : c,
+        ),
+      };
+      relay.chats[second] = ++relay.revision;
+    }
+    return original(command, args);
+  });
+  await polls(1);
+  const there = (id: string) => relay.workspace.conversations.find((c) => c.id === id)!.title;
+  expect([there(first), there(second)]).toEqual(['Mine 0', 'Theirs']);
+  // The next poll reads that, and both edits stand, one of them as a conflict copy.
+  await polls(1);
+  const all = ['Mine 0', 'Mine 1 (conflict copy)', 'Theirs'];
+  expect(titles(relay.workspace).sort()).toEqual(all);
+  expect(titles(workspace).sort()).toEqual(all);
+  await transport.disconnectRelay();
+});
+
+it('sends no settings again while a conversation that changed here is yet to be read', async () => {
+  const { transport, workspace, relay, local, polls, marks } = await incrementalRelay({
+    answers: 1,
+  });
+  const [asked, other] = workspace.conversations.map((c) => c.id);
+  workspace.conversations = workspace.conversations.map((c) =>
+    c.id === asked
+      ? { ...c, settings: { ...c.settings, model: 'next-model' } }
+      : { ...c, archived: true },
+  );
+  const message = { conversationId: asked, text: 'Next', at: '2026-12-29T00:00:00.000Z' };
+  workspace.queuedMessages = [{ ...message, id: crypto.randomUUID(), from: crypto.randomUUID() }];
+  local.changes++;
+  marks.mark(asked);
+  marks.mark(other);
+  marks.changes.meta();
+  // Both moved there, the other one last, which is all the answer holds.
+  for (const id of [asked, other]) relay.chats[id] = ++relay.revision;
+  const original = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) => {
+    const answer = await original(command, args);
+    if (command === 'relay_request' && args.path === 'v1/state/chats') relay.revision++;
+    return answer;
+  });
+  await polls(1);
+  expect(relay.workspace.queuedMessages ?? []).toEqual([]);
+  native.invoke.mockImplementation(original);
+  await polls(2);
+  expect(relay.workspace.queuedMessages).toHaveLength(1);
+  const chat = relay.workspace.conversations.find((c) => c.id === asked)!;
+  expect(chat.settings.model).toBe('next-model');
+  await transport.disconnectRelay();
+});
+
+it('leaves settings the relay refused for the next poll, with what changed with them', async () => {
+  const { transport, workspace, relay, local, polls, marks } = await incrementalRelay();
+  const [asked, other] = workspace.conversations.map((c) => c.id);
+  const there = () => {
+    const chat = relay.workspace.conversations.find((c) => c.id === asked)!;
+    return [relay.workspace.queuedMessages?.length ?? 0, chat.settings.model];
+  };
+  const queue = (model: string, count: number) => {
+    workspace.conversations = workspace.conversations.map((c) =>
+      c.id === asked ? { ...c, settings: { ...c.settings, model } } : c,
+    );
+    const message = { conversationId: asked, text: 'Next', at: '2026-12-29T00:00:00.000Z' };
+    workspace.queuedMessages = Array.from({ length: count }, () => ({
+      ...message,
+      id: crypto.randomUUID(),
+      from: crypto.randomUUID(),
+    }));
+    local.changes++;
+    marks.mark(asked);
+    marks.changes.meta();
+  };
+  let writes: string | undefined;
+  const original = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'relay_request' && args.path === 'v1/state/patch' && writes) {
+      relay.chats[writes] = ++relay.revision;
+      writes = undefined;
+    }
+    return original(command, args);
+  });
+  // That chat moves on there as both go out: the message would be sent with the model before.
+  queue('next-model', 1);
+  writes = asked;
+  await polls(1);
+  expect(there()).toEqual([0, '']);
+  await polls(1);
+  expect(there()).toEqual([1, 'next-model']);
+  // So do they where another one does: more may have changed here since.
+  queue('last-model', 0);
+  writes = other;
+  await polls(1);
+  expect(there()).toEqual([1, 'next-model']);
+  await polls(1);
+  expect(there()).toEqual([0, 'last-model']);
   await transport.disconnectRelay();
 });
 it('publishes a change made here while the first sync ran', async () => {
@@ -3483,6 +3633,54 @@ it('reads every conversation though some move on again and again', async () => {
   await polls(1);
   expect(titles(workspace).filter((title) => title === 'Moved 3')).toHaveLength(2);
   expect(transport.relaySyncLeft()).toBe(0);
+  await transport.disconnectRelay();
+});
+
+it('sends what changed here with every part of a first sync, though another device writes', async () => {
+  const { transport, workspace, relay, local, polls, marks, there } = await newComputer(8, {
+    answers: 2,
+  });
+  // This computer's settings and own chats go out with the first part.
+  await polls(1);
+  expect(titles(relay.workspace).slice(-2)).toEqual(['First', 'Second']);
+  expect(transport.relaySyncLeft()).toBe(6);
+  const original = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) => {
+    const answer = await original(command, args);
+    // Another device writes to a chat yet to come while each part is on its way, so the relay
+    // refuses what is sent after it.
+    if (command === 'relay_request' && args.path === 'v1/state/chats') {
+      const conversations = relay.workspace.conversations.map((c) =>
+        c.id === there[0].id ? { ...c, title: `Step ${relay.revision}` } : c,
+      );
+      relay.workspace = { ...relay.workspace, conversations };
+      relay.chats[there[0].id] = ++relay.revision;
+    }
+    return answer;
+  });
+  // A chat renamed here and one deleted here, which nothing but its absence tells.
+  const [renamed, deleted] = [there[7].id, there[6].id];
+  workspace.conversations = workspace.conversations
+    .filter((c) => c.id !== deleted)
+    .map((c) => (c.id === renamed ? { ...c, title: 'Renamed here' } : c));
+  local.changes++;
+  marks.mark(renamed);
+  expect((await polls(1)).state).toEqual([
+    'GET v1/state/manifest',
+    'POST v1/state/chats',
+    'POST v1/state/patch',
+    'POST v1/state/patch',
+    'save_sync_state',
+  ]);
+  expect(titles(relay.workspace)).toContain('Renamed here');
+  expect(relay.workspace.conversations.map((c) => c.id)).not.toContain(deleted);
+  for (let n = 0; n < 6 && transport.relaySyncLeft(); n++) await polls(1);
+  native.invoke.mockImplementation(original);
+  await polls(1);
+  // The last of what the other device wrote is here, and nothing was lost or doubled.
+  expect(titles(workspace).sort()).toEqual(titles(relay.workspace).sort());
+  expect(workspace.conversations).toHaveLength(9);
+  expect(await polls(1)).toEqual({ state: ['GET v1/state/revision'], reads: 0 });
   await transport.disconnectRelay();
 });
 

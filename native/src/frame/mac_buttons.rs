@@ -112,3 +112,9 @@ pub fn beside_page(window: &Window, cx: &App) -> f32 {
     let out = !tabbed && (phone || own.side.kind == SideKind::Hidden);
     (reach - begins + if out { 8. } else { 0. }).max(0.)
 }
+
+/// Where the head of what fills the window begins for them, as that of a large picture does: how far from the
+/// window's left, and from its upper edge for a row `high` pixels high to have them in its middle.
+pub fn beside_large(high: f32, window: &Window, cx: &App) -> Option<(f32, f32)> {
+    reach(window).map(|reach| (reach, (middle(window, cx) - high / 2.).max(0.)))
+}

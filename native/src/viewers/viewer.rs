@@ -536,11 +536,21 @@ impl Around {
         };
         // A long one gives way to what can be done with it.
         let cut = "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
-        let header = el("header")
-            .key("viewer/heading")
+        let header = el("header").key("viewer/heading");
+        // Its controls are 30 pixels high.
+        let header = match crate::frame::mac_buttons::beside_large(30., window, cx) {
+            Some((left, top)) => header.style(format!("padding-left:{left}px;padding-top:{top}px")),
+            None => header,
+        };
+        let header = header
             .role("status")
             .says(says)
-            .child(el("b").style(cut).child(self.name.clone()))
+            .child(
+                el("b")
+                    .key("viewer/name")
+                    .style(cut)
+                    .child(self.name.clone()),
+            )
             .children(
                 self.caption
                     .map(|caption| el("small").style(cut).child(caption)),

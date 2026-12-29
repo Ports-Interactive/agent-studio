@@ -31,6 +31,22 @@ fn it_steps_through_everything_the_chat_shows_in_its_order(cx: &mut TestAppConte
     assert_eq!(name(cx), "notes.md");
 }
 
+/// Whose window has its own buttons over the upper left, whatever fills it.
+#[gpui_kit::test]
+fn its_heading_keeps_clear_of_a_macs_buttons(cx: &mut TestAppContext) {
+    crate::frame::AS_ON_A_MAC.set(true);
+    let (staged, _, cx) = show(everything(), cx);
+    answer_files(&staged);
+    click("first/", OPEN, cx);
+    let at = cx.update(|window, cx| crate::frame::mac_buttons::place(window, cx));
+    let at = at.expect("they are there");
+    let name = place("viewer/name", cx).expect("the name");
+    let beside = (name.left() - at.x).as_f32() - 62.;
+    assert!((0. ..=20.).contains(&beside), "{beside} beside them");
+    let off = (name.center().y - at.y).as_f32() - 8.;
+    assert!(off.abs() <= 1.5, "{off} off their middle");
+}
+
 #[gpui_kit::test]
 fn escape_close_and_a_press_beside_the_file_close_it(cx: &mut TestAppContext) {
     let (staged, _, cx) = show(everything(), cx);

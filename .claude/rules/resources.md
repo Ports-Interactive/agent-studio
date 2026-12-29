@@ -5,9 +5,17 @@ paths:
   - "src/lib/resource-usage.ts"
   - "src/lib/resource-watch.svelte.ts"
   - "src/lib/components/{ResourceTracker,ResourcesDialog}.svelte"
+  - "native/src/resources/**"
+  - "native/src/model/resources.rs"
+  - "native/src/sidebar/foot.rs"
   - "docs/RESOURCES.md"
 ---
 
-# CPU, memory and GPU meters
+# The CPU, memory and GPU meters
 
-- The sidebar's footer shows CPU, memory and GPU meters (requested 2026-12-16: "add a small CPU, memory and GPU tracker on the side menu, also separate between what comes from Agent Studio (and it's agents, commands, etc) and everything else, by clicking on it you can get full details"; `src-tauri/core/src/resources.rs`, `src/lib/resource-usage.ts`, `ResourceTracker.svelte`, `ResourcesDialog.svelte`): each the whole computer's use in `--chart-rest` with Agent Studio's part over it in `--accent-strong`, in the style Settings → Appearance → Resources chooses on each device (requested 2026-12-16: "a smaller version of it which shows on the same row as the bottom side menu button, and a version where it's just a button", then "Show the compacted version by default"; `resourceMeters` in `agent-studio.appearance`): Compact, the default, three slim level meters filling upwards among the footer's buttons, since stacked bars there read as a menu; Full, a row of their own above the buttons with their names and the computer's values; Button, a `Cpu` button alone whose hover tells the numbers; or Off, which shows and reads nothing. A press opens Resources: each one's last ten minutes, who uses what by CPU, memory, GPU and GPU memory (the App, each chat, workflow command and merge train, then your programs, the system, WSL and Claude or Codex sessions outside Agent Studio, as `machine::Owners` tells them, each with its programs and a chat's processes that ended), and each GPU by its DXGI name. A shown desktop window asks `resource_usage` every two seconds, one ask at a time, and the app reads at most every 1.8 seconds and only while the window can be seen (`window_recovery::shown`), since one hidden in the tray tells its page it is visible: every process in one `NtQuerySystemInformation` call with its private working set (`machine::read_all`), each chat's job's CPU time, processes that ended included, Windows' GPU counters (a GPU's use is its busiest engine's, a process's memory its local usage, never its dedicated usage, which counts what it shares) and, every ten seconds while WSL chats have a CLI running, `wsl-usage.sh` inside their distributions, whose work moves from WSL's virtual machine to its chat. Desktop only, never on a server host or in the Viewer; macOS reads nothing yet and Linux no GPU. Readings stay in the app's memory (ten minutes of totals), never saved, synced or exported. See docs/RESOURCES.md.
+- Each meter shows the whole computer's use, with Agent Studio's part (its agents and their commands) over it in the accent. A press opens who uses what. Off reads nothing.
+- Compact is the default, Full a row of its own, and in 2.0 also on the same row as the buttons, all of them the owner's picks. Short of room the percentages go first, then the names, of all three at once, and the buttons never.
+- They have their room before the first reading, so that nothing moves.
+- Read only while the window can be seen, one ask at a time. A window in the tray tells its page that it is visible, so ask `window_recovery::shown`.
+- A GPU's use is its busiest engine's. A process's memory there is its local usage, since the dedicated one counts what it shares.
+- Readings stay in memory: never saved, synced or exported. Desktop only. macOS reads nothing yet, and Linux no GPU.

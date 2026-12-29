@@ -277,6 +277,23 @@ The manifest maps `windows-x86_64` and `windows-x86_64-nsis` to the NSIS install
 architectures to the universal `.app.tar.gz`. There is deliberately no generic Linux entry, so a
 distribution package never receives an AppImage.
 
+### On the day
+
+- **Ask for nothing else beside it.** A beta or a release goes out at the owner's clear word for that very one.
+- Say first what the push would publish: `node scripts/release.ts plan --repo Ports-Interactive/agent-studio --branch <beta or main>`,
+  where `gh` is, which on the owner's computer is WSL.
+- **The version first, then the checks:** the notes are part of the app (About), and have failed a test themselves.
+- When other chats still work on what is to go along, wait for them: `node scripts/watch-chats.mjs <minutes> <chat id> …` ends once
+  none of them replies any more. Tell each with `chat_message` what follows, and look afterwards whether its commits are on the branch.
+- Push under the landing turn. Then `node scripts/release/follow.mjs beta <sha> <version> <stable version>`, or `main <sha> <version>`,
+  follows the run and checks what came out: some 25 minutes, nearly all of it the Windows build.
+- **GitHub found no macOS runner** (the job's annotation says so, and nothing is published): push an empty commit at once.
+- End the reply once it is published: the VPS waits for replies, that one too.
+- **One that must not be out:** stop the VPS's timer (`systemctl stop agent-studio-update.timer`), then delete the tag
+  (`git push origin :refs/tags/v<version>`), which turns the release into a draft within seconds. Then take the version back on the
+  branches, at the owner's word where that needs a force. Look at the download counts, and never use that version again while its
+  draft exists.
+
 ## Local builds
 
 `tauri build` signs update packages and needs the key. For local installers, skip signing:

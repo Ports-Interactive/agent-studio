@@ -5,6 +5,54 @@ and the native app, which runs replies, saves the workspace and owns the window 
 reaches the native app only through calls that the app's window thread receives. When that thread
 or that path stops, the page still draws and takes typing, but nothing it asks for happens.
 
+## Before you look for the cause
+
+- **See which version runs.** The owner runs the installed app, since 24 December 2026 the betas of 2.0:
+  `(Get-Process agent-studio).Path` and its `ProductVersion`. Then look whether the mend is there already:
+  `git log origin/beta..origin/2.0`, for a stable 1.x `git log origin/main..origin/development`. If it is, name the commit
+  and say that no release has it yet.
+- **What they call an impression was a real fault each time.** Measure it the way they met it, on a computer as busy as theirs.
+- **Does PowerShell start at all?** `timeout 15 powershell -NoProfile -Command 1`. Where it hangs, so does every check that
+  drives a hidden desktop.
+
+### Finding a reply
+
+A chat is a file of its own in app data, `chats/<chat id>.<n>.json`, which each save replaces under a new number: copy the newest
+at once and read the copy. Print shapes and times, never what it says.
+
+- A comment is `{"type":"activity","text":…,"progress":…}`, the answer a `markdown` block, a call `{"type":"activity","tool":{…}}`
+  with `detail`, `command`, `startMs` (from the reply's start) and `elapsedMs`. The plan is in the message's `plan.steps`.
+- A picture names its reply by time: the `startMs` of something that still runs, plus the time shown on it, is how long the
+  reply had run.
+- What a sub-agent did is in Claude Code's own record ([standards/reading-a-cli.md](standards/reading-a-cli.md)).
+
+### Which version of an artifact a pane showed
+
+Three records tell it without a sign-in. Read ids and times alone.
+
+- **The pane's cache**, `claude-ai/<account>/EBWebView/Default/Cache/Cache_Data` in app data: the files of an artifact come from
+  `https://<artifact>.frame.claudeusercontent.com/_f/<version>/…`, and the first number of a version is when it was published
+  (Unix time). When an entry was made says when that version was first loaded; when it was used last says nothing.
+- **Each publish** in Claude Code's session files under `~/.claude/projects`: the results of `publish_files`, `edit_version` and
+  `declare_capabilities` have `version` and `slug`. The saved chats have only what the app recognized.
+- **`diagnostics/claude-pages.log`**: what each view loaded and when it was in sight.
+
+claude.ai's own page keeps the version its reader has used for up to 20 minutes.
+
+### A Claude account that is signed out
+
+A Claude login ends about 30 days after its sign-in, whatever the app does, and is found out only at the next renewal. Tell that from
+a lost one without reading a credential: `claude auth status` names a live login's `loginExpiresAt`, the time of the profile's
+`.credentials.json` says when it ended, and counting is enough for why:
+`grep -c -E '"loginEnded": ?"time_limit"' <file>` is 1 where its time was up. Never print the file.
+
+### A WSL distribution that starts nothing
+
+`wsl -d Ubuntu --exec /bin/echo alive` hangs, while `wsl --list --verbose` says Running and `wsl --system` answers. To look inside,
+run a script from `/mnt/c` with `wsl --system --user root --exec sh <script>`: it sees the distribution's processes, and
+`/proc/<pid>/syscall` says what each waits for. On 10 December 2026 `init-systemd` waited in `poll` for good; why was never
+found. `wsl --terminate <distribution>` ends it, and with it all that runs there: ask the owner first.
+
 ## What happened on 2026-10-08
 
 In a v0.7.0 session that ran from 09:00 to 13:54, every call from the page stopped being answered

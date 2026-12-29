@@ -307,13 +307,6 @@ async fn is_file(place: &Place, path: &str) -> bool {
     }
 }
 
-async fn is_folder(place: &Place, path: &str) -> bool {
-    match place {
-        Place::Here => Path::new(path).is_dir(),
-        Place::Wsl(distribution) => wsl_run(distribution, "test", &["-d", path]).await,
-    }
-}
-
 /// Whether a folder holds nothing but the file by which git knows a worktree.
 async fn holds_nothing(place: &Place, path: &str) -> bool {
     match place {
@@ -429,35 +422,53 @@ fn made_here(place: &Place, base: &str, path: &str) -> bool {
 }
 
 /// The top folder of the worktree `path` lies in, as far as the path tells by itself: in a folder this app
-/// keeps worktrees in, a repository's has them in folders of their own. None for any other path.
+/// keeps worktrees in, each repository has one with those of its chats, and beside these lie those of
+/// comparisons' runs. None for any other path.
 fn worktree_of(app: &crate::App, place: &Place, path: &str) -> Option<String> {
     worktree_in(&records(app).ok()?, &app.config().identifier, place, path)
 }
 
 /// The same of the app `identifier`, whose own folder for them on this computer's system is `own`.
 fn worktree_in(own: &Path, identifier: &str, place: &Place, path: &str) -> Option<String> {
+    if path.split(['/', '\\']).any(|part| part == "..") {
+        return None;
+    }
     match place {
         Place::Here => {
-            let keeps = |folder: &Path| {
+            let keeps = |folder: &&Path| {
                 let name = folder.file_name();
                 name.is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(MADE))
                     || place.is_same(&folder.to_string_lossy(), &own.to_string_lossy())
             };
-            let mut folders = Path::new(path).ancestors();
-            let root = folders
-                .find(|own| own.parent().and_then(Path::parent).is_some_and(keeps))
-                .map(|own| own.to_string_lossy().into_owned())?;
-            (!path.split(['/', '\\']).any(|part| part == "..")).then_some(root)
+            let folders: Vec<&Path> = Path::new(path).ancestors().collect();
+            let at = folders.iter().position(keeps)?;
+            let root = folders[at.checked_sub(2).or(at.checked_sub(1))?];
+            Some(root.to_string_lossy().into_owned())
         }
         Place::Wsl(_) => {
             let keeps = format!("/.local/share/{identifier}/worktrees/");
             let from = path.find(&keeps)? + keeps.len();
-            let mut parts = path[from..].split('/').filter(|part| *part != "..");
-            let (repository, own) = (parts.next()?, parts.next()?);
-            let is_whole = !repository.is_empty() && !own.is_empty();
-            is_whole.then(|| format!("{}{repository}/{own}", &path[..from]))
+            let within = path[from..].trim_end_matches('/');
+            let mut ends = within.match_indices('/').map(|(at, _)| from + at).skip(1);
+            let end = ends.next().unwrap_or(from + within.len());
+            (!within.is_empty()).then(|| path[..end].to_owned())
         }
     }
+}
+
+/// The place a chat works at and the worktree it works in, for one that works in any of the app's.
+fn kept_at(app: &crate::App, location: &crate::folders::ChatLocation) -> Option<(Place, String)> {
+    let place = crate::folders::environment_distribution(app, &location.environment_id).ok()?;
+    let place = place.map_or(Place::Here, Place::Wsl);
+    let root = worktree_of(app, &place, &location.path)?;
+    Some((place, root))
+}
+
+/// Keeps the worktree a reply works in from being removed for as long as this is held.
+pub fn hold(app: &crate::App, request: &crate::providers::RunRequest) -> Option<making::Hold> {
+    let location = request.location.as_ref()?;
+    let (place, root) = kept_at(app, location)?;
+    Some(making::Makings::of(app).hold(&location.environment_id, place, root))
 }
 
 /// Removes a folder this app made for worktrees, and nothing outside the folders it keeps them in.
@@ -1185,10 +1196,8 @@ pub fn for_reply(
     let chat = request.conversation_id.as_deref();
     let chat = chat.filter(|_| request.tools_enabled())?;
     let location = request.location.clone()?;
-    let place = crate::folders::environment_distribution(app, &location.environment_id).ok()?;
-    let place = place.map_or(Place::Here, Place::Wsl);
     // One that works anywhere else has nothing to wait for, and there is nothing to tell of it.
-    let root = worktree_of(app, &place, &location.path)?;
+    let (place, root) = kept_at(app, &location)?;
     // It is on its way from here on: whoever stops this reply and deletes its chat finds it so.
     let own = request.own_worktree.clone();
     let made = chats::restore(app, place, (&location, &root), own, chat);
@@ -1636,6 +1645,48 @@ mod tests {
         );
         // Only config/ was made: nothing outside the repository, nothing absolute, no missing file.
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_path_tells_which_worktree_it_lies_in() {
+        let wsl = Place::Wsl("Ubuntu".into());
+        let of = |path: &str| worktree_in(Path::new(""), "studio", &wsl, path);
+        let kept = "/home/a/.local/share/studio/worktrees";
+        let own = format!("{kept}/app/fix-1a2b3c");
+        assert_eq!(of(&own).as_ref(), Some(&own));
+        assert_eq!(of(&format!("{own}/")).as_ref(), Some(&own));
+        assert_eq!(of(&format!("{own}/src/lib")).as_ref(), Some(&own));
+        // A comparison's run lies beside the folders of repositories.
+        let run = format!("{kept}/0a1b2c3d-1");
+        assert_eq!(of(&run), Some(run));
+        for other in [
+            kept,
+            "/home/a/app",
+            "/home/a/.local/share/other/worktrees/app/fix",
+            &format!("{kept}/app/../../fix"),
+        ] {
+            assert_eq!(of(other), None, "{other}");
+        }
+        // Here, also in a folder its user chose, now or before.
+        let here = |parts: &[&str]| {
+            let root = if cfg!(windows) { r"C:\" } else { "/" };
+            parts
+                .iter()
+                .fold(PathBuf::from(root), |path, part| path.join(part))
+        };
+        let data = here(&["data", "worktrees"]);
+        let of = |path: &Path| {
+            let own = worktree_in(&data, "studio", &Place::Here, &path.to_string_lossy());
+            own.map(PathBuf::from)
+        };
+        for kept in [data.clone(), here(&["trees", MADE])] {
+            let own = kept.join("app").join("fix-1a2b3c");
+            assert_eq!(of(&own), Some(own.clone()));
+            assert_eq!(of(&own.join("src").join("lib")), Some(own));
+            assert_eq!(of(&kept.join("0a1b2c3d-1")), Some(kept.join("0a1b2c3d-1")));
+            assert_eq!(of(&kept), None);
+        }
+        assert_eq!(of(&here(&["code", "app"])), None);
     }
 
     #[test]

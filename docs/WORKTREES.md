@@ -140,12 +140,14 @@ worktree, and looks like any whose CLI starts.
   to the chat's next message; a chat that is deleted, however soon, takes it along once git let go of it;
   a message sent while a large one is being removed has it made again after that; and a chat that is
   moved to a worktree twice gets one. Its place in that order is taken as the reply begins, before anything
-  is waited for. A chat that works anywhere else waits for nothing, and nothing is read for it.
+  is waited for. A chat that works in none of these folders waits for none of it.
+- **It stays while a reply works in it** (`Makings::hold`), whichever device asks to remove it. Only
+  deleting its chat, whose reply is stopped first, does not wait for that.
 - **Its folder is its own.** The app makes it itself, and only where there is none, before git fills it
   (`make_folder`), and clears what a checkout that failed left there, but nothing git refused to go on with.
   Of two chats whose ids begin alike, and their messages as well, one gets the folder, and the other is
   told that it is another chat's. A folder of which this computer has no record is worked in only where
-  it is a worktree, and not where it is anything else.
+  it is a worktree of the chat's repository.
 - **One that could not be made** ends the reply with the reason: git's, that its branch is gone, or
   that it does not fit. Retry or the next message has it made anew.
 - **An app that ends while git works** goes on at the chat's next message with a worktree that git
@@ -153,9 +155,12 @@ worktree, and looks like any whose CLI starts.
   there is then the app's only while the worktree's record says that it was being made (`making`) and git
   answers there for that repository and branch (`stands`). Anything else, as what somebody put where a
   worktree was removed, stays: the chat's next message says that it is there, and deleting the chat
-  leaves it, another worktree of the same repository with its files too, as it does a repository of its
-  own that took the place of one that was there. What names of its own the app uses beside a worktree,
-  `<name>.removing` and `<name>.copying`, it takes for its own.
+  leaves it, another worktree of the same repository with its files too, as it does what is of another
+  repository where one was. What names of its own the app uses beside a worktree, `<name>.removing` and
+  `<name>.copying`, it takes for its own, and what is left aside by an app that ended goes with it.
+- **Git that never comes to an end**, as at a filter that hangs, keeps the chat's next message waiting
+  too, and its worktree from being removed, until git ends or the app does. Stop ends the reply, and
+  another chat works on beside it.
 
 An app of before 2.0.5 does not tell where a worktree goes, so a chat on such a computer starts as
 every one did: the composer says that the worktree is being made, with Cancel, which removes what was

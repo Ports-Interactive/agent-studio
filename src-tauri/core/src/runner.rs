@@ -557,6 +557,8 @@ async fn run_reply(
     connection_id: Option<String>,
     adopted: Option<crate::pool::Process>,
 ) -> Result<String, String> {
+    // The worktree it works in stays while it runs.
+    let _held = crate::worktrees::hold(&app, &request);
     // A turn the CLI began by itself runs in its folder already, and one that was stopped by now, as with
     // its chat's deletion, needs none.
     let worktree = match adopted.is_some() || cancel.is_cancelled() {

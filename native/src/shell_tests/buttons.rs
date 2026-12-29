@@ -491,6 +491,27 @@ fn the_head_of_a_chat_moves_the_window_and_has_its_menu_everywhere(cx: &mut Test
     }
     click("to-list", cx);
     assert!(place("chat/head", cx).is_none(), "it leads nowhere");
+    // The list is as wide as the window, with nothing in it over anything else.
+    let now = place("now", cx).expect("Now");
+    assert!(now.size.width > px(500.), "{now:?}");
+    let mut lists: Vec<_> = places("list/", cx)
+        .into_iter()
+        .map(|(_, own)| own)
+        .collect();
+    lists.sort_by_key(|own| own.left());
+    assert_eq!(lists.len(), 4);
+    for two in lists.windows(2) {
+        assert!(two[0].right() <= two[1].left() + HAIR, "{lists:?}");
+    }
+    assert!(lists[3].right() - lists[0].left() > px(500.), "{lists:?}");
+    // The page it was opened from is there again once that is chosen in it.
+    cx.update(|_, cx| {
+        let nav = &crate::model::HasModel::model(cx).nav;
+        let open = nav.read(cx).place().clone();
+        go(open, cx);
+    });
+    settle(cx);
+    assert!(place("chat/head", cx).is_some(), "it stays at the list");
 }
 
 /// A head that has a row of tabs beside the window's buttons, with what closes what it is of.

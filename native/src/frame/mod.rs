@@ -18,7 +18,7 @@ use crate::{
         self, HasLook,
         arranged::{Edge, PanelAt, PanelOf, SideKind, Start, Tab},
     },
-    model::{Device, HasModel, How, Nav, Place},
+    model::{Device, HasModel, How, Nav, Place, Went},
     panels, sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
@@ -162,6 +162,16 @@ impl Frame {
                     frame.drawer = false;
                     frame.sheet = false;
                     frame.naming = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        // On a phone the list shows in the place of the page, which may be the one its reader comes back to.
+        let own = frame.downgrade();
+        cx.subscribe(nav, move |_, _: &Went, cx| {
+            let _ = own.update(cx, |frame, cx| {
+                if !std::mem::replace(&mut frame.deep, true) {
                     cx.notify();
                 }
             });

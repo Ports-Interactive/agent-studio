@@ -301,7 +301,12 @@ impl Render for Sidebar {
             return self.rail(window, cx);
         }
         self.stage.borrow_mut().rail = None;
-        let inner = px(frame::lay(window, cx).side.max(RAIL));
+        // On a phone it is all of the window.
+        let wide = match phone {
+            true => Fit::of(window).wide,
+            false => frame::lay(window, cx).side.max(RAIL),
+        };
+        let inner = px(wide);
         let foot = kept(
             "sidebar/foot",
             "sidebar/foot",
@@ -316,15 +321,10 @@ impl Render for Sidebar {
             cx,
         );
         let tab = self.tab.clone();
-        let wide = if phone {
-            Fit::of(window).wide
-        } else {
-            inner.as_f32()
-        };
         let clear = frame::mac_buttons::by_list(wide, top::LEAST, window, cx);
         let top = atop(
             "sidebar/top",
-            px(wide),
+            inner,
             (clear.0.to_bits(), clear.1.to_bits()),
             move |cx| top::top(wide, clear, cx),
             window,

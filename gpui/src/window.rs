@@ -1706,6 +1706,8 @@ pub struct Window {
     slid_in_sight: Vec<EntityId>,
     slid_rests: usize,
     slid_waits: bool,
+    /// What the view that is being rendered shows, by a number of its own (`Self::tell_shown`).
+    pub(crate) shown: Option<u64>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2972,6 +2974,7 @@ impl Window {
             slid_in_sight: Vec::new(),
             slid_rests: 0,
             slid_waits: false,
+            shown: None,
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -3649,6 +3652,14 @@ impl Window {
     pub fn request_animation_frame(&self) {
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
+    }
+
+    /// Tells what the view that is being rendered shows, by a number, where that is one of [`Entity::kept`]. While
+    /// that is the same as when it was drawn last it stays as it was drawn, though something it reads changed: what
+    /// it was rendered to is let go of before it is laid out and painted, which takes much longer than to render it.
+    /// What answers a press or the pointer in it has to do the same for as long as the number is.
+    pub fn tell_shown(&mut self, number: u64) {
+        self.shown = Some(number);
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {

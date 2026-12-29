@@ -441,6 +441,8 @@ struct ViewElementState {
     /// It stood while something it was rendered from changed: the views within it, which were not
     /// asked meanwhile, are out of date too.
     missed: bool,
+    /// What it shows, by the number its rendering told (`Window::tell_shown`).
+    shown: Option<u64>,
     /// It was drawn whole, to be moved so.
     whole: bool,
     /// It moved since it was drawn, and in this frame by so much, for its paint.
@@ -498,12 +500,22 @@ impl ViewElementState {
     /// Whether nothing the view was rendered from has changed since, but for the entities it is told
     /// of otherwise.
     fn is_current(&self, entity_id: EntityId, but_for: &[EntityId], window: &Window) -> bool {
+        self.is_current_but(entity_id, window, |id| but_for.contains(id))
+    }
+
+    /// Whether nothing the view was rendered from has changed since, but for the entities `but` names.
+    fn is_current_but(
+        &self,
+        entity_id: EntityId,
+        window: &Window,
+        but: impl Fn(&EntityId) -> bool,
+    ) -> bool {
         let mut changed = window
             .changed_entities
             .intersection(&self.accessed_entities);
         self.cache_key.text_style == window.text_style()
             && !window.dirty_views.contains(&entity_id)
-            && changed.all(|entity| but_for.contains(entity))
+            && changed.all(but)
             && !window.refreshing
             && (self.of.is_some() || !window.in_cached_view)
             // Its ranges are of the frame before.
@@ -522,6 +534,11 @@ pub struct ViewLayout {
     apart: Option<(FxHashSet<EntityId>, Range<PrepaintStateIndex>)>,
     /// How high it is, where its contents say so.
     height: Pixels,
+    /// It was rendered to what shows the same as before, with the entities read for that: it stays as it was drawn,
+    /// unless it lies elsewhere by now.
+    same: Option<(AnyElement, FxHashSet<EntityId>)>,
+    /// What that shows, by its number.
+    shown: Option<u64>,
 }
 
 struct ViewElementCacheKey {
@@ -708,15 +725,13 @@ fn request_layout_view(
                 (layout_id, ViewLayout::default())
             }
             Some(Keeps::Measured(width, of)) if !caching_disabled => {
-                let known = window
-                    .kept_element_state::<ViewElementState>(global_id.unwrap())
-                    .filter(|state| {
-                        state.of == Some(*of)
-                            && state.width == Some(*width)
-                            && state.is_current(entity_id, but_for, window)
-                    })
-                    .map(|state| state.height);
-                let (height, layout) = match known {
+                let kept = window.kept_element_state::<ViewElementState>(global_id.unwrap());
+                let state =
+                    kept.filter(|state| state.of == Some(*of) && state.width == Some(*width));
+                let is_current =
+                    state.is_some_and(|state| state.is_current(entity_id, but_for, window));
+                let known = state.filter(|_| is_current);
+                let (height, layout) = match known.map(|state| state.height) {
                     Some(height) => {
                         let layout = ViewLayout {
                             height,
@@ -725,24 +740,46 @@ fn request_layout_view(
                         (height, layout)
                     }
                     None => {
+                        // What it showed, where it may stay as it was drawn for showing the same.
+                        let every = |_: &EntityId| true;
+                        let shown = state.filter(|state| {
+                            !state.missed && state.is_current_but(entity_id, window, every)
+                        });
+                        let shown = shown.and_then(|state| Some((state.shown?, state.height)));
                         let within = mem::replace(&mut window.in_cached_view, true);
                         let start = window.prepaint_index();
-                        let ((element, height), accessed_entities) =
+                        let ((element, height, shows, same), accessed_entities) =
                             cx.detect_accessed_entities(|cx| {
+                                window.shown = None;
                                 let mut element = as_wide(*width, render(window, cx));
+                                let shows = window.shown.take();
+                                let same = shown.filter(|(shown, _)| Some(*shown) == shows);
+                                if let Some((_, height)) = same {
+                                    return (element, height, shows, true);
+                                }
                                 let room = size(
                                     AvailableSpace::Definite(*width),
                                     AvailableSpace::MaxContent,
                                 );
                                 let height = element.layout_as_root(room, window, cx).height;
-                                (element, height)
+                                (element, height, shows, false)
                             });
                         let measured = start..window.prepaint_index();
                         window.in_cached_view = within;
-                        let layout = ViewLayout {
-                            element: Some(element),
-                            apart: Some((accessed_entities, measured)),
-                            height,
+                        let layout = match same {
+                            true => ViewLayout {
+                                same: Some((element, accessed_entities)),
+                                height,
+                                shown: shows,
+                                ..ViewLayout::default()
+                            },
+                            false => ViewLayout {
+                                element: Some(element),
+                                apart: Some((accessed_entities, measured)),
+                                height,
+                                shown: shows,
+                                ..ViewLayout::default()
+                            },
                         };
                         (height, layout)
                     }
@@ -827,6 +864,7 @@ fn prepaint_view(
             global_id.unwrap(),
             |element_state, window| {
                 let missed = element_state.as_ref().is_some_and(|state| state.missed);
+                let mut same = layout.same.take();
                 let content_mask = window.content_mask();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
@@ -850,11 +888,18 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.width == width
                     && (stands && element_state.can_stand(window)
+                        || same.is_some()
                         || element_state.of == of
                             && !element_state.missed
                             && element_state.is_current(entity_id, but_for, window))
                 {
-                    element_state.missed |= !element_state.is_current(entity_id, but_for, window);
+                    if let Some((_, accessed)) = same.take() {
+                        // It was rendered just now, and shows what it did.
+                        element_state.accessed_entities.extend(accessed);
+                    } else {
+                        let is_current = element_state.is_current(entity_id, but_for, window);
+                        element_state.missed |= !is_current;
+                    }
                     element_state.frame = window.frame_number;
                     let measured = window.reuse_measured(element_state.measured.clone());
                     let laid_out = TakenOver {
@@ -907,6 +952,8 @@ fn prepaint_view(
                 window.refreshing |= missed;
                 let prepaint_start = window.prepaint_index();
                 let a11y_start = window.a11y.begin_view();
+                let (rendered, read) = same.unzip();
+                let mut shown = layout.shown;
                 let (element, mut accessed_entities) = window.sliding(slides, bounds, |window| {
                     cx.detect_accessed_entities(|cx| match laid_out {
                         Some(mut element) => {
@@ -914,10 +961,15 @@ fn prepaint_view(
                             element
                         }
                         None => {
-                            let mut element = render(window, cx);
-                            if let Some(width) = width {
-                                element = as_wide(width, element);
-                            }
+                            let mut element = rendered.unwrap_or_else(|| {
+                                window.shown = None;
+                                let element = render(window, cx);
+                                shown = window.shown.take();
+                                match width {
+                                    Some(width) => as_wide(width, element),
+                                    None => element,
+                                }
+                            });
                             let room = Size::<AvailableSpace>::from(bounds.size);
                             element.layout_as_root(room, window, cx);
                             element.prepaint_at(bounds.origin, window, cx);
@@ -925,6 +977,7 @@ fn prepaint_view(
                         }
                     })
                 });
+                accessed_entities.extend(read.into_iter().flatten());
                 let mut measured = prepaint_start.clone()..prepaint_start.clone();
                 if let Some((accessed, used)) = layout.apart.take() {
                     accessed_entities.extend(accessed);
@@ -949,6 +1002,7 @@ fn prepaint_view(
                         accessed_entities,
                         a11y_nodes,
                         missed: false,
+                        shown,
                         whole: slides,
                         slid: false,
                         slide: None,

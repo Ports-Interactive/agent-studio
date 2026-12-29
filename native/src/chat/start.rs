@@ -115,7 +115,8 @@ pub(super) fn drops(composer: &Entity<Composer>, cx: &mut App) -> El {
         // By itself, not as one of a group: GPUI asks after the pointer only for what has such a style of its own.
         .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
         .drag_over::<ExternalImages>(|style, _, _, _| style.visible())
-        .child(el("div.dropping").child(says));
+        // Down to the end of the message box, which takes them as well.
+        .child(el("div.dropping").style("bottom:16px").child(says));
     let own = div()
         .id("chat/drops")
         .size_full()

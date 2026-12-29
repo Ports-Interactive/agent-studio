@@ -927,6 +927,7 @@ printf 'Welcome'
         // otherwise delete after 30 days.
         assert_eq!(lines[4], r#"{"cleanupPeriodDays":3650}"#);
     }
+    #[cfg(windows)]
     #[tokio::test]
     #[ignore = "Opt-in integration test against an installed WSL distribution; no provider prompts"]
     async fn real_wsl_bridge_preserves_stdin_isolates_profiles_and_kills_descendants() {

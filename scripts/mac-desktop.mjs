@@ -219,7 +219,14 @@ export function macDesktop(env) {
     follow: async (process) => {
       const { socket, link } = apps.get(process);
       link?.link.destroy();
-      return met(socket);
+      // The one that ends answers there as well, until the other listens in its place.
+      for (let turn = 0; turn < 600; turn++) {
+        const id = await met(socket).catch(() => undefined);
+        if (id && id !== process) return id;
+        apps.get(id)?.link?.link.destroy();
+        await sleep(100);
+      }
+      throw new Error(`The app ${process} started none in its place.`);
     },
     /** How an app ended, once it did. */
     ended: (process) => over(apps.get(process)),

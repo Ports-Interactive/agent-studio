@@ -140,15 +140,16 @@ try {
     );
     return own.map(({ name, y, expanded }) => ({ name, y, expanded }));
   };
+  const isChat = ({ name }) => /^(Fix the flaky|Plan the release|Why the badge)/.test(name);
   const all = await listed();
   const days = await window.parts('Button', /./);
   // macOS hears nothing of what is folded (AccessKit): there it is a line of the list that ends in a count.
-  const isDay = ({ name, y }) => / \d+$/.test(name) && !/^[FPSW]/.test(name) && y > row.y;
+  const isDay = ({ name, y }) => / \d+$/.test(name) && !isChat({ name }) && y > row.y;
   const folded = days.filter(
     (part) => (onMac ? isDay(part) : part.expanded === 'Collapsed') && part.x < row.x + row.width,
   );
   const group = folded.at(-1);
-  const above = (rows) => rows.filter(({ name, y }) => y <= group.y && /^[FPSW]/.test(name));
+  const above = (rows) => rows.filter((part) => part.y <= group.y && isChat(part));
   assert(above(all).length > 5, `only ${above(all).length} rows are above the last group`);
   await window.press(group);
   const unfolded = await listed();

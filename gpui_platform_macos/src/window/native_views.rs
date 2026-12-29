@@ -358,6 +358,10 @@ fn container_class() -> &'static AnyClass {
                 sel!(performKeyEquivalent:),
                 container_perform_key_equivalent as extern "C" fn(_, Sel, *mut AnyObject) -> Bool,
             );
+            decl.add_method(
+                sel!(scrollWheel:),
+                container_scroll_wheel as extern "C" fn(_, Sel, *mut AnyObject),
+            );
         }
         decl.register()
     })
@@ -368,6 +372,22 @@ fn container_class() -> &'static AnyClass {
 /// offers key equivalents to the view that has keyboard input itself.
 extern "C" fn container_perform_key_equivalent(_: &AnyObject, _: Sel, _: *mut AnyObject) -> Bool {
     Bool::NO
+}
+
+/// Gives GPUI the scrolling the native view inside leaves, which comes here up the
+/// responder chain, for what holds the view to scroll by.
+extern "C" fn container_scroll_wheel(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+    // SAFETY: `this` is a live view, whose window is null or live, and the GPUI view is live
+    // for as long as the window's state. That is unlocked for the call, which locks it.
+    unsafe {
+        let window: *mut AnyObject = msg_send![this, window];
+        let Some(window_state) = window.as_ref().and_then(|window| window_state_if_set(window))
+        else {
+            return;
+        };
+        let gpui_view = window_state.lock().native_view.as_ptr();
+        let _: () = msg_send![gpui_view, scrollWheel: event];
+    }
 }
 
 /// Shows the scene's native view background behind the window's content.

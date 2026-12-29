@@ -5784,7 +5784,9 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Paints each thing `f` paints as faint as `opacity` has it, by itself. Where none of them lies over another
+    /// this comes to what [`Self::with_group_opacity`] does, which has the frame drawn in parts.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -6821,6 +6823,50 @@ impl Window {
             });
             Ok(Some((params.size, draw(params.size, room))))
         })
+    }
+
+    /// As [`Self::paint_mask`], for one of so many `dots` that is spread over `bounds`: what is so even
+    /// that this does not show, as a light that fades is, takes one small mask however large it is drawn.
+    pub fn paint_spread_mask(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        key: SharedString,
+        dots: Size<DevicePixels>,
+        moves: Option<crate::TimedTransformation>,
+        color: Hsla,
+        draw: &mut dyn FnMut() -> Vec<u8>,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+        let params = RenderSvgParams {
+            path: key,
+            size: dots,
+            room: None,
+        };
+        let known = self
+            .sprite_atlas
+            .get_or_insert_with(params.into(), &mut || Ok(Some((dots, Cow::Owned(draw())))))?;
+        let Some(tile) = known else {
+            return Ok(());
+        };
+        let sprite = MonochromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::STILL_ICON,
+            bounds: self.snap_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            color: color.opacity(self.element_opacity()),
+            tile,
+            transformation: TransformationMatrix::unit(),
+        };
+        let (scale_factor, epoch) = (self.scale_factor(), self.animation_epoch);
+        let scene = &mut self.next_frame.scene;
+        match moves {
+            Some(moves) => {
+                let moves = SpriteAnimation::new(moves, bounds, scale_factor, epoch);
+                scene.insert_animated_sprite(sprite, moves);
+            }
+            None => scene.insert_primitive(sprite),
+        }
+        Ok(())
     }
 
     #[allow(clippy::type_complexity)]

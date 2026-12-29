@@ -142,6 +142,9 @@ impl Executable {
 }
 /// How long a CLI has to exit by itself once its input has ended, before its tree is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(10);
+/// How long ending a CLI waits for whoever writes to it, which takes a moment while it reads. One that reads nothing
+/// more would keep that waiting for good, and the app with it as it quits.
+pub(crate) const INPUT_WITHIN: Duration = Duration::from_secs(1);
 /// How long a login renewal under way may hold the end of a CLI's input: Claude Code's own
 /// timeout for the token request.
 const RENEWAL_WAIT: Duration = Duration::from_secs(30);

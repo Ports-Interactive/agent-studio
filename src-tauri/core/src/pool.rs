@@ -414,11 +414,17 @@ impl Process {
     /// under way, such as renewing its login, before its tree is killed (`Executable::end`).
     /// Stop and a process whose protocol state is unknown use `kill`.
     pub async fn finish(mut self) {
+        // Quitting waits for it, whoever ends it.
+        let _ending = crate::providers::Ending::start();
         // Output is dropped from now on, so the CLI never fills its pipe while it ends.
         self.idle.store(true, Ordering::Relaxed);
         let input = match self.stdin.0.take() {
             Some(input) => Some(input),
-            None => self.lent.reclaim().await,
+            None => {
+                let back = self.lent.reclaim();
+                let back = tokio::time::timeout(crate::providers::INPUT_WITHIN, back).await;
+                back.ok().flatten()
+            }
         };
         self.exe.end(self.child, input, None, self.renewal).await;
         if let Some(watch) = self.background.take() {
@@ -770,17 +776,18 @@ pub(crate) mod tests {
         let folder = tempfile::tempdir().unwrap();
         let app = crate::App::headless(folder.path());
         crate::manage_states(&app);
-        // It goes on for a moment once its input has ended.
+        // It goes on once its input has ended, for as long as this file is not there.
+        let goes = folder.path().join("goes");
+        let file = goes.display();
         let mut command = exe().command();
         if cfg!(windows) {
-            command.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$null = [Console]::In.ReadToEnd(); Start-Sleep -Milliseconds 700",
-            ]);
+            let waits = format!("while (-not (Test-Path -LiteralPath '{file}'))");
+            let does = "{ Start-Sleep -Milliseconds 20 }";
+            let whole = format!("$null = [Console]::In.ReadToEnd(); {waits} {does}");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", &whole]);
         } else {
-            command.args(["-c", "cat >/dev/null; sleep 0.7"]);
+            let waits = format!("while [ ! -e '{file}' ]; do sleep 0.02; done");
+            command.args(["-c", &format!("cat >/dev/null; {waits}")]);
         }
         command
             .stdin(Stdio::piped())
@@ -808,12 +815,52 @@ pub(crate) mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             runs.adopt("second", "another", second.clone()).unwrap();
+            std::fs::write(&goes, "").unwrap();
             second.cancelled().await;
             runs.forget("second");
         };
         let both = async { tokio::join!(crate::release_owned_work(&app), replies) };
         let ended = tokio::time::timeout(Duration::from_secs(60), both).await;
         assert!(ended.is_ok(), "the second reply was never stopped");
+    }
+
+    /// The window answers until it is gone: a message sent in it by then begins a reply as well.
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_that_begins_once_all_has_ended_is_stopped_with_the_app() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = crate::App::headless(folder.path());
+        crate::manage_states(&app);
+        let (stop, runs) = (
+            tokio_util::sync::CancellationToken::new(),
+            app.state::<crate::runner::Runs>(),
+        );
+        let late = async {
+            // All has ended after 150 ms, and the app is gone half a second later.
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            runs.adopt("late", "chat", stop.clone()).unwrap();
+            stop.cancelled().await;
+            runs.forget("late");
+        };
+        let both = async { tokio::join!(crate::release_owned_work(&app), late) };
+        let ended = tokio::time::timeout(Duration::from_secs(60), both).await;
+        assert!(ended.is_ok(), "it was never stopped");
+    }
+
+    /// One that reads nothing more keeps whoever answers it waiting for good. Its end does not wait for that.
+    #[tokio::test]
+    async fn a_parked_cli_that_reads_no_more_is_ended() {
+        let mut process = process("stuck");
+        process.park();
+        let held = std::mem::replace(&mut *process.lent.state(), Lending::Out);
+        assert!(matches!(held, Lending::Here(_)));
+        let ends = tokio::time::timeout(Duration::from_secs(30), process.finish());
+        let lets_go = async {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            // It echoes until its input ends, which this is.
+            drop(held);
+        };
+        let (ended, ()) = tokio::join!(ends, lets_go);
+        assert!(ended.is_ok(), "it waits for an answer nobody reads");
     }
 
     #[tokio::test]

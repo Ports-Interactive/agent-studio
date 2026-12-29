@@ -424,6 +424,8 @@ fn end(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let _ = work.await;
+        // What was written in the window meanwhile is kept, too.
+        cx.update(all_saved).await;
         cx.update(leave);
     })
     .detach();

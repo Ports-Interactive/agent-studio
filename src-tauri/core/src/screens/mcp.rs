@@ -9,6 +9,7 @@
 //! for a while after, and a later call starts it again.
 use super::places::Candidate;
 use super::{Account, Site};
+use crate::providers::INPUT_WITHIN;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -16,7 +17,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex as Shared, MutexGuard};
+use std::sync::{Arc, Mutex as Shared, MutexGuard, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{oneshot, Mutex};
@@ -26,8 +27,6 @@ use tokio_util::sync::CancellationToken;
 /// How long a screen keeps its CLI after its last call ended. A page that calls again within
 /// it finds its servers connected; a quiet one frees the CLI and the servers it started.
 const IDLE: Duration = Duration::from_secs(5 * 60);
-/// How long ending a CLI waits for whoever writes to it, which takes a moment while it reads.
-const INPUT_WITHIN: Duration = Duration::from_secs(1);
 
 const ENDED: &str =
     "The CLI answering this screen's MCP calls ended before it answered. Try again.";
@@ -483,8 +482,7 @@ impl Session {
         let input = self.wire.input.clone();
         let ending = crate::providers::Ending::start();
         tokio::spawn(async move {
-            // A CLI that reads nothing more keeps whoever writes to it, who holds its input, waiting for good. Its
-            // end does not wait for that.
+            // Whoever writes to it holds its input meanwhile.
             let input = tokio::time::timeout(INPUT_WITHIN, input.lock()).await;
             ender(input.ok().and_then(|mut input| input.take())).await;
             drop(ending);
@@ -754,6 +752,8 @@ fn unreachable(server: &str, tried: Vec<(String, String)>) -> String {
 pub struct Calls {
     sessions: Mutex<HashMap<String, Slot>>,
     routes: Shared<HashMap<String, Candidate>>,
+    /// Those that were let go of while they answered a call, with which they end.
+    leaving: Shared<Vec<Weak<Session>>>,
     pub(crate) closing: CancellationToken,
 }
 
@@ -761,10 +761,28 @@ impl Calls {
     /// Whether a CLI answers calls now, or waits for more.
     pub(crate) fn has_work(&self) -> bool {
         // One that is held is being started or ended.
-        self.sessions.try_lock().map_or(true, |sessions| {
+        let kept = self.sessions.try_lock().map_or(true, |sessions| {
             let mut slots = sessions.values();
             slots.any(|slot| slot.try_lock().map_or(true, |held| held.is_some()))
-        })
+        });
+        kept || !self.leaving().is_empty()
+    }
+    /// Lets go of a session, which takes no new call and ends once it answers none.
+    fn lets_go(&self, session: &Arc<Session>) {
+        session.retire();
+        let mut leaving = lock(&self.leaving);
+        leaving.retain(|own| own.strong_count() > 0);
+        if !session.ended.load(Ordering::SeqCst) {
+            leaving.push(Arc::downgrade(session));
+        }
+    }
+    /// Those let go of that still answer a call.
+    fn leaving(&self) -> Vec<Arc<Session>> {
+        let leaving = lock(&self.leaving);
+        let leaving = leaving.iter().filter_map(Weak::upgrade);
+        leaving
+            .filter(|session| !session.ended.load(Ordering::SeqCst))
+            .collect()
     }
     /// `owner`'s session of an account in a place, started when it has none or its CLI ended.
     async fn session(
@@ -822,6 +840,9 @@ impl Calls {
             session.retired.store(true, Ordering::SeqCst);
         }
         session.done();
+        if restart {
+            self.lets_go(session);
+        }
     }
     #[allow(clippy::too_many_arguments)]
     async fn attempt(
@@ -990,7 +1011,7 @@ impl Calls {
         };
         for slot in slots {
             if let Some(session) = slot.lock().await.take() {
-                session.retire();
+                self.lets_go(&session);
             }
         }
     }
@@ -1009,6 +1030,9 @@ impl Calls {
                 session.retired.store(true, Ordering::SeqCst);
                 session.finish();
             }
+        }
+        for session in self.leaving() {
+            session.finish();
         }
     }
 }
@@ -1349,6 +1373,28 @@ mod tests {
         assert!(!calls.has_work());
         let slot: Slot = Arc::new(Mutex::new(Some(Arc::new(session))));
         calls.sessions.lock().await.insert("page".into(), slot);
+        assert!(calls.has_work());
+        calls.shutdown().await;
+        settle().await;
+        assert!(!calls.has_work());
+        assert_eq!(ended.load(Ordering::SeqCst), 1);
+    }
+
+    /// One let go of while it answers a call, as its page is saved anew, ends with that call, or with the app.
+    #[tokio::test]
+    async fn a_cli_let_go_of_while_it_answers_ends_with_the_app() {
+        let (input, output, _cli) = pipes();
+        let ended = Arc::new(AtomicUsize::new(0));
+        let ender = counting(&ended);
+        let session = Arc::new(Session::open(Kind::Claude, input, output, None, ender));
+        session.busy.fetch_add(1, Ordering::SeqCst);
+        let calls = Calls::default();
+        let slot: Slot = Arc::new(Mutex::new(Some(session.clone())));
+        let sessions = &calls.sessions;
+        sessions.lock().await.insert("page\nhere".into(), slot);
+        calls.release("page").await;
+        settle().await;
+        assert_eq!(ended.load(Ordering::SeqCst), 0);
         assert!(calls.has_work());
         calls.shutdown().await;
         settle().await;

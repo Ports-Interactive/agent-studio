@@ -370,22 +370,28 @@ pub async fn release_owned_work(app: &App) {
     screens.calls.shutdown().await;
     // Screens' jobs keep what they printed, read as stopped.
     screens.jobs.shutdown().await;
-    app.state::<pool::Pool>().shutdown().await;
+    let pool = app.state::<pool::Pool>();
+    pool.shutdown().await;
     loop {
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        // A reply that was cut short parks its CLI as it ends, which is after the others went.
-        let pool = app.state::<pool::Pool>();
-        pool.shutdown().await;
-        let left = owned_tokens(app);
-        if left.is_empty() && pool.is_empty() && !providers::ending() {
-            break;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            // A reply that was cut short parks its CLI as it ends, which is after the others went.
+            pool.shutdown().await;
+            let left = owned_tokens(app);
+            if left.is_empty() && pool.is_empty() && !providers::ending() {
+                break;
+            }
+            // What began in the moment before, such as a turn a chat's CLI began by itself, ends too.
+            left.iter().for_each(CancellationToken::cancel);
         }
-        // What began in the moment before, such as a turn a chat's CLI began by itself, ends too.
-        left.iter().for_each(CancellationToken::cancel);
+        // The devices whose replies these were hear that they stopped.
+        devices::settle(app, std::time::Duration::from_secs(5)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // So does the reply to a message that was sent meanwhile.
+        if owned_tokens(app).is_empty() && pool.is_empty() {
+            return;
+        }
     }
-    // The devices whose replies these were hear that they stopped.
-    devices::settle(app, std::time::Duration::from_secs(5)).await;
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 }
 
 /// Releases owned work before this computer turns off (`shutdown.rs`) as `release_owned_work`

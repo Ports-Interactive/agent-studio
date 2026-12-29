@@ -567,7 +567,12 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
         match placement {
             Some(placement) => {
                 container.setFrame(to_rect(placement.container));
-                view.setFrame(to_rect(placement.view));
+                // A web view is in a window of its own while a part of its page fills the
+                // screen. What stands for it here has its place, which it takes on again
+                // as it comes back.
+                for standing in container.subviews() {
+                    standing.setFrame(to_rect(placement.view));
+                }
                 round_corners(&container, &placement);
                 container.setHidden(false);
             }

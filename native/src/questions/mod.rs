@@ -185,7 +185,8 @@ pub fn others(of: &Of, cx: &mut App) -> Vec<Piece> {
         let piece = Piece::new(key, changes, move |_, _| {
             plans::proposed(&of, &plan, running, asks).into_any_element()
         });
-        pieces.push(piece.says(move |cx| vec![plans::said(&said, cx)]));
+        let piece = piece.says(move |cx| vec![plans::said(&said, cx)]);
+        pieces.push(piece.slides());
     }
     for receipt in receipts {
         let form = elicitation_form(&asker, &receipt, cx);
@@ -215,6 +216,8 @@ fn question(of: &Of, asker: &Asker, request: Question, cx: &mut App) -> Piece {
         None if is_open(&request) => (form_of(asker, &request, cx).read(cx).changes(), None),
         None => (0, None),
     };
+    // One its user answers here has fields, which know where they lie.
+    let has_fields = request.plan_approval.is_none() && is_open(&request);
     let state = (request.revision, &*request.status, asker.running);
     let changes = version((state, changes));
     let key = of.key(format_args!("question/{}", request.id));
@@ -222,10 +225,14 @@ fn question(of: &Of, asker: &Asker, request: Question, cx: &mut App) -> Piece {
     let draw = move |window: &mut Window, cx: &mut App| {
         ask(&asker, &request, window, cx).into_any_element()
     };
-    Piece::new(key, changes, draw).says(move |cx| {
+    let piece = Piece::new(key, changes, draw).says(move |cx| {
         let plan = plan.iter().map(|plan| plans::said(plan, cx));
         plan.collect()
-    })
+    });
+    match has_fields {
+        true => piece,
+        false => piece.slides(),
+    }
 }
 
 /// The card of a question, or of a request about a plan, for whoever shows one elsewhere than under a

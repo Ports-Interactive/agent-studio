@@ -136,7 +136,7 @@ fn lies_clear(own: Bounds<Pixels>, cx: &mut VisualTestContext) -> bool {
 
 /// How far the strip is scrolled: where its first tab lies.
 fn first(cx: &mut VisualTestContext) -> f32 {
-    let left = strip(cx).view.left();
+    let left = place("tabs-strip", cx).expect("the strip").left();
     (tabs(cx)[0].left() - left).as_f32()
 }
 

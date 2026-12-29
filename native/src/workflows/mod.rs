@@ -38,7 +38,7 @@ use crate::{
 use agent_studio_core::workflows::model::{CommandKind, DriverChoice};
 use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, SharedString, Window};
 use page::dialogs;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A workflow or a run of one, as the sidebar lists it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -179,6 +179,11 @@ pub fn driven(cx: &App) -> usize {
 /// takes nothing from them.
 pub fn owns(chat: &str, cx: &App) -> bool {
     cx.model().flows.read(cx).owns(chat)
+}
+
+/// All those that one owns, whether the window has them or not.
+pub fn owned(cx: &App) -> &HashSet<SharedString> {
+    cx.model().flows.read(cx).owned()
 }
 
 /// Whether the chat `chat` is a run's, which alerts for it: it raises no alert of its own.

@@ -7,6 +7,7 @@ import {
   movedMentions,
   repositoryRequestSchema,
   startingBranch,
+  worktreeAt,
   worktreeName,
   type Repository,
 } from './chat-worktrees';
@@ -86,6 +87,19 @@ describe('what a worktree is called', () => {
           name: worktreeName(text),
         }).success,
       ).toBe(true);
+  });
+});
+
+describe('where a worktree goes', () => {
+  // The same example as `named` has in the core's worktrees/chats.rs.
+  const id = '3F2A9C1E-5b7d-4e21-9a40-c1d2e3f4a5b6';
+  it('is known before it is made, for the top of a repository and a folder in it', () => {
+    expect(worktreeAt({ before: '/home/me/trees/app/', after: '' }, id, 'Fix the login')).toEqual({
+      path: '/home/me/trees/app/fix-the-login-3f2a9c',
+      branch: 'agent-studio/fix-the-login-3f2a9c',
+    });
+    const within = { before: 'C:\\trees\\app\\', after: '\\src' };
+    expect(worktreeAt(within, id, '').path).toBe('C:\\trees\\app\\chat-3f2a9c\\src');
   });
 });
 

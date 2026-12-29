@@ -1,7 +1,8 @@
 //! Where new chats start (docs/WORKTREES.md): the repositories of their folders as their computers last
 //! read them (src/lib/repositories.svelte.ts), the branch and the worktree chosen for the new chat
 //! being written, and what is prepared before its first message goes (`prepareStart` in
-//! src/routes/+page.svelte).
+//! src/routes/+page.svelte). A chat in a worktree of its own goes at once: it works where that will be,
+//! which its computer makes as the chat's first reply begins.
 use super::{
     removal::Leaving,
     repository::{self, Changes, Repository, Switched, worktree_name},
@@ -16,6 +17,7 @@ use crate::{
         settings::{LastBranch, Worktree, list_of, object_of},
     },
 };
+use agent_studio_core::worktrees::chats::{BRANCHES, named};
 use futures::{FutureExt, channel::oneshot, future::Shared};
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity,
@@ -53,6 +55,8 @@ type Outcome = Result<Option<Prepared>, String>;
 #[derive(Clone)]
 pub(super) struct Known {
     pub repository: Arc<Repository>,
+    /// Worktrees go elsewhere since: it still shows, and is read again before a chat starts in one.
+    is_old: bool,
 }
 
 type Reading = Shared<Task<Option<Arc<Repository>>>>;
@@ -88,10 +92,36 @@ struct Begun {
     name: String,
 }
 
+impl Begun {
+    /// Its start in a worktree of its own, where what is known of its repository says where that goes.
+    fn in_its_own(&self, known: &Repository) -> Option<Prepared> {
+        let goes = known.apart.as_ref()?;
+        let called = named(&self.name, &self.id).ok()?;
+        let (chosen, last) = (self.chosen.as_ref(), self.last.as_ref());
+        let asked = repository::asked(Some(known), true, chosen, last);
+        let path = format!("{}{called}{}", goes.before, goes.after);
+        Some(Prepared {
+            id: Some(self.id.clone()),
+            location: Location {
+                path: path.into(),
+                ..self.folder.clone()
+            },
+            worktree: Some(Worktree {
+                id: Some(self.id.clone()),
+                folder: self.folder.path.clone(),
+                branch: format!("{BRANCHES}{called}").into(),
+                base: known.starting(asked.as_deref()).cloned(),
+            }),
+        })
+    }
+}
+
 pub(super) struct Starts {
     /// By folder. A reading stays until the next one, in this window's memory alone.
     known: HashMap<String, Known>,
     readings: HashMap<String, Reading>,
+    /// How often worktrees were moved, by which a reading of before is told.
+    moved: usize,
     /// The folder of the new chat shown, whose repository was read as it came to show.
     shown: Option<String>,
     starting: HashMap<SharedString, Starting>,
@@ -151,6 +181,7 @@ impl Starts {
         Self {
             known: HashMap::new(),
             readings: HashMap::new(),
+            moved: 0,
             shown: None,
             starting: HashMap::new(),
             leaving,
@@ -197,6 +228,19 @@ impl Starts {
         }
     }
 
+    /// Forgets where worktrees go, which was read with each repository, or is being read just now. All else
+    /// that was read stays until it is read again.
+    pub fn forget_places(&mut self, cx: &mut Context<Self>) {
+        for known in self.known.values_mut() {
+            known.is_old = true;
+            Arc::make_mut(&mut known.repository).apart = None;
+        }
+        self.readings.clear();
+        self.moved += 1;
+        self.shown = None;
+        self.follow(cx);
+    }
+
     /// Reads a folder's repository. One that cannot be read stays as it was.
     fn read(&mut self, folder: &Location, cx: &mut Context<Self>) -> Reading {
         let key = folder.key();
@@ -204,23 +248,25 @@ impl Starts {
             return reading.clone();
         }
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
-        let of = key.clone();
+        let (of, moved) = (key.clone(), self.moved);
         let reading = cx.spawn(async move |starts, cx| {
             let read = asked.await;
             let taken = starts.update(cx, |starts, cx| {
+                // Whoever waits for one of before asks again.
+                if starts.moved != moved {
+                    return None;
+                }
                 starts.readings.remove(&of);
-                if let Ok(read) = read
-                    && starts
-                        .known
-                        .get(&of)
-                        .is_none_or(|known| *known.repository != read)
-                {
-                    starts.known.insert(
-                        of.clone(),
-                        Known {
-                            repository: Arc::new(read),
-                        },
-                    );
+                let is_new = |read: &Repository| {
+                    let known = starts.known.get(&of);
+                    known.is_none_or(|known| known.is_old || *known.repository != *read)
+                };
+                if let Some(read) = read.ok().filter(is_new) {
+                    let known = Known {
+                        repository: Arc::new(read),
+                        is_old: false,
+                    };
+                    starts.known.insert(of.clone(), known);
                     cx.notify();
                 }
                 let known = starts.known.get(&of);
@@ -368,6 +414,11 @@ impl Starts {
             last: scratch.last_branch,
             name: worktree_name(text),
         };
+        let known = self.known.get(&begun.folder.key());
+        let known = known.filter(|known| apart && !known.is_old);
+        if let Some(prepared) = known.and_then(|known| begun.in_its_own(&known.repository)) {
+            return Task::ready(Ok(Some(prepared)));
+        }
         let status = match (&asked, apart) {
             (Some(branch), false) => format!("Switching to {branch}…").into(),
             _ => SharedString::from("Making the worktree…"),
@@ -439,7 +490,8 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
     let (folder, key) = (&begun.folder, begun.folder.key());
     let known = starts
         .update(cx, |starts, _| {
-            let known = starts.known.get(&key).filter(|_| begun.apart);
+            let known = starts.known.get(&key);
+            let known = known.filter(|known| begun.apart && !known.is_old);
             known.map(|known| known.repository.clone())
         })
         .map_err(gone)?;
@@ -455,13 +507,26 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
         let wanted = starts.update(cx, |starts, _| starts.wants(begun));
         wanted.unwrap_or(false)
     };
+    let in_place = || Ok(Some(Prepared::in_place(folder.clone())));
+    let repository = match repository {
+        Some(repository) => repository,
+        // A worktree or a branch that was chosen is not passed over where it could not be read: its
+        // computer is asked again, and says why.
+        None if begun.apart || begun.chosen.is_some() => {
+            let again = cx.update(|cx| repository::read(&folder.environment_id, &folder.path, cx));
+            Arc::new(again.await?)
+        }
+        None => return in_place(),
+    };
     if !wanted(cx) {
         return Ok(None);
     }
-    let in_place = || Ok(Some(Prepared::in_place(folder.clone())));
-    let Some(repository) = repository.filter(|repository| repository.repository) else {
+    if !repository.repository {
         return in_place();
-    };
+    }
+    if let Some(prepared) = begun.in_its_own(&repository).filter(|_| begun.apart) {
+        return Ok(Some(prepared));
+    }
     // So the one last chosen may hold no longer.
     let (chosen, last) = (begun.chosen.as_ref(), begun.last.as_ref());
     let asked = repository::asked(Some(&repository), begun.apart, chosen, last);
@@ -521,7 +586,7 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
         return Ok(None);
     };
     let _ = starts.update(cx, |starts, cx| drop(starts.read(folder, cx)));
-    let Switched::Elsewhere { path, id } = switched else {
+    let Switched::Elsewhere { path, id, base } = switched else {
         return in_place();
     };
     Ok(Some(Prepared {
@@ -534,7 +599,7 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
             id,
             folder: folder.path.clone(),
             branch: branch.name,
-            base: None,
+            base,
         }),
     }))
 }

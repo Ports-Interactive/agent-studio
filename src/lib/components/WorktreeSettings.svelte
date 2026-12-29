@@ -11,6 +11,7 @@
     type WorktreeFolder,
   } from '$lib/transport';
 
+  let { moved }: { moved: () => void } = $props();
   // Where this computer keeps new worktrees of comparisons and chats, chosen on its own system
   // (src-tauri/core/src/worktrees.rs): a disk with room for them, since each is a whole checkout.
   let folder = $state<WorktreeFolder>();
@@ -44,6 +45,7 @@
     error = '';
     try {
       folder = await saveWorktreeFolder(undefined);
+      moved();
     } catch (e) {
       error = String(e);
     } finally {
@@ -83,6 +85,7 @@
     choose={async (location) => {
       folder = await saveWorktreeFolder(location.path);
       error = '';
+      moved();
     }}
     close={() => (choosing = false)}
   />

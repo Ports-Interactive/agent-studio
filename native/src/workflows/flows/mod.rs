@@ -484,6 +484,10 @@ impl Flows {
         self.owned.all.contains(chat)
     }
 
+    pub fn owned(&self) -> &HashSet<SharedString> {
+        &self.owned.all
+    }
+
     pub fn isolates(&self, chat: &str) -> bool {
         self.owned.isolated.contains(chat)
     }

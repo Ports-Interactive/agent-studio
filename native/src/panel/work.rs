@@ -4,7 +4,7 @@ use super::{Of, Pulls, changes, crew, pull, show_context, show_limits, show_time
 use crate::{
     chat::{addressed, begins_with, open_chat, told_from, writer},
     context, format,
-    kit::{Child, El, el, ib_of, icon, state_dot, time as took},
+    kit::{Child, El, apart, el, ib_of, icon, state_dot, time as took},
     look::{
         HasLook,
         arranged::{Tab, Tile},
@@ -388,8 +388,10 @@ fn mails(of: &Of, cx: &App) -> Vec<Child> {
             true => (Mark::Message, "Sent"),
             false => (Mark::Received, "Received"),
         };
+        // Which chat that is may change though nothing else here does, as others come to have its name.
         let row = el("button.line")
             .key(SharedString::from(format!("mail/{}", own.id)))
+            .leads(&own.chat)
             .title(way)
             .disabled(own.chat.is_none())
             .child(icon(mark.icon(), 15.))
@@ -405,7 +407,13 @@ fn mails(of: &Of, cx: &App) -> Vec<Child> {
     all
 }
 
+/// Each of these is a part of its own: something in one of them changes with every second that a reply runs, and with
+/// whatever any chat does.
 pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
+    apart("panel/part", &of.id, all(of, window, cx), window)
+}
+
+fn all(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let mut all: Vec<Child> = Vec::new();
     all.extend(tiles(of, cx).map(Child::from));
     let tiles = all.len();

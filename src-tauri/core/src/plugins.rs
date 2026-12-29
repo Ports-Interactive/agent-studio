@@ -639,6 +639,7 @@ pub async fn manage(
         uuid::Uuid::parse_str(id).map_err(|_| "Invalid conversation")?;
     }
     crate::folders::validate_chat(&app, location.as_ref(), Some(&connection_id))?;
+    crate::worktrees::making::ready_at(&app, location.as_ref()).await;
     let mut profile = crate::profiles::resolve(&app, &provider, Some(&connection_id))?;
     profile.folder_distribution = location
         .as_ref()

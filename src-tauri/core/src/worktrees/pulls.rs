@@ -627,6 +627,7 @@ pub async fn manage(
                     return Ok(json!(Listed::default()));
                 }
             }
+            super::making::ready(&app, &environment_id, &path).await;
             // A folder that is gone has no branch, and what was named stays.
             Ok(json!(list(&place, &path, &named, since.as_deref()).await))
         }

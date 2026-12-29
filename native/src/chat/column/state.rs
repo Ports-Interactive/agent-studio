@@ -357,6 +357,10 @@ pub struct Column {
     shown: Vec<Spot>,
     /// How far from the beginning the view is, as far as that is known.
     past: f64,
+    /// How far all of it is drawn from where it lies, and how far it was as the first of the rows were that led to
+    /// those on screen by now: where they lie by that is where they are drawn, but for less than a pixel.
+    nudge: f64,
+    phase: f64,
     /// How much further that came to be since it was last asked, without the view having moved.
     drift: f64,
     seen: SeenEnd,
@@ -406,6 +410,8 @@ impl Default for Column {
             drag: None,
             shown: Vec::new(),
             past: 0.,
+            nudge: 0.,
+            phase: 0.,
             drift: 0.,
             seen: SeenEnd::default(),
             mean: (24., 1),

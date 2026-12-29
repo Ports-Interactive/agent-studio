@@ -623,7 +623,11 @@ impl Render for View {
                     None => Side::tab(&of, panel.tab, panel.at.as_ref(), window, cx),
                 };
                 let handle = side.update(cx, |side, _| side.scroll(key.clone().into()));
-                let scroll = el("div.scroll.panel-in").key("panel/in").children(children);
+                // As wide as the panel, which has no edge at its sides.
+                let scroll = el("div.scroll.panel-in")
+                    .key("panel/in")
+                    .comes_out(px(wide));
+                let scroll = scroll.children(children);
                 vec![scrolled_by(SharedString::from(key), &handle, scroll, window, cx).into()]
             }
         };

@@ -14,6 +14,8 @@ while IFS= read -r -d '' file; do
   for root in "$@"; do
     if [ -e "$root/$file" ]; then continue; fi
     mkdir -p -- "$root/$(dirname -- "$file")"
-    cp -p -- "$file" "$root/$file"
+    # No half of a file is ever there, whatever ends this meanwhile: it is moved in whole.
+    cp -p -- "$file" "$root.copying"
+    mv -f -- "$root.copying" "$root/$file"
   done
 done

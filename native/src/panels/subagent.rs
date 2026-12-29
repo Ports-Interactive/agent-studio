@@ -309,6 +309,7 @@ impl Says {
         Piece::new(self.key(part), version, move |_, cx| {
             div().pt(px(above)).child(draw(cx)).into_any_element()
         })
+        .slides()
     }
 }
 

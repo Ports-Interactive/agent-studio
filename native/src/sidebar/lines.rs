@@ -21,14 +21,14 @@ use std::{
 };
 
 /// What stands in the place of an empty list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Empty {
     Active,
     History,
     Workflows,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum Line {
     /// The chats that are back, by project: snoozed until now, or marked as let go of by a usage limit.
     Backs(Rc<[Vec<(SharedString, bool)>]>),

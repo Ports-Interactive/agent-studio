@@ -40,6 +40,17 @@ pub struct Repository {
     pub default: Option<SharedString>,
     #[serde(default, deserialize_with = "each")]
     pub branches: Vec<Branch>,
+    /// Where a chat's worktree of the folder goes: a computer of before 2.0.5 says so only of one it has
+    /// made (`create`).
+    #[serde(default, deserialize_with = "maybe")]
+    pub apart: Option<Apart>,
+}
+
+/// What a chat's worktree is called stands between the two, which makes the folder the chat works in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Apart {
+    pub before: String,
+    pub after: String,
 }
 
 impl Repository {
@@ -133,11 +144,14 @@ pub struct Changes {
 pub enum Switched {
     Done,
     Changes(Changes),
-    /// Another worktree has the branch, with its id when Agent Studio made that for a chat.
+    /// Another worktree has the branch, with its id when Agent Studio made that for a chat, or is to, and
+    /// the branch it is made from.
     Elsewhere {
         path: SharedString,
         #[serde(default)]
         id: Option<SharedString>,
+        #[serde(default)]
+        base: Option<SharedString>,
     },
 }
 
@@ -225,7 +239,8 @@ pub fn begin(
     Box::pin(async move { begun.await.map(|_| ()) })
 }
 
-/// Makes the worktree `id` of a folder from a branch or, without one, from the folder's commit.
+/// Makes the worktree `id` of a folder from a branch or, without one, from the folder's commit, for a
+/// chat that goes on there or one whose computer does not say before where that goes.
 pub fn create(
     environment: &str,
     path: &str,
@@ -565,6 +580,7 @@ mod tests {
             Switched::Elsewhere {
                 path: "/home/me/app-2".into(),
                 id: None,
+                base: None,
             }
         );
     }

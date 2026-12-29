@@ -63,6 +63,11 @@ export const repositorySchema = z.object({
   /** The repository's main branch. */
   default: z.string().optional(),
   branches: z.array(branchSchema),
+  /**
+   * Where a chat's worktree of the folder goes: what that is called stands between the two
+   * (`worktreeAt`). A computer of before 2.0.5 says so only of one it has made.
+   */
+  apart: z.object({ before: z.string(), after: z.string() }).optional(),
 });
 export type Repository = z.infer<typeof repositorySchema>;
 
@@ -70,8 +75,14 @@ const count = z.number().int().nonnegative();
 export const switchedSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('done') }),
   z.object({ result: z.literal('changes'), files: count, additions: count, deletions: count }),
-  // Another worktree has the branch: `id` when Agent Studio made that worktree for a chat.
-  z.object({ result: z.literal('elsewhere'), path: name, id: uuid.optional() }),
+  // Another worktree has the branch: `id` when Agent Studio made that worktree for a chat, or is
+  // to, from the branch `base`.
+  z.object({
+    result: z.literal('elsewhere'),
+    path: name,
+    id: uuid.optional(),
+    base: name.optional(),
+  }),
 ]);
 export type Switched = z.infer<typeof switchedSchema>;
 export const madeWorktreeSchema = z.object({ path: name, branch: name, base: name.optional() });
@@ -128,6 +139,21 @@ export function worktreeName(text: string): string {
     else break;
   }
   return called || 'chat';
+}
+
+/**
+ * Where the worktree `id` of a chat goes, called after its first message `text`, and its branch, where
+ * the computer that has the folder says so (`named` in src-tauri/core/src/worktrees/chats.rs, change
+ * both together): the chat shows there at once, and its first reply has that computer make it.
+ */
+export function worktreeAt(
+  apart: NonNullable<Repository['apart']>,
+  id: string,
+  text: string,
+): MadeWorktree {
+  const digits = id.replaceAll('-', '').slice(0, 6).toLowerCase();
+  const called = `${worktreeName(text)}-${digits}`;
+  return { path: apart.before + called + apart.after, branch: `agent-studio/${called}` };
 }
 
 /**

@@ -2,12 +2,12 @@
 use super::*;
 use crate::{
     identity::{PRODUCT_NAME, VERSION},
-    model::{Place, next::Start},
+    model::{Location, Place, next::Start},
     settings::{Tells, changelog, tells_of},
     testing::{dead, focused, silent},
     updates::{Channel, Phase},
 };
-use std::time::Duration;
+use std::{cell::RefCell, time::Duration};
 
 /// tests/desktop-notifications.spec.ts
 #[gpui_kit::test]
@@ -134,6 +134,76 @@ fn worktrees_go_back_to_the_apps_own_folder(cx: &mut TestAppContext) {
     // Another is chosen as a chat's folder is.
     click("change-folder", cx);
     assert_eq!(over(cx), 1);
+}
+
+/// A chat that is sent before its folder was read again goes to no folder of before.
+#[gpui_kit::test]
+fn a_new_chat_goes_where_worktrees_are_kept_from_then_on(cx: &mut TestAppContext) {
+    let mut workspace = computer();
+    workspace["answers"]["worktree_folder"] =
+        json!({ "chosen": "D:\\Trees", "path": "D:\\Trees\\agent-studio-worktrees" });
+    workspace["preferences"]["worktreeFolders"] = json!(["pc/win/win/C:\\code"]);
+    let (Behind { app, .. }, cx) = open("computer", workspace, cx);
+    app.answers("set_worktree_folder", |_| {
+        Ok(json!({ "path": "C:\\Data\\worktrees" }))
+    });
+    let kept_in = |folder: &str| {
+        json!({ "repository": true, "current": "main", "branches": [{ "name": "main" }],
+            "apart": { "before": format!("{folder}\\code\\"), "after": "" } })
+    };
+    let before = kept_in("D:\\Trees\\agent-studio-worktrees");
+    let old = before.clone();
+    app.answers("manage_repository", move |_| Ok(old.clone()));
+    // Where the worktree of a chat that is sent now is to be, once that is known.
+    type Told = Rc<RefCell<Option<String>>>;
+    let starts = |cx: &mut VisualTestContext| -> Told {
+        cx.update(|_, cx| {
+            let model = cx.model().clone();
+            let start = Start {
+                location: Some(Location {
+                    computer_id: "pc".into(),
+                    environment_id: "win".into(),
+                    path: "C:\\code".into(),
+                    ..Location::default()
+                }),
+                ..Start::default()
+            };
+            model.next.update(cx, |next, cx| next.start(start, cx));
+            model.nav.update(cx, |nav, cx| nav.go(Place::NewChat, cx));
+            crate::worktrees::look_again(cx);
+        });
+        settle(cx);
+        let told = Told::default();
+        let tells = told.clone();
+        cx.update(|_, cx| {
+            let start = crate::worktrees::prepare("Fix it", cx);
+            cx.spawn(async move |_| {
+                let start = start.await.unwrap().unwrap();
+                *tells.borrow_mut() = Some(start.location.path.to_string());
+            })
+            .detach();
+        });
+        settle(cx);
+        told
+    };
+    let goes_to = |told: &Told, folder: &str| {
+        let told = told.borrow();
+        told.as_ref().is_some_and(|path| path.starts_with(folder))
+    };
+    assert!(goes_to(&starts(cx), "D:\\Trees\\"));
+    app.holds("manage_repository");
+    assert!(goes_to(&starts(cx), "D:\\Trees\\"), "it was read before");
+    cx.update(|_, cx| frame::go_setting("computer", cx));
+    settle(cx);
+    click("default-folder", cx);
+    let told = starts(cx);
+    // The reading that was under way comes to its end, and tells of before.
+    app.release("manage_repository", Ok(before));
+    settle(cx);
+    assert_eq!(*told.borrow(), None, "its computer is asked first");
+    app.release("manage_repository", Ok(kept_in("C:\\Data\\worktrees")));
+    settle(cx);
+    assert!(goes_to(&told, "C:\\Data\\worktrees\\code\\fix-it-"));
 }
 
 /// tests/app-updates.spec.ts

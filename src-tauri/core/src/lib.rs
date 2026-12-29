@@ -137,6 +137,7 @@ pub fn manage_states(app: &App) {
     app.manage(workflows::Workflows::default());
     app.manage(workflows::calls::Waits::default());
     app.manage(started_chats::StartedChats::default());
+    app.manage(worktrees::making::Makings::default());
 }
 
 /// Starts what the app does for its life, whatever interface shows it: a window (src-tauri/src) or

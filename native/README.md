@@ -130,6 +130,7 @@ node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new
 node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works on while somebody clicks in its chat, which follows its end
 node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
 node scripts/native-messages-smoke.mjs            # a real Claude (Haiku) writes to the chat of another, which answers by itself
+node scripts/native-worktree-smoke.mjs            # a real Claude (Haiku) works in worktrees that take git seconds, in chats that show at once
 node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
 node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare
@@ -159,7 +160,11 @@ were drawn; picture a page after dividing it, since margins no longer collapse a
 every chat of a copy of an app's data and holds the slowest to a budget.
 Milliseconds come from `scripts/native-speed.mjs` (the shell in a real window over real chats, a
 part for each action, `--pages` for the pages over a fleet, `--profile` for where the thread was,
-`--heap` for who holds the memory) and
+`--heap` for who holds the memory; `wheel=<how a chat's id begins>` scrolls that chat, `wheel-busy`
+and `busy` have fourteen others reply meanwhile, `news` tells what each thing the window is drawn
+from has drawn as it changes, and `wheel-heard` scrolls while something listens as assistive
+technology does; its `work` is what the window's thread did for each frame, which a full computer
+leaves as it is) and
 `scripts/native-start.mjs` (the app from its process to its chats), and
 `scripts/native-profile.mjs` reads their stacks. What they told and the rules drawn from it are in
 [PERFORMANCE.md](../docs/PERFORMANCE.md), The native window. Reserve the computer for them.

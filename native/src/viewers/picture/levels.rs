@@ -6,13 +6,7 @@ use gpui_kit::RenderImage;
 use image::RgbaImage;
 use rayon::prelude::*;
 use smallvec::smallvec;
-use std::{
-    ops::Range,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{ops::Range, sync::Arc};
 
 /// How long a tile's sides are. Around it lies a pixel of each neighbour, which the graphics mix with
 /// its own at the edge, or at the picture's own edge the last one again, and all of it fits a quarter
@@ -36,8 +30,6 @@ pub struct Tile {
     pub rows: Range<u32>,
     /// Those `image` holds, with what lies around its own, which begins before the first.
     pub outer: [Range<i32>; 2],
-    /// The last frame that drew it (`draw.rs`).
-    pub drawn: AtomicU64,
 }
 
 /// One half of a picture.
@@ -68,7 +60,6 @@ impl Level {
                     columns,
                     rows,
                     outer: [across, down],
-                    drawn: AtomicU64::new(0),
                 }
             })
             .collect();
@@ -336,16 +327,6 @@ pub fn crisp(level: &Level, times: u32, (column, row): (u32, u32)) -> RenderImag
         }
     }
     rendered(width as u32, height as u32, bgra)
-}
-
-impl Tile {
-    pub fn was_drawn(&self, frame: u64) -> bool {
-        self.drawn.load(Ordering::Relaxed) == frame
-    }
-
-    pub fn draws(&self, frame: u64) {
-        self.drawn.store(frame, Ordering::Relaxed);
-    }
 }
 
 #[cfg(test)]

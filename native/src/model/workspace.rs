@@ -7,6 +7,8 @@
 //! A change shows at once and goes to the app in one line of saves, one after another. What the
 //! window builds a change on is the copy it last took, which it names (`adopted`), so the app
 //! merges it with what was saved meanwhile by the sync's rules (relay_sync/window.rs).
+mod rows;
+
 use super::{
     chat::{Chat, Reading, Row, Saved, Whole},
     settings::{Index, Installation},
@@ -17,6 +19,7 @@ use futures::{StreamExt, channel::mpsc, channel::oneshot, future::BoxFuture, str
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, SharedString, WeakEntity,
 };
+use rows::Rows;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{
@@ -153,8 +156,7 @@ enum Job {
 pub struct Workspace {
     client: Client,
     phase: Phase,
-    rows: HashMap<SharedString, Row>,
-    order: Vec<SharedString>,
+    rows: Rows,
     index: Index,
     installation: Option<Installation>,
     /// The chats held whole: those something shows or follows, by weak reference.
@@ -391,8 +393,7 @@ impl Workspace {
             Self {
                 client: client.clone(),
                 phase: Phase::default(),
-                rows: HashMap::new(),
-                order: Vec::new(),
+                rows: Rows::default(),
                 index: Index::default(),
                 installation: None,
                 whole: HashMap::new(),
@@ -474,9 +475,7 @@ impl Workspace {
                 workspace.installation = installation.ok().flatten();
                 match read {
                     Ok(read) => {
-                        workspace.order = read.rows.iter().map(|row| row.id.clone()).collect();
-                        let rows = read.rows.into_iter();
-                        workspace.rows = rows.map(|row| (row.id.clone(), row)).collect();
+                        workspace.rows = Rows::of(read.rows);
                         workspace.index = Index::new(read.index);
                         workspace.lost = read.lost;
                         workspace.phase = Phase::Ready;
@@ -554,7 +553,12 @@ impl Workspace {
 
     /// Every chat, in the workspace's order.
     pub fn rows(&self) -> impl DoubleEndedIterator<Item = &Row> + Clone {
-        self.order.iter().filter_map(|id| self.rows.get(id))
+        self.rows.iter()
+    }
+
+    /// The same as a list, which tells some of them apart from the others without a look at each.
+    pub fn all(&self) -> &Rows {
+        &self.rows
     }
 
     pub fn row(&self, id: &str) -> Option<&Row> {
@@ -641,7 +645,7 @@ impl Workspace {
     pub fn refresh(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.held(id) {
             let row = chat.read(cx).row();
-            self.rows.insert(row.id.clone(), row);
+            self.rows.insert(row);
             cx.notify();
         }
     }
@@ -654,7 +658,7 @@ impl Workspace {
         change: impl FnOnce(&mut Map<String, Value>),
         cx: &mut Context<Self>,
     ) {
-        let Some(row) = self.rows.get_mut(id) else {
+        let Some(row) = self.rows.get(id) else {
             return;
         };
         let mut raw = (*row.raw).clone();
@@ -662,8 +666,8 @@ impl Workspace {
         if raw == *row.raw {
             return;
         }
-        *row = row.with_head(raw.clone());
-        let id = row.id.clone();
+        let (id, row) = (row.id.clone(), row.with_head(raw.clone()));
+        self.rows.insert(row);
         if let Some(chat) = self.held(&id) {
             chat.update(cx, |chat, cx| {
                 chat.set_raw(raw);
@@ -743,8 +747,7 @@ impl Workspace {
     pub fn add_chat(&mut self, head: Map<String, Value>, cx: &mut Context<Self>) -> SharedString {
         let row = Row::of_head(head);
         let id = row.id.clone();
-        self.order.insert(0, id.clone());
-        self.rows.insert(id.clone(), row);
+        self.rows.insert(row);
         self.changes.chats.insert(id.clone(), Unsaved::New);
         self.save_soon();
         cx.notify();
@@ -785,15 +788,10 @@ impl Workspace {
 
     /// These chats are gone: the app deleted them, as this window asked, or never had them.
     fn let_go(&mut self, ids: &[SharedString], cx: &mut Context<Self>) {
-        let gone: Vec<SharedString> = ids
-            .iter()
-            .filter(|id| self.rows.remove(*id).is_some())
-            .cloned()
-            .collect();
+        let gone = self.rows.remove(ids);
         if gone.is_empty() {
             return;
         }
-        self.order.retain(|id| !gone.contains(id));
         self.recent.retain(|(id, _)| !gone.contains(id));
         self.deleted.extend(gone.iter().cloned());
         for id in &gone {
@@ -927,8 +925,7 @@ impl Workspace {
             }
             self.adopted.insert(id.clone(), file);
             let Some(copy) = copy else {
-                if self.rows.remove(&id).is_some() {
-                    self.order.retain(|known| *known != id);
+                if self.rows.holds(&id) {
                     self.recent.retain(|(known, _)| *known != id);
                     self.lose(&id, cx);
                     removed.push(id);
@@ -964,17 +961,18 @@ impl Workspace {
                 (_, Copy::Listed(row)) => (Some(row), None),
             };
             let Some(row) = row else {
-                if let Some((known, same)) = self.rows.get_mut(&id).zip(same) {
+                if let Some((known, same)) = self.rows.get(&id).zip(same) {
+                    let mut known = known.clone();
                     known.complete(same);
+                    self.rows.insert(known);
                 }
                 cx.emit(Told::Read(id));
                 continue;
             };
-            if self.rows.insert(id.clone(), row).is_none() {
-                self.order.insert(0, id.clone());
-            }
+            self.rows.insert(row);
             chats.push(id);
         }
+        self.rows.remove(&removed);
         if let Some(index) = taken.index {
             if self.changes.index {
                 self.waiting.settings = true;
@@ -1027,15 +1025,17 @@ impl Workspace {
         let installation = index.remove("installation");
         self.installation = installation.and_then(|here| serde_json::from_value(here).ok());
         let chats: Vec<Saved> = super::read::json(&chats.to_string()).unwrap_or_default();
+        let mut rows: Vec<Row> = self.rows.iter().cloned().collect();
         for saved in chats {
-            let id: SharedString = saved.head["id"].as_str().unwrap_or("").to_owned().into();
             let chat = cx.new(|_| Chat::default());
             chat.update(cx, |chat, _| chat.take(saved.into(), |_| false));
-            self.order.push(id.clone());
-            self.rows.insert(id.clone(), chat.read(cx).row());
-            self.whole.insert(id.clone(), chat.downgrade());
-            self.recent.push_back((id, chat));
+            let row = chat.read(cx).row();
+            self.whole.insert(row.id.clone(), chat.downgrade());
+            self.recent.push_back((row.id.clone(), chat));
+            rows.retain(|known| known.id != row.id);
+            rows.push(row);
         }
+        self.rows = Rows::of(rows);
         self.index = Index::new(index);
         self.phase = Phase::Ready;
         cx.emit(Told::Opened);
@@ -1129,7 +1129,7 @@ impl Workspace {
         Sending {
             client: self.client.clone(),
             index: self.index.raw().clone(),
-            order: self.order.clone(),
+            order: self.rows.ids(),
             changed: changes.index,
             changes: chats.collect(),
             adopted: std::mem::take(&mut self.adopted),
@@ -1141,7 +1141,7 @@ impl Workspace {
     /// One is made in a while where nothing else asks for one before.
     fn unsent(&mut self, sending: Sending, cx: &mut Context<Self>) {
         for (id, unsaved, _) in sending.changes {
-            if self.rows.contains_key(&id) {
+            if self.rows.holds(&id) {
                 let waits = self.changes.chats.entry(id).or_insert(unsaved);
                 if unsaved == Unsaved::New {
                     *waits = Unsaved::New;
@@ -1488,12 +1488,7 @@ async fn add_saved(
         if sent.is_err() {
             workspace.unsent(sending, cx);
         } else {
-            for (at, row) in rows.into_iter().enumerate() {
-                let id = row.id.clone();
-                if workspace.rows.insert(id.clone(), row).is_none() {
-                    workspace.order.insert(at, id);
-                }
-            }
+            workspace.rows.add(rows);
             if workspace.index.change(change) {
                 cx.emit(Told::Settings);
             }

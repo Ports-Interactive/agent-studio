@@ -39,7 +39,13 @@ const calls = async (page: Page, op: string) =>
   );
 const requests = (page: Page) =>
   page.evaluate(() => (window as any).runRequests ?? []) as Promise<
-    { runId: string; conversationId: string; location?: { path: string }; mentions?: unknown }[]
+    {
+      runId: string;
+      conversationId: string;
+      location?: { path: string };
+      worktree?: unknown;
+      mentions?: unknown;
+    }[]
   >;
 const saved = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace')!));
@@ -86,6 +92,17 @@ async function open(page: Page, found: unknown = repository) {
   await page.goto('/');
   await keep(page, 'test-repository', found);
   await chooseTestFolder(page);
+}
+// Has new worktrees kept in another folder from now on, and comes back to the chat.
+async function keepElsewhere(page: Page) {
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  const section = page.getByRole('region', { name: 'Worktrees', exact: true });
+  await section.getByRole('button', { name: 'Change', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Choose a folder' });
+  await dialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await settings.click();
 }
 // Starts a chat in a worktree of its own and ends its first reply.
 async function startApart(page: Page, text: string) {
@@ -181,6 +198,90 @@ test('a new chat starts in a worktree of its own, made from the branch chosen', 
   await folder(page).click();
   await page.getByRole('option', { name: 'Standalone', exact: true }).click();
   await expect(branch(page)).toHaveCount(0);
+});
+
+test('a new chat shows as it is sent, before its worktree is there', async ({ page }) => {
+  // Its computer says where a worktree goes, as every one from 2.0.5 on.
+  const apart = { before: `${worktrees}\\`, after: '\\app' };
+  await open(page, { ...repository, apart });
+  await chooseBranch(page, 'develop');
+  await chooseWorktree(page);
+  // Nothing is asked of the folder from here on, or it would wait for good.
+  await page.evaluate(() => ((window as any).holdRepository = ['branches', 'create', 'switch']));
+  const asked = (await calls(page, 'branches')).length;
+  await composer(page).fill('Fix the login page, please!');
+  await send(page).click();
+  await expect(page.getByTestId('message').first()).toContainText('Fix the login page, please!');
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  await expect(page.getByText('Making the worktree…')).toHaveCount(0);
+  expect(await calls(page, 'create')).toEqual([]);
+  expect((await calls(page, 'branches')).length).toBe(asked);
+  // Its reply goes with what it is to have, and has it made where the chat works.
+  const [request] = await requests(page);
+  const called = `fix-the-login-page-please-${request.conversationId.slice(0, 6)}`;
+  const made = {
+    id: request.conversationId,
+    folder: studio,
+    branch: `agent-studio/${called}`,
+    base: 'develop',
+  };
+  expect(request.location?.path).toBe(`${worktrees}\\${called}\\app`);
+  expect(request.worktree).toEqual(made);
+  await finish(page, request.runId);
+  await expect.poll(async () => (await saved(page)).conversations[0]?.worktree).toEqual(made);
+  expect((await saved(page)).conversations[0].location.path).toBe(request.location?.path);
+  // The list has it under the folder it was started in.
+  expect(await folders(page)).toEqual(['studio']);
+});
+
+test('a new chat goes where worktrees are kept once Settings changed that', async ({ page }) => {
+  const kept = (folder: string) => ({ ...repository, apart: { before: `${folder}\\`, after: '' } });
+  await open(page, kept('D:\\Trees\\studio'));
+  await chooseWorktree(page);
+  await keep(page, 'test-repository', kept(worktrees));
+  await keepElsewhere(page);
+  await composer(page).fill('Fix it');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect((await requests(page))[0].location?.path).toContain(`${worktrees}\\fix-it-`);
+});
+
+test('the branch last chosen holds as Settings changes where worktrees are kept', async ({
+  page,
+}) => {
+  await open(page);
+  await chooseBranch(page, 'develop');
+  await expect
+    .poll(async () => Object.values((await saved(page)).preferences.branchByFolder ?? {}))
+    .toEqual([{ branch: 'develop', on: 'main' }]);
+  await page.reload();
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  // Its folder cannot be read just then: what is known of its branches is as good as before.
+  await keep(page, 'test-repository-errors', { branches: 'Git did not answer.' });
+  await keepElsewhere(page);
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  await composer(page).fill('In the folder');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect((await requests(page))[0].location?.path).toBe(studio);
+  expect(await calls(page, 'switch')).toEqual([
+    expect.objectContaining({ path: studio, branch: 'develop' }),
+  ]);
+});
+
+test('a worktree chosen is not passed over where its folder could not be read', async ({ page }) => {
+  await open(page);
+  await chooseWorktree(page);
+  // Nothing is known of another folder, whose computer cannot read it.
+  await keep(page, 'test-repository-errors', { branches: 'Git is not installed on this computer.' });
+  await page.reload();
+  await expect(composer(page)).toBeVisible();
+  await chooseTestFolder(page);
+  await composer(page).fill('At once');
+  await send(page).click();
+  await expect(page.getByText('Git is not installed on this computer.')).toBeVisible();
+  await expect(composer(page)).toHaveValue('At once');
+  expect(await requests(page)).toEqual([]);
 });
 
 test('a chat on another branch puts its folder on it, with its changes stashed or not', async ({
@@ -382,6 +483,22 @@ test('a branch another worktree has is worked on there', async ({ page }) => {
   await expect(
     composerRow(page).getByRole('img', { name: 'Worktree · fix-login', exact: true }),
   ).toHaveAttribute('title', 'Worktree · fix-login\nC:\\Projects\\studio-login');
+  // One Agent Studio makes for another chat is shared with that.
+  const id = '3f2a9c1e-5b7d-4e21-9a40-c1d2e3f4a5b6';
+  const path = 'C:\\Projects\\studio-login';
+  await keep(page, 'test-switched', { '': { result: 'elsewhere', path, id, base: 'develop' } });
+  await finish(page, (await requests(page))[0].runId);
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await chooseBranch(page, 'fix-login');
+  await composer(page).fill('Go on with it too');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  expect((await requests(page))[1].worktree).toEqual({
+    id,
+    folder: studio,
+    branch: 'fix-login',
+    base: 'develop',
+  });
 });
 
 test('a start that fails keeps the message, and one given up leaves nothing', async ({ page }) => {

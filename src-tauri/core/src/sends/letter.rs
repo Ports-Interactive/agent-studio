@@ -247,6 +247,7 @@ pub fn compose(
         "goal": letter.goal,
         "review": letter.review,
         "location": location,
+        "worktree": parsed(field("worktree")),
         "accountSwitch": earlier.account_switch,
         "forked": truthy(parsed(field("forked")).as_ref()),
         "forkedFrom": parsed(field("forkedFrom")).unwrap_or_else(|| json!([])),
@@ -621,6 +622,18 @@ mod tests {
         assert_eq!(planned.reply["settings"], chosen);
         assert_eq!(planned.request.agent.reasoning, "low");
         assert_eq!(planned.written["agent"], chosen);
+        assert!(request.own_worktree.is_none());
+        // The worktree it asked for goes with it, for its computer to make as the reply begins.
+        chat["worktree"] = json!({"id": id(8), "folder": "C:/project", "branch": "agent-studio/x",
+            "base": "main"});
+        let made = composed(&chat, &letter(Some(said(3, "Go on"))));
+        let own = made.request.own_worktree.unwrap();
+        assert_eq!((own.id, own.base), (Some(id(8)), Some("main".into())));
+        assert_eq!(
+            (&*own.folder, &*own.branch),
+            ("C:/project", "agent-studio/x")
+        );
+        assert_eq!(made.written["worktree"], chat["worktree"]);
         // A Standalone chat names no folder.
         chat["location"]["path"] = "".into();
         assert!(composed(&chat, &letter(Some(said(3, "x"))))

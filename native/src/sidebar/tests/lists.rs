@@ -263,7 +263,11 @@ fn the_lists_are_drawn_again_as_what_they_tell_of_changes(cx: &mut TestAppContex
             workspace.change_chat("third", archive, cx);
         });
     };
-    assert_eq!(drawn_after(away, cx), all[..2]);
+    assert_eq!(
+        drawn_after(away, cx),
+        [""; 0],
+        "the others show what they did"
+    );
     let opens = |cx: &mut App| go(Place::Chat("second".into()), cx);
     assert_eq!(drawn_after(opens, cx), all[..2]);
     let builds = |cx: &mut App| {
@@ -272,7 +276,7 @@ fn the_lists_are_drawn_again_as_what_they_tell_of_changes(cx: &mut TestAppContex
         let told = json!({ "works": [work] });
         cx.model().client.clone().tell("studio-pc", &told, cx);
     };
-    assert_eq!(drawn_after(builds, cx), all[..2]);
+    assert_eq!(drawn_after(builds, cx), all[..1]);
     let watches = |cx: &mut App| {
         let run = json!({ "id": "m", "runId": "first-run", "kind": "monitor", "label": "Watch it",
             "elapsedMs": 1 });
@@ -281,8 +285,8 @@ fn the_lists_are_drawn_again_as_what_they_tell_of_changes(cx: &mut TestAppContex
         let event = agent_studio_core::background_work::EVENT;
         cx.model().client.clone().tell(event, &told, cx);
     };
-    assert_eq!(drawn_after(watches, cx), all[..2]);
-    assert_eq!(drawn_after(super::super::look_again, cx), all[..2]);
+    assert_eq!(drawn_after(watches, cx), all[..1]);
+    assert_eq!(drawn_after(super::super::look_again, cx), [""; 0]);
     let history = |cx: &mut App| {
         lists(cx).update(cx, |lists, cx| {
             lists.show(crate::sidebar::state::Scope::History, cx);

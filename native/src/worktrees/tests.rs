@@ -3,9 +3,10 @@
 use super::*;
 use crate::{
     kit,
-    model::{HasModel, Location, Mention, Model, Place, Start, staged::Staged},
+    model::{HasModel, Location, Mention, Model, Place, Start, settings::Worktree, staged::Staged},
     testing::{click, described, focused, keys, place, settle, stage},
 };
+use futures::FutureExt as _;
 use gpui_kit::{AnyView, IntoElement as _, TestAppContext, VisualTestContext};
 use serde_json::{Map, Value, json};
 use std::{
@@ -26,6 +27,13 @@ fn repository() -> Value {
             { "name": "main" },
         ],
     })
+}
+
+/// The same, whose computer says where a chat's worktree of the folder goes.
+fn telling() -> Value {
+    let mut repository = repository();
+    repository["apart"] = json!({ "before": r"D:\trees\studio\", "after": r"\app" });
+    repository
 }
 
 /// A chat in `path`, with the worktree of the id given.
@@ -226,6 +234,36 @@ impl Opened<'_> {
             next.update(cx, |next, cx| next.change_scratch(&id, change, cx));
         });
         settle(self.cx);
+    }
+
+    /// Goes to a new chat in a folder this window has read nothing of yet, whose computer does not answer
+    /// before it is let to. `keep` sets what is known of the folder by its key.
+    fn in_an_unread_folder(
+        &mut self,
+        keep: impl FnOnce(&mut Map<String, Value>, String),
+    ) -> SharedString {
+        let folder = Location {
+            computer_id: "pc".into(),
+            environment_id: "win".into(),
+            path: r"C:\Projects\atlas".into(),
+            ..Location::default()
+        };
+        let (key, path) = (folder.key(), folder.path.clone());
+        self.staged.holds("manage_repository");
+        self.cx.update(|_, cx| {
+            let model = cx.model().clone();
+            model.workspace.update(cx, |workspace, cx| {
+                workspace.change_settings(|raw| keep(raw, key), cx);
+            });
+            let start = Start {
+                location: Some(folder),
+                ..Start::default()
+            };
+            model.next.update(cx, |next, cx| next.start(start, cx));
+        });
+        settle(self.cx);
+        assert!(!self.shows("start/branch"));
+        path
     }
 
     /// Goes to another new chat.
@@ -433,32 +471,10 @@ fn a_message_sent_before_the_repository_was_read_waits_for_where_its_chat_starts
 ) {
     let mut app = open(vec![], cx);
     let folder = moves(&app.staged);
-    // A new chat in another folder, of which nothing was read in this window yet.
-    let other = Location {
-        computer_id: "pc".into(),
-        environment_id: "win".into(),
-        path: r"C:\Projects\atlas".into(),
-        ..Location::default()
-    };
-    let (key, path) = (other.key(), other.path.clone());
-    app.staged.holds("manage_repository");
-    app.cx.update(|_, cx| {
-        let model = cx.model().clone();
-        let keep = |raw: &mut Map<String, Value>| {
-            let last = json!({ "branch": "develop", "on": "main" });
-            raw["preferences"]["branchByFolder"] = json!({ key: last });
-        };
-        model
-            .workspace
-            .update(cx, |workspace, cx| workspace.change_settings(keep, cx));
-        let start = Start {
-            location: Some(other),
-            ..Start::default()
-        };
-        model.next.update(cx, |next, cx| next.start(start, cx));
+    let path = app.in_an_unread_folder(|raw, key| {
+        let last = json!({ "branch": "develop", "on": "main" });
+        raw["preferences"]["branchByFolder"] = json!({ key: last });
     });
-    settle(app.cx);
-    assert!(!app.shows("start/branch"));
     let told = app.prepares("At once");
     assert!(told.borrow().is_none(), "it waits for the reading");
     app.staged.lets_go("manage_repository");
@@ -468,6 +484,101 @@ fn a_message_sent_before_the_repository_was_read_waits_for_where_its_chat_starts
     let switched = json!({ "op": "switch", "path": path, "branch": "develop" });
     assert_eq!(app.calls("switch"), [switched]);
     assert_eq!(*folder.lock().unwrap(), "develop");
+}
+
+/// The chat shows as it is sent, and its worktree is made as its first reply begins.
+#[gpui_kit::test]
+fn a_new_chat_starts_at_once_where_its_worktree_is_to_be(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    answers(&app.staged, json!({ "branches": telling() }));
+    app.comes_back();
+    app.click("start/worktree");
+    // Its start is known before anything else goes on in the window, and nobody is asked for it.
+    let starts = |app: &mut Opened| {
+        let asked = app.staged.asked("manage_repository").len();
+        let text = "Fix the login page, please!";
+        let start = app.cx.update(|_, cx| prepare(text, cx).now_or_never());
+        settle(app.cx);
+        assert_eq!(app.staged.asked("manage_repository").len(), asked);
+        start.expect("it waits for nothing").unwrap().unwrap()
+    };
+    let goes = |start: Prepared, base: Option<&str>| {
+        let id = start.id.unwrap();
+        let called = format!("fix-the-login-page-please-{}", &id.replace('-', "")[..6]);
+        let path = format!(r"D:\trees\studio\{called}\app");
+        assert_eq!(start.location.path, path);
+        assert_eq!(start.location.environment_id, "win");
+        let own = Worktree {
+            id: Some(id),
+            folder: STUDIO.into(),
+            branch: format!("agent-studio/{called}").into(),
+            base: base.map(|base| base.to_owned().into()),
+        };
+        assert_eq!(start.worktree, Some(own));
+    };
+    goes(starts(&mut app), Some("main"));
+    app.chooses("develop");
+    goes(starts(&mut app), Some("develop"));
+    assert!(app.cx.update(|_, cx| preparing(cx)).is_none());
+    // A folder on no branch gives its commit.
+    app.another();
+    let mut loose = telling();
+    (loose["current"], loose["commit"]) = (Value::Null, "a1b2c3d".into());
+    loose["branches"] = json!([{ "name": "main" }]);
+    answers(&app.staged, json!({ "branches": loose }));
+    app.comes_back();
+    goes(starts(&mut app), None);
+}
+
+#[gpui_kit::test]
+fn a_worktree_chosen_is_not_passed_over_where_its_folder_was_yet_to_be_read(
+    cx: &mut TestAppContext,
+) {
+    let mut app = open(vec![], cx);
+    let folder = app.in_an_unread_folder(|raw, key| {
+        raw["preferences"]["worktreeFolders"] = json!([key]);
+    });
+    // Its repository cannot be read, twice: it does not start without the worktree, and says why.
+    let told = app.prepares("At once");
+    let why = "Git is not installed on this computer.";
+    for _ in 0..2 {
+        assert!(told.borrow().is_none(), "it waits for the reading");
+        app.staged.release("manage_repository", Err(why.into()));
+        settle(app.cx);
+    }
+    assert_eq!(answered(&told), Err(why.into()));
+    assert!(app.cx.update(|_, cx| preparing(cx)).is_none());
+    // Once it can, that is all its start waits for.
+    let told = app.prepares("At once");
+    app.staged.release("manage_repository", Ok(telling()));
+    settle(app.cx);
+    let start = answered(&told).unwrap().unwrap();
+    assert!(start.location.path.starts_with(r"D:\trees\studio\at-once-"));
+    assert_eq!(start.worktree.unwrap().folder, folder);
+    assert!(app.calls("create").is_empty());
+}
+
+/// Settings has worktrees kept in another folder, and this one cannot be read again just then: what is known
+/// of its branches is as good as before.
+#[gpui_kit::test]
+fn the_branch_last_chosen_holds_as_worktrees_go_elsewhere(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.chooses("develop");
+    app.another();
+    answers(&app.staged, json!({ "branches": "Git did not answer." }));
+    app.cx.update(|_, cx| moved(cx));
+    settle(app.cx);
+    assert_eq!(app.starts(), "On develop");
+    let start = answered(&app.prepares("In the folder")).unwrap().unwrap();
+    assert_eq!((&*start.location.path, start.worktree), (STUDIO, None));
+    let switched = json!({ "op": "switch", "path": STUDIO, "branch": "develop" });
+    assert_eq!(app.calls("switch"), [switched]);
+    // Nobody knows where a worktree goes, so its computer makes it first, or says why not.
+    app.another();
+    app.click("start/worktree");
+    let start = answered(&app.prepares("Fix it")).unwrap().unwrap();
+    assert_eq!(app.calls("create")[0]["branch"], "develop");
+    assert_eq!(start.location.path, r"C:\data\fix-it-1a2b3c");
 }
 
 #[gpui_kit::test]
@@ -549,6 +660,15 @@ fn a_branch_another_worktree_has_is_worked_on_there(cx: &mut TestAppContext) {
         (&*worktree.folder, &*worktree.branch),
         (STUDIO, "fix-login")
     );
+    // One Agent Studio makes for another chat is shared with that.
+    app.another();
+    let of = json!({ "result": "elsewhere", "path": there, "id": "w1", "base": "develop" });
+    answers(&app.staged, json!({ "switch": of }));
+    app.changes(|scratch| scratch.branch = Some("fix-login".into()));
+    let start = answered(&app.prepares("Go on with it")).unwrap().unwrap();
+    let worktree = start.worktree.unwrap();
+    assert_eq!(worktree.id.as_deref(), Some("w1"));
+    assert_eq!(worktree.base.as_deref(), Some("develop"));
 }
 
 #[gpui_kit::test]

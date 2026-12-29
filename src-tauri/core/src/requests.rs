@@ -4,7 +4,7 @@
 //! sign-in and letting a chat's CLI go. Each resolves the account's profile and runs under it.
 use crate::{
     context, folder_icons, folders, live_output, live_usage, mentions, models, pool, profiles,
-    providers, runner, sends, sign_in, titles, tool_output, undo, usage, App,
+    providers, runner, sends, sign_in, titles, tool_output, undo, usage, worktrees::making, App,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
@@ -51,6 +51,7 @@ pub async fn mentions(
     query: String,
 ) -> Result<mentions::Results, String> {
     let profile = chat_profile(&app, &provider, Some(&connection), location.as_ref())?;
+    making::ready_at(&app, location.as_ref()).await;
     profiles::scope(
         profile,
         mentions::read(app, provider, location, conversation, kind, query),
@@ -72,6 +73,7 @@ pub async fn context(
     quick: bool,
 ) -> Result<context::ContextSnapshot, String> {
     let profile = chat_profile(&app, &provider, connection.as_deref(), location.as_ref())?;
+    making::ready_at(&app, location.as_ref()).await;
     profiles::scope(
         profile,
         context::read(app, provider, model, location, conversation, forked, quick),

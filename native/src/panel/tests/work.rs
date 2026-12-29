@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     panel::when,
-    testing::{described, told_now, wheel},
+    testing::{described, presses_aloud, told_now, wheel},
 };
 
 fn agents() -> Value {
@@ -101,6 +101,40 @@ fn its_instruments_sum_the_chat_up_and_lead_on(cx: &mut TestAppContext) {
     assert_eq!(desk.at(), (Tab::Changes, None));
     // The tabs say how much they hold.
     desk.is_read("Changes 3");
+}
+
+/// What goes on in the chat, and in every other, has the panel made again, of which only what shows otherwise is drawn.
+#[gpui_kit::test]
+fn what_changes_draws_its_own_part_of_the_panel_alone(cx: &mut TestAppContext) {
+    let mut replies = worked();
+    let runs = json!({ "createdAt": "2026-12-22T14:59:30.000Z", "status": "running",
+        "durationMs": null, "blocks": [] });
+    replies.as_array_mut().unwrap().push(reply("three", runs));
+    let desk = open(replies, cx);
+    let cx = desk.cx;
+    let drew = |change: fn(&mut App), cx: &mut VisualTestContext| {
+        crate::ui::drawn();
+        cx.update(|_, cx| change(cx));
+        cx.run_until_parked();
+        let drew = crate::ui::drawn();
+        assert!(drew.contains_key("panel"), "{drew:?}");
+        drew.get("panel/part").copied().unwrap_or(0)
+    };
+    let news = |cx: &mut App| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |_, cx| cx.notify());
+    };
+    assert_eq!(drew(news, cx), 0);
+    let second = |cx: &mut App| {
+        let clock = cx.model().clock.clone();
+        clock.update(cx, |clock, cx| clock.put(NOW + 1000, cx));
+    };
+    let parts = drew(second, cx);
+    assert!(
+        (1..3).contains(&parts),
+        "what it does now, and its time: {parts}"
+    );
+    settle(cx);
 }
 
 /// Older chats name what they changed without its lines: their number says so, where +0 said that nothing came.
@@ -859,6 +893,56 @@ fn a_message_leads_to_no_other_chat_than_its_own(cx: &mut TestAppContext) {
             .any(|line| line.contains("Review of the wind")),
         "{disabled:#?}"
     );
+}
+
+/// One its agent wrote to by a name leads to the chat that has that name by now, though nothing it shows is another.
+#[gpui_kit::test]
+fn a_message_leads_to_the_chat_that_has_its_name_now(cx: &mut TestAppContext) {
+    let sent = mailed(
+        "sent",
+        "sendMessage",
+        "Review the wind",
+        "Go on.",
+        json!({}),
+    );
+    let chats = vec![
+        chat(
+            "first",
+            "First",
+            json!([reply("one", json!({ "blocks": [sent] }))]),
+        ),
+        chat("the-wind", "Review the wind", json!([])),
+        chat("the-tide", "Review the tide", json!([])),
+    ];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let desk = open_with(workspace(chats, json!({})), "first", |_| {}, nothing, cx);
+    let cx = desk.cx;
+    let row = "Review the wind Go on.";
+    assert!(reads(cx).contains(&format!("Button {row}")));
+    let texts = |cx: &mut VisualTestContext| cx.update(|window, _| window.drawn_texts());
+    let before = texts(cx);
+    // Both are called so for a moment, in which it leads to the first of them.
+    for (id, title) in [
+        ("the-tide", "Review the wind"),
+        ("the-wind", "It was reviewed"),
+    ] {
+        let renamed = cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |workspace, _| {
+                workspace.edit_chat(id, move |chat| {
+                    chat["title"] = title.into();
+                    Ok(())
+                })
+            })
+        });
+        drop(renamed);
+        cx.run_until_parked();
+    }
+    assert_eq!(texts(cx), before);
+    // The pointer would come to it first, which has it drawn anew.
+    presses_aloud(row, cx);
+    let place = cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    assert_eq!(place, Place::Chat("the-tide".into()));
 }
 
 /// A chat hears from others between its replies too: from the one that started it, and from a session of Claude

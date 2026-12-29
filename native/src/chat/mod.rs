@@ -100,6 +100,10 @@ pub struct Piece {
     says: Option<Says>,
     /// The message whose pointed reader sees more of it (`shows_more`).
     points: Option<SharedString>,
+    /// Its version tells what is open of the work it shows, and what the calls of that returned
+    /// (`work::generation_of`): it stays as it was drawn while others are opened, and as what others returned
+    /// arrives, which comes one after another as a chat scrolls over much work.
+    told_of_work: bool,
     /// It is moved as it was drawn while the chat scrolls (`slides`).
     slides: bool,
     /// It grows at its end by itself, which is what its reader has it open for (`goes_on`).
@@ -155,6 +159,7 @@ impl Piece {
             draw: Rc::new(draw),
             says: None,
             points: None,
+            told_of_work: false,
             slides: false,
             goes_on: false,
             text: None,

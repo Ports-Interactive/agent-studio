@@ -120,6 +120,13 @@ fn keep_samples(data: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Has this thread's windows know of no key that is held. They begin with those that somebody holds elsewhere just
+/// then, and hear of none let go of: with Shift a wheel turns sideways for as long as they are there.
+fn lets_go_of_keys() {
+    // SAFETY: this thread's own keyboard state.
+    unsafe { SetKeyboardState([0u8; 256].as_ptr()) };
+}
+
 /// A window that shows a scene.
 pub struct Stage {
     window: WindowHandle<Root>,
@@ -163,6 +170,7 @@ impl Stage {
             }),
             // As the app's own.
             inactive_frame_interval: None,
+            low_power_frame_interval: None,
             ..WindowOptions::default()
         };
         let native = Rc::new(Cell::new(None));
@@ -185,6 +193,7 @@ impl Stage {
         let native = native.get().with_context(|| {
             format!("the display is at {display}: run it with --scale {display}")
         })?;
+        lets_go_of_keys();
         Ok(Self {
             window,
             native,
@@ -433,8 +442,7 @@ impl Stage {
         self.rest(60, cx).await;
         self.post(focused, WM_KEYUP, usize::from(key), details | 0xc000_0000);
         self.rest(60, cx).await;
-        // SAFETY: as above.
-        unsafe { SetKeyboardState([0u8; 256].as_ptr()) };
+        lets_go_of_keys();
     }
 
     /// Types into whatever has the keyboard.

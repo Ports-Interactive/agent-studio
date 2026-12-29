@@ -29,6 +29,19 @@ fn repositories(app: &Staged) {
     });
 }
 
+/// The same of a computer that says first where a worktree goes, as each does from 2.0.5 on.
+fn telling(app: &Staged) {
+    repositories(app);
+    app.answers("manage_repository", |asked| {
+        Ok(match asked["request"]["op"].as_str() {
+            Some("branches") => json!({ "repository": true, "current": "main",
+                "default": "main", "branches": [{ "name": "main" }],
+                "apart": { "before": "C:\\data\\", "after": "\\app" } }),
+            _ => Value::Null,
+        })
+    });
+}
+
 /// A new chat that starts in a worktree of its own.
 fn apart(stand: &mut Stand) -> SharedString {
     let id = stand.cx.update(|_, cx| {
@@ -62,6 +75,43 @@ fn a_new_chat_begins_in_the_worktree_made_for_it(cx: &mut TestAppContext) {
     let mention = &stand.sent()[0]["message"]["mentions"][0];
     assert_eq!(mention["path"], "C:\\data\\made/src/my file.ts");
     assert!(stand.scratches().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_new_chat_shows_before_its_worktree_is_there(cx: &mut TestAppContext) {
+    let mut stand = open_with(workspace(vec![]), Place::NewChat, telling, cx);
+    apart(&mut stand);
+    // Whatever is asked of the folder from here on is not answered.
+    stand.app.holds("manage_repository");
+    stand.click("message");
+    stand.types("Fix @src");
+    stand.press("tab");
+    stand.click("send");
+    let chat = chat_of(stand.place());
+    let kept = stand.app.chat(&chat).unwrap();
+    let branch = kept["worktree"]["branch"].as_str().unwrap();
+    let called = branch.strip_prefix("agent-studio/").unwrap();
+    assert!(
+        called.starts_with("fix-") && called.ends_with(&chat[..6]),
+        "{called}"
+    );
+    assert_eq!(kept["worktree"]["id"], *chat);
+    assert_eq!(kept["worktree"]["base"], "main");
+    let path = format!("C:\\data\\{called}\\app");
+    assert_eq!(kept["location"]["path"], path);
+    // Its message went, with the files it names in the worktree, and its reply runs.
+    let mention = &stand.sent()[0]["message"]["mentions"][0];
+    assert_eq!(mention["path"], format!("{path}/src/my file.ts"));
+    let runs = |cx: &App| {
+        let row = cx.model().workspace.read(cx).row(&chat);
+        row.is_some_and(|row| row.running().is_some())
+    };
+    assert!(stand.cx.update(|_, cx| runs(cx)));
+    assert!(stand.scratches().is_empty());
+    // What is written meanwhile is the next message.
+    stand.fill("And test it");
+    stand.press("enter");
+    assert_eq!(stand.queued(), ["And test it"]);
 }
 
 #[gpui_kit::test]

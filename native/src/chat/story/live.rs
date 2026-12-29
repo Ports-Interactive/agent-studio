@@ -245,8 +245,8 @@ fn step(does: &Does, changed: Option<(usize, usize)>, cx: &mut App) -> El {
 
 /// What goes on beside the step it is at: the agents that help it, and its work in the background.
 fn beside(of: &Of, cx: &mut App) -> Option<String> {
-    let rows = cx.model().workspace.read(cx).rows();
-    let chats = rows.filter(|row| {
+    let rows = cx.model().workspace.read(cx).all();
+    let chats = rows.started().filter(|row| {
         let by = row.started_by.as_ref();
         by.is_some_and(|by| by.chat_id == of.chat_id) && row.running().is_some()
     });

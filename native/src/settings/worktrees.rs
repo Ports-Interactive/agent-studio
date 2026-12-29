@@ -5,6 +5,7 @@ use crate::{
     chat::{FolderAsk, ask_for_folder},
     kit::{el, opt, soft},
     model::{HasModel, Location, settings::Environment},
+    worktrees,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window,
@@ -28,12 +29,14 @@ pub(super) struct Worktrees {
 }
 
 /// Keeps new worktrees in `folder` from now on, or in app data.
-fn save(
-    folder: Option<SharedString>,
-    cx: &App,
-) -> impl Future<Output = Result<Folder, String>> + use<> {
+fn save(folder: Option<SharedString>, cx: &mut App) -> Task<Result<Folder, String>> {
     let client = &cx.model().client;
-    client.call("set_worktree_folder", json!({ "folder": folder }))
+    let saved = client.call("set_worktree_folder", json!({ "folder": folder }));
+    cx.spawn(async move |cx| {
+        let folder = saved.await?;
+        cx.update(worktrees::moved);
+        Ok(folder)
+    })
 }
 
 impl Worktrees {

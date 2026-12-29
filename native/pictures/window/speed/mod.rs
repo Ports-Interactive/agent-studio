@@ -5,6 +5,7 @@
 //!
 //! The app behind it reads and saves the copy and does nothing else: a stand-in answers every other
 //! call, and plays the replies.
+mod busy;
 mod flows;
 pub mod heap;
 mod pages;
@@ -15,7 +16,7 @@ use crate::window::Stage;
 use agent_studio_core::{App as Core, device_settings, manage_states};
 use agent_studio_native::{
     assets::Assets,
-    chat::{Of, forget_place},
+    chat::{self, Of, forget_place},
     client::Client,
     frame, look,
     model::{HasModel, Model, Place, Reading, staged::Staged},
@@ -23,7 +24,7 @@ use agent_studio_native::{
     shell::Shell,
     sidebar, ui,
     web::{self, Browser, Live, Opening},
-    window::bind_keys,
+    window::{bind_keys, draws_news_in_turns},
     work,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
@@ -63,6 +64,9 @@ const PARTS: &[&str] = &[
     "wheel",
     "wheel-largest",
     "wheel-work",
+    "wheel-busy",
+    "busy",
+    "news",
     "text",
     "calls",
     "sub-chats",
@@ -91,7 +95,22 @@ const PARTS: &[&str] = &[
     "refresh",
     "long-reply",
     "many-chats",
+    // Last: something listens from then on.
+    "wheel-heard",
 ];
+
+/// How far the chat that shows is short of its end, in pixels.
+fn left(cx: &mut AsyncApp) -> f64 {
+    let stands = cx.update(|cx| chat::stands(cx));
+    stands.map_or(f64::NAN, |(left, _)| left)
+}
+
+/// What was `told` of a wheel that moved the chat, by `went` pixels at most: a box in it that scrolls by itself takes
+/// all the turns where the first one found that beneath the pointer.
+fn moved(told: Value, went: f64) -> Result<Value> {
+    ensure!(went > 300., "the wheel moved the chat by {went} pixels");
+    Ok(told)
+}
 
 /// Pages show nothing here.
 struct NoPages;
@@ -137,6 +156,7 @@ pub fn run(does: &[String], folder: PathBuf, scale: f32) -> Result<()> {
         let model = Model::new(client, kept, cx);
         cx.set_global(model.clone());
         drop(sidebar::begin(cx));
+        draws_news_in_turns(cx);
         set_trace_enabled(true);
         cx.spawn(async move |cx| {
             let done = async {
@@ -283,6 +303,10 @@ impl Real {
             "wheel" => one(self.wheel(part, &self.long, cx).await?),
             "wheel-largest" => one(self.wheel(part, &self.largest, cx).await?),
             "wheel-work" => one(self.wheels_over_work(part, cx).await?),
+            "wheel-busy" => one(self.beside_others(part, true, cx).await?),
+            "busy" => one(self.beside_others(part, false, cx).await?),
+            "news" => self.hears_of_each(part, cx).await,
+            "wheel-heard" => one(self.wheels_heard(part, cx).await?),
             "lists" => one(self.lists(part, cx).await?),
             "places" => one(self.places(part, cx).await?),
             "customize" => one(self.customizes(part, cx).await?),
@@ -314,7 +338,10 @@ impl Real {
             "marks" | "covered" | "minimized" | "hidden" => self.rests(part, true, cx).await,
             "idle" => self.rests(part, false, cx).await,
             "refresh" => one(self.refreshes(part, cx).await?),
-            _ => Err(anyhow!("it cannot do {part}")),
+            _ => match part.split_once('=') {
+                Some(("wheel", chat)) => one(self.wheels_over(part, chat, cx).await?),
+                _ => Err(anyhow!("it cannot do {part}")),
+            },
         }
     }
 
@@ -351,13 +378,15 @@ impl Real {
         let at = [1200., 600.];
         self.stage.point_at(at, cx).await;
         let watching = Watching::begin(&self.stage, true, cx)?;
+        let (from, mut went) = (left(cx), 0_f64);
         for way in [-1, 1] {
             for _ in 0..50 {
                 self.stage.wheel(at, way);
                 self.stage.rest(40, cx).await;
             }
+            went = went.max((left(cx) - from).abs());
         }
-        Ok(watching.end(part))
+        moved(watching.end(part), went)
     }
 
     /// The wheel over a chat of much work, all of which its reader opened in its last replies.
@@ -482,8 +511,36 @@ impl Real {
             let asked = staged.asked("follow_run");
             asked.iter().any(|asked| asked["runId"] == *runs)
         };
-        self.stage.until("the reply", cx, follows).await?;
+        if let Err(error) = self.stage.until("the reply", cx, follows).await {
+            // It is not to go on beside what is measured next, though nobody follows it.
+            let _ = self.is_over(chat, run, cx).await;
+            return Err(error);
+        }
         Ok(run)
+    }
+
+    /// Ends a reply this began, in its chat as it is saved too.
+    async fn ends_reply(&self, chat: &SharedString, run: String, cx: &mut AsyncApp) -> Result<()> {
+        self.staged.ends(&run, "complete");
+        self.is_over(chat, run, cx).await
+    }
+
+    /// Has the chat say that it ended.
+    async fn is_over(&self, chat: &SharedString, run: String, cx: &mut AsyncApp) -> Result<()> {
+        let ended = cx.update(|cx| {
+            self.model.workspace.update(cx, |workspace, _| {
+                workspace.edit_chat(chat, move |conversation| {
+                    let messages = conversation["messages"].as_array_mut();
+                    for message in messages.ok_or("no messages")? {
+                        if message["runId"] == *run {
+                            message["status"] = "complete".into();
+                        }
+                    }
+                    Ok(())
+                })
+            })
+        });
+        ended.await.map_err(|error| anyhow!(error))
     }
 
     /// A reply that reports what `says` has it report, forty times a second, in a long chat.
@@ -790,21 +847,7 @@ impl Real {
         }
         shows(SW_SHOWNOACTIVATE);
         for (chat, run) in running {
-            self.staged.ends(&run, "complete");
-            let ended = cx.update(|cx| {
-                self.model.workspace.update(cx, |workspace, _| {
-                    workspace.edit_chat(&chat, move |conversation| {
-                        let messages = conversation["messages"].as_array_mut();
-                        for message in messages.ok_or("no messages")? {
-                            if message["runId"] == *run {
-                                message["status"] = "complete".into();
-                            }
-                        }
-                        Ok(())
-                    })
-                })
-            });
-            ended.await.map_err(|error| anyhow!(error))?;
+            self.ends_reply(&chat, run, cx).await?;
         }
         self.settles(cx).await;
         Ok(vec![told])

@@ -92,7 +92,7 @@ fn in_use(cx: &mut App) -> Vec<Used> {
         let mut above = above.map(|id| board.compared.row(id));
         above.find(|id| *id != row.id && workspace.row(id).is_some_and(is_used))
     };
-    let used = workspace.rows().filter(|row| is_used(row));
+    let used = workspace.all().in_use().filter(|row| is_used(row));
     let used = used.filter(|row| !board.compared.is_later_run(&row.id));
     let used = used.map(|row| {
         let host = host(row);

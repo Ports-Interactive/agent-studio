@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, AppContext, Bounds, Context, ElementId, Entity, IntoElement,
     KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, OperatingSystem,
     ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, SharedString, Styled, TestAppContext,
-    VisualTestContext, Window, base::Root, div, point, px, size,
+    VisualTestContext, Window, accesskit, base::Root, div, point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -198,6 +198,10 @@ pub fn thumbs(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, bool)> {
 /// not kept something that is out of date.
 #[track_caller]
 fn check_what_is_kept(cx: &mut VisualTestContext) {
+    if cx.update(|window, cx| crate::text::is_gathering(window, cx)) {
+        // Each drawing comes to more of the chat, and to how long that is.
+        return;
+    }
     // Draws anew all that is not kept.
     cx.update(|window, cx| {
         if let Some(root) = window.root::<Root>().flatten() {
@@ -390,12 +394,17 @@ pub fn choose_all(cx: &mut VisualTestContext) {
     );
 }
 
-/// Everything assistive technology reads in the window now, a line for each thing: its role, its
-/// name and its value, in the order they stand.
+/// Everything assistive technology reads in the window now, or once that rests, a line for each thing: its
+/// role, its name and its value, in the order they stand.
 pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
     cx.simulate_accessibility_activation();
     cx.update(|window, _| window.refresh());
     comes_to_rest(cx);
+    while cx.update(|window, _| window.has_yet_to_tell()) {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        comes_to_rest(cx);
+    }
     told(cx)
 }
 
@@ -452,6 +461,37 @@ pub fn told(cx: &mut VisualTestContext) -> Vec<String> {
     nodes.map(|(line, _)| line).collect()
 }
 
+/// As `told`, each with where it lies in the display's pixels: left, top, right and bottom.
+pub fn told_at(cx: &mut VisualTestContext) -> Vec<(String, Vec<i64>)> {
+    let nodes = told_nodes(cx).into_iter();
+    let at = |node: &serde_json::Value| {
+        let edges = node["bounds"].as_array().into_iter().flatten();
+        let edges = edges.filter_map(|edge| Some(edge.as_f64()?.round() as i64));
+        edges.collect()
+    };
+    nodes.map(|(line, node)| (line, at(&node))).collect()
+}
+
+/// Has assistive technology press the button `name`, by what it was told last.
+#[track_caller]
+pub fn presses_aloud(name: &str, cx: &mut VisualTestContext) {
+    presses_node(node_called(name, cx), cx);
+}
+
+/// What it knows the button `name` by.
+#[track_caller]
+pub fn node_called(name: &str, cx: &mut VisualTestContext) -> accesskit::NodeId {
+    let nodes = told_nodes(cx).into_iter();
+    let mut named = nodes.filter(|(_, node)| node["aria"]["label"] == name);
+    let (_, node) = named.next().unwrap_or_else(|| panic!("there is no {name}"));
+    accesskit::NodeId(node["accesskit_id"].as_str().unwrap().parse().unwrap())
+}
+
+pub fn presses_node(node: accesskit::NodeId, cx: &mut VisualTestContext) {
+    cx.simulate_accessibility_action(node, accesskit::Action::Click);
+    cx.run_until_parked();
+}
+
 /// What assistive technology is told beside the names of things, as what shows while the pointer rests on
 /// them.
 pub fn described(cx: &mut VisualTestContext) -> Vec<String> {
@@ -503,6 +543,18 @@ pub fn dead(cx: &mut VisualTestContext) -> Vec<String> {
     nodes.map(|(line, _)| line).collect()
 }
 
+/// What assistive technology was told last.
+fn last_told(cx: &mut VisualTestContext) -> serde_json::Value {
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    serde_json::from_str(&tree.expect("a tree")).unwrap()
+}
+
+/// How often it was told of the window.
+pub fn times_told(cx: &mut VisualTestContext) -> u64 {
+    let tree = last_told(cx);
+    tree["frame"]["frame_number"].as_u64().expect("its number")
+}
+
 /// Each thing the last frame told, as `reads` has it, with all that was told of it.
 fn told_nodes(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
     type Nodes = serde_json::Map<String, serde_json::Value>;
@@ -523,8 +575,7 @@ fn told_nodes(cx: &mut VisualTestContext) -> Vec<(String, serde_json::Value)> {
             walk(child.as_str().unwrap_or_default(), nodes, lines);
         }
     }
-    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
-    let tree: serde_json::Value = serde_json::from_str(&tree.expect("a tree")).unwrap();
+    let tree = last_told(cx);
     let nodes = tree["nodes"].as_object().expect("its nodes");
     let mut lines = Vec::new();
     walk(tree["root"].as_str().expect("its root"), nodes, &mut lines);

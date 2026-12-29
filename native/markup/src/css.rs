@@ -80,7 +80,7 @@ properties! {
 }
 
 /// What a declaration sets: a property, or a value of the sheet's own under a name (`--name`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum What {
     Property(Property),
     Own(Name),

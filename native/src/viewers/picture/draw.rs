@@ -224,7 +224,7 @@ impl Drawing<'_> {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let now = frame(window, cx);
+        frame(window, cx);
         let level: &Level = self.picture.level(at);
         let mut done = true;
         for tile in &level.tiles {
@@ -233,31 +233,28 @@ impl Drawing<'_> {
             if !part.intersects(clip) {
                 continue;
             }
-            // One the last frame drew is with the graphics, and a small picture is one tile.
-            let is_there = tile.was_drawn(now) || tile.was_drawn(now - 1);
-            if is_there || level.tiles.len() == 1 || takes(cx) {
-                tile.draws(now);
+            // A small picture is one tile.
+            if window.holds_image(&tile.image, 0) || level.tiles.len() == 1 || takes(cx) {
                 self.paint_tile(at, tile, None, window);
                 continue;
             }
             done = false;
-            self.stand_in(at, part, now, window);
+            self.stand_in(at, part, window);
         }
         done
     }
 
     /// Draws a part of the picture from the finest half after `level` the graphics hold, or the
     /// first that is one tile.
-    fn stand_in(&self, level: usize, part: Bounds<Pixels>, now: u64, window: &mut Window) {
+    fn stand_in(&self, level: usize, part: Bounds<Pixels>, window: &mut Window) {
         let last = self.picture.last();
         let there = |level: &usize| {
             let tiles = &self.picture.level(*level).tiles;
-            let drawn = |tile: &Tile| tile.was_drawn(now) || tile.was_drawn(now - 1);
-            tiles.len() == 1 || tiles.iter().all(drawn)
+            let is_there = |tile: &Tile| window.holds_image(&tile.image, 0);
+            tiles.len() == 1 || tiles.iter().all(is_there)
         };
         let level = (level + 1..=last).find(there).unwrap_or(last);
         for tile in &self.picture.level(level).tiles {
-            tile.draws(now);
             self.paint_tile(level, tile, Some(part), window);
         }
     }
@@ -332,12 +329,13 @@ impl Drawing<'_> {
                 let part = self.area.part(share);
                 let held = pieces.update(cx, |pieces, _| {
                     let piece = pieces.held.get_mut(&cell)?;
-                    let there = piece.drawn + 1 >= now;
+                    let image = piece.image.as_ref();
+                    let is_there = image.is_some_and(|image| window.holds_image(image, 0));
                     piece.drawn = now;
-                    Some((piece.image.clone(), there))
+                    Some((piece.image.clone(), is_there))
                 });
                 match held {
-                    Some((Some(image), there)) if there || takes(cx) => {
+                    Some((Some(image), is_there)) if is_there || takes(cx) => {
                         let _ =
                             window.paint_image(part, part, self.corners(&part), image, 0, false);
                     }

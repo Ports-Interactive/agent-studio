@@ -820,6 +820,9 @@ pub struct RunRequest {
     /// comparison run's, from this computer's record of the worktrees it made (worktrees.rs).
     #[serde(skip)]
     pub worktree: Option<String>,
+    /// The git worktree the conversation asked for, which its first reply finds yet to be made.
+    #[serde(default, rename = "worktree")]
+    pub own_worktree: Option<crate::worktrees::chats::Own>,
     #[serde(default)]
     pub workflow: Option<serde_json::Value>,
     /// The chat is a static workflow's assistant, which reads and saves its workflow before every
@@ -2189,6 +2192,7 @@ mod tests {
             shared_context: Default::default(),
             claude_default_model: None,
             worktree: None,
+            own_worktree: None,
             workflow: None,
             mission: None,
             workflow_assistant: false,

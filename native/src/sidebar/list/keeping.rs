@@ -676,7 +676,7 @@ impl List {
         let is_new = self.keeps.of.as_ref() != Some(&of);
         self.keeps.of = Some(of);
         let mut shown = Shown {
-            serial: before.serial + 1,
+            boards: before.boards + u64::from(!Rc::ptr_eq(&before.board, &board)),
             flow: Rc::new(layout.lines),
             flow_height: layout.height,
             keys: Rc::new(keys),

@@ -7,12 +7,16 @@ use super::{
 };
 use crate::{
     frame, look,
-    model::{HasModel, Place, staged::Staged},
+    model::{HasModel, How, Place, staged::Staged},
     panels::{self, Beside},
-    testing::{place, settle},
+    testing::{place, presses_aloud, settle, times_told, told},
     usage,
+    window::draws_news_in_turns,
 };
-use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, WindowVisibility, px, size};
+use gpui_kit::{
+    Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, WindowVisibility,
+    point, px, size,
+};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -79,6 +83,86 @@ fn a_file_shows_until_the_next_place_does(cx: &mut TestAppContext) {
         "{:?}",
         tour.browsing.shown()
     );
+    tour.ends();
+}
+
+/// Whoever listens hears of the next chat as soon as that shows, though the wheel goes on turning, and of nothing in
+/// between: one that was scrolled a moment before stands as any does, and what they knew of it presses nothing by then.
+#[gpui_kit::test]
+fn a_chat_that_only_stands_there_is_told_of_no_more(cx: &mut TestAppContext) {
+    let answer = vec!["It goes on for some lines. ".repeat(12); 30].join("\n\n");
+    let long = json!({ "blocks": [{ "type": "markdown", "text": answer }] });
+    let mut chats = plain();
+    chats.push(replied("drawn", long));
+    let (staged, cx) = open(chats_of(chats, json!({})), at("one"), cx);
+    cx.update(|_, cx| draws_news_in_turns(cx));
+    let mut tour = Tour::new(cx);
+    passes_by(&PLAIN, tour.cx);
+    // The last of these keeps the tab it is in.
+    let nav = tour.cx.update(|_, cx| cx.model().nav.clone());
+    let apart = How { apart: true };
+    nav.update(tour.cx, |nav, cx| nav.go_as(at("one"), apart, cx));
+    passes_by(&["drawn"], tour.cx);
+    let turns = |wheel: bool, times: usize, cx: &mut VisualTestContext| {
+        for _ in 0..times {
+            if wheel {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(700.), px(450.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
+                    ..ScrollEvent::default()
+                });
+            }
+            frame(cx);
+        }
+    };
+    let shows =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    // From one that is scrolled all the while, of which nobody was told since, and from one that rests.
+    for (wheel, from, next) in [(true, "Drawn", "two"), (false, "Two", "three")] {
+        turns(wheel, 1, tour.cx);
+        let before = times_told(tour.cx);
+        turns(wheel, 12, tour.cx);
+        assert_eq!(times_told(tour.cx), before, "{from} shows");
+        staged.holds("adopt_chats");
+        tour.does(&format!("{next} is read"), |cx| {
+            cx.update(|_, cx| go(at(next), cx));
+            turns(wheel, 20, cx);
+            assert_eq!(times_told(cx), before, "{from} only stands there");
+            if !wheel {
+                // Which is what closes the next one's tab by now.
+                presses_aloud(&format!("Close {from}"), cx);
+                assert_eq!(shows(cx), at(next));
+                // What is there still, and the same, is pressed all the while.
+                let tabs =
+                    |cx: &mut VisualTestContext| nav.read_with(cx, |nav, _| nav.tabs().len());
+                assert_eq!(tabs(cx), 2);
+                presses_aloud("Close Six", cx);
+                assert_eq!((tabs(cx), shows(cx)), (1, at(next)));
+                assert_eq!(times_told(cx), before);
+            }
+            staged.goes_on("adopt_chats");
+            turns(wheel, 3, cx);
+            let lines = told(cx);
+            let tab = format!("Tab {}{}", next[..1].to_uppercase(), &next[1..]);
+            assert!(lines.contains(&tab), "{lines:#?}");
+            assert!(!lines.iter().any(|line| line.contains("goes on for some")));
+        });
+        settle(tour.cx);
+    }
+    // One press after another has it drawn between two frames.
+    let drawn = "three is read, 1 in all:\n    a frame was drawn 3 times before it showed";
+    tour.faults.retain(|fault| fault != drawn);
+    // Nor of one that has to be drawn anew, for the room it has.
+    let before = times_told(tour.cx);
+    staged.holds("adopt_chats");
+    tour.cx.update(|_, cx| go(at("four"), cx));
+    turns(false, 5, tour.cx);
+    tour.cx.simulate_resize(size(px(1200.), px(860.)));
+    turns(false, 5, tour.cx);
+    assert_eq!(times_told(tour.cx), before);
+    staged.goes_on("adopt_chats");
+    turns(false, 3, tour.cx);
+    assert!(told(tour.cx).contains(&"Tab Four".into()));
     tour.ends();
 }
 

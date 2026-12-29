@@ -106,6 +106,8 @@ pub struct Conversation {
     pub settings: Value,
     #[serde(default)]
     pub location: Value,
+    #[serde(default)]
+    pub worktree: Value,
     pub messages: Option<Vec<Message>>,
 }
 #[derive(Deserialize)]

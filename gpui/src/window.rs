@@ -5432,6 +5432,12 @@ impl Window {
         }
     }
 
+    /// Whether something that slid is to be drawn anew once all of it rests.
+    #[cfg(test)]
+    pub(crate) fn waits_for_rest(&self) -> bool {
+        self.slid_waits
+    }
+
     fn wait_for_rest(&mut self) {
         if mem::replace(&mut self.slid_waits, true) {
             return;

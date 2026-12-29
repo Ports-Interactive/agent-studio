@@ -740,6 +740,30 @@ pub(crate) mod tests {
         Process::new(exe(), idle_child(), format!("fingerprint-{id}"), id.into()).unwrap()
     }
 
+    /// Nobody would end it once the app has: one that hears nothing of its closed input stays for good.
+    #[tokio::test]
+    async fn what_a_reply_parks_as_the_app_ends_it_goes_with_the_app() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = crate::App::headless(folder.path());
+        crate::manage_states(&app);
+        let mut late = process("late");
+        assert!(late.alive());
+        let (stop, runs) = (
+            tokio_util::sync::CancellationToken::new(),
+            app.state::<crate::runner::Runs>(),
+        );
+        runs.adopt("run", "chat", stop.clone()).unwrap();
+        let reply = async {
+            stop.cancelled().await;
+            // The pool is empty by now.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            app.state::<Pool>().park("chat", late).await;
+            runs.forget("run");
+        };
+        tokio::join!(crate::release_owned_work(&app), reply);
+        assert!(app.state::<Pool>().is_empty());
+    }
+
     #[tokio::test]
     async fn account_observer_receives_output_while_parked_without_replaying_chat_lines() {
         use tokio::io::AsyncWriteExt;

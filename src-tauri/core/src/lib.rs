@@ -373,6 +373,8 @@ pub async fn release_owned_work(app: &App) {
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         let left = owned_tokens(app);
+        // A reply that was cut short parks its CLI as it ends, which is after the others went.
+        app.state::<pool::Pool>().shutdown().await;
         if left.is_empty() && !providers::ending() {
             break;
         }

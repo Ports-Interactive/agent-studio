@@ -101,5 +101,6 @@ mod tests {
             ..Reach::default()
         });
         assert!(takes(&wheel, Turn::Left, now));
+        assert!(takes(&wheel, Turn::Right, now));
     }
 }

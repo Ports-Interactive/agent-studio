@@ -15,7 +15,7 @@ const DUMP_TIME: Duration = Duration::from_secs(60);
 const KEEP_DUMPS: usize = 3;
 
 /// A file name the dump helper accepts: the stamp and kind this module writes.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn valid_name(name: &str) -> bool {
     (1..=80).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }

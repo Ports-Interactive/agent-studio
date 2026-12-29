@@ -9,7 +9,7 @@
 //! as one of text does. What a page shows is 1.x's own, by its own modules (native/web).
 mod browser;
 #[cfg_attr(
-    not(any(windows, test)),
+    not(windows),
     allow(dead_code, reason = "only Windows has web views yet")
 )]
 mod files;

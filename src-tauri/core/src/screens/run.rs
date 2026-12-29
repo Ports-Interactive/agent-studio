@@ -27,6 +27,7 @@ pub type Chunks = tokio::sync::mpsc::UnboundedSender<(Stream, Vec<u8>)>;
 /// What runs: an action's script, or a command a page passes.
 pub struct Script<'a> {
     /// The action's name, which PowerShell errors name the script by.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub name: &'a str,
     pub shell: Shell,
     pub text: &'a str,

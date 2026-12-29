@@ -375,6 +375,7 @@ pub async fn capture(
         &request.agent.provider,
         request.location.as_ref(),
     )? == Some(crate::standalone::Directory::Dedicated);
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut reported = request.location.as_ref().map(|l| l.path.clone());
     let folder = if let Some(distribution) = &profile.distribution {
         #[cfg(windows)]

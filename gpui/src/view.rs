@@ -465,7 +465,7 @@ impl ViewElementState {
             &TakenOver<PrepaintStateIndex>,
             &TakenOver<PrepaintStateIndex>,
         ),
-        told: (Option<&Range<usize>>, Option<&ViewNodes>),
+        told: (Option<&(u64, Range<usize>)>, Option<&ViewNodes>),
         slide: Option<&Slide>,
     ) {
         if self.frame + 1 != frame {
@@ -476,6 +476,11 @@ impl ViewElementState {
             self.slid = true;
             self.cache_key.bounds.origin += slide.by;
             self.cache_key.content_mask.bounds.origin += slide.by;
+            if told.1.is_none()
+                && let Some(nodes) = &mut self.a11y_nodes
+            {
+                nodes.moves(slide.by);
+            }
         }
         let Some(prepaint_range) = prepainted.moves(&self.prepaint_range) else {
             return;
@@ -497,17 +502,22 @@ impl ViewElementState {
         !window.is_tiles_stale
             && self.frame + 1 == window.frame_number
             && self.painted == self.frame
-            && window.a11y.can_retell(self.a11y_nodes.as_ref())
     }
 
     /// Whether nothing the view was rendered from has changed since, but for the entities it is told
     /// of otherwise.
     fn is_current(&self, entity_id: EntityId, but_for: &[EntityId], window: &Window) -> bool {
         let is_current = self.is_current_but(entity_id, window, |id| but_for.contains(id));
-        is_current && self.waits.is_none()
+        is_current && self.waits.is_none() && self.is_told(window)
     }
 
-    /// Whether nothing but news of what it was rendered from has it out of date (`App::tell_as_news`).
+    /// Whether assistive technology knows what it is, or nobody is to be told now.
+    fn is_told(&self, window: &Window) -> bool {
+        window.a11y.can_retell(self.a11y_nodes.as_ref())
+    }
+
+    /// Whether it shows what it should, but for news of what it was rendered from (`App::tell_as_news`): what has it out
+    /// of date is that, or that nobody was told as it was drawn.
     fn is_late(
         &self,
         entity_id: EntityId,
@@ -537,7 +547,6 @@ impl ViewElementState {
             // Its ranges are of the frame before.
             && self.frame + 1 == window.frame_number
             && self.painted == self.frame
-            && window.a11y.can_retell(self.a11y_nodes.as_ref())
     }
 }
 
@@ -765,8 +774,9 @@ fn request_layout_view(
                     state.is_some_and(|state| state.is_current(entity_id, but_for, window));
                 let is_late = !is_current
                     && state.is_some_and(|state| state.is_late(entity_id, but_for, window, cx));
+                let is_told = state.is_some_and(|state| state.is_told(window));
                 let so_far = waited.map(|own| own.so_far());
-                let waits = is_late && !window.has_turn(so_far, cx);
+                let waits = is_late && !window.has_turn(so_far, is_told, cx);
                 let known = state.filter(|_| is_current || waits);
                 let (height, layout) = match known.map(|state| state.height) {
                     Some(height) => {
@@ -781,7 +791,8 @@ fn request_layout_view(
                         // What it showed, where it may stay as it was drawn for showing the same.
                         let every = |_: &EntityId| true;
                         let shown = state.filter(|state| {
-                            !state.missed && state.is_current_but(entity_id, window, every)
+                            let stands = state.is_current_but(entity_id, window, every);
+                            stands && !state.missed && state.is_told(window)
                         });
                         let shown = shown.and_then(|state| Some((state.shown?, state.height)));
                         let changed = waited.map(|waits| waits.changed.clone());
@@ -901,10 +912,9 @@ fn prepaint_view(
             return Some(element);
         }
 
-        // One within another that slides moves with it. None does while assistive technology is told
-        // where everything is, and so none is drawn beyond what shows of it.
+        // One within another that slides moves with it.
         let slides = slides.is_some_and(|most| bounds.size.height <= most);
-        let slides = slides && !window.is_sliding() && !window.a11y.is_active();
+        let slides = slides && !window.is_sliding();
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
@@ -921,7 +931,10 @@ fn prepaint_view(
                     .as_ref()
                     .and_then(|state| state.waits.as_ref());
                 let so_far = waited.map(|own| own.so_far());
-                let has_turn = !is_late || asked || window.has_turn(so_far, cx);
+                let is_told = element_state
+                    .as_ref()
+                    .is_some_and(|state| state.is_told(window));
+                let has_turn = !is_late || asked || window.has_turn(so_far, is_told, cx);
                 let waits = layout.waits || !has_turn;
                 let changed = waited.map(|waits| waits.changed.clone());
                 let content_mask = window.content_mask();
@@ -992,8 +1005,14 @@ fn prepaint_view(
                     element_state.cache_key.bounds = bounds;
                     element_state.cache_key.content_mask = content_mask;
                     let told = element_state.a11y_nodes.take();
-                    let before = told.as_ref().map(ViewNodes::nodes);
-                    element_state.a11y_nodes = window.a11y.retell(told);
+                    let before = told.as_ref().map(ViewNodes::told_in);
+                    let by = slide.as_ref().map(|slide| slide.by).unwrap_or_default();
+                    let scale = window.scale_factor();
+                    element_state.a11y_nodes = window.a11y.retell(told, by, scale);
+                    if stands {
+                        // It is not what the window goes by any more, and what is has yet to come.
+                        window.a11y.lacks();
+                    }
                     let prepainted = TakenOver {
                         from: element_state.prepaint_range.clone(),
                         to: prepaint_start.clone(),
@@ -1083,6 +1102,9 @@ fn prepaint_view(
                 window.in_cached_view = within;
                 window.refreshing = refreshing;
                 let a11y_nodes = window.a11y.end_view(a11y_start);
+                if stands {
+                    window.a11y.lacks();
+                }
 
                 (
                     Some(element),

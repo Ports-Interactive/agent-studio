@@ -55,6 +55,8 @@ type Outcome = Result<Option<Prepared>, String>;
 #[derive(Clone)]
 pub(super) struct Known {
     pub repository: Arc<Repository>,
+    /// Worktrees go elsewhere since: it still shows, and is read again before a chat starts in one.
+    is_old: bool,
 }
 
 type Reading = Shared<Task<Option<Arc<Repository>>>>;
@@ -118,6 +120,8 @@ pub(super) struct Starts {
     /// By folder. A reading stays until the next one, in this window's memory alone.
     known: HashMap<String, Known>,
     readings: HashMap<String, Reading>,
+    /// How often worktrees were moved, by which a reading of before is told.
+    moved: usize,
     /// The folder of the new chat shown, whose repository was read as it came to show.
     shown: Option<String>,
     starting: HashMap<SharedString, Starting>,
@@ -177,6 +181,7 @@ impl Starts {
         Self {
             known: HashMap::new(),
             readings: HashMap::new(),
+            moved: 0,
             shown: None,
             starting: HashMap::new(),
             leaving,
@@ -223,12 +228,13 @@ impl Starts {
         }
     }
 
-    /// Forgets where worktrees go, which was read with each repository: until one is read again, its
-    /// computer makes a chat's worktree before the chat starts, and says where.
+    /// Forgets where worktrees go, which was read with each repository, or is being read just now.
     pub fn forget_places(&mut self, cx: &mut Context<Self>) {
         for known in self.known.values_mut() {
-            Arc::make_mut(&mut known.repository).apart = None;
+            known.is_old = true;
         }
+        self.readings.clear();
+        self.moved += 1;
         self.shown = None;
         self.follow(cx);
     }
@@ -240,26 +246,28 @@ impl Starts {
             return reading.clone();
         }
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
-        let of = key.clone();
+        let (of, moved) = (key.clone(), self.moved);
         let reading = cx.spawn(async move |starts, cx| {
             let read = asked.await;
             let taken = starts.update(cx, |starts, cx| {
+                // Whoever waits for one of before asks again.
+                if starts.moved != moved {
+                    return None;
+                }
                 starts.readings.remove(&of);
-                if let Ok(read) = read
-                    && starts
-                        .known
-                        .get(&of)
-                        .is_none_or(|known| *known.repository != read)
-                {
-                    starts.known.insert(
-                        of.clone(),
-                        Known {
-                            repository: Arc::new(read),
-                        },
-                    );
+                let is_new = |read: &Repository| {
+                    let known = starts.known.get(&of);
+                    known.is_none_or(|known| known.is_old || *known.repository != *read)
+                };
+                if let Some(read) = read.ok().filter(is_new) {
+                    let known = Known {
+                        repository: Arc::new(read),
+                        is_old: false,
+                    };
+                    starts.known.insert(of.clone(), known);
                     cx.notify();
                 }
-                let known = starts.known.get(&of);
+                let known = starts.known.get(&of).filter(|known| !known.is_old);
                 known.map(|known| known.repository.clone())
             });
             taken.ok().flatten()
@@ -404,7 +412,8 @@ impl Starts {
             last: scratch.last_branch,
             name: worktree_name(text),
         };
-        let known = self.known.get(&begun.folder.key()).filter(|_| apart);
+        let known = self.known.get(&begun.folder.key());
+        let known = known.filter(|known| apart && !known.is_old);
         if let Some(prepared) = known.and_then(|known| begun.in_its_own(&known.repository)) {
             return Task::ready(Ok(Some(prepared)));
         }
@@ -479,7 +488,8 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
     let (folder, key) = (&begun.folder, begun.folder.key());
     let known = starts
         .update(cx, |starts, _| {
-            let known = starts.known.get(&key).filter(|_| begun.apart);
+            let known = starts.known.get(&key);
+            let known = known.filter(|known| begun.apart && !known.is_old);
             known.map(|known| known.repository.clone())
         })
         .map_err(gone)?;

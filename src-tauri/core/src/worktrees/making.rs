@@ -1,7 +1,11 @@
-//! The chats' worktrees that are being made. A chat shows as soon as it is sent, before its worktree is
-//! there, which its first reply has made (`chats::restore`), and whatever reads its folder meanwhile waits
-//! for that (`ready`). Each is made once, however many wait for it, and goes on though nobody does: a
-//! reply that is stopped leaves it to the chat's next one.
+//! What is asked of the chats' worktrees, one thing of each at a time: to have it there for a reply, to make
+//! it for a window that asks for one, to remove it. Whatever is asked next finds it as the one before left it,
+//! and goes on though nobody waits for it: a reply that is stopped leaves the worktree that is being made to
+//! the chat's next one.
+//!
+//! A chat shows as soon as it is sent, before its worktree is there, which its first reply has made
+//! (`chats::restore`), once, however many ask for it. Whatever reads its folder meanwhile waits for that
+//! (`ready`).
 use super::Place;
 use crate::folders::ChatLocation;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
@@ -12,12 +16,15 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
+use tokio::{sync::oneshot, task::JoinHandle};
 
 /// How often a read of a folder that is yet to be there looks whether it is being made, and how long until
 /// it goes on without.
 const LOOKS: (Duration, u32) = (Duration::from_millis(100), 30);
 
-/// What became of one, for everyone who waits for it.
+const ENDED: &str = "Git stopped unexpectedly.";
+
+/// What became of a making, for everyone who waits for it.
 pub(super) type Made = Shared<BoxFuture<'static, Result<(), String>>>;
 
 struct Making {
@@ -27,9 +34,22 @@ struct Making {
     made: Made,
 }
 
-/// Those under way, by the files of their records.
+/// What goes on with one worktree.
+#[derive(Default)]
+struct Own {
+    /// How many things were asked of it, since the first that is not over.
+    asked: u64,
+    /// The end of the last of them, which the next waits for.
+    last: Option<Shared<oneshot::Receiver<()>>>,
+    /// Its making, where that is the last.
+    making: Option<Making>,
+}
+
+type All = HashMap<PathBuf, Own>;
+
+/// The worktrees something goes on with, by the files of their records.
 #[derive(Clone, Default)]
-pub struct Makings(Arc<Mutex<HashMap<PathBuf, Making>>>);
+pub struct Makings(Arc<Mutex<All>>);
 
 impl Makings {
     /// The app's own.
@@ -38,11 +58,58 @@ impl Makings {
         own.map(|own| own.inner().clone()).unwrap_or_default()
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, Making>> {
+    fn lock(&self) -> MutexGuard<'_, All> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Has `work` make the worktree at `root`, which `file` records, unless it is being made already.
+    /// Runs `work` while no other worktree is recorded.
+    pub(super) fn alone<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _all = self.lock();
+        work()
+    }
+
+    /// Has `work` go on with the worktree `file` records once all that was asked of it before is over.
+    fn next<T: Send + 'static>(
+        &self,
+        all: &mut All,
+        file: &Path,
+        work: impl Future<Output = Result<T, String>> + Send + 'static,
+    ) -> JoinHandle<Result<T, String>> {
+        let own = all.entry(file.to_owned()).or_default();
+        let (ends, ended) = oneshot::channel();
+        let before = own.last.replace(ended.shared());
+        (own.asked, own.making) = (own.asked + 1, None);
+        let (makings, key, asked) = (self.clone(), file.to_owned(), own.asked);
+        crate::runtime::spawn(async move {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            let done = crate::panics::caught(work).await;
+            let mut all = makings.lock();
+            // Whoever hears that it failed and asks again has it done anew.
+            if all.get(&key).is_some_and(|own| own.asked == asked) {
+                all.remove(&key);
+            }
+            drop(ends);
+            done
+        })
+    }
+
+    /// Has `work` go on with the worktree `file` records, in its turn, as to remove it.
+    pub(super) async fn turn<T: Send + 'static>(
+        &self,
+        file: &Path,
+        work: impl Future<Output = Result<T, String>> + Send + 'static,
+    ) -> Result<T, String> {
+        let done = {
+            let mut all = self.lock();
+            self.next(&mut all, file, work)
+        };
+        done.await.unwrap_or_else(|_| Err(ENDED.into()))
+    }
+
+    /// Has `work` see to it that the worktree at `root`, which `file` records, is there, in its turn. It is
+    /// on its way as this answers. Where that is what was asked of it last, whoever asks waits for the same.
     pub(super) fn make(
         &self,
         file: &Path,
@@ -50,91 +117,81 @@ impl Makings {
         work: impl Future<Output = Result<(), String>> + Send + 'static,
     ) -> Made {
         let mut all = self.lock();
-        if let Some(own) = all.get(file) {
-            return own.made.clone();
+        let making = all.get(file).and_then(|own| own.making.as_ref());
+        if let Some(making) = making {
+            return making.made.clone();
         }
-        // Another chat's, whose id begins alike, and its message as well.
-        let is_there = |own: &Making| {
-            let is_same = own.place.inside(root, &own.root) && own.place.inside(&own.root, root);
-            own.environment_id == environment_id && is_same
-        };
-        if all.values().any(is_there) {
-            let taken = Err(format!("{root} is another chat's."));
-            return futures_util::future::ready(taken).boxed().shared();
-        }
-        let (makings, key) = (self.clone(), file.to_owned());
-        let task = crate::runtime::spawn(async move {
-            let made = crate::panics::caught(work).await;
-            // Whoever hears that it failed and asks again has it made anew.
-            makings.lock().remove(&key);
-            made
-        });
-        let made = async move {
-            task.await
-                .unwrap_or_else(|_| Err("Git stopped unexpectedly.".into()))
-        };
+        let done = self.next(&mut all, file, work);
+        let made = async move { done.await.unwrap_or_else(|_| Err(ENDED.into())) };
         let made = made.boxed().shared();
-        let own = Making {
-            environment_id: environment_id.to_owned(),
-            place,
-            root: root.to_owned(),
-            made: made.clone(),
-        };
-        all.insert(file.to_owned(), own);
+        if let Some(own) = all.get_mut(file) {
+            own.making = Some(Making {
+                environment_id: environment_id.to_owned(),
+                place,
+                root: root.to_owned(),
+                made: made.clone(),
+            });
+        }
         made
     }
 
-    /// The one `file` records, while it is being made.
-    pub(super) fn under_way(&self, file: &Path) -> Option<Made> {
-        self.lock().get(file).map(|own| own.made.clone())
+    /// Whether the worktree `file` records is being made.
+    #[cfg(test)]
+    pub(super) fn is_making(&self, file: &Path) -> bool {
+        self.lock()
+            .get(file)
+            .is_some_and(|own| own.making.is_some())
     }
 
-    /// Waits until the folder `path` is there, where it lies in a worktree that is being made. Answers
-    /// whether it does.
-    async fn ready(&self, environment_id: &str, path: &str) -> bool {
+    /// Waits until the folder `path` is there, where it lies in a worktree that is being made, and answers
+    /// what became of that.
+    async fn ready(&self, environment_id: &str, path: &str) -> Option<Result<(), String>> {
         self.first(environment_id, |own| own.place.inside(path, &own.root))
             .await
     }
 
-    /// Waits until the worktree that is `called` so is there, where it is being made.
-    pub(super) async fn called(&self, environment_id: &str, called: &str) {
+    /// The same of the worktree that is `called` so.
+    pub(super) async fn called(
+        &self,
+        environment_id: &str,
+        called: &str,
+    ) -> Option<Result<(), String>> {
         let is_it = |own: &Making| own.root.rsplit(['/', '\\']).next() == Some(called);
-        self.first(environment_id, is_it).await;
+        self.first(environment_id, is_it).await
     }
 
-    /// Waits for the first of an environment that is the one, and answers whether there was any.
-    async fn first(&self, environment_id: &str, is_it: impl Fn(&Making) -> bool) -> bool {
+    /// Waits for the first making of an environment that is the one.
+    async fn first(
+        &self,
+        environment_id: &str,
+        is_it: impl Fn(&Making) -> bool,
+    ) -> Option<Result<(), String>> {
         let made = {
             let all = self.lock();
-            let mut all = all
-                .values()
-                .filter(|own| own.environment_id == environment_id);
-            all.find(|own| is_it(own)).map(|own| own.made.clone())
+            let mut makings = all.values().filter_map(|own| own.making.as_ref());
+            let own = makings.find(|own| own.environment_id == environment_id && is_it(own));
+            own.map(|own| own.made.clone())
         };
-        let Some(made) = made else {
-            return false;
-        };
-        // Whoever reads a folder that could not be made hears so from reading it.
-        let _ = made.await;
-        true
+        Some(made?.await)
     }
 }
 
 /// Waits until the folder `path` is there, where it lies in a worktree this computer is making: what
-/// reads a chat's folder asks first, since the chat is there before that.
+/// reads a chat's folder asks first, since the chat is there before that. Whoever reads a folder that could
+/// not be made hears so from reading it.
 pub async fn ready(app: &crate::App, environment_id: &str, path: &str) {
     let makings = Makings::of(app);
     for _ in 0..LOOKS.1 {
-        if makings.ready(environment_id, path).await {
+        if makings.ready(environment_id, path).await.is_some() {
             return;
         }
         if !super::chats::is_to_come(app, environment_id, path).await {
-            // It is there, or it began between the two looks.
-            makings.ready(environment_id, path).await;
-            return;
+            break;
         }
         tokio::time::sleep(LOOKS.0).await;
     }
+    // It may have begun since the last look.
+    makings.ready(environment_id, path).await;
 }
 
 /// The same of the folder a chat works in, for a chat that has one.
@@ -148,7 +205,6 @@ pub async fn ready_at(app: &crate::App, location: Option<&ChatLocation>) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::sync::oneshot;
 
     const ROOT: &str = if cfg!(windows) {
         r"C:\trees\fix"
@@ -179,40 +235,32 @@ mod tests {
         let of = || ("e", Place::Here, ROOT);
         let first = makings.make(file, of(), work(Some(ended), Err("No room.".into())));
         let second = makings.make(file, of(), work(None, Ok(())));
-        assert!(makings.under_way(file).is_some());
-        assert!(makings.under_way(Path::new("other.json")).is_none());
         // Nothing holds back what lies elsewhere, or has the same path in another environment.
-        makings.ready("e", &format!("{ROOT}-2")).await;
-        makings.ready("other", &within("app")).await;
-        makings.called("e", "app").await;
-        // And nobody else makes another there meanwhile.
-        let other = makings.make(Path::new("other.json"), of(), work(None, Ok(())));
-        assert_eq!(other.await, Err(format!("{ROOT} is another chat's.")));
-        let elsewhere = ("other", Place::Here, ROOT);
-        let elsewhere = makings.make(Path::new("elsewhere.json"), elsewhere, work(None, Ok(())));
-        assert_eq!(elsewhere.await, Ok(()));
-        let named = makings.clone();
-        let mut named = std::pin::pin!(async move { named.called("e", "fix").await });
-        assert!((&mut named).now_or_never().is_none());
-        let reads = makings.clone();
+        let elsewhere = format!("{ROOT}-2");
+        assert_eq!(makings.ready("e", &elsewhere).await, None);
+        assert_eq!(makings.ready("other", &within("app")).await, None);
+        assert_eq!(makings.called("e", "app").await, None);
+        let (reads, names) = (makings.clone(), makings.clone());
         let mut reads = std::pin::pin!(async move { reads.ready("e", &within("app")).await });
-        assert!((&mut reads).now_or_never().is_none());
+        let mut names = std::pin::pin!(async move { names.called("e", "fix").await });
+        assert!((&mut reads).now_or_never().is_none() && (&mut names).now_or_never().is_none());
 
         // Everyone hears the same end, and one that failed is made anew when asked again.
         ends.send(()).unwrap();
-        assert_eq!(first.await, Err("No room.".into()));
-        assert_eq!(second.await, Err("No room.".into()));
-        reads.await;
-        named.await;
+        let failed = Err("No room.".to_owned());
         assert_eq!(
-            begun.load(Ordering::SeqCst),
-            2,
-            "the first and the one elsewhere"
+            (first.await, second.await),
+            (failed.clone(), failed.clone())
         );
-        assert!(makings.under_way(file).is_none());
+        assert_eq!(
+            (reads.await, names.await),
+            (Some(failed.clone()), Some(failed))
+        );
+        assert_eq!(begun.load(Ordering::SeqCst), 1);
+        assert!(makings.lock().is_empty());
         assert_eq!(makings.make(file, of(), work(None, Ok(()))).await, Ok(()));
-        assert_eq!(begun.load(Ordering::SeqCst), 3);
-        makings.ready("e", &within("app")).await;
+        assert_eq!(begun.load(Ordering::SeqCst), 2);
+        assert_eq!(makings.ready("e", &within("app")).await, None);
     }
 
     /// Nobody waits for it: it goes on all the same.
@@ -226,5 +274,45 @@ mod tests {
         };
         drop(makings.make(Path::new("one.json"), ("e", Place::Here, ROOT), work));
         told.await.unwrap();
+    }
+
+    /// What is asked of one worktree goes in the order it was asked in, and of another beside it.
+    #[tokio::test]
+    async fn one_thing_of_a_worktree_goes_on_at_a_time() {
+        let makings = Makings::default();
+        let (file, other) = (Path::new("one.json"), Path::new("other.json"));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let says = |what: &'static str, waits: Option<oneshot::Receiver<()>>| {
+            let told = told.clone();
+            async move {
+                told.lock().unwrap().push(what);
+                if let Some(waits) = waits {
+                    let _ = waits.await;
+                }
+                tokio::task::yield_now().await;
+                told.lock().unwrap().push(what);
+                Ok(())
+            }
+        };
+        let of = || ("e", Place::Here, ROOT);
+        let (ends, ended) = oneshot::channel::<()>();
+        let made = makings.make(file, of(), says("made", Some(ended)));
+        let removed = makings.turn(file, says("removed", None));
+        let mut removed = std::pin::pin!(removed);
+        assert!((&mut removed).now_or_never().is_none());
+        // Asked for after it was to go, it is made after that, once for all who ask.
+        let again = makings.make(file, of(), says("again", None));
+        let once = makings.make(file, of(), says("never", None));
+        makings.turn(other, says("other", None)).await.unwrap();
+        ends.send(()).unwrap();
+        assert_eq!((again.await, once.await), (Ok(()), Ok(())));
+        assert_eq!((made.await, removed.await), (Ok(()), Ok(())));
+        let told = std::mem::take(&mut *told.lock().unwrap());
+        let of_one: Vec<_> = told.into_iter().filter(|what| *what != "other").collect();
+        assert_eq!(
+            of_one,
+            ["made", "made", "removed", "removed", "again", "again"]
+        );
+        assert!(makings.lock().is_empty());
     }
 }

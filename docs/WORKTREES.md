@@ -87,7 +87,8 @@ it, and uncommitted changes stay in the folder. A chat that asks for no branch c
   confirmed once more. Cancel keeps the message and starts nothing.
 - **Chats replying in the folder** would find it on another branch, so the dialog asks first.
 - **A branch another worktree has** cannot be checked out twice: the chat works in that worktree,
-  with the chat it was made for when Agent Studio made it.
+  with the chat it was made for when Agent Studio made it. One that is still being made is waited for, and
+  where it cannot be made the folder stays on the branch it is on.
 - **An unfinished merge, rebase, cherry-pick or revert** is refused, and so is a branch without the
   chosen folder.
 
@@ -133,24 +134,28 @@ worktree, and looks like any whose CLI starts.
   room before it writes anything (`plan`). Whatever reads the chat's folder there meanwhile, such as its
   files, a console, Model context or its branch, waits for it (`making::ready`), and for up to three
   seconds for it to begin, since the chat shows a moment before its reply does.
-- **It is made once**, however many wait for it, and goes on though none does. It is known to be on its
-  way before anything else of the reply goes on, so Stop ends the reply at once and leaves the worktree
-  to the chat's next message, and a chat that is deleted, however soon, takes it along once git let go
-  of it.
+- **One thing of a worktree goes on at a time** (`making.rs`): having it there for a reply, making it for a
+  window that asks for one, removing it. Each finds it as the one before left it, and goes on though
+  nobody waits. So it is made once, however many ask; Stop ends the reply at once and leaves the worktree
+  to the chat's next message; a chat that is deleted, however soon, takes it along once git let go of it;
+  a message sent while a large one is being removed has it made again after that; and a chat that is
+  moved to a worktree twice gets one. Its place in that order is taken as the reply begins, before anything
+  is waited for. A chat that works anywhere else waits for nothing, and nothing is read for it.
 - **Its folder is its own.** The app makes it itself, and only where there is none, before git fills it
-  (`make_folder`), so what it clears after a checkout that failed is what git left there. Of two chats
-  whose ids begin alike, and their messages as well, the second is told that the folder is another
-  chat's. A folder of which this computer has no record is worked in only where git says that it is a
-  checkout of the chat's own project.
+  (`make_folder`), and clears what a checkout that failed left there, but nothing git refused to go on with.
+  Of two chats whose ids begin alike, and their messages as well, one gets the folder, and the other is
+  told that it is another chat's. A folder of which this computer has no record is worked in only where
+  it is a worktree, and not where it is anything else.
 - **One that could not be made** ends the reply with the reason: git's, that its branch is gone, or
   that it does not fit. Retry or the next message has it made anew.
 - **An app that ends while git works** goes on at the chat's next message with a worktree that git
   finished by itself, waits for one git is still at, and makes anew what it left half done. What stands
-  there is the app's only while the worktree's record says that it was being made (`making`) and git
+  there is then the app's only while the worktree's record says that it was being made (`making`) and git
   answers there for that repository and branch (`stands`). Anything else, as what somebody put where a
   worktree was removed, stays: the chat's next message says that it is there, and deleting the chat
-  leaves it, another worktree of the same repository with its files too. What names of its own the app
-  uses beside a worktree, `<name>.removing` and `<name>.copying`, it takes for its own.
+  leaves it, another worktree of the same repository with its files too, as it does a repository of its
+  own that took the place of one that was there. What names of its own the app uses beside a worktree,
+  `<name>.removing` and `<name>.copying`, it takes for its own.
 
 An app of before 2.0.5 does not tell where a worktree goes, so a chat on such a computer starts as
 every one did: the composer says that the worktree is being made, with Cancel, which removes what was

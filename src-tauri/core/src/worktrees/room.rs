@@ -17,10 +17,31 @@ const LFS: &[u8] = b"version https://git-lfs.github.com/spec/";
 /// instead, and decides nothing.
 const LOCAL: [(&str, &str); 1] = [("GIT_NO_LAZY_FETCH", "1")];
 
+/// The disk of a test, at the folder it is given, while that is held.
 #[cfg(test)]
-thread_local! {
-    /// The free space a test's disk reports.
-    pub(super) static FREE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+pub(super) struct Disk(String);
+
+#[cfg(test)]
+static DISKS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+impl Disk {
+    pub(super) fn with(free: u64, folder: &str) -> Self {
+        DISKS.lock().unwrap().push((folder.into(), free));
+        Self(folder.into())
+    }
+    fn free(folder: &str) -> Option<u64> {
+        let disks = DISKS.lock().unwrap();
+        let own = disks.iter().find(|(own, _)| folder.starts_with(own));
+        own.map(|(_, free)| *free)
+    }
+}
+
+#[cfg(test)]
+impl Drop for Disk {
+    fn drop(&mut self) {
+        DISKS.lock().unwrap().retain(|(own, _)| *own != self.0);
+    }
 }
 
 /// What `size` bytes take on disk.
@@ -118,7 +139,7 @@ pub(super) async fn checkout(place: &Place, dir: &str, commit: &str) -> Result<u
 /// the space Windows has left.
 pub(super) async fn free(place: &Place, folder: &str) -> Option<u64> {
     #[cfg(test)]
-    if let Some(free) = FREE.with(std::cell::Cell::get) {
+    if let Some(free) = Disk::free(folder) {
         return Some(free);
     }
     match place {

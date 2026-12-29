@@ -120,6 +120,10 @@ impl Place {
             path.to_string()
         }
     }
+    /// Whether two paths name one folder.
+    fn is_same(&self, one: &str, other: &str) -> bool {
+        self.inside(one, other) && self.inside(other, one)
+    }
     /// Whether `path` is `root` or a folder inside it.
     fn inside(&self, path: &str, root: &str) -> bool {
         match self {
@@ -303,6 +307,27 @@ async fn is_file(place: &Place, path: &str) -> bool {
     }
 }
 
+async fn is_folder(place: &Place, path: &str) -> bool {
+    match place {
+        Place::Here => Path::new(path).is_dir(),
+        Place::Wsl(distribution) => wsl_run(distribution, "test", &["-d", path]).await,
+    }
+}
+
+/// Whether a folder holds nothing but the file by which git knows a worktree.
+async fn holds_nothing(place: &Place, path: &str) -> bool {
+    match place {
+        Place::Here => std::fs::read_dir(path).is_ok_and(|all| {
+            let mut names = all.map(|own| own.map(|own| own.file_name()));
+            names.all(|name| name.is_ok_and(|name| name == ".git"))
+        }),
+        Place::Wsl(distribution) => {
+            const LOOKS: &str = r#"[ -z "$(ls -A -- "$1" | grep -vxF .git)" ]"#;
+            wsl_run(distribution, "sh", &["-c", LOOKS, "sh", path]).await
+        }
+    }
+}
+
 /// What a small file says, where it is there.
 async fn contents(place: &Place, path: &str) -> Option<String> {
     match place {
@@ -401,6 +426,38 @@ fn made_here(place: &Place, base: &str, path: &str) -> bool {
                         .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(MADE))
                 })
                 .is_some_and(|folder| within(&folder.to_string_lossy())))
+}
+
+/// The top folder of the worktree `path` lies in, as far as the path tells by itself: in a folder this app
+/// keeps worktrees in, a repository's has them in folders of their own. None for any other path.
+fn worktree_of(app: &crate::App, place: &Place, path: &str) -> Option<String> {
+    worktree_in(&records(app).ok()?, &app.config().identifier, place, path)
+}
+
+/// The same of the app `identifier`, whose own folder for them on this computer's system is `own`.
+fn worktree_in(own: &Path, identifier: &str, place: &Place, path: &str) -> Option<String> {
+    match place {
+        Place::Here => {
+            let keeps = |folder: &Path| {
+                let name = folder.file_name();
+                name.is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(MADE))
+                    || place.is_same(&folder.to_string_lossy(), &own.to_string_lossy())
+            };
+            let mut folders = Path::new(path).ancestors();
+            let root = folders
+                .find(|own| own.parent().and_then(Path::parent).is_some_and(keeps))
+                .map(|own| own.to_string_lossy().into_owned())?;
+            (!path.split(['/', '\\']).any(|part| part == "..")).then_some(root)
+        }
+        Place::Wsl(_) => {
+            let keeps = format!("/.local/share/{identifier}/worktrees/");
+            let from = path.find(&keeps)? + keeps.len();
+            let mut parts = path[from..].split('/').filter(|part| *part != "..");
+            let (repository, own) = (parts.next()?, parts.next()?);
+            let is_whole = !repository.is_empty() && !own.is_empty();
+            is_whole.then(|| format!("{}{repository}/{own}", &path[..from]))
+        }
+    }
 }
 
 /// Removes a folder this app made for worktrees, and nothing outside the folders it keeps them in.
@@ -1120,26 +1177,28 @@ async fn remove_trees(place: &Place, base: &str, record: &mut Record) -> Option<
 }
 
 /// Has the worktree a reply's chat works in there, which is made beside whatever else the reply waits for
-/// first, and answers what the reply learns about it. None for one that works in no folder.
+/// first, and answers what the reply learns about it. None for a chat that works in none of the app's.
 pub fn for_reply(
     app: &crate::App,
     request: &crate::providers::RunRequest,
 ) -> Option<tokio::task::JoinHandle<Result<Option<String>, String>>> {
-    let chat = request.conversation_id.clone();
+    let chat = request.conversation_id.as_deref();
     let chat = chat.filter(|_| request.tools_enabled())?;
     let location = request.location.clone()?;
-    let own = request.own_worktree.as_ref();
-    // On its way from here on: whoever stops this reply and deletes its chat finds it so.
-    let (made, is_told) = (chats::restore(app, &location, own), own.is_some());
+    let place = crate::folders::environment_distribution(app, &location.environment_id).ok()?;
+    let place = place.map_or(Place::Here, Place::Wsl);
+    // One that works anywhere else has nothing to wait for, and there is nothing to tell of it.
+    let root = worktree_of(app, &place, &location.path)?;
+    // It is on its way from here on: whoever stops this reply and deletes its chat finds it so.
+    let own = request.own_worktree.clone();
+    let made = chats::restore(app, place, (&location, &root), own, chat);
     let app = app.clone();
     Some(crate::runtime::spawn(crate::panics::caught(async move {
-        made.await?;
-        // An app of before 2.0.5 does not say in its request what the chat asked for.
-        let at = (&*location.environment_id, &*location.path);
-        if !is_told && chats::is_to_come(&app, at.0, at.1).await {
-            let own = chats::saved(&app, &chat).await;
-            chats::restore(&app, &location, own.as_ref()).await?;
-        }
+        let made = match made {
+            Ok(made) => made.await,
+            Err(error) => Err(error),
+        };
+        made.map_err(chats::unmade)?;
         Ok(note(&data(&app)?, &location))
     })))
 }
@@ -1157,6 +1216,11 @@ fn comparison_note(data: &Path, location: &crate::folders::ChatLocation) -> Opti
         "This conversation is one run of a comparison: the same task runs several times, each in a git worktree of its own. This one works on branch {}, made from a snapshot of {source} with its uncommitted changes. Keep all work in this worktree: don't push, merge, rebase or switch branches, and don't change {source} or other worktrees.",
         tree.branch
     ))
+}
+
+/// The same where the app keeps its records.
+fn run_of(app: &crate::App, environment_id: &str, path: &str) -> Option<(String, Tree)> {
+    run_at(&records(app).ok()?, environment_id, path)
 }
 
 /// The worktree a comparison's run works in at `path`, or did, with the folder that was compared.
@@ -1642,7 +1706,7 @@ mod tests {
         let records = dir.path().join("data").join("worktrees");
         let base = records.to_string_lossy().into_owned();
         let id = uuid::Uuid::new_v4().to_string();
-        room::FREE.with(|free| free.set(Some(4096)));
+        let _disk = room::Disk::with(4096, &base);
         let error = create_at(
             &records,
             &base,
@@ -1654,7 +1718,6 @@ mod tests {
         )
         .await
         .unwrap_err();
-        room::FREE.with(|free| free.set(None));
         assert!(
             error.starts_with("3 worktrees of this folder need ")
                 && error.ends_with(

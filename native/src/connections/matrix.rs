@@ -304,20 +304,21 @@ impl Matrix {
             });
             let quiet = ["This computer", "Online", "WSL running", ""].contains(&state);
             let says = match (up && quiet, system) {
+                // As its makers write it.
                 (true, Some(system)) => system,
-                (_, _) => state.trim_start_matches("WSL ").to_owned(),
+                (_, _) => first_large(state.trim_start_matches("WSL ")),
             };
             let (page, own) = (cx.weak_entity(), view.clone());
             el("button")
                 .key(SharedString::from(format!("computer/{}", view.id)))
-                .says(match &says {
-                    says if says == state => format!("{}, {state}", view.name),
-                    says => format!("{}, {state}, {}", view.name, first_large(says)),
+                .says(match says == first_large(state) {
+                    true => format!("{}, {state}", view.name),
+                    false => format!("{}, {state}, {says}", view.name),
                 })
                 .title(format!("{}, {state}", view.name))
                 .child(icon(standing.icon(view), 15.))
                 .child(el("b").child(name))
-                .child(el("small").child(first_large(&says)))
+                .child(el("small").child(says))
                 .press(move |press, window, cx| {
                     let (page, own) = (page.clone(), own.clone());
                     menu("computer", press).ends().label("Computer").open(

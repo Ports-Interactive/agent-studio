@@ -30,6 +30,11 @@ actions!(
     ]
 );
 
+/// The menu to which macOS adds what it does with windows, by this name (GPUI's platform), and two items of it.
+const WINDOWS: &str = "Window";
+const MINIMIZE: &str = "Minimize";
+const ZOOM: &str = "Zoom";
+
 /// Shows the bar and does what is chosen there from now on, or asked for by the keys every app has for it.
 pub fn begin(cx: &mut App) {
     cx.on_action(|_: &About, _| about());
@@ -78,6 +83,31 @@ pub fn begin(cx: &mut App) {
 /// Shows the bar with the keys that are bound now.
 pub fn show(cx: &App) {
     cx.set_menus(menus());
+    #[cfg(target_os = "macos")]
+    if let Some(main) = objc2::MainThreadMarker::new() {
+        known_to_the_system(main);
+    }
+}
+
+/// macOS knows Minimize and Zoom by what they call, and has them first in the menu of windows, before what it adds
+/// there. Both then act on the window in front by themselves.
+#[cfg(target_os = "macos")]
+fn known_to_the_system(main: objc2::MainThreadMarker) {
+    use objc2_foundation::NSString;
+    let bar = objc2_app_kit::NSApplication::sharedApplication(main).mainMenu();
+    let windows = bar.and_then(|bar| bar.itemWithTitle(&NSString::from_str(WINDOWS)));
+    let Some(windows) = windows.and_then(|item| item.submenu()) else {
+        return;
+    };
+    for (name, does) in [
+        (MINIMIZE, objc2::sel!(performMiniaturize:)),
+        (ZOOM, objc2::sel!(performZoom:)),
+    ] {
+        if let Some(item) = windows.itemWithTitle(&NSString::from_str(name)) {
+            // SAFETY: windows answer both, with the item that was chosen.
+            unsafe { item.setAction(Some(does)) };
+        }
+    }
 }
 
 fn menus() -> [Menu; 5] {
@@ -123,10 +153,9 @@ fn menus() -> [Menu; 5] {
             // macOS adds Enter Full Screen below, and Exit Full Screen there.
             line(),
         ]),
-        // macOS adds what it does with windows to the menu of this name.
-        Menu::new("Window").items([
-            MenuItem::action("Minimize", Minimize),
-            MenuItem::action("Zoom", Zoom),
+        Menu::new(WINDOWS).items([
+            MenuItem::action(MINIMIZE, Minimize),
+            MenuItem::action(ZOOM, Zoom),
         ]),
     ]
 }

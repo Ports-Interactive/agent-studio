@@ -116,11 +116,16 @@ fn what_is_typed_before_the_drafts_are_read_is_saved_as_the_app_ends(cx: &mut Te
         .detach();
     });
     settle(stand.cx);
-    assert!(!ended.get(), "nothing is saved yet");
+    assert!(!ended.get(), "nothing is read yet");
+    stand.app.answers("save_drafts", |_| Ok(Value::Null));
+    stand.app.holds("save_drafts");
     let file = written(ONE, "What was there");
     stand.app.release("load_drafts", Ok(file.clone()));
     stand.app.answers("load_drafts", move |_| Ok(file.clone()));
     assert_eq!(stand.saved(), ["What was there\n\nand now"]);
+    assert!(!ended.get(), "it is not saved yet");
+    stand.app.lets_go("save_drafts");
+    settle(stand.cx);
     assert!(ended.get());
 }
 

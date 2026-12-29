@@ -902,4 +902,33 @@ fn what_fills_a_narrow_window_has_room_for_those_of_macos(cx: &mut TestAppContex
     });
     cx.simulate_resize(size(px(840.), px(860.)));
     begins_clear_of_them("the side panel beside a list", "panel/back", cx);
+    // And where it leaves a little of the page in sight.
+    cx.update(|_, cx| {
+        look::change(cx, |own| {
+            own.side.width = 204.;
+            own.zoom = 2.;
+        });
+    });
+    cx.simulate_resize(size(px(1400.), px(1400.)));
+    begins_clear_of_them("the side panel over most of the page", "panel/back", cx);
+}
+
+/// Over its graph in a low window the chat of a workflow takes all of the page, and ends with them then.
+#[gpui_kit::test]
+fn a_workflow_in_a_low_window_leaves_them_in_reach(cx: &mut TestAppContext) {
+    let (_, cx) = open(workspace("world"), Place::NewChat, cx);
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    cx.update(|_, cx| {
+        look::set("top.tabs", false, cx);
+        workflows::new_chat(cx);
+    });
+    for high in [400., 470., 700.] {
+        cx.simulate_resize(size(px(560.), px(high)));
+        settle(cx);
+        for ((name, control), own) in BUTTONS.into_iter().zip(buttons(cx)) {
+            assert_eq!(area(own.center(), cx), Some(control), "{name} at {high}");
+        }
+    }
 }

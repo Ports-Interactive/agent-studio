@@ -27,18 +27,19 @@ pub fn head_of(title: Vec<El>, acts: Vec<El>, ends: bool, window: &Window, cx: &
 
 /// The head of what stands atop the window, whose content begins beside macOS's own buttons where they lie over it.
 pub fn clear(head: El, window: &Window, cx: &App) -> El {
-    begins_at(head, mac_buttons::beside_page(window, cx))
+    // Where it begins otherwise (`.head`).
+    begins_at(head, mac_buttons::beside_page(window, cx), 16.)
 }
 
 /// The same for the head of what lies over the end of the page, `wide` of it.
 pub fn clear_over(head: El, wide: f32, window: &Window, cx: &App) -> El {
-    begins_at(head, mac_buttons::beside_over(wide, window, cx))
+    // As `.panel > .head` and `.w-side > .head`.
+    begins_at(head, mac_buttons::beside_over(wide, window, cx), 8.)
 }
 
-fn begins_at(head: El, beside: f32) -> El {
-    /// Where it begins otherwise (`.head`).
-    const BEGINS: f32 = 16.;
-    match beside > BEGINS {
+/// Has a head that begins at `first` begin at `beside`, where that is further.
+fn begins_at(head: El, beside: f32, first: f32) -> El {
+    match beside > first {
         true => head.style(format!("padding-left:{beside}px")),
         false => head,
     }

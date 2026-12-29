@@ -282,7 +282,9 @@ fn a_new_workflow_takes_what_is_dropped_on_its_message(cx: &mut TestAppContext) 
     }
     let lines = crate::testing::reads(shown.cx);
     assert!(
-        lines.iter().any(|line| line.contains("sketch.png")),
+        lines
+            .iter()
+            .any(|line| line.contains("Take out sketch.png")),
         "{lines:#?}"
     );
 }

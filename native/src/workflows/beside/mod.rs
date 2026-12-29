@@ -333,15 +333,18 @@ fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
 }
 
 fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) -> El {
-    // Over a narrow page it lies at the end of that, which in a low window is all of it (`.w-side.over`).
-    let page = frame::lay(window, cx).page;
-    let fills = !stands.wide && page < 640. && Fit::of(window).high < 460.;
-    let keys = stands.wide && !frame::tabbed(window, cx);
+    // Over the page it takes the foot of that, 420 pixels at least (`.w-side.over`). In a window that leaves less
+    // than a head above it, it stands atop the page, as it does beside it.
+    let fit = Fit::of(window);
+    let atop = stands.wide || fit.high < 420. + if fit.phone() { 52. } else { 46. };
+    let keys = atop && !frame::tabbed(window, cx);
     let whole = el("header.head").key("side-head");
-    let whole = match () {
-        () if keys => crate::ui::Drags::drags_window(whole),
-        () if fills => frame::clear_over(whole, page, window, cx),
-        () => whole,
+    let whole = match keys {
+        true => {
+            let whole = frame::clear_over(whole, panel_wide(window, cx), window, cx);
+            crate::ui::Drags::drags_window(whole)
+        }
+        false => whole,
     };
     let keys = keys.then(|| frame::window_keys(window)).flatten();
     if stands.new {

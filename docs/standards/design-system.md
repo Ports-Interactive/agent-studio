@@ -10,6 +10,8 @@ choose. The owner's own words on their app are in [taste.md](taste.md).
 - **One accent.** It marks the main action, what is chosen, the focus and what is live. A second thing in the accent beside it takes its meaning away.
 - **A status color says a status,** and nothing else: done, waiting for you, failed, news. It is never there to look nice. More and less than usual
   are no status either: they are an orange and a blue in the charts, and usual is a gray that an hour without use never has.
+- **How a chat stands is the one exception:** 2.0 and the phone let their user pick a color for each state of a chat, so its row, its tab and its light
+  go by those (`native/src/look/ways.rs`, `src/lib/row-ways.ts`) and never by a token for a status.
 - **Who something is of has a color no theme changes:** each account, each line of models, each provider. So one is known again on every screen. An
   account's color fills its mark; a model's and a provider's only tint theirs. In a chart a color stays with its account or model whatever the filters
   show.

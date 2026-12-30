@@ -8,6 +8,7 @@ use super::{
     colors::Rgb,
     sheet::Mode,
     themes::{Theme, default_theme, preset},
+    ways::{self, Way},
 };
 use crate::identity;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,9 @@ use std::collections::BTreeMap;
 
 /// The name the device keeps it under.
 pub const KEPT: &str = "agent-studio.look";
+/// And what releases before 2.0.5 know nothing of, and would leave out of that as they write it: the templates of its
+/// parts and how the rows of chats look.
+pub const BESIDE: &str = "agent-studio.look-beside";
 
 /// Choices written as words, as the design writes them.
 macro_rules! choices {
@@ -35,6 +39,7 @@ macro_rules! choices {
         )+
     };
 }
+pub(super) use choices;
 
 choices! {
     /// Dark, light, or as the system is.
@@ -52,8 +57,6 @@ choices! {
     Find { Field = "field", Icon = "icon" }
     List { Chats = "chats", History = "history", Screens = "screens", Flows = "flows" }
     Subs { All = "all", Chats = "chats", Off = "off" }
-    /// How grey the names of the chats get that work by themselves.
-    Fade { Off = "off", Little = "little", Medium = "medium", Lot = "lot" }
     Width { Narrow = "narrow", Normal = "normal", Wide = "wide", Full = "full" }
     Mine { Bubble = "bubble", Plain = "plain" }
     Marks { Print = "print", Tile = "tile", Name = "name", None = "none" }
@@ -129,11 +132,8 @@ pub struct Rows {
     pub time: bool,
     pub subs: Subs,
     pub wire: bool,
-    pub fade: Fade,
-    /// The marks of those chats step back too.
-    pub dim: bool,
-    /// The row of a chat has the color of its light while that is about its reader.
-    pub lit: bool,
+    /// How they look as they work, wait, ended, were read, ask or failed.
+    pub way: Way,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -310,9 +310,7 @@ impl Default for Arranged {
                 time: true,
                 subs: Subs::All,
                 wire: true,
-                fade: Fade::Lot,
-                dim: true,
-                lit: true,
+                way: Way::first(),
             },
             top: Top { tabs: true },
             head: named(&["pr", "archive", "more", "panel"]),
@@ -427,7 +425,8 @@ pub fn at<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
         .try_fold(value, |value, name| value.get(name))
 }
 
-fn put(value: &mut Value, path: &str, to: Value) {
+/// Puts `to` where `path` names a choice (`chat.width`).
+pub fn put(value: &mut Value, path: &str, to: Value) {
     let (name, rest) = match path.split_once('.') {
         Some((name, rest)) => (name, Some(rest)),
         None => (path, None),
@@ -502,6 +501,7 @@ impl Arranged {
             *high = high.clamp(160., 2400.);
         }
         self.row.lines = self.row.lines.clamp(1, 2);
+        self.row.way = self.row.way.settled();
         self
     }
 
@@ -515,8 +515,15 @@ impl Arranged {
 
     /// The same with `to` at `path`.
     pub fn with(&self, path: &str, to: Value) -> Self {
+        self.with_all([(path, to)])
+    }
+
+    /// The same with each of `all` at its path.
+    pub fn with_all<'a>(&self, all: impl IntoIterator<Item = (&'a str, Value)>) -> Self {
         let mut value = self.value();
-        put(&mut value, path, to);
+        for (path, to) in all {
+            put(&mut value, path, to);
+        }
         serde_json::from_value(value)
             .map(Self::within_bounds)
             .unwrap_or_else(|_| self.clone())
@@ -784,6 +791,21 @@ pub fn with_made(mut look: Value) -> Value {
         if let Some(own) = at(&look, &format!("panel.{side}")).cloned() {
             put(&mut look, &format!("panel.made.{side}"), own);
         }
+    }
+    look
+}
+
+/// `look` as a release kept it whose rows had three choices for how chats at work and those that ended look, or
+/// as one copied from there: the ways they stand for.
+pub fn with_ways(look: Value) -> Value {
+    ways::taken_over(look)
+}
+
+/// `look` with the `way` of its rows that was kept beside it, where it says nothing of them itself: a release that knew
+/// none wrote it since.
+pub fn with_way(mut look: Value, way: &Value) -> Value {
+    if way.is_object() && at(&look, "row.way").is_none() {
+        put(&mut look, "row.way", way.clone());
     }
     look
 }

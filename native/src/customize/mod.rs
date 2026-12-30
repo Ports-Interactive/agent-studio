@@ -1,40 +1,36 @@
-//! Customize: how the window looks and what it does, chosen beside the window, which goes on as always
-//! meanwhile (the page's studio.js). A part of it is chosen on a small drawing of the window, or in the
-//! window itself with the picker, and shows how it looks and what it does; the buttons of its bars can be
-//! dragged, and Undo takes any of it back. What is chosen is the look (`look::Arranged`) and nothing else.
+//! Customize: how the window looks and what it does. A part of it is drawn over chats nobody has (`samples`), in the
+//! window it belongs to or by itself, with its templates and all one can choose of it beside that (`bench.rs`, the
+//! page's desk.js). What is chosen is the look (`look::Arranged`) and nothing else, and Undo takes any of it back.
 //!
-//! The frame says whether it is open and on what (`Frame::edit`, `frame::customize`), the shell gives it its
-//! place and lays `Over` over the window. A part of the window that can be picked is told by `part`, and a
-//! bar whose buttons can be arranged is drawn by `bar`.
+//! The frame says whether it is open and on which part (`Frame::edit`, `frame::customize`), and the shell gives it the
+//! window's whole room.
 mod alerting;
 mod bars;
+mod bench;
+mod camera;
 mod choices;
 mod colors;
+mod column;
 mod draw;
 mod keys;
 mod letters;
 mod looks;
-mod map;
 mod order;
-mod over;
 mod parts;
 mod pictures;
-mod studio;
+mod rows;
+mod samples;
+mod shots;
+mod stage;
+mod templates;
 #[cfg(test)]
 mod tests;
 
-pub use bars::{Bar, above, bar, is_above};
+pub use bars::is_above;
+pub use bench::Bench;
 pub use looks::{Looks, copy_look, keep_look, paste};
-pub use over::Over;
-pub use parts::{note_fit, of, part};
-pub use studio::Studio;
 
-use crate::{
-    frame::{Edit, Fit},
-    look::{HasLook, arranged::SideKind},
-    model::{HasModel, Place},
-    sidebar,
-};
+use crate::model::HasModel;
 use gpui_kit::App;
 
 /// What is chosen goes to the app from now on where that keeps it.
@@ -43,107 +39,27 @@ pub fn begin(cx: &mut App) {
     alerting::read(cx);
 }
 
-/// The frame opened Customize, closed it or turned to something else in it: what the window draws of that
-/// is drawn anew.
-pub fn follow(cx: &mut App) {
-    let frame = cx.model().frame.read(cx);
-    let edit = frame
-        .edit
-        .as_ref()
-        .filter(|edit| edit.look && edit.tab == "parts");
-    let arranges = edit
-        .filter(|_| !frame.picking)
-        .and_then(|edit| Bar::of_part(&edit.part));
-    let edits = frame.edit.is_some();
-    let picking = frame.picking;
-    let opens = edits && !parts::edits();
-    if parts::turn(edits, arranges) {
-        cx.refresh_windows();
-    }
-    if opens {
+/// Opens it on the part `id` of the window, or where it was left for none.
+pub fn open(id: &str, cx: &mut App) {
+    let part = match id {
+        "" => bench::last_part(cx),
+        id => parts::part(id).id,
+    };
+    let frame = cx.model().frame.clone();
+    if frame.read(cx).edit.is_none() {
+        // Settings and another window of the app may have changed it meanwhile.
         alerting::read(cx);
     }
-    if !picking {
-        over::point_out(None, cx);
-    }
-}
-
-/// Chooses the part `id` of the window to customize, and shows it where it is not in sight.
-pub fn choose(id: &str, cx: &mut App) {
-    let id = choices::part(id).id;
-    let model = cx.model().clone();
-    let fit = parts::fit();
-    let nav = model.nav.read(cx);
-    match id {
-        "header" | "messages" | "composer" | "panel" if nav.of_chat().is_none() => {
-            let behind = nav.behind().clone();
-            let chat = match behind {
-                Place::Chat(_) => Some(behind),
-                _ => sidebar::active_chats(cx)
-                    .into_iter()
-                    .next()
-                    .map(Place::Chat),
-            };
-            let chat = chat.unwrap_or(Place::NewChat);
-            model.nav.update(cx, |nav, cx| nav.go(chat, cx));
-        }
-        "now" if *nav.place() != Place::Now => {
-            model.nav.update(cx, |nav, cx| nav.go(Place::Now, cx));
-        }
-        _ => {}
-    }
-    let chat = model.nav.read(cx).of_chat().cloned();
-    let hidden = cx.own().side.kind == SideKind::Hidden;
-    model.frame.update(cx, |frame, cx| {
-        let of_list = matches!(id, "sidebar" | "row" | "footer");
-        if let Some(chat) = chat.filter(|_| id == "panel" && !fit.slim()) {
-            frame.change_panel(&chat, |panel| panel.open = true, cx);
-        }
-        if of_list && hidden {
-            frame.drawer = true;
-        }
-        if fit.phone() {
-            frame.deep = !of_list;
-        }
-        if fit.slim() {
-            frame.sheet = id == "panel";
-        }
-        let beside = frame.edit.as_ref().is_some_and(|edit| edit.beside);
-        frame.edit = Some(Edit {
-            look: true,
-            tab: "parts".into(),
-            part: id.into(),
-            beside,
-        });
-        frame.picking = false;
+    frame.update(cx, |frame, cx| {
+        frame.edit = Some(part);
         cx.notify();
     });
-    over::point_out(None, cx);
 }
 
-/// Closes Customize.
 pub fn close(cx: &mut App) {
     let frame = cx.model().frame.clone();
     frame.update(cx, |frame, cx| {
         frame.edit = None;
-        frame.picking = false;
         cx.notify();
     });
-    crate::look::show_first(false, cx);
-    over::point_out(None, cx);
-}
-
-/// Has a press choose a part of the window, or no longer.
-fn pick(on: bool, cx: &mut App) {
-    let frame = cx.model().frame.clone();
-    frame.update(cx, |frame, cx| {
-        frame.picking = on;
-        cx.notify();
-    });
-    over::point_out(None, cx);
-}
-
-/// How large the window is, by which its parts show beside one another or over one another.
-fn fit() -> Fit {
-    parts::fit()
 }

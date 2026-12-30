@@ -1,25 +1,18 @@
-//! One thing to choose, drawn by what it is.
+//! One thing to choose, drawn by what it is: where a part of the window looks another way with it, as that part.
 use super::{
-    bars::{self, Bar},
+    bench::Bench,
     choices::{Choice, Kind, Val},
     colors,
     pictures::PICTURES,
-    studio::Studio,
+    samples::{Holds, Sample, Worn},
+    shots::{Cut, shot, window_shot},
 };
 use crate::{
     alerts,
-    kit::{El, el, icon, slider, svg, switch, tabs},
-    look::{
-        self,
-        arranged::{List, at},
-    },
-    model::{HasModel, Place},
-    sidebar,
+    kit::{El, el, icon, slider, svg, switch},
+    look::{self, arranged::at},
 };
-use gpui_kit::{
-    App, AppContext as _, Context, InteractiveElement as _, MouseButton, MouseDownEvent,
-    SharedString, Window,
-};
+use gpui_kit::{App, AppContext as _, Context, SharedString, Window};
 
 /// A group of what can be chosen, by its name.
 pub(super) fn choice(name: &str) -> El {
@@ -29,33 +22,41 @@ pub(super) fn choice(name: &str) -> El {
         .child(el("legend").child(name.to_owned()))
 }
 
-/// Puts `to` where the look keeps `path`, and has the window show what that changes.
-fn choose(path: &'static str, to: Val, cx: &mut App) {
-    look::set(path, to.value(), cx);
-    let model = cx.model().clone();
-    match path {
-        "now.kind" => model.nav.update(cx, |nav, cx| nav.go(Place::Now, cx)),
-        "side.past" => sidebar::show_list(List::History, cx),
-        _ => {}
+fn turn(path: &'static str, on: bool, cx: &mut App) {
+    look::set(path, on, cx);
+    // As it sounds, where there is an app behind the window.
+    if path == "do.chime" && on && cx.has_global::<crate::window::Studio>() {
+        cx.background_spawn(async { _ = alerts::chime() }).detach();
     }
 }
 
-fn turn(path: &'static str, on: bool, cx: &mut App) {
-    look::set(path, on, cx);
-    let model = cx.model().clone();
+/// What shows the values of `path`: a part of the window, and what of it.
+fn drawn_as(path: &str) -> Option<(Sample, Cut)> {
+    let own = |sample, wide, high, from| Some((sample, Cut::Fits { wide, high, from }));
+    let window = Some((Sample::Window(Default::default()), Cut::WINDOW));
+    const THREE: Sample = Sample::Few(&["words", "forecast", "names"]);
+    let written = Sample::Box(Holds::Text);
     match path {
-        "panel.open" => {
-            if let Some(chat) = model.nav.read(cx).of_chat().cloned() {
-                model.frame.update(cx, |frame, cx| {
-                    frame.change_panel(&chat, |panel| panel.open = on, cx);
-                });
-            }
-        }
-        // As it sounds, where there is an app behind the window.
-        "do.chime" if on && cx.has_global::<crate::window::Studio>() => {
-            cx.background_spawn(async { _ = alerts::chime() }).detach();
-        }
-        _ => {}
+        "row.lines" => own(THREE, 230., 150., Some(0.)),
+        "density" => own(THREE, 230., 128., Some(0.)),
+        "row.subs" => own(Sample::Few(&["tide"]), 270., 132., Some(0.)),
+        "side.group" => own(Sample::Sidebar, 284., 300., Some(96.)),
+        "side.find" => own(Sample::Sidebar, 284., 110., Some(0.)),
+        "side.past" => own(Sample::Past, 284., 300., Some(96.)),
+        "side.kind" | "side.at" | "panel.at" | "frame" | "lines" => window,
+        "game" | "composer" | "corners" => own(written, 300., 190., None),
+        // Whatever its buttons are, the names beside them have room.
+        "engine" | "limits" => own(written, 360., 228., None),
+        "meters" => own(Sample::Foot, 284., 84., None),
+        "chat.width" => own(Sample::Ended, 1000., 420., Some(0.)),
+        "chat.mine" => own(Sample::Ended, 340., 150., Some(0.)),
+        "chat.marks" => own(Sample::Ended, 340., 170., Some(48.)),
+        "chat.work" => own(Sample::Ended, 340., 330., Some(100.)),
+        "chat.folds" => own(Sample::Folds, 340., 360., Some(0.)),
+        "chat.thoughts" => own(Sample::Ended, 340., 210., Some(100.)),
+        "chat.live" => own(Sample::Goes, 340., 300., Some(84.)),
+        "now.kind" => own(Sample::Now, 860., 480., Some(0.)),
+        _ => None,
     }
 }
 
@@ -71,39 +72,47 @@ fn picture(path: &str, to: Val) -> Option<El> {
     )))
 }
 
-/// The buttons of a bar that show in none, each to be pressed into it or dragged to its place there.
-fn tray(name: &'static str, bar: Bar, cx: &App) -> El {
-    let off = bars::missing(bar, &look::chosen(cx));
-    let says = if off.is_empty() {
-        "All shown"
-    } else {
-        "Not shown"
-    };
-    let pieces = off.into_iter().map(|id| {
-        let (name, glyph) = bars::called(id);
-        el("button.tray-piece")
-            .key(SharedString::from(format!("tray/{id}")))
-            .title("Drag it into the window, or press")
-            .on_mouse_down(
-                MouseButton::Left,
-                move |event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    bars::hold(id, None, event.position, cx);
-                },
-            )
-            .press(move |_, _, cx| bars::add(id, bar, cx))
-            .child(icon(glyph, 16.))
-            .child(el("span").child(name))
-    });
-    let pieces: Vec<El> = pieces.collect();
-    choice(name).child(
-        el("div.tray")
-            .child(el("small").child(says))
-            .child(el("div").children(pieces)),
-    )
-}
+impl Bench {
+    /// The values of `path`, each drawn as what it comes to, or as a small picture of that.
+    fn cards(
+        &mut self,
+        name: &'static str,
+        path: &'static str,
+        values: &'static [(Val, &'static str)],
+        now: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> El {
+        let (settled, sample) = (self.settled(), drawn_as(path));
+        let mut cards = Vec::new();
+        for (to, name) in values {
+            let to = *to;
+            let key = SharedString::from(format!("choice/{path}/{}", to.name()));
+            let picture = match sample {
+                Some((sample, cut)) => {
+                    let worn = Worn::of(&settled.with(path, to.value()), cx);
+                    Some(match sample {
+                        Sample::Window(_) => window_shot(key.clone(), &worn, window, cx),
+                        sample => shot(key.clone(), sample, &worn, cut, window, cx),
+                    })
+                }
+                None => picture(path, to),
+            };
+            cards.push(
+                el("button.card-way")
+                    .key(key)
+                    .pressed(to.is(now))
+                    .children(picture)
+                    .child(el("span.d-cap").child(*name))
+                    .press(move |_, _, cx| look::set(path, to.value(), cx)),
+            );
+        }
+        let all = el("div.d-cards")
+            .class_if(values.len() == 3, "three")
+            .class_if(sample.is_none(), "pics-cards");
+        choice(name).child(all.children(cards))
+    }
 
-impl Studio {
     /// What `own` lets one choose. `name`: what it is called here, where that is not its own name.
     pub(super) fn choice(
         &mut self,
@@ -120,29 +129,19 @@ impl Studio {
                 values,
                 plain: true,
             } => {
-                let chosen = values.iter().position(|own| own.0.is(&now));
-                let list = values.iter().enumerate();
-                let list = list
-                    .map(|(at, own)| (Some(at), own.1.into(), None))
-                    .collect();
-                choice(name).child(tabs(name, &chosen, list, move |at, _, cx| {
-                    if let Some((to, _)) = at.and_then(|at| values.get(at)) {
-                        choose(path, *to, cx);
-                    }
-                }))
-            }
-            Kind::Pick { values, .. } => {
-                let tiles = values.iter().map(|(to, name)| {
+                let chips = values.iter().map(|(to, name)| {
                     let to = *to;
                     el("button")
                         .key(SharedString::from(format!("choice/{path}/{}", to.name())))
-                        .pressed(to.is(&now))
-                        .children(picture(path, to))
-                        .child(el("span").child(*name))
-                        .press(move |_, _, cx| choose(path, to, cx))
+                        .role("radio")
+                        .ticked(to.is(&now))
+                        .child(*name)
+                        .press(move |_, _, cx| look::set(path, to.value(), cx))
                 });
-                choice(name).child(el("div.pics").children(tiles))
+                let all = el("div.d-chips.one-of").role("radiogroup").says(name);
+                choice(name).class("by-name").child(all.children(chips))
             }
+            Kind::Pick { values, .. } => self.cards(name, path, values, &now, window, cx),
             Kind::Slide { range, unit } => {
                 let now = now.as_f64().unwrap_or(range[0]);
                 let now = (now * 1000.).round() / 1000.;
@@ -163,7 +162,7 @@ impl Studio {
                 let own = switch(name, None, on, true, move |on, _, cx| turn(path, on, cx));
                 own.key(SharedString::from(format!("choice/{path}")))
             }
-            Kind::Pieces(bar) => tray(name, bar, cx),
+            Kind::Pieces(bar) => self.chips(name, bar, cx),
             Kind::Order(of) => self.order(name, of, cx),
             Kind::Letters(of) => self.letters(name, of, cx),
             Kind::Themes => return colors::themes(name, cx),
@@ -214,12 +213,17 @@ mod tests {
             {
                 for (value, _) in values {
                     assert!(
-                        picture(own.path, *value).is_some(),
+                        drawn_as(own.path).is_some() || picture(own.path, *value).is_some(),
                         "{} {value:?}",
                         own.path
                     );
                 }
             }
+        }
+        // And none is there that nothing shows.
+        for (name, _) in PICTURES {
+            let path = name.split('/').next().unwrap_or_default();
+            assert!(drawn_as(path).is_none(), "{name}");
         }
     }
 }

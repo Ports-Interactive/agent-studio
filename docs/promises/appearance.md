@@ -54,13 +54,14 @@ is a fault, unless the owner asked for it. **1.x**, **2.0** and **the phone** sa
 ## What 2.0 lets you arrange
 
 - **How it looks and what it does are two things.** Choosing a look never changes what the window does, nor your keys. One that is pasted as text
-  replaces both, by the first ones where the text names none; Undo brings yours back.
-- Customize stands beside the window, which goes on working meanwhile. A part is chosen on a small drawing of the window, or by a press on the part
-  itself, which then does nothing else.
-- **Anything can be taken back:** each change with Undo, a whole drag in one step, a part to how it was, or all of it. While you hold the button for
-  the original you see that, and nothing of yours is lost.
-- Eight looks come with it, among them two drawn in pixels and the one 2.0 had at first. A look of yours is kept under a name and travels as text. A
-  look or a theme you deleted can be brought back right away.
+  changes of these what the text names, and nothing else.
+- Customize shows each part of the window over made-up chats, in the window it belongs to or alone, and your own window has what you choose at once.
+  Nothing in that sample can be pressed. It is seen larger and smaller with the wheel, moved by a drag, and Center brings the part back.
+- Each part has templates. One shows on the sample while the pointer or the keyboard is on it, and is yours with a press. What you made of a part can
+  be kept as one of your own, named and deleted.
+- **Anything can be taken back:** each change with Undo, a whole drag in one step, a deleted template, look or theme, a part to how it was, or all of
+  it. While you hold the button for the original you see that, and nothing of yours is lost.
+- Eight looks come with it, among them two drawn in pixels and the one 2.0 had at first. A look of yours is kept under a name and travels as text.
 - The buttons of the chat's head, the message box and the foot of the sidebar can be moved, taken out and put back. So can the lists, the side panel's
   tabs, and which side the sidebar stands on.
 - What the window does is yours as well: where the cursor goes, what Enter does, whether an answer goes out with the press, where a chat opens, what

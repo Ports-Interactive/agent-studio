@@ -1,25 +1,33 @@
 //! The row of a chat: what it uses, its name, and its one light, with the step of its plan and how long
 //! it has been at it. And the chats that are back, atop the list.
 use super::{
-    Drawing, act, answers, began, button, named, peeked, print_of, project, runs, stands, used,
+    Drawing, Is, Stands, act, alert_text, answers, began, button, named, peeked, print_of, project,
+    runs, stands, used,
 };
 use crate::{
-    composer, customize, frame,
+    composer, frame,
     kit::{self, El, el, ib, icon},
-    look::{self, HasLook, arranged::Past},
-    model::{HasModel, Place, Row, started},
+    look::{
+        self, HasLook,
+        arranged::Past,
+        ways::{AtWork, Mark},
+    },
+    model::{HasModel, Message, Place, Row, cut_off, started},
     sidebar::{
-        actions, lights,
+        actions,
+        board::Board,
+        lights,
         lines::Standing,
         menus::Of,
         peek,
-        state::{Scope, is_open, lists, under_key},
+        state::{Scope, board, is_open, lists, under_key},
     },
 };
 use gpui_kit::{
     App, FocusHandle, InteractiveElement as _, MouseButton, SharedString,
     StatefulInteractiveElement as _, Window,
 };
+use std::collections::HashSet;
 
 /// What the chat does now in words: nothing of a quiet one, and that one is snoozed is no news, since the
 /// heading it stands under says so.
@@ -53,28 +61,143 @@ pub(in crate::sidebar) fn open(id: &SharedString, apart: bool, window: &mut Wind
     }
 }
 
-/// What works under the row of a chat once its reader folded that away.
+/// What works, or waits for its reader, under the row of a chat once they folded that away.
 struct Folded {
     count: usize,
-    /// The first of the chats there that waits for its reader's answer.
+    /// The first of the chats there that waits for its reader: it asks something, a stop cut it off, or its
+    /// command waits for PowerShell.
     asks: Option<SharedString>,
 }
 
-fn folded(id: &SharedString, voice: &Row, of: &Drawing, cx: &mut App) -> Option<Folded> {
+fn folded(id: &SharedString, board: &Board, cx: &mut App) -> Option<Folded> {
     if !lists(cx).read(cx).is_folded(&under_key(id)) {
         return None;
     }
-    let board = of.shown.board.borrow();
-    let workspace = cx.model().workspace.read(cx);
+    let model = cx.model();
+    let (workspace, computer) = (model.workspace.read(cx), model.computer.read(cx));
+    let find = |id: &str| workspace.row(id);
+    let restarts = computer.restart().is_some();
+    let is_cut = |row: &Row| !restarts && !row.archived && cut_off::waits(row, find);
     let started = board.under.rows.get(id).into_iter().flatten();
-    let started = started.filter_map(|id| workspace.row(id));
-    let works: Vec<&Row> = started.filter(|row| started::at_work(row)).collect();
-    let asks = |row: &&&Row| started::standing(row) == started::Standing::Asking;
-    let count = voice.agents().len() + works.len();
+    let started = started.filter_map(|id| find(id));
+    let below: Vec<&Row> = started
+        .filter(|row| started::at_work(row) || is_cut(row))
+        .collect();
+    let asks = |row: &&&Row| {
+        let asks = started::standing(row) == started::Standing::Asking;
+        asks || computer.waits_since(&row.id).is_some() || is_cut(row)
+    };
+    let voice = find(id).map(|row| board.compared.voice(row, find, cx.now()));
+    let count = voice.map_or(0, |voice| voice.agents().len()) + below.len();
     (count > 0).then(|| Folded {
         count,
-        asks: works.iter().find(asks).map(|row| row.title.clone()),
+        asks: below.iter().find(asks).map(|row| row.title.clone()),
     })
+}
+
+/// What the chat says under its name while its row is marked, where the look has that: what it asks, why it
+/// failed, or what it came to.
+fn said(stands: &Stands, light: &lights::Light, voice: &Row) -> Option<SharedString> {
+    let said = match stands.is? {
+        Is::Asks => {
+            let still = || voice.cut_off()?.still_asks()?.questions.first();
+            let asks = voice.running().and_then(Message::asks);
+            let asks = asks.or_else(|| still().map(|own| own.question.clone()));
+            asks?.to_string()
+        }
+        Is::CutOff => voice.cut_off()?.cut_off()?.title().to_owned(),
+        Is::Failed | Is::Hangs => light.brief.to_string(),
+        Is::Done | Is::Read => voice.first_words()?,
+        Is::Works | Is::Waits => return None,
+    };
+    let said = alert_text::markdown_text(&said, alert_text::BODY);
+    let said = alert_text::line(&said, alert_text::BODY);
+    (!said.is_empty()).then(|| said.into())
+}
+
+/// Those of `chats` whose rows have a second line for what they say, though the others have none.
+pub(in crate::sidebar) fn saying(
+    chats: impl IntoIterator<Item = SharedString>,
+    cx: &mut App,
+) -> HashSet<SharedString> {
+    let own = cx.own();
+    let mut all = HashSet::new();
+    if own.row.lines == 2 || !own.row.way.marks(Mark::Says) {
+        return all;
+    }
+    let board = board(cx);
+    for id in chats {
+        // What asks below it is out of sight, which its row says in the place of anything of its own.
+        if folded(&id, &board.borrow(), cx).is_some_and(|below| below.asks.is_some()) {
+            continue;
+        }
+        let light = lights::of(&id, cx);
+        let voice = light.by.clone().unwrap_or_else(|| id.clone());
+        let workspace = cx.model().workspace.read(cx);
+        let Some(voice) = workspace.row(&voice) else {
+            continue;
+        };
+        let stands = Stands {
+            is: Is::of(&light, true),
+            // Whether that is known is all that counts here.
+            ago: voice.latest_reply().map(|_| SharedString::default()),
+            ..Stands::default()
+        };
+        if stands.says(&own.row.way) && said(&stands, &light, voice).is_some() {
+            all.insert(id);
+        }
+    }
+    all
+}
+
+/// What a chat uses, and since when it stands as it does.
+pub(super) fn described(used: &super::Used, stands: &Stands) -> String {
+    let told = stands.told().into_iter();
+    let parts: Vec<String> = [used.label.clone()].into_iter().chain(told).collect();
+    parts.join(", ")
+}
+
+/// The chat whose messages tell of the row `row`: itself, or a run of its comparison.
+fn voice_of(row: &Row, of: &Drawing, cx: &App) -> Row {
+    let board = of.shown.board.borrow();
+    let workspace = cx.model().workspace.read(cx);
+    let find = |id: &str| workspace.row(id);
+    board.compared.voice(row, find, cx.now()).clone()
+}
+
+/// The lights of the row of the chat `id`, `high` as that, by themselves: they lie beneath all rows, and none of
+/// them on the name of another. Nothing where it has none.
+pub(in crate::sidebar) fn alight(
+    id: &SharedString,
+    sub: bool,
+    high: f32,
+    of: &Drawing,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let own = cx.own();
+    let none = || el("div");
+    if of.shown.scope != Scope::Active && !sub {
+        return none();
+    }
+    let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
+        return none();
+    };
+    let voice = voice_of(&row, of, cx);
+    let light = lights::of(id, cx);
+    let mut stands = stands(id, &voice, &light, of, window, cx);
+    let below = (!sub).then(|| folded(id, &of.shown.board.borrow(), cx));
+    if below.flatten().is_some_and(|below| below.asks.is_some()) {
+        stands = stands.for_another();
+    }
+    let way = &own.row.way;
+    let lights = stands.lights(way);
+    if lights.is_empty() {
+        return none();
+    }
+    let row = el("div.row.alight").class_if(sub, "sub");
+    let row = row.style(format!("height:{high}px"));
+    stands.row(row, way).children(lights)
 }
 
 /// A chat's own row.
@@ -91,16 +214,11 @@ pub(in crate::sidebar) fn chat(
     };
     let own = cx.own();
     let now = cx.now();
-    let (compared, voice, mail) = {
+    let voice = voice_of(&row, of, cx);
+    let (compared, mail) = {
         let board = of.shown.board.borrow();
-        let workspace = model.workspace.read(cx);
         let compared = board.compared.of(id).map(|own| own.runs.len());
-        let voice = board
-            .compared
-            .voice(&row, |id| workspace.row(id), now)
-            .clone();
-        let mail = board.mail.get(id).cloned().unwrap_or_default();
-        (compared, voice, mail)
+        (compared, board.mail.get(id).cloned().unwrap_or_default())
     };
     let reply = voice.running();
     let mut light = lights::of(id, cx);
@@ -109,13 +227,40 @@ pub(in crate::sidebar) fn chat(
         light.mail = None;
     }
     let current = is_open(&row, cx);
+    let way = &own.row.way;
+    let below = folded(id, &of.shown.board.borrow(), cx);
+    let asks_below = below.as_ref().and_then(|below| below.asks.clone());
+    let mut stands = match of.shown.scope {
+        Scope::Active => stands(id, &voice, &light, of, window, cx),
+        _ => Stands::default(),
+    };
+    // What asks is out of sight there, and its row says so in its place.
+    if stands.is.is_some() && asks_below.is_some() {
+        stands = stands.for_another();
+    }
+    // Where the look has it so, what a chat asks or came to stands under its name, whatever else would.
+    let told = light
+        .by
+        .as_ref()
+        .and_then(|by| model.workspace.read(cx).row(by).cloned());
+    let said = match stands.says(way) && asks_below.is_none() {
+        true => said(&stands, &light, told.as_ref().unwrap_or(&voice)),
+        false => None,
+    };
     let two = own.row.lines == 2;
     let used = used(&row, &voice, cx);
     let running = reply.is_some() && light.state.map(Standing::of) == Some(Standing::Works);
     // A second line says what the chat does, or else where it is. One that stands out of its folder says that
-    // at its end, unless it does so there.
-    let does = two.then(|| does(id, &light, window, cx)).flatten();
+    // at its end, unless it does so there. Where one below it waits, out of sight, the line is about that one.
+    let waits_below = asks_below
+        .as_ref()
+        .map(|title| SharedString::from(format!("{title} waits for you")));
+    let does = match &waits_below {
+        Some(waits) => two.then(|| waits.clone()),
+        None => said.or_else(|| two.then(|| does(id, &light, window, cx)).flatten()),
+    };
     let says_where = two && does.is_none();
+    let two = two || does.is_some();
     let is_apart = is_apart(id, of, cx);
     // Of the snoozed chats of a project the first names it for all, and stands apart from those before.
     let (names, is_parted) = {
@@ -135,27 +280,33 @@ pub(in crate::sidebar) fn chat(
     notes.extend(light.plan.map(|plan| plan.text().to_lowercase()));
     notes.extend((!light.why.is_empty()).then(|| light.told()));
     notes.extend(light.mail.as_ref().map(ToString::to_string));
-    let below = folded(id, &voice, of, cx);
-    let asks_below = below.as_ref().and_then(|below| below.asks.clone());
     notes.extend(
         below
             .as_ref()
             .map(|below| format!("{} folded below", below.count)),
     );
-    notes.extend(
-        asks_below
-            .as_ref()
-            .map(|title| format!("{title} waits for you")),
-    );
+    notes.extend(waits_below.as_ref().map(ToString::to_string));
     let mark = match compared {
         Some(_) => Some(icon("columns-3", 16.)),
         None => own.row.print.then(|| print_of(&used, 17., own.row.account)),
     };
     let under = does.or(folder.filter(|_| says_where));
-    let time = match own.row.time && running {
+    let time = match own.row.time && running && asks_below.is_none() {
         true => reply.and_then(|reply| runs(began(reply), cx)),
         false => None,
     };
+    // What works, waits or has news of another kind says so with its light, unless it stands for one below.
+    let shines = stands
+        .is
+        .is_none_or(|is| matches!(is, Is::Works | Is::Waits));
+    let shines = shines || light.aside || light.mail.is_some() && !light.needs();
+    let shines = shines && asks_below.is_none();
+    let drawn = match way.works(AtWork::Line) {
+        true => light.without_ring().draw(),
+        false => light.draw(),
+    };
+    let light_there = drawn.filter(|_| shines);
+    let told = stands.end(light_there, waits_below.as_ref().unwrap_or(&light.why), way);
     let end = el("span.end")
         .children(project.filter(|_| names && !says_where))
         .children(below.map(|below| {
@@ -163,16 +314,17 @@ pub(in crate::sidebar) fn chat(
             count.class_if(below.asks.is_some(), "needs")
         }))
         .children(time)
-        .children(light.draw());
+        .children(told);
+    let mark = mark.map(|mark| stands.mark(mark, way));
     let (list, opened) = (of.list.clone(), id.clone());
     let face = button(held)
         .key(key)
         .says(notes.join(", "))
-        .aria_description(used.label.clone())
+        .aria_description(described(&used, &stands))
         .aria_selected(current)
         .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
         .children(mark)
-        .child(named(row.title.clone(), under))
+        .child(stands.name(row.title.clone(), under, way))
         .child(end)
         .press(move |press, window, cx| {
             // The click that ends a drag opens nothing.
@@ -189,12 +341,14 @@ pub(in crate::sidebar) fn chat(
     let middle = id.clone();
     let goes_on = light.state == Some(lights::State::CutOff);
     let archivable = !goes_on && !row.archived && actions::can_archive(id, cx);
-    let whole = customize::part(el("div.row"), "row", customize::of(id), current);
-    // What asks is out of sight there, and its row says so in its place.
-    let whole = match (of.shown.scope, asks_below) {
-        (Scope::Active, Some(_)) => whole.class("yours").class("is-needs"),
-        (Scope::Active, None) => stands(whole, &light, true),
-        _ => whole,
+    let whole = el("div.row");
+    let planned = light.ring().filter(|_| shines);
+    let whole = stands
+        .row(whole, way)
+        .class_if(planned.is_some(), "planned");
+    let whole = match planned {
+        Some(plan) => whole.own("--at", format!("{}%", plan.share() * 100.)),
+        None => whole,
     };
     let whole = whole
         .class_if(current, "on")
@@ -234,7 +388,8 @@ pub(in crate::sidebar) fn chat(
     });
     let on = goes_on.then(|| super::goes_on(&format!("chat:{id}/go-on"), id, &row.title));
     let whole = whole.children(back).children(away).children(on);
-    peeked(answers(whole, Of::Chat(id.clone()), of), id)
+    let listed = Some((super::super::lines::chat_key(id), of.stage));
+    peeked(answers(whole, Of::Chat(id.clone()), of), id, listed)
 }
 
 /// A chat of the rail: its print alone, with its light.
@@ -246,7 +401,7 @@ pub(in crate::sidebar) fn peg(
     on: bool,
 ) -> El {
     let (opened, apart, menu) = (id.clone(), id.clone(), id.clone());
-    let own = stands(el("button.peg"), light, true)
+    let own = el("button.peg")
         .key(super::super::lines::chat_key(id))
         .class_if(on, "on")
         .says(title)
@@ -268,7 +423,7 @@ pub(in crate::sidebar) fn peg(
                 );
         });
     let own = kit::middle(own, move |window, cx| open(&apart, true, window, cx));
-    peeked(own, id)
+    peeked(own, id, None)
 }
 
 type Act = fn(&SharedString, &mut App);

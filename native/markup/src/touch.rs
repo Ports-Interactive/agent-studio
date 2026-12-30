@@ -16,6 +16,8 @@ pub struct Touched {
     pressed: Cell<bool>,
     /// It answers no pointer now, by its `pointer-events`.
     pub passed: Cell<bool>,
+    /// And it did as that went down on it, which is what a press goes by.
+    pub answers: Cell<bool>,
     /// Where it lay last.
     pub lies: Cell<Bounds<Pixels>>,
     focus: OnceCell<FocusHandle>,

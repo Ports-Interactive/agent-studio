@@ -8,23 +8,26 @@ use crate::{
     css::{Declaration, Sheet, What},
     draw::{Drawing, Lies, Shown, drawing, sized},
     inline::{Inline, Piece, collapsed},
-    motion::{in_pulse, in_tint, shown as shown_now, tinted},
+    motion::{Fades, fading, in_fading, in_pulse, in_tint, pulses_in, shown as shown_now, tinted},
     names::Name,
     notes::{Noted, note, noted},
     page::{
-        Inside, Kinds, New, Placed, around, held, know_room, note_room, pass_over, place,
+        Apart, Inside, Kinds, New, Placed, around, held, know_room, note_room, pass_over, place,
         stands_in, stirred, within,
     },
     paint,
-    press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, says_at_rest, toggled},
+    press::{
+        By, Hooks, Press, Pressed, comes_into_view, hear, keep, named, role_of, says_at_rest,
+        toggled,
+    },
     select::{Among, Sign, States},
     touch::{BY_POINTER, Touch, follow, leaves, touch, touches},
 };
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId,
-    Overflow, Pixels, Point, Refineable, SharedString, StatefulInteractiveElement, Style,
-    StyleRefinement, Window, point, px,
+    LetterLight, Overflow, Pixels, Point, Refineable, SharedString, StatefulInteractiveElement,
+    Style, StyleRefinement, Window, point, px,
 };
 use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
@@ -123,6 +126,10 @@ pub struct El {
     tab: Option<isize>,
     /// Its press is the pointer's alone.
     points: bool,
+    /// The pointer going down on it is nothing of what it stands in (`keeps_press`).
+    keeps: bool,
+    /// It answers a press.
+    hears: bool,
     beneath: Vec<AnyElement>,
     /// What it stands in is called by the text in it, so that assistive technology is told of that once.
     hushed: bool,
@@ -133,6 +140,8 @@ pub struct El {
     comes_out: Option<Pixels>,
     /// Whether it goes on above, and below, what is drawn of it here.
     goes_on: [bool; 2],
+    /// It goes by a look of its own, whatever it stands in.
+    apart: Option<Apart>,
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
     known: std::cell::OnceCell<Option<ElementId>>,
@@ -222,12 +231,15 @@ impl El {
             title: None,
             tab: None,
             points: false,
+            keeps: false,
+            hears: false,
             beneath: Vec::new(),
             hushed: false,
             hushes: false,
             elsewhere: None,
             comes_out: None,
             goes_on: [false; 2],
+            apart: None,
             known: Default::default(),
         }
     }
@@ -280,6 +292,13 @@ impl El {
         self
     }
 
+    /// Goes by `apart` and by nothing around it, as a page in a page does: a sample of the window in another look
+    /// than the window has. It is there to be looked at, so nothing in it answers or tells anything.
+    pub fn apart(mut self, apart: Apart) -> Self {
+        self.apart = Some(apart);
+        self
+    }
+
     pub fn checked(mut self, checked: bool) -> Self {
         self.states = self.states.with(States::CHECKED, checked);
         self
@@ -295,6 +314,13 @@ impl El {
     pub fn press(mut self, press: impl Fn(&Press, &mut Window, &mut App) + 'static) -> Self {
         self.interactivity();
         self.press = Some(Rc::new(press));
+        self
+    }
+
+    /// Has what it stands in hear nothing of the pointer that goes down on it, which would begin to drag that, while
+    /// it answers the pointer itself.
+    pub fn keeps_press(mut self) -> Self {
+        self.keeps = true;
         self
     }
 
@@ -562,6 +588,7 @@ impl El {
         (self.rows, self.tab, self.points, self.goes_on, self.hushed).hash(hash);
         (self.press.is_some(), self.leads, self.focus.is_some()).hash(hash);
         (self.lies.is_some(), self.elsewhere).hash(hash);
+        self.apart.as_ref().map(Apart::number).hash(hash);
         if let Some(own) = self.interactivity.as_ref().filter(|_| listens) {
             use gpui_kit::accesskit::{Node, Role};
             let mut node = Node::new(own.a11y_role().unwrap_or(Role::GenericContainer));
@@ -632,14 +659,20 @@ impl El {
                 hinted: hinted.as_deref().unwrap_or_default(),
                 said: &self.said,
                 holds: &holds,
+                apart: self.apart.as_ref(),
                 touched: &mut touched,
             },
             window,
             cx,
         );
         self.placed = Some(placed.clone());
-        self.answer(own.as_ref(), focus, usable, window, cx);
-        self.touch = own;
+        if placed.is_apart() {
+            // What is told of it is told by what it stands in.
+            (self.interactivity, self.focus, self.press) = (None, None, None);
+        } else {
+            self.answer(own.as_ref(), focus, usable, window, cx);
+            self.touch = own;
+        }
         if self.note.is_none() {
             self.note = noted(|| Noted {
                 path: placed.path,
@@ -715,7 +748,11 @@ impl El {
                 is_called(own, says);
             }
             if let (Some(press), Some(touch), true) = (press, touch, usable) {
+                self.hears = true;
                 hear(own, touch, placed, press);
+                if self.keeps {
+                    keep(own, touch);
+                }
             }
             if let Some(title) = self.title.take() {
                 if (called || alone) && listens && says_other(own, &title) {
@@ -960,6 +997,11 @@ pub struct Laid {
     /// The color those in it take from it, while that is on its way.
     tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
     pulse: Option<gpui_kit::TimedTransformation>,
+    /// It holds nothing, but for boxes the sheet puts there.
+    bare: bool,
+    /// How what colors its letters passes over them, and how they pulse with it.
+    passes: Option<gpui_kit::LightPasses>,
+    fades: Option<Fades>,
     /// How text is set in it, for a view in it: one that is kept is drawn anew only as it is placed.
     text: Option<gpui_kit::TextStyleRefinement>,
     ids: SmallVec<[LayoutId; 8]>,
@@ -1184,10 +1226,19 @@ fn centers(sign: &Sign, computed: &Computed) -> bool {
         && computed.style.display == Some(gpui_kit::Display::Block)
 }
 
-/// Draws `draw` as large as `scale` has it, and as much of it as `opacity` does, as one picture.
+/// Where a box grows from and shrinks to.
+fn origin(computed: &Computed, bounds: Bounds<Pixels>) -> Point<Pixels> {
+    let (across, down) = computed.origin;
+    bounds.origin + point(bounds.size.width * across, bounds.size.height * down)
+}
+
+/// Draws `draw` as large as `scale` has it, and as much of it as `opacity` does, as one picture. A `bare` box,
+/// which holds nothing, fades by itself: a picture of its own would have the window drawn in parts, and what
+/// moves near it drawn with all else.
 fn changed(
     computed: &Computed,
     bounds: Bounds<Pixels>,
+    bare: bool,
     window: &mut Window,
     draw: impl FnOnce(&mut Window),
 ) {
@@ -1200,12 +1251,31 @@ fn changed(
     }
     // What stands out of the box fades with it: its shadows, a hint.
     let around = bounds.dilate(px(64.));
+    let faded = |window: &mut Window| match bare {
+        true => window.with_element_opacity(Some(computed.opacity), draw),
+        false => window.with_group_opacity(computed.opacity, around, draw),
+    };
     match computed.scale == 1. {
-        true => window.with_group_opacity(computed.opacity, around, draw),
-        false => window.with_scale(bounds.center(), computed.scale, |window| {
-            window.with_group_opacity(computed.opacity, around, draw)
-        }),
+        true => faded(window),
+        false => window.with_scale(origin(computed, bounds), computed.scale, faded),
     }
+}
+
+/// The light that the letters in an element stand in, if any: what its sheet colors them by, or their own
+/// color, where they pulse with it.
+fn light_in(
+    computed: &Computed,
+    bounds: Bounds<Pixels>,
+    passes: &mut Option<gpui_kit::LightPasses>,
+    fades: Option<Fades>,
+) -> Option<(Pixels, LetterLight)> {
+    let own = || {
+        let light = pulses_in(tinted(computed.letters.color), fades);
+        fades.map(|_| (bounds.left(), light))
+    };
+    let (from, mut light) = paint::letters_in(computed, bounds).or_else(own)?;
+    (light.passes, light.fades) = (passes.take(), fades);
+    Some((from, light))
 }
 
 /// What of an element shows while an animation uncovers it.
@@ -1300,6 +1370,14 @@ impl Element for El {
         }
         let computed = placed.computed().clone();
         let kinds = self.kinds();
+        let writes = |own: &Option<Rc<Computed>>| {
+            let text = own.as_ref().and_then(|own| own.content.as_ref());
+            text.is_some_and(|text| !text.is_empty())
+        };
+        let beside = [&placed.worked.before, &placed.worked.after];
+        let bare = self.children.is_empty() && self.drawing.is_none() && self.hint.is_none();
+        let bare = bare && self.still.is_empty() && self.beneath.is_empty();
+        let bare = bare && self.thumb.is_none() && !beside.into_iter().any(writes);
         let children = std::mem::take(&mut self.children);
         let mut sorting = Sorting {
             path: placed.path,
@@ -1366,6 +1444,9 @@ impl Element for El {
         let mut laid = Laid {
             tint,
             pulse: now.pulse,
+            bare,
+            passes: now.passes,
+            fades: now.fades,
             text: None,
             ids: SmallVec::new(),
             placed: placed.clone(),
@@ -1484,6 +1565,15 @@ impl Element for El {
             touch.passed.set(!computed.letters.touchable);
             if touch.passed.get() {
                 leaves(touch, window, cx);
+                // One out of sight is pressed so by assistive technology anyway.
+                let in_sight = window.content_mask().bounds.contains(&bounds.center());
+                if let Some(own) = self
+                    .interactivity
+                    .as_mut()
+                    .filter(|_| self.hears && in_sight)
+                {
+                    named(own, touch, window);
+                }
             }
         }
         if let (Some(key), Some(hooks)) = (&self.key, cx.try_global::<Hooks>().copied()) {
@@ -1602,16 +1692,28 @@ impl Element for El {
         let bounds = lies.bounds;
         let mask = clip(&computed, bounds, window.scale_factor());
         let round = mask.is_some().then(|| paint::radii(&computed, bounds));
-        let (tint, pulse) = (laid.tint, laid.pulse);
+        let (tint, pulse, bare) = (laid.tint, laid.pulse, laid.bare);
         let seen = cut(&computed, bounds);
+        let own_color = tinted(computed.letters.color);
+        let fades = laid.fades.or_else(|| fading(own_color)).filter(|_| !bare);
+        let light = light_in(&computed, bounds, &mut laid.passes, fades);
+        let fades = fades.map(|fades| (fades, own_color));
         let mut draw = |window: &mut Window, cx: &mut App| {
             window.with_content_mask(mask, |window| {
                 paint::in_round(bounds, round, || {
                     in_tint(tint, || {
                         within(&placed, laid.kinds.clone(), || {
                             let (drawn, kids) = (&laid.drawn, &mut laid.kids);
-                            window.paint_in_order(drawn, cx, |at, window, cx| {
-                                kids[at as usize].element.paint(window, cx);
+                            let mut each = |window: &mut Window| {
+                                window.paint_in_order(drawn, cx, |at, window, cx| {
+                                    kids[at as usize].element.paint(window, cx);
+                                });
+                            };
+                            in_fading(fades, || match &light {
+                                Some((from, light)) => {
+                                    window.with_letter_light(*from, light, each);
+                                }
+                                None => each(window),
                             });
                         })
                     })
@@ -1622,7 +1724,7 @@ impl Element for El {
         let interactivity = &mut self.interactivity;
         let shown = self.drawing.as_ref().zip(laid.shown.as_ref());
         let whole = |window: &mut Window| {
-            changed(&computed, bounds, window, |window| {
+            changed(&computed, bounds, bare, window, |window| {
                 paint::beneath(&computed, bounds, window);
                 if let Some((drawing, shown)) = shown.filter(|_| computed.letters.visible) {
                     let cut = clip(&computed, bounds, 1.).is_some();
@@ -1772,8 +1874,9 @@ impl Element for Beside {
         cx: &mut App,
     ) {
         let computed = self.computed.clone();
+        let bare = text.is_none();
         let whole = |window: &mut Window| {
-            changed(&computed, *bounds, window, |window| {
+            changed(&computed, *bounds, bare, window, |window| {
                 paint::beneath(&computed, *bounds, window);
                 if let Some(text) = text {
                     let set = Some(computed.style.text.clone());

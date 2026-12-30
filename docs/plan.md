@@ -24,12 +24,6 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 
 ## Picked by the owner, being built
 
-- **The rows of the chat list, and a new Customize around them** (picked on 28 and 29 December 2026). The names of chats at work are grey mixed with
-  the color of Working, and a light in that color passes over them (Grey, 1C, 1D). What ended or asks has a tag with its time and a mark on its icon
-  (2C, 2E), working is blue and finished green (3A), with a strip of light at the right edge that reaches 35 (4B), and what was read already has the
-  same, quieter (5A). Every other way stays a choice for everybody. Customize becomes a workbench: the part in a drawn window, dimmed around it or
-  alone, zoom by the wheel and a Center button (6A with the window of 6B), the choices drawn in tabs (8A), and beside them templates that show as one
-  points at them (7E). Nothing in the drawn window can be pressed. The phone's list gets the rows too.
 - **Worktrees that go from chat to chat, already built** (picked on 29 December 2026): turned on for a project in Settings (1B), free once its chat is
   closed (2C), kept while the disk has 50 GB free and for three days (3A with 3C). No chat ever waits for one, and none with uncommitted files, or
   with a chat or a program at work in it, is taken.
@@ -87,11 +81,13 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - **1.x on a Mac** ends at once with the system's own Quit: it waits for no save and no reply (`src-tauri/src/lib.rs`).
 - A phone that signs out, or whose access is taken while it is open, loses what was changed on it and had not gone out yet (`endBrowserSession` in
   `transport.ts`).
+- **A restart of the computer can miss that the end of a chat was not saved.** `release_owned_work` (`src-tauri/core/src/lib.rs`) gives what ended half
+  a second to be recorded, and only then does `loses` (`restart.rs`) ask what is in no file yet. On a busy computer one comes later, and with a full
+  disk its end is lost without a word. `what_the_disk_does_not_take_as_the_computer_restarts_is_not_lost_with_it` fails by that in two of eight runs
+  beside its neighbours. Wait until no record runs any more, and not for a time.
 - One missing file under `sync-chats/` makes the whole baseline count for nothing, and chats deleted elsewhere come back.
 - A server whose disk refuses a write can lose a reply that ended, or send a queued message twice.
 - What is typed in 2.0 in the first moment, before the chats are read, is lost as they come.
-- **Pasting a look in 2.0** also replaces what the window does and its keys, by the first ones where the text names none, and so turns alerts on again
-  for whoever had them off (`Paste::wear` in `native/src/customize/looks.rs`). Undo brings them back.
 
 ### Accounts and other computers
 
@@ -178,7 +174,7 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 
 - 2.0's Find covers the chat alone, where 1.x's browser also found in Settings, Connections, Costs, workflows, screens, files and sub-agents.
 - With 2.0's sidebar hidden, its Chats button opens a list 52 pixels wide, without names. In a window under 640 pixels the pages of Settings past Look
-  and behavior are out of the mouse's reach. In a low window with Customize open and many lines written the message box has no room.
+  and behavior are out of the mouse's reach.
 - A window whose own thread stands still for good gets a report and no way out: the tray's menu, Ctrl+R and Quit are all answered by that very thread.
   The watch has a thread of its own and could offer to end the app in good order. On a Mac a window that stopped drawing is never built again.
 - **Taking out or turning off a plugin says less than it does.** On an account that shares this computer's Claude or Codex it goes for all of them and

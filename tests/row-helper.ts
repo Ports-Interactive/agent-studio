@@ -1,8 +1,9 @@
 import type { Locator } from '@playwright/test';
 
 /**
- * How a chat's row stands (src/lib/row-stand.ts), as it is drawn: the tokens its name and what it lies
- * on are of, and how much of its icon shows.
+ * How a chat's row stands (src/lib/row-stand.ts), as it is drawn: the token its name is of, the one of
+ * the mark on its icon, which is hollow where what the chat came to was read, and whether a light lies
+ * beside it.
  */
 export const stands = (row: Locator) =>
   row.evaluate((row) => {
@@ -12,17 +13,33 @@ export const stands = (row: Locator) =>
         probe.style.color = `var(${name})`;
         return getComputedStyle(probe).color === color;
       }) ?? color;
-    const { color, backgroundImage } = getComputedStyle(row);
-    const ground = /linear-gradient\((rgba?\([^)]*\))/.exec(backgroundImage)?.[1];
+    const mark = row.querySelector(':scope > .row-mark');
     const own = {
-      name: token(color, ['--text', '--text-secondary', '--text-muted', '--text-quiet']),
-      ground: ground ? token(ground, ['--info-soft', '--warning-soft', '--danger-soft']) : '',
-      icon: +getComputedStyle(row.querySelector('.chat-uses')!).opacity,
+      name: token(getComputedStyle(row.querySelector('.row-title')!).color, [
+        '--text',
+        '--text-secondary',
+        '--row-works',
+        '--row-waits',
+      ]),
+      mark: !mark
+        ? ''
+        : mark.classList.contains('hollow')
+          ? 'hollow'
+          : token(getComputedStyle(mark).backgroundColor, [
+              '--row-done',
+              '--row-asks',
+              '--row-bad',
+            ]),
+      lit: !!row.parentElement!.querySelector(':scope > .row-light'),
     };
     probe.remove();
     return own;
   });
 
-/** One that works by itself, and one whose turn is its user's. */
-export const atWork = { name: '--text-quiet', ground: '', icon: 0.42 };
-export const yours = { name: '--text', ground: '', icon: 1 };
+/** One that works by itself, one that goes on once what it waits for is there, and the others. */
+export const atWork = { name: '--row-works', mark: '', lit: false };
+export const waits = { name: '--row-waits', mark: '', lit: false };
+export const done = { name: '--text', mark: '--row-done', lit: true };
+export const asks = { name: '--text', mark: '--row-asks', lit: true };
+export const failed = { name: '--text', mark: '--row-bad', lit: true };
+export const read = { name: '--text', mark: 'hollow', lit: true };

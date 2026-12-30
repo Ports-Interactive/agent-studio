@@ -9,7 +9,8 @@ use gpui_kit::{
 };
 use std::{cell::Cell, rc::Rc};
 
-/// Hears where the pointer goes, wherever that is, and that it let go: for as long as it is drawn.
+/// Hears where the pointer goes, wherever that is, and that it let go: for as long as it is drawn. It lies over all of
+/// what holds it, whose own size cuts what stands beyond that, and takes nothing of the pointer from it.
 pub fn follows(
     moves: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
     ends: impl Fn(&mut Window, &mut App) + 'static,
@@ -30,6 +31,9 @@ pub fn follows(
         },
     )
     .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// The value a key moves to, as a page's slider does.

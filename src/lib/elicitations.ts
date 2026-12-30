@@ -9,6 +9,8 @@ export const elicitationReceiptSchema = z.object({
   status: z.enum(['pending', 'accepted', 'declined', 'cancelled']),
   mode: z.enum(['form', 'url']),
   serverName: z.string().min(1),
+  // When it asked, as a question says it (questions.ts).
+  askedAt: z.iso.datetime().optional(),
 });
 export type ElicitationReceipt = z.infer<typeof elicitationReceiptSchema>;
 export const elicitationReceiptsSchema = z

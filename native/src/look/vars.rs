@@ -6,6 +6,7 @@ use super::{
     fonts,
     sheet::Mode,
     themes::Theme,
+    ways::Shows,
 };
 use agent_studio_markup::{self as markup, Name, Own, Page, Sheet};
 use gpui_kit::{App, Font, FontFallbacks, FontStyle, FontWeight, px};
@@ -16,7 +17,7 @@ use std::{
 };
 
 /// The window's sheets, in the order they come.
-const SHEETS: [&str; 9] = [
+const SHEETS: [&str; 11] = [
     include_str!("../../look/app.css"),
     include_str!("../../look/parts.css"),
     include_str!("../../look/history.css"),
@@ -24,6 +25,8 @@ const SHEETS: [&str; 9] = [
     include_str!("../../look/flows.css"),
     include_str!("../../look/context.css"),
     include_str!("../../look/holds.css"),
+    include_str!("../../look/ways.css"),
+    include_str!("../../look/desk.css"),
     include_str!("../../look/pixels.css"),
     include_str!("../../look/window.css"),
 ];
@@ -56,8 +59,15 @@ fn pixels(length: f32) -> String {
 /// Everything the rules go by: the theme's tokens, worked out as 1.x works them out, with the sizes,
 /// corners, lines and letters of the arrangement.
 pub fn values(own: &Arranged, mode: Mode, themes: &[Theme]) -> Vec<(String, String)> {
+    worn(own, mode, themes).1
+}
+
+/// The same, and whether what it comes to is dark or light: a theme chosen for the dark may be a pale one.
+pub fn worn(own: &Arranged, mode: Mode, themes: &[Theme]) -> (Mode, Vec<(String, String)>) {
     let look = own.theme(mode, themes).look();
+    let base = look.base;
     let mut values = appearance::tokens(&look);
+    let shows = Shows::of(&look);
     let line = match own.lines {
         Lines::None => "transparent".into(),
         Lines::Soft => values["--border"].clone(),
@@ -105,6 +115,9 @@ pub fn values(own: &Arranged, mode: Mode, themes: &[Theme]) -> Vec<(String, Stri
     put("--panel-w", pixels(own.panel.width));
     put("--panel-h", pixels(own.panel.high));
     put("--dot", "99px".into());
+    for (name, value) in own.row.way.values(base, shows) {
+        put(name, value);
+    }
     if own.is_pixels() {
         // Drawn in pixels every corner goes in steps of one pixel (pixels.css).
         for name in ["--r1", "--r2", "--r3", "--r4", "--pill"] {
@@ -112,7 +125,13 @@ pub fn values(own: &Arranged, mode: Mode, themes: &[Theme]) -> Vec<(String, Stri
         }
         put("--dot", "0px".into());
     }
-    values.into_iter().collect()
+    (base, values.into_iter().collect())
+}
+
+/// The values by the names the engine knows them by.
+pub fn named(values: Vec<(String, String)>) -> impl Iterator<Item = (Name, Rc<str>)> {
+    let values = values.into_iter();
+    values.map(|(name, value)| (Name::of(&name), Rc::from(value)))
 }
 
 /// Whether the window is drawn in pixels now.
@@ -120,11 +139,18 @@ pub fn in_pixels() -> bool {
     PIXELS.get()
 }
 
+/// What `draw` makes, whose icons and prints are drawn as `own` has them: in pixels or not.
+pub fn drawn_as<R>(own: &Arranged, draw: impl FnOnce() -> R) -> R {
+    let before = PIXELS.replace(own.is_pixels());
+    let drawn = draw();
+    PIXELS.set(before);
+    drawn
+}
+
 /// Has every element of the window drawn by the arrangement from now on.
 pub fn show(own: &Arranged, mode: Mode, themes: &[Theme], cx: &mut App) {
     PIXELS.set(own.is_pixels());
-    let values = values(own, mode, themes).into_iter();
-    let values = values.map(|(name, value)| (Name::of(&name), Rc::from(value)));
+    let values = named(values(own, mode, themes));
     let own = Rc::new(Own::new(values, None));
     Page::show(sheet(), own, Rc::new(face), cx);
 }

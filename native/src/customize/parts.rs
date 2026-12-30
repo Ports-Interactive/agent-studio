@@ -1,115 +1,180 @@
-//! Where the parts of the window lie while Customize is open, which the picker and the drawing of the window
-//! go by. Nothing is told of that otherwise.
-use super::bars::Bar;
-use crate::{frame::Fit, kit::El};
-use gpui_kit::{Bounds, Pixels, Point, Styled as _, canvas};
-use std::cell::{Cell, RefCell};
+//! The parts of the window one can customize, and what each lets one choose, in tabs.
+use super::choices::{BEHAVES, COLORS, Choice, LETTERS, PARTS, SHAPE};
+use crate::look::ways;
 
-/// What of Customize the parts of the window go by as they are drawn.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Turned {
-    edits: bool,
-    /// The bar whose buttons can be moved.
-    arranges: Option<Bar>,
+/// A part by its name and its icon.
+pub struct Named {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
 }
 
-/// A part as it was drawn last.
-#[derive(Clone, Copy)]
-struct Lies {
-    part: &'static str,
-    /// Which of several it is, as the rows of a list are.
-    of: u64,
-    /// It is the one that shows, as the row of the open chat.
-    on: bool,
-    at: Bounds<Pixels>,
+const fn named(id: &'static str, name: &'static str, icon: &'static str) -> Named {
+    Named { id, name, icon }
 }
 
-thread_local! {
-    static TURNED: Cell<Turned> = Cell::default();
-    static LIE: RefCell<Vec<Lies>> = RefCell::default();
-    static FIT: Cell<Fit> = const { Cell::new(Fit { wide: 1280., high: 800. }) };
+/// Everything there is to customize, in the order it is listed: the window with all in it, its parts, and what it
+/// does.
+pub const NAMED: [Named; 11] = [
+    named("window", "Whole window", "app-window"),
+    named("sidebar", "Sidebar", "menu"),
+    named("row", "Chats in the list", "message-square"),
+    named("footer", "Foot of the sidebar", "panel-bottom"),
+    named("tabs", "Tabs above", "folder"),
+    named("header", "Head of the chat", "type"),
+    named("messages", "Messages", "scroll-text"),
+    named("composer", "Message box", "text-cursor-input"),
+    named("panel", "Side panel", "panel-right"),
+    named("now", "Now", "inbox"),
+    named("do", "Behavior", "keyboard"),
+];
+
+/// The one `id` names, a smaller one by the one it belongs to.
+pub fn part(id: &str) -> &'static Named {
+    let own = match id {
+        "live" => "messages",
+        "limits" => "composer",
+        "lists" => "sidebar",
+        own => own,
+    };
+    NAMED
+        .iter()
+        .find(|part| part.id == own)
+        .unwrap_or(&NAMED[1])
 }
 
-/// Answers whether anything is another than before.
-pub(super) fn turn(edits: bool, arranges: Option<Bar>) -> bool {
-    let now = Turned { edits, arranges };
-    let before = TURNED.replace(now);
-    if before.edits != edits {
-        LIE.with_borrow_mut(Vec::clear);
-    }
-    before != now
+/// What one tab of a part lets one choose.
+pub enum Holds {
+    Options(&'static [Choice]),
+    /// Things the window does, by their names. `apart`: each is called as it is by itself beside a part.
+    Acts {
+        acts: &'static [&'static str],
+        apart: bool,
+    },
+    /// The ways of the rows for one of the states their chats can be in.
+    Ways(Of),
+    /// The color of every state.
+    States,
 }
 
-pub(super) fn edits() -> bool {
-    TURNED.get().edits
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Of {
+    Work,
+    Mark,
+    Read,
+    Light,
 }
 
-pub(super) fn arranges(bar: Bar) -> bool {
-    TURNED.get().arranges == Some(bar)
+pub struct Group {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub holds: Holds,
 }
 
-/// The window is as large as this.
-pub fn note_fit(fit: Fit) {
-    FIT.set(fit);
-}
-
-pub(super) fn fit() -> Fit {
-    FIT.get()
-}
-
-/// Which of several parts the one of `id` is.
-pub fn of(id: &str) -> u64 {
-    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-    let mut hash = DefaultHasher::new();
-    id.hash(&mut hash);
-    hash.finish()
-}
-
-/// `own` as the part `id` of the window, which Customize names and frames. `of` tells one of several from
-/// the others, and `on` says that it is the one that shows.
-pub fn part(own: El, id: &'static str, of: u64, on: bool) -> El {
-    let own = own.attr("data-part", id);
-    if !TURNED.get().edits {
-        return own;
-    }
-    let notes = canvas(
-        move |at, _, _| {
-            LIE.with_borrow_mut(|all| {
-                all.retain(|own| (own.part, own.of) != (id, of));
-                all.push(Lies {
-                    part: id,
-                    of,
-                    on,
-                    at,
-                });
+/// What the part `id` lets one choose.
+pub fn groups(id: &str) -> Vec<Group> {
+    let group = |id, name, holds| Group { id, name, holds };
+    let own = PARTS.iter().find(|part| part.id == id);
+    match id {
+        "window" => vec![
+            group("colors", "Colors", Holds::Options(&COLORS)),
+            group("letters", "Letters", Holds::Options(&LETTERS)),
+            group("shape", "Shape", Holds::Options(&SHAPE)),
+        ],
+        "do" => {
+            let behaves = BEHAVES.iter();
+            let acts = |acts| Holds::Acts { acts, apart: false };
+            behaves
+                .map(|(name, all)| group(*name, *name, acts(all)))
+                .collect()
+        }
+        "row" => {
+            let mut all = vec![
+                group("work", "At work", Holds::Ways(Of::Work)),
+                group("mark", "Finished", Holds::Ways(Of::Mark)),
+                group("read", "Read", Holds::Ways(Of::Read)),
+                group("light", "Light", Holds::Ways(Of::Light)),
+                group("colors", "Colors", Holds::States),
+            ];
+            let row = own.map(|own| group("row", "Row", Holds::Options(own.options)));
+            let does = own.map(|own| {
+                let holds = Holds::Acts {
+                    acts: own.does,
+                    apart: true,
+                };
+                group("does", "Press", holds)
             });
-        },
-        |_, _, _, _| {},
-    );
-    own.still(notes.absolute().inset_0())
+            all.extend(row.into_iter().chain(does));
+            all
+        }
+        _ => own
+            .into_iter()
+            .flat_map(|own| {
+                let look = group("look", "Look", Holds::Options(own.options));
+                let does = (!own.does.is_empty()).then(|| {
+                    let holds = Holds::Acts {
+                        acts: own.does,
+                        apart: true,
+                    };
+                    group("does", "What it does", holds)
+                });
+                std::iter::once(look).chain(does)
+            })
+            .collect(),
+    }
 }
 
-/// The part of the window at `at`, the innermost where one lies in another.
-pub(super) fn under(at: Point<Pixels>) -> Option<(&'static str, Bounds<Pixels>)> {
-    LIE.with_borrow(|all| {
-        let size = |own: &Lies| own.at.size.width.as_f32() * own.at.size.height.as_f32();
-        let there = all.iter().filter(|own| own.at.contains(&at));
-        let least = there.min_by(|one, other| size(one).total_cmp(&size(other)));
-        least.map(|own| (own.part, own.at))
-    })
+impl Of {
+    /// Where the look keeps the ways of it.
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Work => "row.way.work",
+            Self::Mark => "row.way.mark",
+            Self::Read => "row.way.read",
+            Self::Light => "row.way.light",
+        }
+    }
+
+    /// Every way there is for it, as the look calls it and by its name.
+    pub fn all(self) -> Vec<(&'static str, &'static str)> {
+        match self {
+            Self::Work => ways::AtWork::ALL
+                .iter()
+                .map(|own| (own.word(), own.name()))
+                .collect(),
+            Self::Mark => ways::Mark::ALL
+                .iter()
+                .map(|own| (own.word(), own.name()))
+                .collect(),
+            Self::Read => ways::Read::ALL
+                .iter()
+                .map(|own| (own.word(), own.name()))
+                .collect(),
+            Self::Light => ways::Light::ALL
+                .iter()
+                .map(|own| (own.word(), own.name()))
+                .collect(),
+        }
+    }
 }
 
-/// Where the part `id` lies: of several the one that shows, or else the first.
-pub(super) fn place_of(id: &str) -> Option<Bounds<Pixels>> {
-    LIE.with_borrow(|all| {
-        let own = all.iter().filter(|own| own.part == id);
-        let first = own.min_by(|one, other| {
-            let key = |own: &Lies| (!own.on, own.at.top());
-            let (one, other) = (key(one), key(other));
-            one.0
-                .cmp(&other.0)
-                .then(one.1.as_f32().total_cmp(&other.1.as_f32()))
-        });
-        first.map(|own| own.at)
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::has_icon;
+
+    #[test]
+    fn every_part_has_its_name_its_icon_and_something_to_choose() {
+        for own in &NAMED {
+            assert!(has_icon(own.icon), "{}", own.icon);
+            assert!(!groups(own.id).is_empty(), "{}", own.id);
+        }
+        for own in &PARTS {
+            assert_eq!(part(own.id).id, own.id, "each part of the window is listed");
+        }
+        assert_eq!(
+            (part("live").id, part("limits").id),
+            ("messages", "composer")
+        );
+    }
 }

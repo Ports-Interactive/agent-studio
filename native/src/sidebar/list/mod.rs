@@ -80,6 +80,11 @@ impl Shown {
         self.keys[at].clone()
     }
 
+    /// Whether the line `at` is the one known by `key`.
+    pub fn is_known_by(&self, at: usize, key: &str) -> bool {
+        self.keys[at] == key
+    }
+
     fn find(&self, key: &str) -> Option<usize> {
         self.keys.iter().position(|own| own == key)
     }
@@ -543,6 +548,15 @@ pub fn stands(cx: &App) -> Stands {
 #[cfg(test)]
 pub fn leave(cx: &mut App) {
     drawn_last(cx).update(cx, |list, cx| list.is_left(cx));
+}
+
+/// Whether the marks of a chat's row grew in as it was drawn last, and how many chats it knows that of.
+#[cfg(test)]
+pub fn came(id: &str, cx: &App) -> (bool, usize) {
+    let list = drawn_last(cx).read(cx);
+    let stage = list.stage.borrow();
+    let came = stage.stood.get(id).and_then(|(_, came)| *came);
+    (came.is_some(), stage.stood.len())
 }
 
 /// Something it is laid out by changed, and it was not drawn since.

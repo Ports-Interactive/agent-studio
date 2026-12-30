@@ -11,6 +11,7 @@ use crate::{
     look::{
         HasLook, Tokens,
         arranged::{Group, Past, Subs},
+        ways::Mark,
     },
     model::HasModel,
     motion::{EASE, eased},
@@ -18,7 +19,7 @@ use crate::{
         board::Board,
         lights::{self, State},
         lines::{Laid as Layout, Line, Placed, Sizes},
-        peek,
+        peek, rows,
         state::{Lists, Mode, Scope, lists, under_key},
         watch::watch,
     },
@@ -641,10 +642,28 @@ impl List {
                 chats.into_iter().filter_map(light).collect()
             }
         };
+        // Those whose rows are higher for what they say, in the list of Chats alone.
+        let saying = {
+            let chats: Vec<_> = match known.read(cx).scope() {
+                Scope::Active if own.row.way.marks(Mark::Says) => {
+                    let board = board.borrow();
+                    let active = &board.groups.active;
+                    let folders = active.sections.iter().flat_map(|section| &section.folders);
+                    let chats = folders.flat_map(|folder| folder.chats.iter().cloned());
+                    let pinned = active.pinned.iter().map(|chat| chat.id.clone());
+                    chats.chain(pinned).collect()
+                }
+                _ => Vec::new(),
+            };
+            rows::saying(chats, cx)
+        };
         let model = cx.model().clone();
         let now = cx.now();
         let watch = watch(cx).read(cx);
         let workspace = model.workspace.read(cx);
+        // Of a chat that is gone nobody asks any more how its row stood.
+        let is_held = |id: &SharedString| workspace.row(id).is_some();
+        self.stage.borrow_mut().stood.retain(|id, _| is_held(id));
         let lists = known.read(cx);
         let layout = Layout {
             board: &board.borrow(),
@@ -662,6 +681,7 @@ impl List {
             open: model.nav.read(cx).of_chat().map(|open| open.as_ref()),
             kept: watch.monitored(),
             unread: &|row| watch.answered_unseen(row, now),
+            saying: &saying,
             now,
         }
         .lay();

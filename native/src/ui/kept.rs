@@ -157,6 +157,23 @@ pub fn sliding_in(
     part.but_for(but_for.iter().copied()).into_any_element()
 }
 
+/// As `kept_but_for`, for a part as large as the flex box it stands in has it.
+pub fn kept_in(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    (of, but_for): (u64, &[EntityId]),
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (id, draw): (ElementId, Draw) = (id.into(), Rc::new(draw));
+    let fills = StyleRefinement::default().flex_1().size_full();
+    let fills = fills.min_w(px(0.)).min_h(px(0.));
+    let part = part(name, &id, draw, window, cx);
+    let part = part.cached_while(fills, of).named(id);
+    part.but_for(but_for.iter().copied()).into_any_element()
+}
+
 /// The view of the part `id`, which draws `draw` from now on.
 fn part(
     name: &'static str,

@@ -87,6 +87,8 @@ pub trait Seen: Sized {
 pub struct Attribute {
     name: Name,
     value: Option<Name>,
+    /// Its value is one of the words there (`~=`), and not all of them.
+    word: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -226,6 +228,7 @@ impl Reader {
                     let id = Attribute {
                         name: Name::of("id"),
                         value: Some(Name::of(&rest[1..end])),
+                        word: false,
                     };
                     compound.attributes.push(id);
                     *weight += CLASS << 10;
@@ -236,12 +239,14 @@ impl Reader {
                     let inside = &rest[1..end];
                     let attribute = match inside.split_once('=') {
                         Some((name, value)) => Attribute {
-                            name: Name::of(name.trim()),
+                            name: Name::of(name.trim_end_matches('~').trim()),
                             value: Some(Name::of(value.trim().trim_matches(['\'', '"']))),
+                            word: name.ends_with('~'),
                         },
                         None => Attribute {
                             name: Name::of(inside.trim()),
                             value: None,
+                            word: false,
                         },
                     };
                     compound.attributes.push(attribute);
@@ -427,7 +432,11 @@ impl Compound {
         }
         let told = |attribute: &Attribute| {
             sign.attributes.iter().any(|(name, value)| {
-                *name == attribute.name && attribute.value.is_none_or(|asked| asked == *value)
+                let is = |asked: Name| match attribute.word {
+                    true => value.text().split(' ').any(|word| word == asked.text()),
+                    false => asked == *value,
+                };
+                *name == attribute.name && attribute.value.is_none_or(is)
             })
         };
         self.attributes.iter().all(told) && self.tests.iter().all(|test| test.holds(element))

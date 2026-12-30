@@ -3,7 +3,6 @@
 use super::view::Composer;
 use crate::{
     comparisons,
-    customize::{self, Bar},
     frame::keys::{self, Does},
     kit::{Child, El, Press, el, ib, icon},
     look::{self, HasLook, arranged::Working},
@@ -62,11 +61,9 @@ impl Composer {
     /// The tools its reader has there.
     pub(super) fn bar(&self, cx: &mut Context<Self>) -> El {
         let pieces = cx.own().tools.clone();
-        let tools = pieces
-            .iter()
-            .map(|piece| (piece.clone(), self.piece(piece, cx)))
-            .collect();
-        customize::bar(Bar::Tools, tools, cx)
+        let tools = pieces.iter();
+        let tools: Vec<El> = tools.filter_map(|piece| self.piece(piece, cx)).collect();
+        el("div.bar").children(tools)
     }
 
     /// One of the tools, none where there is nothing for it to do.

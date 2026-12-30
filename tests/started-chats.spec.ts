@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
-import { stands, yours } from './row-helper';
+import { asks, stands } from './row-helper';
 
 // Chats agents start (docs/promises/agents-and-chats.md; src/lib/started-chats.ts), on the
 // desktop mock, whose replies wait until a test finishes them: a chat's agent starts others with
@@ -269,9 +269,35 @@ test('what a started chat asks you reaches you, and what you write in it is your
   await expect(sub).toHaveCount(0);
   await expect(row.locator('.conversation-waiting')).toBeVisible();
   await expect(row).toHaveAccessibleName(/Review of the diff waits for you/);
-  // Though its own reply runs on, all of that row says so.
+  // Though its own reply runs on, all of that row is as one that asks.
   await page.mouse.move(700, 500);
-  await expect.poll(() => stands(row)).toEqual({ ...yours, ground: '--warning-soft' });
+  await expect.poll(() => stands(row)).toEqual(asks);
+  await expect(row.locator('.conversation-running, .conversation-working')).toHaveCount(0);
+  // Nor does a message that waits for its agent stand beside that, until its question is in sight.
+  const mail = { id: 1, from: review.conversationId, to: mine.conversationId };
+  await page.evaluate(
+    (mail) =>
+      (window as any).emitTauriEvent('studio-pc', {
+        reservations: [],
+        messages: [{ ...mail, sentAt: Date.now() }],
+      }),
+    mail,
+  );
+  await expect(row).toHaveAccessibleName(/message from review of the diff/);
+  await expect(row.locator('.conversation-mail')).toHaveCount(0);
+  await fold.click();
+  await expect(row.locator('.conversation-mail')).toHaveCount(1);
+  // It gives way at once, and does not go as one that was read does.
+  const left = await fold.evaluate(async (button) => {
+    const row = button.closest('.conversation-row')!;
+    (button as HTMLElement).click();
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+    return row.querySelectorAll('.conversation-mail').length;
+  });
+  expect(left).toBe(0);
+  await page.evaluate(() =>
+    (window as any).emitTauriEvent('studio-pc', { reservations: [], messages: [] }),
+  );
   await fold.click();
   await reply(page, review.runId, 'Two bugs.');
   await pending(page, 0);

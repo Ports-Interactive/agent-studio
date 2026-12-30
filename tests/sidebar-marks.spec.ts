@@ -13,6 +13,9 @@ const row = (page: Page, title: string) =>
     .locator('.conversation-item')
     .filter({ has: page.getByText(title, { exact: true }) });
 const mark = (page: Page, title: string) => row(page, title).locator('.chat-uses');
+// What describes the row of a chat that was read: what it uses, and since when it is done.
+const described = (uses: string) =>
+  new RegExp(`^${uses.replaceAll('.', '\\.')} Finished (now|\\d+[mhd] ago)$`);
 // The color a mark's frame is drawn in, as its style names it.
 const frame = (locator: Locator) =>
   locator.evaluate((element) => (element as HTMLElement).style.getPropertyValue('--account-color'));
@@ -174,10 +177,11 @@ test('each chat’s row shows its model’s print framed in its account’s colo
     // while its name stays its title.
     const label = [chat.ran, chat.account].filter(Boolean).join(' · ');
     await expect(uses).toHaveAttribute('title', label);
-    await expect(row(page, chat.title)).toHaveAccessibleDescription(label);
+    await expect(row(page, chat.title)).toHaveAccessibleDescription(described(label));
     await expect(panel(page).getByRole('button', { name: chat.title, exact: true })).toBeVisible();
     // The mark adds no text to the row.
-    expect(await row(page, chat.title).evaluate((element) => element.textContent)).toBe(chat.title);
+    await expect(row(page, chat.title).locator('.row-title')).toHaveText(chat.title);
+    await expect(uses).toHaveText('');
     if (chat.account) {
       await expect(uses).toHaveClass(/accounted/);
       expect(await frame(uses)).toBe(color(chat.account));
@@ -218,7 +222,9 @@ test('each chat’s row shows its model’s print framed in its account’s colo
   await page.getByRole('combobox', { name: 'Model', exact: true }).click();
   await page.getByRole('option', { name: 'Sonnet', exact: true }).click();
   await expect(mark(page, 'Opus chat')).toHaveAttribute('data-line', 'sonnet');
-  await expect(row(page, 'Opus chat')).toHaveAccessibleDescription('Sonnet · Claude CLI login');
+  await expect(row(page, 'Opus chat')).toHaveAccessibleDescription(
+    described('Sonnet · Claude CLI login'),
+  );
 });
 
 test('a running reply’s row keeps its account until it ends, then shows the next reply’s', async ({
@@ -239,6 +245,8 @@ test('a running reply’s row keeps its account until it ends, then shows the ne
   expect(await frame(mark(page, 'Opus chat'))).toBe(color('Claude CLI login'));
   await expect(row(page, 'Opus chat')).toHaveAccessibleDescription('Opus · Claude CLI login');
   await page.getByRole('button', { name: 'Stop response' }).click();
-  await expect(row(page, 'Opus chat')).toHaveAccessibleDescription('Opus · Second Claude');
+  await expect(row(page, 'Opus chat')).toHaveAccessibleDescription(
+    described('Opus · Second Claude'),
+  );
   expect(await frame(mark(page, 'Opus chat'))).toBe(color('Second Claude'));
 });

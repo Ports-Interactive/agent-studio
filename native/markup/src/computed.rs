@@ -190,7 +190,20 @@ pub enum Paint {
     Radial {
         stops: Vec<(Hsla, Option<Length>)>,
         at: (Length, Length),
+        reach: Reach,
     },
+}
+
+/// How far a gradient goes out from its middle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Reach {
+    /// To the corner that is furthest from there.
+    #[default]
+    Corner,
+    /// To the nearest side, across and down each by itself.
+    Side,
+    /// So far across and so far down.
+    Of(Length, Length),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,6 +268,8 @@ pub struct Computed {
     pub strikes: bool,
     pub scrolls: [bool; 2],
     pub layers: Vec<Layer>,
+    /// They color the letters in it (`background-clip: text`) and no box.
+    pub on_letters: bool,
     pub shadows: Vec<BoxShadow>,
     pub radii: [Length; 4],
     pub border: Option<Hsla>,
@@ -275,6 +290,8 @@ pub struct Computed {
     pub cut: Option<[Sum; 4]>,
     pub moved: (Length, Length),
     pub scale: f32,
+    /// Where it grows from and shrinks to, as shares of its box.
+    pub origin: (f32, f32),
     pub turned: f32,
     pub transitions: Vec<Transition>,
     pub animations: Vec<Animation>,
@@ -475,6 +492,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         strikes: false,
         scrolls: [false; 2],
         layers: Vec::new(),
+        on_letters: false,
         shadows: Vec::new(),
         radii: [NOTHING; 4],
         border: None,
@@ -490,6 +508,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         cut: None,
         moved: (NOTHING, NOTHING),
         scale: 1.,
+        origin: (0.5, 0.5),
         turned: 0.,
         transitions: Vec::new(),
         animations: Vec::new(),
@@ -1111,6 +1130,7 @@ impl Computed {
                 layer.at = at.unwrap_or(layer.at);
             }
         }
+        self.on_letters = of(BackgroundClip).is_some_and(|text| text == "text");
         if let Some(text) = of(Property::BoxShadow) {
             self.shadows = shadows(&text, current, units);
         }
@@ -1223,6 +1243,17 @@ impl Computed {
         }
         if let Some(text) = of(Scale) {
             self.scale = value::number(&text).unwrap_or(1.);
+        }
+        if let Some(text) = of(TransformOrigin) {
+            for word in words(&text) {
+                match word {
+                    "left" => self.origin.0 = 0.,
+                    "right" => self.origin.0 = 1.,
+                    "top" => self.origin.1 = 0.,
+                    "bottom" => self.origin.1 = 1.,
+                    _ => {}
+                }
+            }
         }
         if let Some(text) = of(Rotate) {
             self.turned = value::number(&text).unwrap_or(0.);
@@ -1475,6 +1506,7 @@ fn gradient(text: &str, current: Hsla, units: Units) -> Option<Paint> {
         Length::Of(Sum { px: 0., share: 0.5 }),
         Length::Of(Sum { px: 0., share: 0.5 }),
     );
+    let mut reach = Reach::default();
     if first.ends_with("deg") || first.starts_with("to ") {
         angle = match first {
             "to top" => 0.,
@@ -1483,11 +1515,18 @@ fn gradient(text: &str, current: Hsla, units: Units) -> Option<Paint> {
             first => value::number(first).unwrap_or(180.),
         };
         parts.remove(0);
-    } else if first.contains(" at ") {
-        let place = first.split_once(" at ")?.1;
+    } else if name == "radial-gradient" && says_shape(first, units) {
+        let (shape, place) = first.split_once("at ").unwrap_or((first, ""));
         let place = words(place);
         let of = |at: usize| place.get(at).and_then(|text| value::length(text, units));
         at = (of(0).unwrap_or(at.0), of(1).unwrap_or(at.1));
+        let shape = words(shape);
+        let lengths = shape.iter().filter_map(|text| value::length(text, units));
+        reach = match lengths.collect::<Vec<_>>().as_slice() {
+            [across, down] => Reach::Of(*across, *down),
+            _ if shape.contains(&"closest-side") => Reach::Side,
+            _ => Reach::Corner,
+        };
         parts.remove(0);
     }
     let mut stops: Vec<(Hsla, Option<Length>)> = Vec::new();
@@ -1507,13 +1546,21 @@ fn gradient(text: &str, current: Hsla, units: Units) -> Option<Paint> {
     }
     Some(match name {
         "conic-gradient" => Paint::Conic { stops },
-        "radial-gradient" => Paint::Radial { stops, at },
+        "radial-gradient" => Paint::Radial { stops, at, reach },
         name => Paint::Linear {
             angle,
             stops,
             repeats: name.starts_with("repeating"),
         },
     })
+}
+
+/// Whether `text`, the first part of a gradient that goes out, says how far and from where, and is no color.
+fn says_shape(text: &str, units: Units) -> bool {
+    let said = words(text);
+    said.contains(&"at")
+        || said.contains(&"closest-side")
+        || said.len() == 2 && said.iter().all(|one| value::length(one, units).is_some())
 }
 
 /// How long a stretch of a gradient is, and what a place on it comes to as a share of it.

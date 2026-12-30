@@ -9,8 +9,8 @@ use crate::{
     value::{self, Length, Sum, Units, between, filled},
 };
 use gpui_kit::{
-    AbsoluteLength, App, BoxShadow, DefiniteLength, ElementId, Hsla, Pixels, Size,
-    TimedTransformation, Transformation, Window, px,
+    AbsoluteLength, App, BoxShadow, DefiniteLength, ElementId, Hsla, LetterLight, LightPasses,
+    Pixels, Size, TimedTransformation, Transformation, Window, px,
 };
 use std::{
     cell::RefCell,
@@ -22,6 +22,7 @@ use std::{
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Pose {
     opacity: Option<f32>,
+    scale: Option<f32>,
     moved: Option<(Length, Length)>,
     /// How far in from its top, right, foot and left it shows.
     cut: Option<[Sum; 4]>,
@@ -41,6 +42,10 @@ pub struct Now {
     pub computed: Rc<Computed>,
     /// Its opacity goes up and down for as long as it is there.
     pub pulse: Option<TimedTransformation>,
+    /// How what colors its letters passes over them for as long as it is there.
+    pub passes: Option<LightPasses>,
+    /// How much of its letters shows a while after everything began that goes on, as they pulse with it.
+    pub fades: Option<Fades>,
 }
 
 fn sampled(curve: Curve, share: f32) -> f32 {
@@ -58,6 +63,8 @@ pub fn shown(path: u64, target: &Rc<Computed>, window: &mut Window, cx: &mut App
     let plain = || Now {
         computed: target.clone(),
         pulse: None,
+        passes: None,
+        fades: None,
     };
     if cx.reduce_motion() || (target.transitions.is_empty() && target.animations.is_empty()) {
         return plain();
@@ -87,9 +94,17 @@ pub fn shown(path: u64, target: &Rc<Computed>, window: &mut Window, cx: &mut App
         })
     });
     // All of them together, as those of a page that began at once.
-    let pulse = pulse(&computed, cx)
-        .map(|pulse| TimedTransformation::following(cx.global::<Page>().began, pulse.moves));
-    let mut shows = Now { computed, pulse };
+    let pulse = pulse(&computed, cx);
+    let began = cx.global::<Page>().began;
+    let fades = pulse.as_ref().map(|pulse| (began, pulse.shows));
+    let pulse = pulse.map(|pulse| TimedTransformation::following(began, pulse.moves));
+    let passes = passes(&computed, cx);
+    let mut shows = Now {
+        computed,
+        pulse,
+        passes,
+        fades,
+    };
     let mut goes_on = moves;
     let ends = |animation: &&Animation| animation.times.is_some();
     for animation in target.animations.iter().filter(ends) {
@@ -110,6 +125,9 @@ pub fn shown(path: u64, target: &Rc<Computed>, window: &mut Window, cx: &mut App
             let mut computed = (*shows.computed).clone();
             if let Some(opacity) = pose.opacity {
                 computed.opacity = opacity;
+            }
+            if let Some(scale) = pose.scale {
+                computed.scale = scale;
             }
             if let Some(moved) = pose.moved {
                 computed.moved = moved;
@@ -388,6 +406,7 @@ fn pose_of(block: &[Declaration], target: &Computed) -> Pose {
         };
         match property {
             Property::Opacity => pose.opacity = value::number(&text),
+            Property::Scale => pose.scale = value::number(&text),
             Property::Translate => {
                 let parts = words(&text);
                 let at = |at: usize| parts.get(at).map_or("0", |part| *part);
@@ -429,6 +448,7 @@ fn pose_at(animation: &Animation, share: f32, target: &Computed, cx: &App) -> Op
     let frames = page.sheet().frames.get(&animation.name)?;
     let rests = Pose {
         opacity: Some(target.opacity),
+        scale: Some(target.scale),
         moved: Some(target.moved),
         cut: None,
     };
@@ -456,6 +476,11 @@ fn pose_at(animation: &Animation, share: f32, target: &Computed, cx: &App) -> Op
         let (from, to, part) = between_two(&|pose| pose.opacity.is_some());
         let (from, to) = (from.opacity.unwrap_or(1.), to.opacity.unwrap_or(1.));
         pose.opacity = Some(from + (to - from) * part);
+    }
+    if poses.iter().any(|(_, pose)| pose.scale.is_some()) {
+        let (from, to, part) = between_two(&|pose| pose.scale.is_some());
+        let (from, to) = (from.scale.unwrap_or(1.), to.scale.unwrap_or(1.));
+        pose.scale = Some(from + (to - from) * part);
     }
     if poses.iter().any(|(_, pose)| pose.moved.is_some()) {
         let (from, to, part) = between_two(&|pose| pose.moved.is_some());
@@ -512,6 +537,35 @@ fn breath<const TAKES: u32, const LEAST: u32, const STEPS: u32>(passed: Duration
     1. - (1. - least) * sampled(curve, share)
 }
 
+/// How often what passes over letters is seen to move at most: it changes their colors, and no place.
+const PASSES: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+/// How what colors the letters of `computed` passes over them, if it does: by the places its keyframes put
+/// that at, evenly from one to the next, each told from where the sheet has it stand.
+fn passes(computed: &Computed, cx: &App) -> Option<LightPasses> {
+    let animation = endless(computed).filter(|_| computed.on_letters)?;
+    let frames = cx.global::<Page>().sheet().frames.get(&animation.name)?;
+    let units = Units {
+        em: computed.letters.size,
+        ch: computed.letters.size * 0.6,
+        zoom: computed.zoom,
+    };
+    let stands = computed.layers.first()?.at.0.px()?;
+    let places = frames.iter().filter_map(|frame| {
+        let is = |own: &&Declaration| own.what == What::Property(Property::BackgroundLeft);
+        let own = frame.block.iter().find(is)?;
+        let at = value::px(&filled(&own.value, &computed.own), units)?;
+        Some((frame.at, px(at - stands)))
+    });
+    let places = places.collect();
+    Some(LightPasses {
+        period: Duration::from_secs_f32(animation.takes / 1000.),
+        places,
+        min_frame_interval: PASSES,
+    })
+    .filter(|passes| !passes.places.is_empty())
+}
+
 /// How `computed` pulses, if anything of it goes on for as long as it is there.
 fn pulse(computed: &Computed, cx: &App) -> Option<Pulse> {
     let animation = endless(computed)?;
@@ -530,6 +584,7 @@ fn pulse(computed: &Computed, cx: &App) -> Option<Pulse> {
         (..=1500, 40, false) => Pulse::of::<1300, 40, 0>(),
         (_, 40, false) => Pulse::of::<2600, 40, 0>(),
         (_, 40, true) => Pulse::of::<2600, 40, 2>(),
+        (_, 30, false) => Pulse::of::<3400, 30, 0>(),
         (..=1500, _, _) => Pulse::of::<1300, 50, 0>(),
         _ => Pulse::of::<2600, 50, 0>(),
     })
@@ -541,6 +596,37 @@ thread_local! {
     static TINTS: RefCell<Vec<(Hsla, Hsla)>> = const { RefCell::new(Vec::new()) };
     /// What pulses around what is drawn now.
     static PULSE: RefCell<Option<TimedTransformation>> = const { RefCell::new(None) };
+    /// How letters around that pulse with it, and the color they do that in.
+    static FADING: std::cell::Cell<Option<(Fades, Hsla)>> = const { std::cell::Cell::new(None) };
+}
+
+/// How much of what pulses shows a while after a moment.
+pub type Fades = (Instant, fn(Duration) -> f32);
+
+/// How letters of `color` pulse here: with what they are in, whose letters have another color.
+pub fn fading(color: Hsla) -> Option<Fades> {
+    let around = FADING.get().filter(|(_, own)| *own != color);
+    around.map(|(fades, _)| fades)
+}
+
+/// A light of one color, by which letters pulse.
+pub fn pulses_in(color: Hsla, fades: Option<Fades>) -> LetterLight {
+    LetterLight {
+        colors: [(color, px(0.))].into_iter().collect(),
+        fades,
+        ..LetterLight::default()
+    }
+}
+
+/// Does `within` while letters of that color pulse by themselves.
+pub fn in_fading<R>(fades: Option<(Fades, Hsla)>, within: impl FnOnce() -> R) -> R {
+    if fades.is_none() {
+        return within();
+    }
+    let before = FADING.replace(fades);
+    let result = within();
+    FADING.set(before);
+    result
 }
 
 /// Does `within` while what takes the color `to` from around it shows `shown`.
@@ -582,8 +668,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::{El, Face, Own, el};
     use gpui_kit::{
-        AppContext as _, Context, FontFallbacks, FontFeatures, IntoElement, Render, TestAppContext,
-        VisualTestContext,
+        AppContext as _, Bounds, Context, FontFallbacks, FontFeatures, IntoElement, Render,
+        TestAppContext, VisualTestContext, point, size,
     };
     use std::cell::Cell;
 
@@ -613,6 +699,19 @@ pub(crate) mod tests {
         .lined { position: relative; padding: 5px 0 }
         .lined::before { content: ''; position: absolute; left: 10px; top: 0; bottom: 0; width: 1px; background: #ff0000 }
         .lined::after { content: ''; position: absolute; left: 0; bottom: 0; width: 3px; height: 2px; background: #0000ff }
+        .sweeps { width: 200px; height: 20px; color: #000000; background: linear-gradient(90deg, currentcolor 980px, #ff0000 1045px, #ffffff 1070px, #ff0000 1095px, currentcolor 1160px) -1200px 0 / 2200px 100%; background-clip: text; animation: sweep 4s linear infinite }
+        .lit { width: 200px; height: 20px; color: #000000; background-image: linear-gradient(270deg, #ff0000, #0000ff 25%, currentcolor 75%); background-clip: text }
+        .tag { height: 20px; color: #0000ff; background: #ff0000; animation: goes 2.6s ease-in-out infinite }
+        .tag s { color: #00ff00 }
+        .grows { width: 100px; height: 20px; background: #ff0000; transform-origin: right; animation: grows 100ms linear }
+        .edge { position: relative; width: 200px; height: 34px; background: radial-gradient(50% 50% at 100% 50%, #ff0000, color-mix(in srgb, #ff0000 20%, transparent) 50%, transparent) }
+        .cuts { width: 100px; height: 40px; overflow: hidden; border-radius: 8px }
+        .cuts .lamp { width: 60px; height: 60px; margin: -10px 0 0 -20px; border-radius: 1px; background: radial-gradient(closest-side, #ff0000, transparent); animation: goes 2.6s ease-in-out infinite }
+        .cuts .in-steps { corner-shape: notch }
+        .wash { width: 200px; height: 34px; border-radius: 8px; background: linear-gradient(90deg, color-mix(in srgb, #ff0000 50%, transparent), color-mix(in srgb, #ff0000 10%, transparent) 40%, transparent); animation: goes 2.6s ease-in-out infinite }
+        @keyframes sweep { from { background-position-x: -1150px } 50%, to { background-position-x: -550px } }
+        @keyframes grows { from { scale: 0.5; opacity: 0 } }
+        .as .tall { height: var(--high) } .as[data-ways~='one'] .tall { height: calc(var(--high) * 2) }
         .lists b:first-child { width: 7px }
         .lists:has(> i:first-child) { height: 40px }
     ";
@@ -827,6 +926,159 @@ pub(crate) mod tests {
                 "{shown:?} at {passed:?}, not {due}"
             );
         }
+    }
+
+    /// The lights over letters now: the color and the place of each of their stops, in whole pixels.
+    fn lights(cx: &mut VisualTestContext) -> Vec<Vec<(String, i32)>> {
+        let lights = cx.update(|window, cx| window.letter_lights(cx));
+        let told = |(color, at): (Hsla, Pixels)| {
+            let rgb = u32::from(gpui_kit::Rgba::from(color)) >> 8;
+            (format!("{rgb:06x}"), at.as_f32().round() as i32)
+        };
+        let lights = lights.into_iter();
+        lights
+            .map(|(colors, _)| colors.into_iter().map(told).collect())
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_light_goes_over_the_letters_it_is_cut_out_by(cx: &mut TestAppContext) {
+        let row = || el("div.sweeps").child("Hours on a phone");
+        let cx = window(move || el("div").child(row()).child(row()), cx);
+        passes(cx, 0);
+        // Its brightest place begins 80 pixels before the letters.
+        let brightest = |cx: &mut VisualTestContext| {
+            let all = lights(cx);
+            assert_eq!(all.len(), 2);
+            assert_eq!(all[0], all[1], "all of them together");
+            let colors: Vec<&str> = all[0].iter().map(|(color, _)| color.as_str()).collect();
+            assert_eq!(colors, ["000000", "ff0000", "ffffff", "ff0000", "000000"]);
+            all[0][2].1
+        };
+        let first = brightest(cx);
+        cx.executor().advance_clock(Duration::from_millis(500));
+        // 600 pixels in two seconds.
+        assert_eq!(brightest(cx) - first, 150);
+        let quads = cx.update(|window, _| window.painted_quads().len());
+        assert_eq!(quads, 0, "it fills no box");
+    }
+
+    #[gpui_kit::test]
+    fn letters_have_the_colors_of_a_light_from_the_right(cx: &mut TestAppContext) {
+        let cx = window(|| el("div.lit").child("Hours"), cx);
+        passes(cx, 0);
+        let of = |color: &str, at: i32| (color.to_owned(), at);
+        let due = [of("000000", 50), of("0000ff", 150), of("ff0000", 200)];
+        assert_eq!(lights(cx), [due]);
+    }
+
+    /// What pulses takes its letters along, each in the color it has.
+    #[gpui_kit::test]
+    fn letters_pulse_with_what_they_are_in(cx: &mut TestAppContext) {
+        let tag = || el("div.tag").child("now").child(el("s").child("12m"));
+        let cx = window(tag, cx);
+        passes(cx, 0);
+        cx.executor().advance_clock(Duration::from_millis(700));
+        let (marks, lights) =
+            cx.update(|window, cx| (window.moving_marks(cx), window.letter_lights(cx)));
+        assert_eq!((marks.len(), lights.len()), (1, 2));
+        for (_, shows) in &lights {
+            assert!(
+                (shows - marks[0].1).abs() < 1e-3 && *shows < 0.95,
+                "{shows}"
+            );
+        }
+        let colors = lights
+            .iter()
+            .map(|(colors, _)| gpui_kit::Rgba::from(colors[0].0));
+        let colors: Vec<[f32; 3]> = colors.map(|own| [own.r, own.g, own.b]).collect();
+        assert_eq!(colors, [[0., 0., 1.], [0., 1., 0.]]);
+    }
+
+    /// A box that holds nothing fades by itself, and one with something in it as one picture.
+    #[gpui_kit::test]
+    fn only_what_holds_something_fades_as_one_picture(cx: &mut TestAppContext) {
+        let full = Rc::new(Cell::new(false));
+        let own = full.clone();
+        let cx = window(
+            move || {
+                let faint = el("div.goes").style("opacity: 0.38; animation: none");
+                match own.get() {
+                    true => faint.child("Hours"),
+                    false => faint,
+                }
+            },
+            cx,
+        );
+        let drawn = |cx: &mut VisualTestContext| {
+            passes(cx, 0);
+            cx.update(|window, _| {
+                let scene = window.rendered_scene();
+                let ground = scene.quads[0].background.as_solid().unwrap();
+                (scene.group_opacities.len(), (ground.a * 100.).round())
+            })
+        };
+        assert_eq!(drawn(cx), (0, 38.));
+        full.set(true);
+        assert_eq!(drawn(cx), (2, 100.));
+    }
+
+    #[gpui_kit::test]
+    fn what_grows_as_it_comes_does_so_from_where_it_stands(cx: &mut TestAppContext) {
+        let seen = Rc::new(Cell::new((0., 0., (0., 0.))));
+        let told = seen.clone();
+        let cx = window(
+            move || {
+                let told = told.clone();
+                told_of(el("div.grows"), move |own| {
+                    told.set((own.scale, own.opacity, own.origin));
+                })
+            },
+            cx,
+        );
+        passes(cx, 0);
+        assert_eq!(seen.get(), (0.5, 0., (1., 0.5)));
+        passes(cx, 50);
+        let (scale, opacity, _) = seen.get();
+        assert!((scale - 0.75).abs() < 0.01 && (opacity - 0.5).abs() < 0.01);
+        passes(cx, 60);
+        assert_eq!(seen.get(), (1., 1., (1., 0.5)));
+    }
+
+    /// A light at an edge is one small mask, however large its box is, and one that pulses is moved by the
+    /// window.
+    #[gpui_kit::test]
+    fn a_light_is_a_mask(cx: &mut TestAppContext) {
+        let cx = window(|| el("div").child(el("div.edge")).child(el("div.wash")), cx);
+        passes(cx, 0);
+        let marks = cx.update(|window, cx| window.moving_marks(cx));
+        assert_eq!(marks.len(), 1, "the one that pulses");
+        assert_eq!(
+            marks[0].0.size.width.as_f32(),
+            200. * cx.update(|window, _| window.scale_factor())
+        );
+    }
+
+    /// Where a light begins and how far it goes is told by all of its box, whatever cuts that and whatever its own
+    /// corners are.
+    #[gpui_kit::test]
+    fn a_light_that_is_cut_stays_where_it_is(cx: &mut TestAppContext) {
+        let lamp = |sign: &'static str| el("div.cuts").child(el(sign));
+        let all = move || {
+            el("div")
+                .child(lamp("div.lamp"))
+                .child(lamp("div.lamp.in-steps"))
+        };
+        let cx = window(all, cx);
+        passes(cx, 0);
+        let marks = cx.update(|window, cx| window.moving_marks(cx));
+        let places = marks.iter().map(|own| own.0.map(|side| side.as_f32()));
+        let scale = cx.update(|window, _| window.scale_factor());
+        let of = |top: f32| Bounds {
+            origin: point(-20. * scale, (top - 10.) * scale),
+            size: size(60. * scale, 60. * scale),
+        };
+        assert_eq!(places.collect::<Vec<_>>(), [of(0.), of(40.)]);
     }
 
     /// The box `own`, of which `tells` hears what shows now.

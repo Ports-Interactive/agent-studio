@@ -103,7 +103,10 @@ test('desktop keeps an unanswered question and its draft across older relay sync
     return color;
   });
   await expect(page.locator('.live-label')).toHaveCSS('color', orange);
-  await expect(sidebarRow.locator('.conversation-waiting')).toHaveCSS('color', orange);
+  await expect(sidebarRow.locator('.conversation-waiting .row-tag')).toHaveCSS(
+    'background-color',
+    orange,
+  );
   await expect(form).toHaveCSS('border-top-color', orange);
   await form.getByRole('button', { name: 'Send answers' }).click();
   await expect(form).toHaveCount(0);

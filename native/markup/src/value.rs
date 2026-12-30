@@ -204,6 +204,10 @@ impl Calculation<'_> {
             let low = self.sum()?;
             let value = self.takes(",").then(|| self.sum())??;
             let high = self.takes(",").then(|| self.sum())??;
+            // A share is known only as it is laid out: that is what a least and a most width are for.
+            if [low, value, high].iter().any(|own| own.share != 0.) {
+                return None;
+            }
             let within = |low: f32, value: f32, high: f32| value.min(high).max(low);
             return self.takes(")").then_some(Amount {
                 number: within(low.number, value.number, high.number),

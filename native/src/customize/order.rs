@@ -1,6 +1,6 @@
 //! Entries one can drag into another order and take away: the lists of the sidebar, the tabs of the side
 //! panel and the tiles on top of its work.
-use super::{choices::Ordered, studio::Studio};
+use super::{bench::Bench, choices::Ordered};
 use crate::{
     kit::{El, el, follows, icon},
     look::{
@@ -72,7 +72,7 @@ fn set(of: Ordered, list: &[&str], cx: &mut App) {
     look::set(path(of), json!(list), cx);
 }
 
-impl Studio {
+impl Bench {
     /// The entry that is held passes the one at `at` and takes its place.
     fn passes(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(moving) = &mut self.moving else {

@@ -6,7 +6,7 @@ import { createRelay } from '../relay/server';
 import { emptyShared } from '../src/lib/sync';
 import type { Conversation, Message } from '../src/lib/domain';
 import { signInPwa } from './pwa-helper';
-import { atWork, stands, yours } from './row-helper';
+import { asks, atWork, done, read, stands } from './row-helper';
 
 // On a phone the list says whose turn it is as the desktop's does (src/lib/row-stand.ts): of chats
 // another computer runs, as the relay tells of them.
@@ -97,7 +97,7 @@ function workspace() {
   return shared;
 }
 
-test('the list on a phone is grey while chats work and white once it is your turn @webkit', async ({
+test('the list on a phone tells what works, what ended and what was read @webkit', async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -132,9 +132,24 @@ test('the list on a phone is grey while chats work and white once it is your tur
     await signInPwa(page, token);
     if (await list.isVisible()) await list.click();
     await expect(row('Draw the coast')).toBeVisible();
-    expect(await stands(row('Widen the map'))).toEqual(atWork);
-    expect(await stands(row('Which map'))).toEqual({ ...yours, ground: '--warning-soft' });
-    expect(await stands(row('Draw the coast'))).toEqual(yours);
+    await expect.poll(() => stands(row('Widen the map'))).toEqual(atWork);
+    await expect.poll(() => stands(row('Which map'))).toEqual(asks);
+    await expect.poll(() => stands(row('Draw the coast'))).toEqual(read);
+    // Its light reaches the edge of the list, beneath the names, and widens nothing.
+    const light = await row('Which map').evaluate((row) => {
+      const [own, list] = [
+        row.parentElement!.querySelector('.row-light')!,
+        row.closest('.conversation-list')!,
+      ];
+      const [box, all] = [own.getBoundingClientRect(), list.getBoundingClientRect()];
+      return {
+        atEdge: Math.abs(box.right - all.right) < 1,
+        fits: list.scrollWidth <= list.clientWidth,
+        // One that goes further than that is cut there, and a finger takes nothing aside.
+        aside: getComputedStyle(list).overflowX,
+      };
+    });
+    expect(light).toEqual({ atEdge: true, fits: true, aside: 'hidden' });
 
     // The computer that runs it ends it while the phone shows the list.
     const { revision, workspace: shared } = await state();
@@ -149,12 +164,14 @@ test('the list on a phone is grey while chats work and white once it is your tur
     await expect(row('Widen the map').locator('.conversation-finished')).toBeVisible({
       timeout: 30_000,
     });
-    expect(await stands(row('Widen the map'))).toEqual({ ...yours, ground: '--info-soft' });
+    await expect.poll(() => stands(row('Widen the map'))).toEqual(done);
 
     // History looks as it always did.
     await page.getByRole('tab', { name: /^History/ }).click();
     await expect(row('Name the bays')).toBeVisible();
-    expect(await stands(row('Name the bays'))).toEqual({ ...yours, name: '--text-secondary' });
+    await expect
+      .poll(() => stands(row('Name the bays')))
+      .toEqual({ ...atWork, name: '--text-secondary' });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((done) => server.close(() => done()));

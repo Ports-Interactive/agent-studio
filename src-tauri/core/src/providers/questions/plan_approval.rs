@@ -127,6 +127,7 @@ impl Session {
             status: "pending".into(),
             response: None,
             nonblocking: false,
+            asked_at: crate::protocol::moment(None),
             plan_approval: Some(PlanApproval {
                 action: if exit { "exit" } else { "enter" }.into(),
                 text,
@@ -281,6 +282,7 @@ mod tests {
             let RunEvent::Question { question: q, .. } = events.recv().await.unwrap() else {
                 panic!("approval")
             };
+            assert!(q.asked_at.is_some());
             assert!(!serde_json::to_string(&q)
                 .unwrap()
                 .contains("private-native-path"));

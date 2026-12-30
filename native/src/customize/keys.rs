@@ -1,5 +1,5 @@
 //! The keys of the window, each to be pressed anew.
-use super::{draw::choice, studio::Studio};
+use super::{bench::Bench, draw::choice};
 use crate::{
     frame::keys::{self, Does},
     kit::{El, el, ib_of},
@@ -15,7 +15,7 @@ fn give(does: Does, told: Option<String>, cx: &mut gpui_kit::App) {
     });
 }
 
-impl Studio {
+impl Bench {
     /// Waits for the keys that are to do `does`, or no longer where it did already.
     fn waits_for(&mut self, does: Does, cx: &mut Context<Self>) {
         let again = self.keying == Some(does);

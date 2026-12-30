@@ -26,8 +26,7 @@ use std::collections::HashMap;
 
 /// Where the tabs that are open are kept from start to start.
 pub const TABS: &str = "agent-studio.tabs";
-/// How wide Customize is, and what the page keeps beside whatever stands at its sides.
-pub const STUDIO: f32 = 333.;
+/// What the page keeps beside whatever stands at its sides.
 const PAGE: f32 = 360.;
 /// How narrow a side panel can be made, and where the window's own buttons end its head, which would leave
 /// nothing of its tabs.
@@ -49,6 +48,11 @@ impl Fit {
             wide: size.width.as_f32(),
             high: size.height.as_f32(),
         }
+    }
+
+    /// Too low for the sample of Customize above its choices, as at the largest zoom.
+    pub fn short(self) -> bool {
+        self.slim() && self.high < 450.
     }
 
     /// As wide as a phone: the list or the page, never both.
@@ -125,17 +129,6 @@ impl Panel {
     }
 }
 
-/// Which half of Customize shows, and what of it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Edit {
-    /// The look rather than the behavior.
-    pub look: bool,
-    pub tab: SharedString,
-    pub part: SharedString,
-    /// The side panel stands beside it where there is room for one alone.
-    pub beside: bool,
-}
-
 #[derive(Default)]
 pub struct Frame {
     /// On a phone the page shows, rather than the list.
@@ -150,9 +143,8 @@ pub struct Frame {
     panels: HashMap<SharedString, Panel>,
     /// How often anything was done with one.
     led: u64,
-    pub edit: Option<Edit>,
-    /// A press chooses a part of the window to customize.
-    pub picking: bool,
+    /// The part of the window that is customized, over all of it.
+    pub edit: Option<&'static str>,
     /// Which page of Usage and of Settings shows.
     pub usage: SharedString,
     pub setting: SharedString,
@@ -185,16 +177,19 @@ impl Frame {
                     frame.drawer = false;
                     frame.sheet = false;
                     frame.naming = false;
+                    frame.edit = None;
                     cx.notify();
                 }
             });
         })
         .detach();
-        // On a phone the list shows in the place of the page, which may be the one its reader comes back to.
         let own = frame.downgrade();
         cx.subscribe(nav, move |_, _: &Went, cx| {
+            // The place its reader goes to may be the one that is open already: beneath Customize, or on a phone behind
+            // the list, which shows in the place of the page there.
             let _ = own.update(cx, |frame, cx| {
-                if !std::mem::replace(&mut frame.deep, true) {
+                let was_deep = std::mem::replace(&mut frame.deep, true);
+                if frame.edit.take().is_some() || !was_deep {
                     cx.notify();
                 }
             });
@@ -274,20 +269,11 @@ impl Frame {
         cx.notify();
     }
 
-    /// Whether the side panel has room, or was asked for, beside Customize.
-    pub fn panel_fits(&self, fit: Fit) -> bool {
-        self.edit.as_ref().is_none_or(|edit| {
-            fit.wide > 1480.
-                || edit.beside
-                || edit.look && edit.tab == "parts" && edit.part == "panel"
-        })
-    }
-
     /// Whether the side panel of `chat` shows.
     pub fn shows_panel(&self, chat: &str, fit: Fit, cx: &App) -> bool {
         match fit.slim() {
             true => self.sheet,
-            false => self.panel(chat, cx).open && self.panel_fits(fit),
+            false => self.panel(chat, cx).open,
         }
     }
 }
@@ -326,16 +312,11 @@ pub fn panel_least(window: &Window, cx: &App) -> f32 {
 
 pub fn lay(window: &Window, cx: &App) -> Lay {
     let (fit, own) = (Fit::of(window), cx.own());
-    let frame = cx.model().frame.read(cx);
     let side = match own.side.kind {
         _ if fit.phone() => 0.,
         SideKind::Hidden => 0.,
         SideKind::Rail => RAIL,
         SideKind::List => own.side.width.min(most_side(fit)),
-    };
-    let studio = match frame.edit.is_some() && !fit.slim() {
-        true => STUDIO,
-        false => 0.,
     };
     let inset = !fit.phone() && own.frame == look::arranged::Frame::Inset;
     // It stands off the edges of the window, but for the one the sidebar is at. Where that is hidden it stands
@@ -345,12 +326,12 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
         (true, true) => 7.,
         (true, false) => 14.,
     };
-    let page = (fit.wide - side - studio - around).max(0.);
+    let page = (fit.wide - side - around).max(0.);
     let least = panel_least(window, cx);
-    let most_right = (fit.wide - side - studio - PAGE).max(least);
+    let most_right = (fit.wide - side - PAGE).max(least);
     let made = shows_made(cx);
     let right = own.panel.size(made).width.clamp(least, most_right);
-    // With Customize open beside a wide sidebar there can be less than that for all of the page.
+    // Beside a wide sidebar there can be less than that for all of the page.
     let right = right.min(page).round();
     let below = own.panel.at == PanelAt::Bottom;
     Lay {
@@ -363,19 +344,13 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
     }
 }
 
-/// How high the page is, its head among it. At the foot of a narrow window Customize takes half of that (`--low`).
+/// How high the page is, its head among it.
 pub fn page_high(window: &Window, cx: &App) -> f32 {
     let (fit, own) = (Fit::of(window), cx.own());
-    let low = fit.slim() && cx.model().frame.read(cx).edit.is_some();
-    let all = match (low, fit.phone()) {
-        (false, _) => fit.high,
-        (true, false) => fit.high * 0.5,
-        (true, true) => fit.high * 0.43,
-    };
     let full = fit.phone() || own.frame == look::arranged::Frame::Full;
     // The row of tabs above it, and what the sheet stands off the window's edges.
     let tabs = if tabbed(window, cx) { 40. } else { 0. };
-    all - tabs - if full { 0. } else { 14. }
+    fit.high - tabs - if full { 0. } else { 14. }
 }
 
 /// How wide the sidebar can be made.
@@ -442,9 +417,6 @@ pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
     model.frame.update(cx, |frame, cx| {
         frame.change_panel(&chat, |panel| *panel = Panel::led_to(&chat, tab, at), cx);
         frame.sheet = true;
-        if let Some(edit) = &mut frame.edit {
-            edit.beside = true;
-        }
     });
 }
 
@@ -462,9 +434,6 @@ pub fn toggle_panel(window: &Window, cx: &mut App) {
         }
         let on = frame.shows_panel(&chat, fit, cx);
         frame.change_panel(&chat, |panel| panel.open = !on, cx);
-        if let Some(edit) = &mut frame.edit {
-            edit.beside = !on;
-        }
     });
 }
 
@@ -530,26 +499,13 @@ pub fn open_again(cx: &mut App) {
     }
 }
 
-/// Opens Customize, on the part of the window or the half of it that is named, or puts it away where
-/// neither is.
+/// Opens Customize on the part of the window that is named, or on what it does (`do`). Where none is, it opens where
+/// it was left, or goes.
 pub fn customize(part: &str, cx: &mut App) {
-    let frame = cx.model().frame.clone();
-    let open = frame.read(cx).edit.is_some();
     match part {
-        "" if open => return crate::customize::close(cx),
-        "" | "do" => {}
-        part => return crate::customize::choose(part, cx),
+        "" if cx.model().frame.read(cx).edit.is_some() => crate::customize::close(cx),
+        part => crate::customize::open(part, cx),
     }
-    frame.update(cx, |frame, cx| {
-        let edit = frame.edit.get_or_insert(Edit {
-            look: true,
-            tab: "looks".into(),
-            part: "sidebar".into(),
-            beside: false,
-        });
-        edit.look = part != "do";
-        cx.notify();
-    });
 }
 
 /// Goes to `place` from a list: in a tab of its own where one asks for that.

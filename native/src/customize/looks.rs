@@ -4,7 +4,7 @@ use crate::{
     kit::{self, El, area, cancel, dialog, el, go, ib_of, open_dialog, shut_dialog, tell},
     look::{
         self, Mine, Mode,
-        arranged::{Arranged, LOOKS, Paint, SideKind},
+        arranged::{Arranged, LOOKS, Paint, SideKind, with_ways},
         themes::Theme,
         vars,
     },
@@ -88,7 +88,7 @@ fn wears(now: &Arranged, look: &Arranged) -> bool {
 }
 
 /// What of the look differs from the app's own, without what the window does.
-fn worn(cx: &App) -> Value {
+pub(super) fn worn(cx: &App) -> Value {
     let mut look = look::chosen(cx).kept().unwrap_or_else(|| json!({}));
     if let Some(look) = look.as_object_mut() {
         look.remove("do");
@@ -157,20 +157,23 @@ impl Looks {
 }
 
 /// Deletes a look of the reader's own, which can be taken back.
-fn forget_look(id: &str, cx: &mut App) {
+pub(super) fn forget_look(id: &str, cx: &mut App) {
     let before = look::mine(cx);
-    let Some(own) = before.iter().find(|own| own.id == id) else {
+    let Some(at) = before.iter().position(|own| own.id == id) else {
         return;
     };
-    let says = format!("\u{201c}{}\u{201d} is gone.", own.name);
+    let gone = before[at].clone();
+    let says = format!("\u{201c}{}\u{201d} is gone.", gone.name);
     look::change_mine(cx, |looks| looks.retain(|own| own.id != id));
-    let back = before.clone();
-    kit::tell_with(
-        says,
-        "Undo",
-        move |_, cx| look::change_mine(cx, |looks| *looks = (*back).clone()),
-        cx,
-    );
+    // Nothing else that was done to the others since is taken back with it.
+    let back = move |cx: &mut App| {
+        look::change_mine(cx, |looks| {
+            if looks.iter().all(|own| own.id != gone.id) {
+                looks.insert(at.min(looks.len()), gone.clone());
+            }
+        });
+    };
+    kit::tell_undo(says, look::way_back(back, cx), cx);
 }
 
 /// Asks for a name and keeps the look the window has under it.
@@ -181,7 +184,7 @@ pub fn keep_look(window: &mut Window, cx: &mut App) {
             name: name.to_string(),
             look: worn(cx),
         };
-        look::change_mine(cx, |looks| looks.push(look));
+        look::change_mine(cx, |looks| looks.push(look.into()));
         tell(format!("\u{201c}{name}\u{201d} is kept."), cx);
         Task::ready(Ok(()))
     };
@@ -223,7 +226,21 @@ fn pasted(text: &str) -> Option<Pasted> {
     // One copied from a chat may come in its code fence.
     let look = &text[text.find('{')?..=text.rfind('}')?];
     let look: Value = serde_json::from_str(look).ok()?;
-    look.is_object().then_some(Pasted::Look(look))
+    let look = look.is_object().then_some(look)?;
+    Some(Pasted::Look(with_ways(look)))
+}
+
+/// The look a text has, taken on by a window that has `own`: of what that does and of its keys as much as the text says.
+fn taken_on(look: &Value, own: &Arranged) -> Arranged {
+    let (mut look, now) = (look.clone(), own.value());
+    for part in ["do", "keys"] {
+        let mut kept = now[part].clone();
+        if let (Some(kept), Some(says)) = (kept.as_object_mut(), look[part].as_object()) {
+            kept.extend(says.clone());
+        }
+        look[part] = kept;
+    }
+    Arranged::of(&look)
 }
 
 /// Opens where a look is pasted, or with `theme` a theme.
@@ -258,15 +275,17 @@ pub(super) fn add_theme(mut theme: Theme, cx: &mut App) {
         count += 1;
     }
     let (id, name, mode) = (theme.id.clone(), theme.name.clone(), theme.mode);
-    look::change_themes(cx, |themes| themes.push(theme));
-    look::change(cx, |own| {
-        *own.paint_mut(mode) = Paint::of(id);
-        if own.mode != look::arranged::Shade::System {
-            own.mode = match mode {
-                Mode::Dark => look::arranged::Shade::Dark,
-                Mode::Light => look::arranged::Shade::Light,
-            };
-        }
+    look::change_as_one(cx, |cx| {
+        look::change_themes(cx, |themes| themes.push(theme));
+        look::change(cx, |own| {
+            *own.paint_mut(mode) = Paint::of(id);
+            if own.mode != look::arranged::Shade::System {
+                own.mode = match mode {
+                    Mode::Dark => look::arranged::Shade::Dark,
+                    Mode::Light => look::arranged::Shade::Light,
+                };
+            }
+        });
     });
     tell(format!("\u{201c}{name}\u{201d} is kept."), cx);
 }
@@ -276,7 +295,7 @@ impl Paste {
         match pasted(&self.text.read(cx).value()) {
             Some(Pasted::Theme(theme)) => add_theme(*theme, cx),
             Some(Pasted::Look(look)) if !self.theme => {
-                look::change(cx, |own| *own = Arranged::of(&look));
+                look::change(cx, |own| *own = taken_on(&look, own));
             }
             _ => {
                 self.bad = true;
@@ -335,5 +354,18 @@ mod tests {
         for text in ["", "A look", "{ \"text\": ", "[1]"] {
             assert_eq!(pasted(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_look_that_is_pasted_leaves_what_it_does_not_name() {
+        let own = Arranged::of(&json!({
+            "corners": "soft", "do": {"alerts": false, "enter": "line"}, "keys": {"search": "Ctrl P"},
+        }));
+        let to = taken_on(&json!({"text": 15}), &own);
+        assert_eq!((to.text, to.corners), (15., Arranged::default().corners));
+        assert_eq!((&to.acts, &to.keys), (&own.acts, &own.keys));
+        let to = taken_on(&json!({"do": {"enter": "send"}}), &own);
+        assert!(!to.acts.alerts && to.acts.enter != own.acts.enter);
+        assert_eq!(to.keys, own.keys);
     }
 }

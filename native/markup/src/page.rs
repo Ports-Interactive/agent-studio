@@ -10,7 +10,7 @@ use crate::{
     select::{Among, Beside, Combinator, Seen, Sign, States},
     value::Own,
 };
-use gpui_kit::{App, Bounds, Font, Global, Hsla, Pixels, Point, Window, px, size};
+use gpui_kit::{App, Bounds, EntityId, Font, Global, Hsla, Pixels, Point, Window, px, size};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::{
@@ -33,16 +33,62 @@ pub struct Page {
     scale: Cell<f32>,
     /// Moves on as anything everything goes by changes.
     revision: Cell<u64>,
-    worked: RefCell<FxHashMap<u64, Rc<Worked>>>,
+    known: Rc<Known>,
+    /// The same of what stands apart, which goes by values of its own: they stay as those of the window change.
+    apart: Rc<Known>,
     asks: RefCell<FxHashMap<Sign, Rc<Asked>>>,
     /// The widths its rules ask of what they are within, each once.
     bounds: Vec<crate::css::Width>,
-    pub(crate) drawn: Drawn,
     /// Since when what pulses does, all of it together.
     pub(crate) began: std::time::Instant,
 }
 
 impl Global for Page {}
+
+/// What elements came to so far.
+#[derive(Default)]
+pub(crate) struct Known {
+    worked: RefCell<FxHashMap<u64, Rc<Worked>>>,
+    pub(crate) drawn: Drawn,
+    /// How often all of it was let go of.
+    cleared: Cell<u64>,
+}
+
+impl Known {
+    fn clear(&self) {
+        self.worked.borrow_mut().clear();
+        self.drawn.clear();
+        self.cleared.set(self.cleared.get() + 1);
+    }
+}
+
+/// What an element goes by that stands apart from all that is around it (`El::apart`): the sheet's own values,
+/// as a look has them, and a number that tells them from others.
+#[derive(Clone, Debug)]
+pub struct Apart {
+    own: Rc<Own>,
+    number: u64,
+}
+
+impl Apart {
+    pub fn new(values: impl IntoIterator<Item = (Name, Rc<str>)>) -> Self {
+        let mut values: Vec<_> = values.into_iter().collect();
+        values.sort_by_key(|(name, _)| *name);
+        let mut hash = DefaultHasher::new();
+        for (name, value) in &values {
+            (name.text(), value).hash(&mut hash);
+        }
+        Self {
+            number: hash.finish(),
+            own: Rc::new(Own::new(values, None)),
+        }
+    }
+
+    /// The same for the same values.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+}
 
 /// An element worked out, and what the sheet has stand in it before and after its own children.
 pub struct Worked {
@@ -74,9 +120,16 @@ const TAGS: &str = "
 impl Page {
     /// Goes by `sheets`, one after another, and `own` from now on.
     pub fn show(sheet: Rc<Sheet>, own: Rc<Own>, faces: Faces, cx: &mut App) {
-        let (scale, revision, began) = match cx.try_global::<Self>() {
-            Some(page) => (page.scale.get(), page.revision.get() + 1, page.began),
-            None => (1., 0, cx.background_executor().now()),
+        let (scale, revision, began, apart) = match cx.try_global::<Self>() {
+            Some(page) => {
+                let apart = match Rc::ptr_eq(&page.sheet, &sheet) {
+                    true => page.apart.clone(),
+                    false => Rc::default(),
+                };
+                let revision = page.revision.get() + 1;
+                (page.scale.get(), revision, page.began, apart)
+            }
+            None => (1., 0, cx.background_executor().now(), Rc::default()),
         };
         let mut bounds: Vec<crate::css::Width> = Vec::new();
         for asked in sheet.rules.iter().filter_map(|rule| rule.within) {
@@ -91,9 +144,9 @@ impl Page {
             faces,
             scale: Cell::new(scale),
             revision: Cell::new(revision),
-            worked: RefCell::default(),
+            known: Rc::default(),
+            apart,
             asks: RefCell::default(),
-            drawn: Drawn::default(),
             began,
         });
     }
@@ -123,10 +176,15 @@ impl Page {
     /// How many pixels of the display one of the window's is, which lines go by.
     fn follow(&self, scale: f32) {
         if self.scale.replace(scale) != scale {
-            self.worked.borrow_mut().clear();
-            self.drawn.clear();
+            self.known.clear();
+            self.apart.clear();
             self.revision.set(self.revision.get() + 1);
         }
+    }
+
+    /// What elements came to so far that stand as `placed` does, in the window or apart from it.
+    pub(crate) fn known(&self, apart: bool) -> &Rc<Known> {
+        if apart { &self.apart } else { &self.known }
     }
 
     /// What the sheet asks of an element of `sign` in `parent`.
@@ -163,6 +221,8 @@ pub struct Placed {
     room: Option<Room>,
     /// Something that is no element of the sheet's, such as a view, stands between it and that.
     pub(crate) in_view: bool,
+    /// It stands in what is apart from the window.
+    apart: bool,
 }
 
 impl Placed {
@@ -213,6 +273,12 @@ impl Placed {
     /// The same for all that stand alike.
     pub(crate) fn key(&self) -> u64 {
         self.key
+    }
+
+    /// Whether it stands in what is apart from the window, or is that itself: nothing there answers or tells
+    /// anything.
+    pub fn is_apart(&self) -> bool {
+        self.apart
     }
 
     /// The path of the one it stands in.
@@ -363,13 +429,19 @@ pub fn around() -> Option<Rc<Placed>> {
 pub fn standing(cx: &App) -> u64 {
     let page = cx.global::<Page>();
     let mut hash = DefaultHasher::new();
-    if let Some(around) = around() {
+    let around = around();
+    if let Some(around) = &around {
         around.key.hash(&mut hash);
-        if let Some(room) = own_room(&around, cx) {
+        if let Some(room) = own_room(around, cx) {
             page.holds(room, &mut hash);
         }
     }
-    stirred(page.revision(), hash.finish())
+    // What stands apart stays as it is whatever the window goes by.
+    let revision = match around.is_some_and(|around| around.apart) {
+        true => stirred(1, page.apart.cleared.get()),
+        false => page.revision(),
+    };
+    stirred(revision, hash.finish())
 }
 
 /// How much room the element gives what is in it that what is drawn now stands in, where rules go by that
@@ -422,6 +494,8 @@ pub struct New<'a> {
     pub said: &'a [Declaration],
     /// Which of the `:has()` it is asked for hold.
     pub holds: &'a dyn Fn(u128, &Sheet) -> u128,
+    /// It goes by this and by nothing that is around it.
+    pub apart: Option<&'a Apart>,
     /// What the pointer and the keyboard do to it, by its path, as far as the sheet asks.
     pub touched: &'a mut dyn FnMut(u64, Asks, &mut Window, &mut App) -> States,
 }
@@ -431,7 +505,11 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
     let step = WALK.with_borrow(|walk| walk.last().cloned());
     let page = cx.global::<Page>();
     page.follow(window.scale_factor());
-    let asks = page.asks(new.sign, step.as_ref().map(|step| &step.placed));
+    // Selectors look no further than what stands apart, and it takes nothing from what that is in.
+    let around = step.as_ref().map(|step| &step.placed);
+    let within = around.filter(|_| new.apart.is_none());
+    let is_apart = new.apart.is_some() || around.is_some_and(|around| around.apart);
+    let asks = page.asks(new.sign, within);
     let sheet = page.sheet.clone();
     let holds = match asks.holds {
         0 => 0,
@@ -485,7 +563,14 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
             (None, inside) => stirred(stirred(around, 3), u64::from(inside)),
         }
     };
-    let states = new.states | (new.touched)(path, asks, window, cx);
+    let states = match is_apart {
+        true => new.states,
+        false => new.states | (new.touched)(path, asks, window, cx),
+    };
+    let (parent, before) = match new.apart {
+        Some(_) => (None, None),
+        None => (parent, before),
+    };
     let room = parent.and_then(|parent| match parent.worked.own.contains {
         true => own_room(parent, cx),
         false => parent.room,
@@ -501,7 +586,9 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
     };
     let key = {
         let mut hash = DefaultHasher::new();
-        parent.map_or(0, |parent| parent.key).hash(&mut hash);
+        let around = new.apart.map(|apart| apart.number);
+        let around = around.or(parent.map(|parent| parent.key));
+        around.unwrap_or(0).hash(&mut hash);
         new.sign.hash(&mut hash);
         states.0.hash(&mut hash);
         holds.hash(&mut hash);
@@ -523,13 +610,13 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
         }
         hash.finish()
     };
-    let page = cx.global::<Page>();
-    let known = page.worked.borrow().get(&key).cloned();
-    let worked = known.unwrap_or_else(|| {
+    let known = cx.global::<Page>().known(is_apart).clone();
+    let worked = known.worked.borrow().get(&key).cloned();
+    let worked = worked.unwrap_or_else(|| {
         let own = [new.hinted, new.said];
-        let worked = Rc::new(work_out(&standing, own, room, window, cx));
-        let page = cx.global::<Page>();
-        let mut all = page.worked.borrow_mut();
+        let values = new.apart.map(|apart| &apart.own);
+        let worked = Rc::new(work_out(&standing, own, room, values, window, cx));
+        let mut all = known.worked.borrow_mut();
         if all.len() >= MOST {
             all.clear();
         }
@@ -550,6 +637,7 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
         asks,
         room,
         in_view: inside != 0,
+        apart: is_apart,
     });
     if let Some(step) = &step {
         *step.last.borrow_mut() = Some(placed.clone());
@@ -566,9 +654,35 @@ struct Rooms {
     kinds: RefCell<FxHashMap<u64, f32>>,
     said: RefCell<FxHashMap<u64, Pixels>>,
     asked: RefCell<FxHashSet<u64>>,
+    /// The views that stay as they were drawn whatever is told of, and whether a room in them changed since.
+    watched: RefCell<FxHashMap<EntityId, bool>>,
 }
 
 impl Global for Rooms {}
+
+/// Has it noted for `view`, which stays as it was drawn though it is told of, that the rules of a room in it are
+/// others than those it was drawn by.
+pub fn watch_rooms(view: EntityId, cx: &mut App) {
+    let rooms = cx.default_global::<Rooms>();
+    rooms.watched.borrow_mut().insert(view, false);
+}
+
+/// Forgets a view that is gone.
+pub fn leave_rooms(view: EntityId, cx: &App) {
+    if let Some(rooms) = cx.try_global::<Rooms>() {
+        rooms.watched.borrow_mut().remove(&view);
+    }
+}
+
+/// Whether such a room of `view` changed since this was asked last.
+pub fn rooms_changed(view: EntityId, cx: &App) -> bool {
+    let rooms = cx.try_global::<Rooms>();
+    let changed = rooms.and_then(|rooms| {
+        let mut watched = rooms.watched.borrow_mut();
+        watched.get_mut(&view).map(std::mem::take)
+    });
+    changed.unwrap_or(false)
+}
 
 /// A number for what `placed` is, whichever of those like it: its tag and classes, and those of what it stands
 /// in.
@@ -641,6 +755,10 @@ pub fn note_room(placed: &Placed, width: f32, em: f32, window: &mut Window, cx: 
     };
     if changes {
         let view = window.current_view();
+        let rooms = cx.global::<Rooms>();
+        if let Some(changed) = rooms.watched.borrow_mut().get_mut(&view) {
+            *changed = true;
+        }
         window.defer(cx, move |_, cx| cx.notify(view));
     }
 }
@@ -649,6 +767,7 @@ fn work_out(
     standing: &Standing,
     [hinted, said]: [&[Declaration]; 2],
     room: Option<Room>,
+    values: Option<&Rc<Own>>,
     window: &mut Window,
     cx: &App,
 ) -> Worked {
@@ -704,9 +823,9 @@ fn work_out(
     let around = match standing.parent {
         Some(parent) => parent.computed().as_ref(),
         None => {
-            // The page itself: what the sheet's own values are.
+            // The page itself, or one apart from it: what the sheet's own values are there.
             let mut root = compute(&[], None, &setting);
-            root.own = page.own.clone();
+            root.own = values.unwrap_or(&page.own).clone();
             first = root;
             &first
         }
@@ -827,8 +946,9 @@ fn look_for(
 
 #[cfg(test)]
 mod tests {
+    use super::{Apart, Page};
     use crate::{
-        El, el,
+        El, Name, el,
         motion::tests::{passes, window},
         room, standing,
     };
@@ -1007,6 +1127,131 @@ mod tests {
         // Its own room is at its two ends alone.
         assert_eq!(drawn(gpui_kit::red()), [[0., 25.], [25., 55.], [55., 100.]]);
         assert_eq!(drawn(gpui_kit::blue()), [[98., 100.]]);
+    }
+
+    /// A sample in a look of its own goes by that alone: rules that look for the window's find nothing of it
+    /// there, its values are not the window's, and what it is in answers in its place.
+    #[gpui_kit::test]
+    fn what_stands_apart_goes_by_its_own_look(cx: &mut TestAppContext) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let pressed = Rc::new(Cell::new(0));
+        let (told, presses) = (seen.clone(), pressed.clone());
+        let look = |high: &str, words: &'static str| {
+            let values = [("--high", high)].map(|(name, value)| (Name::of(name), Rc::from(value)));
+            let root = el("div.as").attr("data-ways", words);
+            root.apart(Apart::new(values))
+        };
+        let cx = window(
+            move || {
+                let (told, presses) = (told.clone(), presses.clone());
+                let line = move |of: &'static str| {
+                    let (told, presses) = (told.clone(), presses.clone());
+                    let high = move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| {
+                        told.borrow_mut().push((of, bounds.size.height.as_f32()));
+                    };
+                    let line = el("div.tall")
+                        .key(of)
+                        .lies(move |bounds, _, _| high(bounds));
+                    line.press(move |_, _, _| presses.set(presses.get() + 1))
+                };
+                let window = el("div.as")
+                    .attr("data-ways", "one two")
+                    .own("--high", "12px");
+                let samples = [look("7px", "two"), look("9px", "none")];
+                let [first, second] = samples;
+                window
+                    .child(line("window"))
+                    .child(first.child(line("first")))
+                    .child(second.child(line("second")))
+            },
+            cx,
+        );
+        passes(cx, 0);
+        let mut drawn = seen.borrow().clone();
+        drawn.dedup();
+        // Those of a window with the word `one` are twice as high.
+        assert_eq!(drawn[..3], [("window", 24.), ("first", 7.), ("second", 9.)]);
+        let at = |y: f32| gpui_kit::point(px(5.), px(y));
+        for (y, count) in [(5., 1), (27., 1), (35., 1)] {
+            cx.simulate_click(at(y), gpui_kit::Modifiers::default());
+            assert_eq!(pressed.get(), count, "at {y}");
+        }
+    }
+
+    /// What was worked out for a sample stays as the window gets another look, for which all else is worked out
+    /// again: what is kept in it is not drawn anew.
+    #[gpui_kit::test]
+    fn what_stands_apart_stays_as_the_window_changes(cx: &mut TestAppContext) {
+        let told = Rc::new(Cell::new((0, 0)));
+        let own = told.clone();
+        let cx = window(
+            move || {
+                let own = own.clone();
+                let at = |which: usize| {
+                    let own = own.clone();
+                    gpui_kit::canvas(
+                        move |_, _, cx| {
+                            let mut both = own.get();
+                            match which {
+                                0 => both.0 = standing(cx),
+                                _ => both.1 = standing(cx),
+                            }
+                            own.set(both);
+                        },
+                        |_, _, _, _| {},
+                    )
+                };
+                let sample = el("div.as").apart(Apart::new([]));
+                el("div").put(at(0)).child(sample.put(at(1)))
+            },
+            cx,
+        );
+        passes(cx, 0);
+        let before = told.get();
+        cx.update(|_, cx| {
+            let page = cx.global::<Page>();
+            let (sheet, own, faces) = (page.sheet.clone(), page.own.clone(), page.faces.clone());
+            Page::show(sheet, own, faces, cx);
+        });
+        passes(cx, 0);
+        let after = told.get();
+        assert_ne!(before.0, after.0);
+        assert_eq!(before.1, after.1);
+    }
+
+    /// What stands in a grid is as wide as its place there without its margins, and so is what it holds.
+    #[gpui_kit::test]
+    fn an_item_of_a_grid_keeps_its_margins(cx: &mut TestAppContext) {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let own = told.clone();
+        let cx = window(
+            move || {
+                let within = |own: &Rc<RefCell<Vec<(f32, f32)>>>| {
+                    let own = own.clone();
+                    let lies = move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+                                     _: &mut Window,
+                                     _: &mut gpui_kit::App| {
+                        own.borrow_mut()
+                            .push((bounds.left().as_f32(), bounds.size.width.as_f32()));
+                    };
+                    el("i").style("flex: 1 1 0; min-width: 0").lies(lies)
+                };
+                let grid = "display: grid; width: 300px; height: 100px; \
+                            grid-template: auto minmax(0, 1fr) / 100px minmax(0, 1fr)";
+                el("div")
+                    .style(grid)
+                    .child(el("div").style("grid-column: 1 / 3; height: 20px"))
+                    .child(el("div").style("height: 10px"))
+                    .child(
+                        el("div")
+                            .style("display: flex; min-width: 0; margin: 0 7px 7px 0")
+                            .child(within(&own)),
+                    )
+            },
+            cx,
+        );
+        passes(cx, 0);
+        assert_eq!(told.borrow().last(), Some(&(100., 193.)));
     }
 
     /// What is kept as it was drawn goes by the room it is in as anything else does.

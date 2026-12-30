@@ -507,6 +507,30 @@ impl Row {
         messages.find(|message| message.is_reply() && !message.idle_compact)
     }
 
+    /// Since when it stands as it does with its last reply: since that asks its user something, since a stop cut it off,
+    /// or since it ended. Nothing where nobody noted that.
+    pub fn stands_since(&self) -> Option<Millis> {
+        if let Some(asks) = self.running().filter(|reply| reply.awaits_answer()) {
+            return asks.asks_since();
+        }
+        let reply = self.latest_reply()?;
+        if let Some(cut) = reply.cut_off() {
+            // It asks still what it had asked by then.
+            return match reply.still_asks() {
+                Some(_) => reply.asks_since(),
+                None => format::parse(&cut.at),
+            };
+        }
+        let began = format::parse(&reply.created_at)?;
+        match reply.duration_ms {
+            Some(took) => Some(began + took as Millis),
+            // One that was cut off has nobody who noted when: its chat was changed last then.
+            None => format::parse(&self.updated_at)
+                .filter(|at| *at >= began)
+                .or(Some(began)),
+        }
+    }
+
     /// The reply that tells how far its agent is with its plan: of those that run the newest that does, since
     /// one that takes over another runs beside it, else its latest, or the one whose plan that goes on with.
     pub fn planned(&self) -> Option<&Message> {

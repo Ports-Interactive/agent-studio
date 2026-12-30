@@ -165,7 +165,9 @@ test('a theme shows at once, and a color changed in it makes a theme of your own
   // The app's own look saves nothing.
   await theme(page, 'Graphite').click();
   await expect.poll(() => saved(page)).toBeNull();
-  expect(await page.locator('html').getAttribute('style')).not.toContain('--bg');
+  expect(
+    await page.locator('html').evaluate((html) => html.style.getPropertyValue('--bg')),
+  ).toBe('');
 });
 
 test('fonts and sizes reach the text they are for, and Reset gives them back @webkit', async ({
@@ -808,6 +810,51 @@ test('System has a theme for each appearance, and another tab’s choice arrives
   await expect(theme(page, 'Tokyo Night')).toBeChecked();
 });
 
+test('what another tab saves comes in beside what was just changed here', async ({ page }) => {
+  await start(page);
+  await openSettings(page);
+  const kept = (key: string) =>
+    page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), key);
+  const strength = page
+    .getByRole('group', { name: 'Chats in the list', exact: true })
+    .getByRole('slider', { name: 'Strength', exact: true });
+  await strength.focus();
+  await page.keyboard.press('End');
+  await expect(strength).toHaveAttribute('aria-valuetext', '100');
+  // Before that is saved, another tab saves something else, and what it knew of the rest.
+  await page.evaluate(() => {
+    const key = 'agent-studio.appearance';
+    localStorage.setItem(key, JSON.stringify({ version: 1, corners: 2, sizes: { chat: 17 } }));
+    dispatchEvent(new StorageEvent('storage', { key }));
+  });
+  await expect(strength).toHaveAttribute('aria-valuetext', '100');
+  await expect.poll(() => kept('agent-studio.rows')).toMatchObject({ power: 100 });
+  expect(await kept('agent-studio.appearance')).toMatchObject({ corners: 2, sizes: { chat: 17 } });
+  // One it has yet to hear of is not written over either.
+  await strength.focus();
+  await page.keyboard.press('Home');
+  await page.evaluate(() =>
+    localStorage.setItem('agent-studio.appearance', JSON.stringify({ version: 1, corners: 0 })),
+  );
+  await expect.poll(() => kept('agent-studio.rows')).toMatchObject({ power: 10 });
+  expect(await kept('agent-studio.appearance')).toEqual({ version: 1, corners: 0 });
+  // Nor is what it chose of Dark, Light and System, until one of these is chosen here.
+  const mode = () => page.evaluate(() => localStorage.getItem('agent-studio.theme'));
+  await strength.focus();
+  await page.keyboard.press('End');
+  await page.evaluate(() => localStorage.setItem('agent-studio.theme', 'light'));
+  await expect.poll(() => kept('agent-studio.rows')).toMatchObject({ power: 100 });
+  expect(await mode()).toBe('light');
+  await page.evaluate(() =>
+    dispatchEvent(new StorageEvent('storage', { key: 'agent-studio.theme' })),
+  );
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.evaluate(() => localStorage.setItem('agent-studio.theme', 'system'));
+  await page.getByRole('radio', { name: 'Dark', exact: true }).click();
+  await expect.poll(mode).toBe('dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
 test('themes and colors work from the keyboard', async ({ page }) => {
   await start(page);
   await openSettings(page);
@@ -1029,7 +1076,9 @@ test.describe('the Viewer on a phone', () => {
           past: [...page.querySelectorAll('section[aria-labelledby="appearance-heading"] *')]
             .filter(
               (element) =>
-                element.getBoundingClientRect().right > edge + 0.5 && !element.closest('pre'),
+                element.getBoundingClientRect().right > edge + 0.5 &&
+                // The light over a name goes on beyond it, where that cuts it.
+                !element.closest('pre, .row-sweep'),
             )
             .map((element) => element.className || element.tagName),
         };
@@ -1048,6 +1097,18 @@ test.describe('the Viewer on a phone', () => {
       ).toBeVisible();
       await fits();
       await page.screenshot({ path: testInfo.outputPath('phone-appearance.png') });
+      // The sample of the rows stays above whatever one goes to of their choices.
+      const rows = page.getByRole('group', { name: 'Chats in the list', exact: true });
+      await rows.getByText('Each color', { exact: true }).click();
+      const last = rows.getByRole('combobox', { name: 'Failed', exact: true });
+      await last.scrollIntoViewIfNeeded();
+      const [sample, choice] = [
+        (await rows.locator('.sample').boundingBox())!,
+        (await last.boundingBox())!,
+      ];
+      expect(sample.y).toBeGreaterThanOrEqual(0);
+      expect(sample.y + sample.height).toBeLessThanOrEqual(choice.y);
+      await page.screenshot({ path: testInfo.outputPath('phone-rows.png') });
       const size = page.getByRole('spinbutton', { name: 'Interface text size', exact: true });
       for (const each of ['20', '11']) {
         await size.fill(each);

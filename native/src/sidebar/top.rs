@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     badge::Waiting,
-    composer, customize,
+    composer,
     frame::keys::{self, Does},
     kit::{El, el, ib, icon, many, svg},
     look::{
@@ -218,7 +218,8 @@ pub(super) fn fleet(cx: &mut App) -> El {
             .class_if(*bad, "bad")
     });
     let on = *cx.model().nav.read(cx).place() == Place::Now;
-    customize::part(el("button.fleet").key("now"), "now", 0, true)
+    el("button.fleet")
+        .key("now")
         .class_if(on, "on")
         .title(says.join(", "))
         .says(format!("Now, {}", says.join(", ")))
@@ -280,7 +281,7 @@ pub(super) fn row_of_lists(tab: &FocusHandle, cx: &mut App) -> El {
     });
     let tabs: Vec<El> = tabs.collect();
     let (all, held) = (own.lists.clone(), tab.clone());
-    customize::part(el("div.lists"), "lists", 0, true)
+    el("div.lists")
         .key("lists")
         .role("tablist")
         .says("Lists")

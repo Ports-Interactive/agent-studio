@@ -786,6 +786,226 @@ fn a_part_slides_up_to_a_height(cx: &mut TestAppContext) {
     assert_eq!((drew.get("low"), drew.get("high")), (None, Some(&1)));
 }
 
+/// The pictures of the templates of Customize go with their column as they were drawn, and are not drawn anew either
+/// once it has come to rest.
+#[gpui_kit::test]
+fn the_pictures_of_customize_are_moved_as_they_were_drawn(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::Now, cx);
+    cx.update(|_, cx| frame::customize("window", cx));
+    settle(cx);
+    let body = place("customize/body", cx).expect("the column");
+    let beside = point(body.left() + px(4.), body.center().y);
+    cx.simulate_mouse_move(beside, None, Modifiers::default());
+    settle(cx);
+    drawn();
+    let first = place("template/window/focus", cx).unwrap();
+    let mut own = turned(beside, 30., cx);
+    settle(cx);
+    own.extend(drawn());
+    let now = place("template/window/focus", cx).unwrap();
+    assert!(now.top() < first.top() - px(100.), "{first:?} {now:?}");
+    assert_eq!(own.get("customize/shot"), None, "{own:?}");
+    // And nothing goes on being drawn for that: no frame waits for them.
+    let mut frames = 0;
+    for _ in 0..40 {
+        cx.executor().advance_clock(Duration::from_millis(4));
+        frames = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(frames, 0);
+}
+
+/// The seconds of its samples go on in Customize: they draw the sample, and nothing of what stands around it. Where none
+/// shows, or while its column scrolls, they draw nothing.
+#[gpui_kit::test]
+fn a_second_of_customize_draws_its_sample_alone(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::Now, cx);
+    let second = |cx: &mut VisualTestContext| {
+        drawn();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let mut own = drawn();
+        own.retain(|name, _| name.starts_with("customize"));
+        own
+    };
+    cx.update(|_, cx| frame::customize("row", cx));
+    settle(cx);
+    second(cx);
+    let own = second(cx);
+    assert_eq!(own.get("customize/seen"), Some(&1), "{own:?}");
+    for around in ["head", "list", "title", "beside", "shot"] {
+        assert_eq!(own.get(&format!("customize/{around}")), None, "{own:?}");
+    }
+    let body = place("customize/body", cx).expect("the column").center();
+    cx.simulate_event(ScrollEvent {
+        position: body,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(second(cx).get("customize/seen"), None);
+    assert_eq!(second(cx).get("customize/seen"), Some(&1));
+    cx.update(|_, cx| frame::customize("do", cx));
+    settle(cx);
+    second(cx);
+    assert!(second(cx).is_empty());
+    // A part by itself has its seconds go on though the window was on its way as it gave way to that, and one that tells
+    // no time has nothing of them.
+    cx.update(|_, cx| frame::customize("row", cx));
+    settle(cx);
+    let floor = place("customize/window", cx).expect("the sample").center();
+    cx.simulate_event(ScrollEvent {
+        position: floor,
+        delta: ScrollDelta::Lines(point(0., 3.)),
+        ..Default::default()
+    });
+    crate::testing::click("customize/view/Focused", cx);
+    second(cx);
+    let goes = |cx: &mut VisualTestContext| {
+        second(cx);
+        [(); 3].map(|()| second(cx).get("customize/sample").copied())
+    };
+    assert_eq!(goes(cx), [Some(1); 3]);
+    // One whose rows tell of no time any more rests as well, whichever of its ways told of one.
+    let set = |path: &str, to: serde_json::Value, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::look::set(path, to, cx));
+        settle(cx);
+    };
+    set("row.time", json!(false), cx);
+    // In a minute, by what tells whole ones alone, as since when others ended: as one of them turns.
+    let in_a_minute = |cx: &mut VisualTestContext| {
+        second(cx);
+        let all = (0..60).filter_map(|_| second(cx).get("customize/sample").copied());
+        all.sum::<usize>()
+    };
+    // As often as one of the four that ended or ask less than an hour ago says another minute.
+    let turns = 1..=4;
+    assert!(turns.contains(&in_a_minute(cx)));
+    for (path, to, tells) in [
+        ("row.way.mark", json!(["badge"]), false),
+        // What was read has been so for hours and days, by which it is told.
+        ("row.way.read", json!(["time"]), false),
+        ("row.way.read", json!(["check"]), false),
+        // Nor does the order of a list that names no project tell it.
+        ("side.group", json!("none"), false),
+        ("row.way.mark", json!(["tag"]), true),
+    ] {
+        set(path, to.clone(), cx);
+        let drawn = in_a_minute(cx);
+        assert_eq!(turns.contains(&drawn), tells, "{path} {to}: {drawn}");
+        assert!(tells || drawn == 0, "{path} {to}: {drawn}");
+    }
+    for part in ["footer", "tabs"] {
+        cx.update(|_, cx| frame::customize(part, cx));
+        settle(cx);
+        second(cx);
+        for _ in 0..3 {
+            assert!(second(cx).is_empty(), "{part}");
+        }
+    }
+    // Nor is one drawn that is out of sight, above its choices in a window too low for both.
+    set("row.time", json!(true), cx);
+    cx.update(|_, cx| frame::customize("row", cx));
+    cx.simulate_resize(size(px(336.), px(256.)));
+    settle(cx);
+    assert_eq!(goes(cx), [Some(1); 3]);
+    let down = |by: f32, cx: &mut VisualTestContext| {
+        crate::wheel::forget_movement();
+        let at = place("customize/both", cx).expect("the sheet").center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+            ..Default::default()
+        });
+        settle(cx);
+    };
+    down(400., cx);
+    assert_eq!(goes(cx), [None; 3]);
+    down(-4000., cx);
+    down(-4000., cx);
+    assert_eq!(goes(cx), [Some(1); 3]);
+}
+
+/// The window of the sample in Customize is drawn once and looked at from anywhere as it was drawn: while it is
+/// dragged, and on its way to another size, at which it is drawn as it rests.
+#[gpui_kit::test]
+fn the_sample_of_customize_is_moved_as_it_was_drawn(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::Now, cx);
+    cx.update(|_, cx| frame::customize("row", cx));
+    settle(cx);
+    let floor = place("customize/window", cx).expect("the sample").center();
+    cx.simulate_mouse_move(floor, None, Modifiers::default());
+    settle(cx);
+    let frames = |count: usize, cx: &mut VisualTestContext| {
+        for _ in 0..count {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        let own = drawn();
+        let of = |name: &str| own.get(name).copied().unwrap_or_default();
+        let around = [
+            "customize/head",
+            "customize/list",
+            "customize/title",
+            "customize/beside",
+        ];
+        let around = around.map(of).iter().sum();
+        [
+            of("customize/scene"),
+            of("customize/seen"),
+            of("customize/shot"),
+            around,
+        ]
+    };
+    // Where a text of it lies, and how high its letters are.
+    let shows = |cx: &mut VisualTestContext| {
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        let mut own = texts.filter(|(text, at)| text == "tidepool" && at.left() < floor.x);
+        own.next().expect("it shows").1
+    };
+    frames(30, cx);
+    let first = shows(cx);
+    // Dragged for longer than a second, after which it would be drawn by the time that passed.
+    cx.simulate_mouse_down(floor, MouseButton::Left, Modifiers::default());
+    // The keyboard goes there with the press, which has all of the window drawn.
+    frames(3, cx);
+    let mut own = [0; 4];
+    for step in 1..=120 {
+        let to = floor + point(px(step as f32 / 2.), px(0.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        let more = frames(1, cx);
+        own = [0, 1, 2, 3].map(|at| own[at] + more[at]);
+    }
+    assert!(own[0] >= 100 && own[1..] == [0, 0, 0], "{own:?}");
+    let dragged = shows(cx);
+    assert_eq!((dragged.left() - first.left()).round(), px(60.));
+    cx.simulate_mouse_up(
+        floor + point(px(60.), px(0.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    // The time that passed is told once nobody holds it, and again a second later.
+    let ticks = |cx: &mut VisualTestContext| (0..110).any(|_| frames(1, cx)[1] > 0);
+    assert!(ticks(cx));
+    // Larger by the wheel, it is stretched on its way there, and drawn at that size as it rests.
+    cx.simulate_event(ScrollEvent {
+        position: floor,
+        delta: ScrollDelta::Lines(point(0., 3.)),
+        ..Default::default()
+    });
+    let way = frames(12, cx);
+    assert!(way[0] >= 8 && way[1..] == [0, 0, 0], "{way:?}");
+    let larger = shows(cx);
+    assert!(
+        larger.size.height > dragged.size.height * 1.05,
+        "{dragged:?} {larger:?}"
+    );
+    assert_eq!(frames(20, cx)[1..], [1, 0, 0], "it is drawn as it rests");
+    assert_eq!(frames(20, cx), [0; 4]);
+}
+
 /// What a page shows of the accounts is drawn anew as they change, and not as chats do, which is all
 /// the time.
 #[gpui_kit::test]
@@ -1269,6 +1489,7 @@ fn a_window_at_rest_draws_nothing_but_the_time(cx: &mut TestAppContext) {
         "row",
         "sidebar/list",
         "sidebar/line",
+        "sidebar/lights-of",
         "strip",
     ];
     assert_eq!(names, are(&tells));

@@ -107,6 +107,11 @@ design was drawn:
 since, `menu` 2.3% (0.1 before), `dialog` 1.5%. The whole window took 4.1 ms to draw where it had taken 2.6. Take these for the design's, and not for
 the cost of your change.
 
+**The rows of the list and Customize,** in turns with the window before them (30 December 2026). The wheel over the list draws one line a frame where
+it drew 39. Of a hundred frames the slowest took 7 to 9 ms before and 3.4 since, the middle one 2.1 and 1.5; beside thirty chats at work, 16 to 28 and
+8, 3 to 6 and 3 to 4. At rest the lights that pass take the window's thread from 4.6 to 5.4%. The window of Customize's sample is drawn whole in some
+10 ms as something of it is another, and moved in 1.1 to 1.7 a frame.
+
 The first frame came 0.16 to 0.3 s after the process began and the chats 0.28 s after that at most. The app rested at 245 MB, and at 335 after 200
 chats, where 1.x took 1.6 GB.
 

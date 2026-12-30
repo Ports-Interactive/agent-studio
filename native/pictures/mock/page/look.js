@@ -8,7 +8,7 @@ const DEFAULT = {
   font: '', chatFont: '', codeFont: '', text: 13, chatText: 14, codeText: 11, leading: 1.65, ligatures: false, zoom: 1,
   corners: 'round', lines: 'soft', density: 'normal', frame: 'inset', motion: 'calm',
   side: { at: 'left', kind: 'list', width: 284, group: 'project', past: 'both', find: 'field', lights: true }, lists: ['chats', 'history', 'screens', 'flows'],
-  row: { lines: 1, print: true, account: true, plan: true, time: true, subs: 'all', wire: true, fade: 'lot', dim: true, lit: true },
+  row: { lines: 1, print: true, account: true, plan: true, time: true, subs: 'all', wire: true, way: clone_(WAY_FIRST) },
   top: { tabs: true },
   head: ['pr', 'archive', 'more', 'panel'], headProject: true,
   chat: { width: 'normal', mine: 'bubble', marks: 'print', work: 'read', live: 'card', thoughts: 'plain', folds: 'steps', strip: true },
@@ -69,7 +69,7 @@ function themeOf(cfg, mode = modeOf(cfg)) {
 const kept = new Map();
 /** The tokens a look becomes: the app's own, worked out by the app's own code. */
 function varsOf(cfg, name = 'as') {
-  const key = JSON.stringify([themeOf(cfg), cfg.font, cfg.chatFont, cfg.codeFont, cfg.text, cfg.chatText, cfg.codeText, cfg.leading, cfg.ligatures, cfg.corners, cfg.lines, cfg.density, cfg.chat.width, cfg.side.width, cfg.panel.width, cfg.panel.high, cfg.game, name]);
+  const key = JSON.stringify([themeOf(cfg), cfg.font, cfg.chatFont, cfg.codeFont, cfg.text, cfg.chatText, cfg.codeText, cfg.leading, cfg.ligatures, cfg.corners, cfg.lines, cfg.density, cfg.chat.width, cfg.side.width, cfg.panel.width, cfg.panel.high, cfg.game, cfg.row.way, name]);
   if (kept.has(key)) return kept.get(key);
   if (kept.size > 400) kept.clear();
   const look = THEME.lookOf(themeOf(cfg)), t = { ...THEME.base[look.base], ...look.tokens }, r = CORNERS[cfg.corners] ?? 1, px = cfg.game >= 1;
@@ -84,6 +84,7 @@ function varsOf(cfg, name = 'as') {
   };
   // Drawn in pixels every corner goes in steps of one pixel (pixels.css).
   if (px) Object.assign(out, { '--r1': 'var(--p)', '--r2': 'var(--p)', '--r3': 'var(--p)', '--r4': 'var(--p)', '--pill': 'var(--p)', '--dot': '0px' });
+  Object.assign(out, waysVars(cfg.row.way, look.base));
   out.base = look.base;
   kept.set(key, out);
   return out;

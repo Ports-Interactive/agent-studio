@@ -2,7 +2,7 @@
 //! say of it (native/look), so a list of thousands of chats draws only what is near the screen.
 use super::{
     board::Board,
-    groups::{Folder, Group, Kind},
+    groups::{Folder, Group},
     lights::State,
     order::{Order, Space, arrange},
     state::{Lists, Mode, Scope, folder_key, section_key, under_key},
@@ -216,7 +216,52 @@ const NEW: [f32; 2] = [8., 32.];
 /// Beneath the whole list.
 const BENEATH: f32 = 12.;
 
+/// What a list is made of, for whatever draws one like the sidebar's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Heading,
+    /// The heading of a session of History.
+    Session,
+    /// A chat, and one whose row says something under its name whatever the others do.
+    Chat,
+    Saying,
+    Draft,
+    /// What works for a chat, under it.
+    Below,
+}
+
+/// The room between two things of a list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gap {
+    Groups,
+    Sessions,
+    InSession,
+    /// Beneath all of it.
+    End,
+}
+
 impl Sizes {
+    /// How high something is in a list.
+    pub fn high(&self, shape: Shape) -> f32 {
+        match shape {
+            Shape::Heading => self.row - 1.,
+            Shape::Session => DAY + self.row - 1.,
+            Shape::Chat => self.chat,
+            Shape::Saying => self.row + SECOND,
+            Shape::Draft => self.row,
+            Shape::Below => self.row - UNDER,
+        }
+    }
+
+    pub fn gap(&self, gap: Gap) -> f32 {
+        match gap {
+            Gap::Groups => GROUPS * self.air,
+            Gap::Sessions => DAYS,
+            Gap::InSession => IN_DAY,
+            Gap::End => BENEATH,
+        }
+    }
+
     pub fn of(own: &Arranged) -> Self {
         let row = own.row_height();
         Self {
@@ -235,9 +280,8 @@ impl Sizes {
         }
     }
 
-    fn of_line(&self, line: &Line, kind: impl Fn(usize) -> Kind) -> f32 {
-        let _ = kind;
-        let heading = self.row - 1.;
+    fn of_line(&self, line: &Line) -> f32 {
+        let heading = self.high(Shape::Heading);
         match line {
             Line::Backs(projects) => {
                 // One that was snoozed says no more than its name.
@@ -246,13 +290,13 @@ impl Sizes {
                 let parted = PARTED * projects.len().saturating_sub(1) as f32;
                 heading + rows.sum::<f32>() + parted + BACKS[0]
             }
-            Line::Section(_) => DAY + heading,
+            Line::Section(_) => self.high(Shape::Session),
             line if line.is_heading() => heading,
-            Line::Chat { .. } => self.chat,
-            Line::Draft(_) => self.row,
+            Line::Chat { .. } => self.high(Shape::Chat),
+            Line::Draft(_) => self.high(Shape::Draft),
             Line::Workflow(_) => self.row + SECOND,
             Line::NewWorkflow => NEW[1],
-            line if line.is_under() => self.row - UNDER,
+            line if line.is_under() => self.high(Shape::Below),
             _ => 40. + 20. + 8. + self.line + 40.,
         }
     }
@@ -264,7 +308,6 @@ struct Laying<'a> {
     y: f32,
     margin: f32,
     sizes: &'a Sizes,
-    group: &'a Group,
     placed: Vec<Placed>,
 }
 
@@ -280,9 +323,13 @@ impl Laying<'_> {
     }
 
     fn put(&mut self, line: Line) {
+        let height = self.sizes.of_line(&line);
+        self.put_high(line, height);
+    }
+
+    /// A line of another height than those of its kind have.
+    fn put_high(&mut self, line: Line, height: f32) {
         self.space(0.);
-        let kind = |at: usize| self.group.sections[at].kind;
-        let height = self.sizes.of_line(&line, kind);
         self.placed.push(Placed {
             line,
             top: self.y,
@@ -325,6 +372,8 @@ pub struct Laid<'a> {
     pub kept: &'a HashSet<SharedString>,
     /// Whether a chat an agent started holds an answer to its user they have not seen.
     pub unread: &'a dyn Fn(&Row) -> bool,
+    /// The chats that say something under their name, though a row has one line.
+    pub saying: &'a HashSet<SharedString>,
     pub now: crate::format::Millis,
 }
 
@@ -397,7 +446,6 @@ impl Laid<'_> {
             y: 0.,
             margin: 0.,
             sizes: self.sizes,
-            group,
             placed: Vec::new(),
         };
         match (mode, scope) {
@@ -584,10 +632,14 @@ impl Laid<'_> {
     }
 
     fn chat(&self, id: &SharedString, pinned: Option<usize>, laying: &mut Laying) {
-        laying.put(Line::Chat {
+        let line = Line::Chat {
             id: id.clone(),
             pinned,
-        });
+        };
+        match self.saying.contains(id) {
+            true => laying.put_high(line, self.sizes.row + SECOND),
+            false => laying.put(line),
+        }
         if !self.lists.is_folded(&under_key(id)) {
             laying.under(self.nested(id));
         }

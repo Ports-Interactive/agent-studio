@@ -220,8 +220,7 @@ fn a_rounded_square_shows_in_the_middle_of_each(cx: &mut TestAppContext) {
     assert_eq!(rings.len(), 1, "{rings:?}");
 }
 
-/// Customize stands at the end of the window, and what it lies beside keeps them, also where the sidebar leaves
-/// that less room than they take.
+/// Customize takes all of the window, whose head they end then, however narrow that is.
 #[gpui_kit::test]
 fn they_stay_while_the_window_is_customized(cx: &mut TestAppContext) {
     if cfg!(target_os = "macos") {
@@ -231,23 +230,33 @@ fn they_stay_while_the_window_is_customized(cx: &mut TestAppContext) {
     let chat = name(&world, "/tide");
     let (_, cx) = open(world, Place::Chat(chat), cx);
     cx.update(|_, cx| frame::customize("", cx));
-    for (wide, sidebar, with_panel) in [(1900., 284., true), (900., 440., false)] {
+    // The last is the smallest window at three times its size.
+    for wide in [1900., 900., 390., 340., 339., 300., 299., 280.] {
         cx.simulate_resize(size(px(wide), px(900.)));
-        cx.update(|_, cx| look::set("side.width", sidebar, cx));
-        for tabs in [true, false] {
-            cx.update(|_, cx| look::set("top.tabs", tabs, cx));
+        settle(cx);
+        assert!(
+            place("sheet", cx).is_none() && place("tabs", cx).is_none(),
+            "{wide} wide"
+        );
+        let own = buttons(cx);
+        assert!(
+            near(own[0].left(), px(wide) - WIDE * 3.),
+            "{own:?} in {wide}"
+        );
+        assert_eq!(area(own[2].center(), cx), Some(WindowControlArea::Close));
+        for text in [13, 17, 20] {
+            cx.update(|_, cx| look::set("text", text, cx));
             settle(cx);
-            let has_panel = place("panel/close", cx).is_some();
-            assert_eq!(has_panel, with_panel, "{wide} wide");
-            let ends = place(if tabs { "tabs" } else { "sheet" }, cx).expect("the top");
-            let studio = px(wide) - ends.right();
-            assert!(studio > px(300.), "Customize is not there: {ends:?}");
-            let own = buttons(cx);
-            let first = ends.right() - WIDE * 3.;
-            assert!(near(own[0].left(), first), "{own:?} in {ends:?}");
-            assert_eq!(area(own[2].center(), cx), Some(WindowControlArea::Close));
-            are_told_once("customized", cx);
+            let done = place("customize/done", cx).unwrap();
+            let (first, last) = (buttons(cx)[0], buttons(cx)[2]);
+            let says = format!("{done:?} before {first:?} with {text} in {wide}");
+            assert!(done.right() <= first.left() + px(1.), "{says}");
+            assert!(done.size.width > px(24.), "{says}");
+            assert!((last.right() - px(wide)).abs() <= px(1.), "{says}");
         }
+        cx.update(|_, cx| look::set("text", 13, cx));
+        settle(cx);
+        are_told_once("customized", cx);
     }
 }
 
@@ -402,15 +411,18 @@ fn no_control_of_a_chat_is_taken_for_the_bar_that_moves_the_window(cx: &mut Test
     keys("escape", cx);
     settle(cx);
     assert!(place("now", cx).is_none(), "the list stays");
-    // Nor while the buttons of the head are moved by hand.
+    // Nor any in the head of Customize, which moves the window with what is free of them.
     cx.update(|_, cx| frame::customize("header", cx));
     settle(cx);
-    for name in ["project", "name", "archive", "more", "side-panel"] {
-        let at = place(name, cx).expect(name).center();
+    for name in ["undo", "redo", "original", "done"] {
+        let at = place(&format!("customize/{name}"), cx)
+            .expect(name)
+            .center();
         assert_eq!(area(at, cx), None, "{name}");
     }
-    cx.update(|_, cx| frame::customize("", cx));
-    settle(cx);
+    let head = place("customize/head", cx).unwrap();
+    assert_eq!(area(head.center(), cx), Some(WindowControlArea::Drag));
+    click("customize/done", cx);
     click("name", cx);
     let field = place("naming", cx).expect("the field").center();
     assert_eq!(area(field, cx), None);
@@ -961,6 +973,17 @@ fn what_fills_a_narrow_window_has_room_for_those_of_macos(cx: &mut TestAppContex
     });
     cx.simulate_resize(size(px(1400.), px(1400.)));
     begins_clear_of_them("the side panel over most of the page", "panel/back", cx);
+    // Customize takes all of the window, whatever stands at the upper left beneath it.
+    for (kind, zoom) in [("list", 1.), ("rail", 0.8), ("hidden", 1.5)] {
+        cx.update(|_, cx| {
+            look::set("side.kind", kind, cx);
+            look::change(cx, |own| own.zoom = zoom);
+            frame::customize("row", cx);
+        });
+        begins_clear_of_them("Customize", "customize/mark", cx);
+        cx.update(|_, cx| frame::customize("", cx));
+        settle(cx);
+    }
 }
 
 /// Over its graph in a low window the chat of a workflow leaves them in sight for as long as it has room itself, and
@@ -990,7 +1013,7 @@ fn a_workflow_in_a_low_window_leaves_them_in_reach(cx: &mut TestAppContext) {
         reached(560., high, cx);
         reached(700., high, cx);
     }
-    // Half of a narrow window is Customize's.
+    // Customize, which lies over all of that, ends with them itself.
     cx.update(|_, cx| frame::customize("composer", cx));
     for high in [640., 760., 860.] {
         reached(840., high, cx);

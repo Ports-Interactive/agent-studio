@@ -1,7 +1,7 @@
 //! Where workflows open, and what stands beside their graphs.
 use super::*;
 use crate::{
-    composer, frame,
+    composer,
     look::{
         self,
         arranged::{Edge, Limits, SideKind},
@@ -9,7 +9,6 @@ use crate::{
     panels::{self, Beside},
     workflows::{self, Tab},
 };
-use gpui_kit::point;
 
 fn tab(shown: &mut Shown) -> Tab {
     shown
@@ -180,30 +179,6 @@ fn one_can_write_in_the_chat_of_a_workflow_however_wide_its_panel_is(cx: &mut Te
     one_can_write("no sidebar at the right", &row, &mut shown);
 }
 
-/// Customize leaves the least room: beside a wide sidebar for hardly more than a button or two, and at the foot of a
-/// low window half of its height, all of which the panel then takes over the graph.
-#[gpui_kit::test]
-fn one_can_write_in_the_chat_of_a_workflow_beside_customize(cx: &mut TestAppContext) {
-    let mut shown = show("Ship a change", cx);
-    let row = ["plus", "templates", "send"];
-    shown.presses("Chat");
-    arranges(&mut shown, |own| own.side.width = 450.);
-    shown.cx.update(|_, cx| frame::customize("composer", cx));
-    lays((900., 400.), &mut shown);
-    let wide = shown.place("workflow-side").unwrap().size.width;
-    assert!(wide < px(120.), "{wide}");
-    one_can_write("beside it", &row, &mut shown);
-    arranges(&mut shown, |own| own.side.width = 284.);
-    writes("Watch it", &mut shown);
-    for (wide, high, text) in [(840., 640., ""), (880., 680., "\nTwo\nThree")] {
-        writes(text, &mut shown);
-        lays((wide, 400.), &mut shown);
-        shown.cx.simulate_resize(size(px(wide), px(high)));
-        settle(shown.cx);
-        one_can_write(&format!("over it {wide} {high}"), &row, &mut shown);
-    }
-}
-
 /// While a reply runs Steer stands before Send, and what waits for its end over the text, each with some of what it says.
 #[gpui_kit::test]
 fn one_can_write_in_the_chat_of_a_workflow_while_it_replies(cx: &mut TestAppContext) {
@@ -248,11 +223,10 @@ fn one_can_write_in_the_chat_of_a_workflow_while_it_replies(cx: &mut TestAppCont
         let high = shown.place(&waits).unwrap().size.height;
         assert!(says(&mut shown) && high <= px(32.), "{at:?} {high}");
     }
-    // Hardly wider than what is beside it, it stands over that.
-    arranges(&mut shown, |own| own.side.width = 400.);
-    shown.cx.update(|_, cx| frame::customize("composer", cx));
+    // Beside a sidebar as wide as one can have it.
+    arranges(&mut shown, |own| own.side.width = 450.);
     lays((900., 400.), &mut shown);
-    one_can_write("beside Customize", &row, &mut shown);
+    one_can_write("beside a wide sidebar", &row, &mut shown);
     assert!(says(&mut shown));
 }
 
@@ -331,41 +305,6 @@ fn one_can_say_what_a_new_workflow_is_for_however_wide_its_panel_is(cx: &mut Tes
     }
     shown.click("mission-driver");
     assert!(shown.has("menu"));
-}
-
-/// In a panel so narrow that they take two lines.
-#[gpui_kit::test]
-fn a_tool_is_dragged_to_its_place_on_any_line_of_them(cx: &mut TestAppContext) {
-    let mut shown = show("Ship a change", cx);
-    shown.presses("Chat");
-    arranges(&mut shown, |own| {
-        own.side.width = 450.;
-        own.tools = ["plus", "templates", "mode", "attach"]
-            .map(String::from)
-            .into();
-    });
-    shown.cx.update(|_, cx| frame::customize("composer", cx));
-    lays((900., 400.), &mut shown);
-    let [plus, mode, attach] =
-        ["plus", "mode", "attach"].map(|name| shown.place(&format!("piece/{name}")).unwrap());
-    assert!(plus.bottom() <= mode.top() && mode.top() == attach.top());
-    let (from, to) = (
-        attach.center(),
-        point(mode.left() + px(4.), mode.center().y),
-    );
-    let (none, held) = (Modifiers::default(), MouseButton::Left);
-    shown.cx.simulate_mouse_move(from, None, none);
-    shown.cx.simulate_mouse_down(from, held, none);
-    settle(shown.cx);
-    for step in 1..=4 {
-        let at = from + (to - from) * (step as f32 / 4.);
-        shown.cx.simulate_mouse_move(at, Some(held), none);
-        settle(shown.cx);
-    }
-    shown.cx.simulate_mouse_up(to, held, none);
-    settle(shown.cx);
-    let tools = shown.cx.update(|_, cx| look::chosen(cx).tools.clone());
-    assert_eq!(tools, ["plus", "templates", "attach", "mode"]);
 }
 
 #[gpui_kit::test]

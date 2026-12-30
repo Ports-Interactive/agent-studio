@@ -90,6 +90,12 @@ new GPUI stays a rebase.
 | Colors of sRGB on a Mac | What the window draws has the colors a page beside it has, and no longer those of the display, in which they are stronger | macOS, iOS |
 | A native view can go on unseen | One that nothing paints can be shown by the app with no opacity, as a page that gets ready: the system stops one that is hidden. It lies beneath all others until it is painted | macOS |
 | Undo of its own | Each native view has an undo manager: by the window's, which all in it share, Undo took back in one page what was written in another since | macOS |
+| `Window::with_scale_between` | What was laid out at one place is painted at another and at another size, as CSS `transform` has it, for the window that Customize shows as a map is looked at. What clips what is scaled does not scale with it, for `with_scale` either, a mark that moves in it stays where that shows it, and texts are told of where they show. What is painted elsewhere than it lies is prepainted `with_mask_of_its_own`, and `painted_scale` says how large it comes out | All |
+| `Window::with_letter_light` | Letters have the colors of a light by where they stand in it, as with CSS's `background-clip: text`, each the one of its middle. One that passes over them again and again, or has them come and go, moves by the app's one clock, and the scene colors its letters before it shows them: nothing is drawn again for that, and it is among what moves and is drawn alone. A sprite of text names its light where that of an icon names its animation, by which Direct3D's shader goes on telling the two apart. `Window::letters_in_light` and `letter_lights` have tests see it | All |
+| `Window::paint_spread_mask` | A mask the app rasterizes in few dots and that is spread over a large box, as a light that fades is: one small tile whatever size it is drawn at | All |
+| `Window::with_element_opacity` is public | What fades by itself and lies over nothing else needs no group, which has the frame drawn in parts | All |
+| `ViewElement::stretches` | A view of `cached_while` is drawn whole and seen from elsewhere and at another size as it was drawn, in a frame that draws nothing of it: its shapes, pictures, marks and lights are where that shows them, and its letters are stretched until it is drawn at that size. To draw the window of Customize for each step of a turn of the wheel took up to 22 ms | All |
+| `ViewElement::stays` | A view of `cached_while` goes by its number alone, whatever it read changes and as the window is refreshed, where that number tells of all it shows. `stands` is for one that something else is to take the place of, for which assistive technology waits | All |
 
 The two changes "from GPUI after 0.3.0" are GPUI's own, taken ahead of its next release: they fall
 away in a rebase onto it.
@@ -114,7 +120,7 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 `test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
-Last run on 2026-12-30, on Windows, over all of the changes: 615 tests of the first line and 69 of the
+Last run on 2026-12-30, on Windows, over all of the changes: 634 tests of the first line and 69 of the
 second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. On a Mac the Apple crates take their place, in the same checkout, with `font-kit`:
 
 ```bash
@@ -123,7 +129,7 @@ cargo +1.100.1 test -p gpui -p gpui_platform_macos -p gpui_platform_apple --lib 
   -- --skip test_clipboard
 ```
 
-Last run there on 2026-12-29, on macOS 26.6.2, over all of the changes: 647 pass. The keys a view names itself (`own_keys`)
+Last run there on 2026-12-29, on macOS 26.6.2, over all of the changes down to the undo of its own: 647 pass. The keys a view names itself (`own_keys`)
 were touched once more after that, and ran on Windows. Their shaders also run as
 C++ beside the other renderers' pictures, all but the last change to them (a sprite's own pixels). iOS was
 not compiled.

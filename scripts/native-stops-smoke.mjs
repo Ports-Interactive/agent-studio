@@ -70,13 +70,16 @@ function endStill() {
 
 /** The chats as the app saved them, by when they began. */
 function saved() {
-  try {
-    const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
-    const read = ({ file }) => JSON.parse(readFileSync(join(data, 'chats', file), 'utf8'));
-    return list.chats.map(read).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  } catch {
-    // Replaced by a save meanwhile: read again with the next look.
-    return [];
+  for (let left = 100; ; left--) {
+    try {
+      const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
+      const read = ({ file }) => JSON.parse(readFileSync(join(data, 'chats', file), 'utf8'));
+      return list.chats.map(read).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    } catch (error) {
+      // Replaced by a save meanwhile: read again a moment later.
+      if (!left) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
   }
 }
 const last = (chat) => chat?.messages.at(-1);

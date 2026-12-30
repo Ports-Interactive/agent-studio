@@ -2,8 +2,9 @@
 //! what it is about shows, and the window drawn before and after.
 use super::*;
 use crate::customize::{
-    bars::{called, missing},
+    bars::{all_of, called},
     choices::{COLORS, Choice, Kind, LETTERS, PARTS, SHAPE},
+    parts::Of,
 };
 use crate::{
     look::{
@@ -178,7 +179,9 @@ fn values(choice: &Choice, own: &Arranged) -> Vec<(String, Arranged)> {
                 let rest: Vec<&String> = has.iter().filter(|own| *own != id).collect();
                 (format!("without {id}"), with(json!(rest)))
             });
-            let more = missing(bar, own).into_iter().map(|id| {
+            let more = all_of(bar, own).into_iter();
+            let more = more.filter(|id| *id != "gap" && !has.iter().any(|own| own == id));
+            let more = more.map(|id| {
                 let mut all = has.clone();
                 all.insert(0, id.to_owned());
                 (format!("with {id}, {}", called(id).0), with(json!(all)))
@@ -223,7 +226,7 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
     let mut nothing: Vec<String> = Vec::new();
     let parts = PARTS
         .iter()
-        .flat_map(|part| part.options.iter().map(move |own| (part.name, own)));
+        .flat_map(|part| part.options.iter().map(move |own| (part.id, own)));
     let whole = COLORS
         .iter()
         .chain(&LETTERS)
@@ -265,6 +268,30 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
         }
         world.arrange(&own);
         before = Some((at, own, is));
+    }
+    // Each way of the rows by itself, over chats that work, ended, ask and were read.
+    world.go(Where::Running);
+    for of in [Of::Work, Of::Mark, Of::Read, Of::Light] {
+        let none = first.with(of.path(), json!([]));
+        // What was read is marked as before where nothing else is chosen for it.
+        let none = match of {
+            Of::Read => none,
+            _ => none.with("row.way.read", json!([])),
+        };
+        world.arrange(&none);
+        let is = world.arrange(&none);
+        for (word, name) in of.all() {
+            // Those that color or weigh what is there, which the tests of the rows hold.
+            const INKS: [&str; 9] = [
+                "grey", "soft", "white", "tint", "sweep", "faded", "name", "bold", "letters",
+            ];
+            if INKS.contains(&word) {
+                continue;
+            }
+            if world.arrange(&none.with(of.path(), json!([word]))) == is {
+                nothing.push(format!("{} ({}): {name}", of.path(), word));
+            }
+        }
     }
     assert!(
         nothing.is_empty(),

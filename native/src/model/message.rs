@@ -5,6 +5,7 @@ use super::{
     cut_off::{AfterStop, CutOff},
     read::{each, maybe},
 };
+use crate::format::{self, Millis};
 use agent_studio_core::command_reads::{self, Act, Reads};
 use gpui_kit::SharedString;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -869,6 +870,9 @@ pub struct Question {
     /// The agent works on without the answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonblocking: Option<bool>,
+    /// When it was asked, by the computer that runs the reply: none where an earlier release does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -939,6 +943,9 @@ pub struct Elicitation {
     /// `form` or `url`.
     pub mode: SharedString,
     pub server_name: SharedString,
+    /// When it asked, as a question says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<SharedString>,
 }
 
 /// A message the running reply took.
@@ -1558,6 +1565,25 @@ impl Message {
                     .elicitations
                     .iter()
                     .any(|asked| asked.status == "pending"))
+    }
+
+    /// Since when it waits for its user: since the first of what they have yet to answer was asked. Nothing where the
+    /// computer that runs it noted that of none, or not of all. Of one that was cut off its questions alone can still be
+    /// answered: a plan its agent shows again, and a form's server is gone.
+    pub fn asks_since(&self) -> Option<Millis> {
+        let is_cut = self.cut_off().is_some();
+        let questions = self.questions.iter();
+        let questions = questions.filter(|asked| !is_cut || asked.plan_approval.is_none());
+        let questions = questions.map(|asked| (&asked.status, &asked.asked_at));
+        let forms = self.elicitations.iter().filter(|_| !is_cut);
+        let forms = forms.map(|asked| (&asked.status, &asked.asked_at));
+        let pending = questions
+            .chain(forms)
+            .filter(|(status, _)| *status == "pending");
+        let times: Option<Vec<Millis>> = pending
+            .map(|(_, at)| format::parse(at.as_deref()?))
+            .collect();
+        times?.into_iter().min()
     }
 
     /// What it asks that its user has yet to answer, in its own words.

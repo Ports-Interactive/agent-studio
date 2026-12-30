@@ -37,6 +37,8 @@ export const questionRequestSchema = z
     // The agent works on without the answer, which reaches it as a message (Codex's
     // `request_user_input_async`).
     nonblocking: z.boolean().optional(),
+    // When it was asked, by the computer that runs the reply: none where an earlier release does.
+    askedAt: z.iso.datetime().optional(),
   })
   .refine((q) => (q.status === 'answered' ? q.response?.requestId === q.id : !q.response));
 export type QuestionRequest = z.infer<typeof questionRequestSchema>;

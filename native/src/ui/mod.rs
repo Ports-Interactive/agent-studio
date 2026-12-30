@@ -58,7 +58,7 @@ pub use icon::icon;
 #[cfg(any(test, feature = "checks"))]
 pub use kept::drawn;
 pub use kept::{
-    counted_on, counts_on_the_model, draws, kept, kept_but_for, made_of, sliding_but_for,
+    counted_on, counts_on_the_model, draws, kept, kept_but_for, kept_in, made_of, sliding_but_for,
     sliding_in, sliding_up_to,
 };
 pub use layer::layered;

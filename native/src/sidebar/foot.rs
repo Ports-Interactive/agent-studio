@@ -2,8 +2,7 @@
 //! pieces there are.
 use super::shutdown::shutdown;
 use crate::{
-    customize::{self, Bar},
-    frame,
+    customize, frame,
     kit::{El, el, ib, icon},
     look::HasLook,
     model::{HasModel, Place},
@@ -16,20 +15,17 @@ use gpui_kit::{App, Context, SharedString, Window};
 /// The bar at the foot, under the computer's meters where they show in full.
 pub fn foot(window: &mut Window, cx: &mut App) -> El {
     let own = cx.own();
-    let above = customize::above(
-        Bar::Foot,
-        "meters",
-        |cx| resources::meters(own.meters, cx),
-        cx,
-    );
-    let pieces = own.foot.iter();
-    let pieces = pieces.filter(|piece| !customize::is_above(piece, &own));
-    let pieces = pieces
-        .map(|piece| (piece.clone(), draw(piece, window, cx)))
-        .collect();
-    let bar = customize::bar(Bar::Foot, pieces, cx);
-    let foot = customize::part(el("footer.foot").key("tools"), "footer", 0, true);
-    foot.children(above).child(bar)
+    let (above, among): (Vec<&String>, Vec<&String>) =
+        (own.foot.iter()).partition(|piece| customize::is_above(piece, &own));
+    let mut drawn = |pieces: Vec<&String>| -> Vec<El> {
+        let pieces = pieces.into_iter();
+        pieces.filter_map(|piece| draw(piece, window, cx)).collect()
+    };
+    let (above, among) = (drawn(above), drawn(among));
+    el("footer.foot")
+        .key("tools")
+        .children(above)
+        .child(el("div.bar").children(among))
 }
 
 /// The button of the page `of`, which leads back to the chat while its page shows.

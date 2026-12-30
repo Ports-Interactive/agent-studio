@@ -4,6 +4,16 @@
 import { z } from 'zod';
 import { fontStack, type TextRole } from './fonts';
 import {
+  firstWays,
+  readOwnRows,
+  readWays,
+  same,
+  waysBefore,
+  withOwnRows,
+  type OwnRows,
+  type RowWays,
+} from './row-ways';
+import {
   defaultTheme,
   lookOf,
   ownThemeSchema,
@@ -41,20 +51,11 @@ export type AppearanceSettings = {
   resourceMeters: ResourceMeters;
   /** What the sidebar lists under a row (src/lib/subchats.ts). */
   subchats: SubchatsShown;
-  /** How grey the names of the chats get that work by themselves (row-stand.ts). */
-  atWork: AtWork;
-  /** Whether the icons of those chats fade too. */
-  fadedIcons: boolean;
-  /** Whether a chat's row has the colour of its mark while that is about its user. */
-  colouredRows: boolean;
+  /** How the sidebar's chats look while they work, once they ended and after they were read. */
+  rows: RowWays;
+  /** What of that the user made last by themselves, there to go back to from a template. */
+  ownRows: OwnRows;
 };
-
-/**
- * How grey the sidebar's names get while their chats work, white being the ones whose turn is their
- * user's (requested 2026-12-27: "A lot by default (but customizable)"), or not at all.
- */
-export const greysAtWork = ['off', 'little', 'medium', 'lot'] as const;
-export type AtWork = (typeof greysAtWork)[number];
 
 /**
  * What the sidebar lists under a row (requested 2026-12-20: "have a option to disable this (keep as
@@ -102,9 +103,8 @@ export const defaultAppearance: AppearanceSettings = {
   sidebarMotion: true,
   resourceMeters: 'compact',
   subchats: 'all',
-  atWork: 'lot',
-  fadedIcons: true,
-  colouredRows: true,
+  rows: firstWays,
+  ownRows: {},
 };
 
 const number = (least: number, most: number) =>
@@ -144,29 +144,87 @@ const savedSchema = z.object({
   sidebarMotion: usual(z.boolean(), defaultAppearance.sidebarMotion),
   resourceMeters: usual(z.enum(resourceMeterStyles), defaultAppearance.resourceMeters),
   subchats: usual(z.enum(subchatsChoices), defaultAppearance.subchats),
-  atWork: usual(z.enum(greysAtWork), defaultAppearance.atWork),
-  fadedIcons: usual(z.boolean(), defaultAppearance.fadedIcons),
-  colouredRows: usual(z.boolean(), defaultAppearance.colouredRows),
 });
 
-/** The settings a device saved, with the app's own look for whatever it did not or cannot say. */
-export function readAppearance(text: string | null): AppearanceSettings {
-  let saved: unknown;
+/** What was saved as `text`: nothing where that is none, or not of this app. */
+function savedObject(text: string | null): Record<string, unknown> | undefined {
   try {
-    saved = JSON.parse(text ?? '');
+    const saved: unknown = JSON.parse(text ?? '');
+    if (saved && typeof saved === 'object' && !Array.isArray(saved))
+      return saved as Record<string, unknown>;
   } catch {
-    // Nothing saved, or not by this app.
+    // The app's own look, then.
   }
-  const object = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-  const settings = savedSchema.parse(object);
-  // A theme that is gone gives its place back.
-  for (const mode of ['dark', 'light'] as const)
-    if (themeFor(settings, mode).id !== settings.themes[mode])
-      settings.themes[mode] = defaultTheme[mode];
-  return settings;
+  return undefined;
 }
 
-const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+/**
+ * The settings a device saved, with the app's own look for whatever it did not or cannot say: `rows` is
+ * what it saved of how the sidebar's rows look (`rowsText`).
+ */
+export function readAppearance(
+  text: string | null,
+  rows: string | null = null,
+): AppearanceSettings {
+  const saved = savedObject(text) ?? {};
+  const own = savedObject(rows);
+  const ways = (own ? undefined : waysBefore(saved)) ?? readWays(own);
+  return whole({
+    ...savedSchema.parse(saved),
+    rows: ways,
+    ownRows: readOwnRows(own?.own),
+  });
+}
+/** The settings with what follows from others of them. */
+function whole(settings: AppearanceSettings): AppearanceSettings {
+  const { rows, ownRows, themes } = settings;
+  // A theme that is gone gives its place back.
+  const theme = (mode: ThemeMode) =>
+    themeFor(settings, mode).id === themes[mode] ? themes[mode] : defaultTheme[mode];
+  return {
+    ...settings,
+    themes: { dark: theme('dark'), light: theme('light') },
+    ownRows: withOwnRows(ownRows, rows),
+  };
+}
+/** The settings of two tabs that both began with `base`, with what each changed. */
+export const mergedAppearance = (
+  base: AppearanceSettings,
+  mine: AppearanceSettings,
+  theirs: AppearanceSettings,
+): AppearanceSettings => whole(mergedChanges(base, mine, theirs));
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const isNamed = (value: unknown): value is { id: string }[] =>
+  Array.isArray(value) && value.every((each) => isObject(each) && typeof each.id === 'string');
+/**
+ * What came of `base` in two places at once: what each changed of it, by its name or its id, and
+ * `mine` where both did.
+ */
+export function mergedChanges<T>(base: T, mine: T, theirs: T): T {
+  if (same(mine, base)) return theirs;
+  if (same(theirs, base)) return mine;
+  if (isNamed(base) && isNamed(mine) && isNamed(theirs)) {
+    const [was, here, there] = [base, mine, theirs].map(
+      (list) => new Map(list.map((each) => [each.id, each])),
+    );
+    return [...new Set([...there.keys(), ...here.keys()])].flatMap((id) => {
+      const [before, one, other] = [was.get(id), here.get(id), there.get(id)];
+      if (one && other) return [mergedChanges(before, one, other)!];
+      const left = (one ?? other)!;
+      // One that was removed in one place is gone, unless the other changed it meanwhile.
+      return before && same(before, left) ? [] : [left];
+    }) as T;
+  }
+  if (!isObject(base) || !isObject(mine) || !isObject(theirs)) return mine;
+  const names = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
+  const each = [...names].map(
+    (name) => [name, mergedChanges(base[name], mine[name], theirs[name])] as const,
+  );
+  return Object.fromEntries(each.filter(([, value]) => value !== undefined)) as T;
+}
+
 /** What differs from the app's own look, the only part that is saved. */
 export function changedAppearance(settings: AppearanceSettings): Partial<AppearanceSettings> {
   const changed = (value: object, usual: object) =>
@@ -188,11 +246,34 @@ export function changedAppearance(settings: AppearanceSettings): Partial<Appeara
     }),
   );
 }
+const asText = (changed: object | undefined) =>
+  changed && Object.keys(changed).length ? JSON.stringify({ version: 1, ...changed }) : undefined;
 /** The settings as text to save, or nothing when the look is the app's own. */
 export function appearanceText(settings: AppearanceSettings): string | undefined {
-  const changed = changedAppearance(settings);
-  return Object.keys(changed).length ? JSON.stringify({ version: 1, ...changed }) : undefined;
+  const { rows: _, ownRows: _own, ...changed } = changedAppearance(settings);
+  return asText(changed);
 }
+/**
+ * How the sidebar's rows look, saved by itself: a page of a release that knows nothing of it, still open
+ * in another tab, leaves it out of what it saves of the settings.
+ */
+export function rowsText(settings: AppearanceSettings): string | undefined {
+  // What shows of the user's own is there already.
+  const { rows, ownRows } = settings;
+  const own = Object.fromEntries(
+    Object.entries(ownRows).filter(
+      ([key, value]) => !same(value, key === 'ways' ? rows : rows.colors),
+    ),
+  );
+  const kept = Object.keys(own).length ? { own } : {};
+  return asText({ ...changedAppearance(settings).rows, ...kept });
+}
+/** The settings with these rows, which its user can go back to where they made them themselves. */
+export const withRows = (settings: AppearanceSettings, rows: RowWays): AppearanceSettings => ({
+  ...settings,
+  rows,
+  ownRows: withOwnRows(settings.ownRows, rows),
+});
 
 /** The theme an appearance shows. */
 export const themeFor = (

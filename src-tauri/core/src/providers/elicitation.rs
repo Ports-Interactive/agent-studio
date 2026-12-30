@@ -22,6 +22,9 @@ pub struct Receipt {
     pub status: String,
     pub mode: String,
     pub server_name: String,
+    /// When it asked, as a question says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<String>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Request {
@@ -253,6 +256,7 @@ impl Session {
                     status: "pending".into(),
                     mode: mode.into(),
                     server_name,
+                    asked_at: crate::protocol::moment(None),
                 },
                 message,
                 fields,

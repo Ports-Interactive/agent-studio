@@ -1,6 +1,7 @@
 //! The window's own buttons on macOS, which the system draws at its upper left over whatever stands there: the
-//! list, the prints alone, the tabs or the head of the page, as the window is arranged. That keeps clear of
-//! them, and they stand in the middle of its row. In full screen they are away, and so is their room.
+//! list, the prints alone, the tabs or the head of the page, as the window is arranged, or that of Customize.
+//! That keeps clear of them, and they stand in the middle of its row. In full screen they are away, and so is
+//! their room.
 use super::{Fit, RAIL, lay, on_mac, tabbed};
 use crate::{
     look::{
@@ -40,6 +41,10 @@ fn lists(window: &Window, cx: &App) -> bool {
 /// How far below the window's edge the middle of the row lies that stands at its upper left (`.side`,
 /// `.toptabs`, `.sheet` and `.head` in the stylesheets).
 fn middle(window: &Window, cx: &App) -> f32 {
+    if cx.model().frame.read(cx).edit.is_some() {
+        // `.desk-head`
+        return 22.;
+    }
     let full = cx.own().frame == arranged::Frame::Full;
     match (Fit::of(window).phone(), lists(window, cx)) {
         (true, _) => 26.,
@@ -136,6 +141,11 @@ pub fn beside_over(wide: f32, window: &Window, cx: &App) -> f32 {
     let over = over_page(window, cx).filter(|_| !tabbed(window, cx));
     let free = (lay(window, cx).page - wide).max(0.);
     over.map_or(0., |over| (over + OUT - free).max(0.))
+}
+
+/// How far from the window's left the head of Customize begins for them, which has them in its middle.
+pub fn beside_customize(window: &Window) -> Option<f32> {
+    reach(window)
 }
 
 /// Where the head of what fills the window begins for them, as that of a large picture does: how far from the

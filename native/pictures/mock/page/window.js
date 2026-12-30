@@ -6,7 +6,7 @@ function startOver(all) {
   for (const [o, from] of [[ACCOUNTS, was.ACCOUNTS], [PRS, was.PRS], [RESULTS, was.RESULTS], [PLACES, was.PLACES]]) { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, from); }
   for (const [l, from] of [[FLOWS, was.FLOWS], [SCREEN_LIST, was.SCREEN_LIST], [TEMPLATES, was.TEMPLATES], [SKILLS, was.SKILLS], [SERVERS, was.SERVERS], [PLUGINS, was.PLUGINS], [PROJECTS, was.PROJECTS], [SESSIONS, was.SESSIONS], [TICKETS, was.TICKETS], [TREES, was.TREES]]) into(l, from);
   OUTSIDE.forEach((x) => delete x.in); GONE.clear(); JOBS.splice(1); drawn.clear(); const looks = S.opts.looks;
-  SUBS.clear(); Object.assign(S, { page: 'chat', chat: 'tide', sub: undefined, list: 'chats', deep: true, menu: null, dialogs: [], palette: null, edit: null, picking: false, spot: null, toast: null, peek: null, folded: {}, shown: {}, find: null, naming: false, opts: { looks }, power: false, update: '', run: '', node: '', scope: 'reply', scopeOf: undefined, off: false, tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0' });
+  SUBS.clear(); Object.assign(S, { page: 'chat', chat: 'tide', sub: undefined, list: 'chats', deep: true, menu: null, dialogs: [], palette: null, edit: null, toast: null, peek: null, folded: {}, shown: {}, find: null, naming: false, opts: { looks }, power: false, update: '', run: '', node: '', scope: 'reply', scopeOf: undefined, off: false, tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0' });
   if (all) { own = clone(DEFAULT); past = []; ahead = []; looked(); } makeWorld(); draw();
 }
 /** What a key does. The names are those the reader chose. */
@@ -19,17 +19,17 @@ function pressed(e) {
   if (S.opts.keying) return takeKey(e);
   const inside = mount.contains(document.activeElement), el = document.activeElement, typing_ = (/^(INPUT|TEXTAREA)$/.test(el?.tagName) && !/checkbox|range|radio/.test(el.type || '')) || !!el?.isContentEditable, box = inside && typing_;
   if (e.key === 'Escape') {
-    if (S.picking) set({ picking: false, spot: null }); else if (S.menu) set({ menu: null }); else if (S.palette) set({ palette: null }); else if (S.dialogs.length) { const d = S.dialogs.at(-1); if (d.kind === 'countdown') { S.power = false; } shut(); } else if (S.edit && S.inStudio) set({ edit: null }); else if (S.find) set({ find: null }); else if (S.sheet) set({ sheet: false }); else if (S.drawer) set({ drawer: false }); else return; e.preventDefault(); return;
+    if (S.menu) set({ menu: null }); else if (S.palette) set({ palette: null }); else if (S.dialogs.length) { const d = S.dialogs.at(-1); if (d.kind === 'countdown') { S.power = false; } shut(); } else if (S.edit) customize(); else if (S.find) set({ find: null }); else if (S.sheet) set({ sheet: false }); else if (S.drawer) set({ drawer: false }); else return; e.preventDefault(); return;
   }
-  if (!S.visible) return; const k = sayKey(e), id = Object.keys(KEYS).find((x) => keyOf(x) === k);
+  if (S.edit && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')) return; if (!S.visible) return; const k = sayKey(e), id = Object.keys(KEYS).find((x) => keyOf(x) === k);
   if (id === 'search' && !S.dialogs.length) { e.preventDefault(); return S.palette ? set({ palette: null }) : palette(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && S.edit && S.inStudio && !box) { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && S.edit && !typing_) { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
   if (S.dialogs.length || S.palette || S.menu) return; if (!inside && !S.fill && !S.wasIn) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && S.page === 'flow' && !S.run && !typing_ && flowNow()?.before?.length) { e.preventDefault(); return unmarkFlow(flowNow()); }
   if (id && RUNS[id]) { e.preventDefault(); return RUNS[id](); }
   if (e.key === 'F2' && S.page === 'chat') { e.preventDefault(); return set({ naming: true }); }
   if (S.page === 'start' && e.altKey && /^[1-9]$/.test(e.key) && PROJECTS[+e.key - 1]) { e.preventDefault(); S.start.p = PROJECTS[+e.key - 1].id; return focusBox(); }
-  if (typing_ || S.picking || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (S.edit || typing_ || e.ctrlKey || e.metaKey || e.altKey) return;
   const c = S.page === 'chat' && chatOf();
   if (c?.ask?.k === 'ask' && own.do.digits && /^[1-9]$/.test(e.key)) { const b = mount.querySelectorAll('.chat [data-ask] [data-now] :is(.opts, .opts-pics) > button')[+e.key - 1]; if (b) { e.preventDefault(); return b.click(); } }
   // A letter typed anywhere in an open chat goes on in its message box.
@@ -39,7 +39,7 @@ function openWindow(host) {
   mount = host;
   const fit = () => {
     const p = host.parentElement, w = p.clientWidth, z = w >= 1240 || w < 900 ? 1 : 0.9;
-    const q = z * own.zoom; host.style.zoom = q; S.w = Math.round(w / q); S.h = Math.round(p.clientHeight / q);
+    const q = z * own.zoom; host.style.zoom = q; S.w = Math.round(w / q); S.h = Math.round(p.clientHeight / q); S.room = { w: S.w, h: S.h };
     if (S.w >= 640 && !S.wasWide) (S.deep = true), (S.wasWide = true); if (S.w < 640 && S.wasWide !== false) (S.wasWide = false), (S.deep = false);
     draw();
   };

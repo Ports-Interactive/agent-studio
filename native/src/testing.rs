@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, AppContext, Bounds, Context, ElementId, Entity, IntoElement,
     KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, OperatingSystem,
     ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, SharedString, Styled, TestAppContext,
-    VisualTestContext, Window, accesskit, base::Root, div, point, px, size,
+    TransformationMatrix, VisualTestContext, Window, accesskit, base::Root, div, point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -131,20 +131,66 @@ fn near(line: &str) -> String {
     told + rest
 }
 
+/// Whether two lines tell of the same but for the last places of their numbers, which are lost where one is worked
+/// out from how the other was seen at another size.
+fn is_near(one: &str, other: &str) -> bool {
+    let parts = |line: &str| -> (String, Vec<f64>) {
+        let is_part = |letter: char| letter.is_ascii_digit() || letter == '.';
+        let numbers = line.split(|letter| !is_part(letter));
+        let numbers = numbers.filter_map(|number| number.parse().ok()).collect();
+        (line.replace(is_part, ""), numbers)
+    };
+    let ((one, these), (other, those)) = (parts(one), parts(other));
+    let mut both = these.iter().zip(&those);
+    one == other
+        && these.len() == those.len()
+        && both.all(|(one, other)| (one - other).abs() < 0.01)
+}
+
 /// What the last frame shows, a line for each thing drawn, whatever its number in the order they were
 /// drawn in.
 pub fn shapes(window: &Window) -> Vec<String> {
     let scene = window.rendered_scene();
+    // What clips a thing counts only where the thing is: whether that ends on a pixel or a hair beside it, by which it
+    // takes the next one in as well, makes no difference elsewhere.
+    macro_rules! cut {
+        ($kind:ident) => {
+            scene.$kind.iter().map(|own| {
+                let mut own = own.clone();
+                own.content_mask.bounds = own.content_mask.bounds.intersect(&own.bounds);
+                format!("{own:?}")
+            })
+        };
+    }
+    // One that is turned or scaled reaches elsewhere than it was laid out.
+    macro_rules! cut_as_it_lies {
+        ($kind:ident) => {
+            scene.$kind.iter().map(|own| {
+                let mut own = *own;
+                if own.transformation == TransformationMatrix::unit() {
+                    own.content_mask.bounds = own.content_mask.bounds.intersect(&own.bounds);
+                }
+                format!("{own:?}")
+            })
+        };
+    }
     let mut lines = Vec::new();
-    lines.extend(scene.shadows.iter().map(|it| format!("{it:?}")));
-    lines.extend(scene.quads.iter().map(|it| format!("{it:?}")));
-    lines.extend(scene.underlines.iter().map(|it| format!("{it:?}")));
-    let sprites = scene.monochrome_sprites.iter();
-    lines.extend(sprites.map(|it| format!("{it:?}")));
-    let sprites = scene.subpixel_sprites.iter();
-    lines.extend(sprites.map(|it| format!("{it:?}")));
-    let sprites = scene.polychrome_sprites.iter();
-    lines.extend(sprites.map(|it| format!("{it:?}")));
+    lines.extend(scene.shadows.iter().map(|own| {
+        let mut own = *own;
+        // It is drawn as far around as three times how blurred it is.
+        let reach = own.bounds.dilate(own.blur_radius * 3.);
+        own.content_mask.bounds = own.content_mask.bounds.intersect(&reach);
+        // One that nothing is cut out of has no place for that.
+        if own.cut == false.into() {
+            (own.cut_bounds, own.cut_corner_radii) = Default::default();
+        }
+        format!("{own:?}")
+    }));
+    lines.extend(cut!(quads));
+    lines.extend(cut!(underlines));
+    lines.extend(cut_as_it_lies!(monochrome_sprites));
+    lines.extend(cut_as_it_lies!(subpixel_sprites));
+    lines.extend(cut!(polychrome_sprites));
     let mut lines: Vec<String> = lines
         .iter()
         .map(|line| match line.split_once(", ") {
@@ -223,15 +269,31 @@ fn check_what_is_kept(cx: &mut VisualTestContext) {
     }
     cx.update(|window, _| window.refresh());
     let (whole, after) = (drawn(cx), sizes(cx));
+    // Each stands against one of the others, so that what is drawn twice is told apart from what is drawn once.
     let beyond = |these: &[String], others: &[String]| -> Vec<String> {
-        let these = these.iter().filter(|line| !others.contains(line));
-        these.take(20).cloned().collect()
+        let mut left: BTreeMap<&str, usize> = BTreeMap::new();
+        for other in others {
+            *left.entry(other).or_default() += 1;
+        }
+        let these = these.iter().filter(|line| {
+            let known = left.get_mut(line.as_str()).filter(|count| **count > 0);
+            known.map(|count| *count -= 1).is_none()
+        });
+        these.cloned().collect()
     };
+    let (kept, whole) = (beyond(&kept, &whole), beyond(&whole, &kept));
+    let mut others = whole.clone();
+    let mut stands = |own: &String| {
+        let at = others.iter().position(|other| is_near(own, other));
+        at.map(|at| others.swap_remove(at)).is_some()
+    };
+    let is_same = kept.len() == whole.len() && kept.iter().all(&mut stands);
+    let few = |these: &[String]| these.iter().take(20).cloned().collect::<Vec<_>>();
     assert!(
-        kept == whole,
+        is_same,
         "a part of the window was kept that is out of date: it shows {:#?} for {:#?}, and these were of another size: {:#?}",
-        beyond(&kept, &whole),
-        beyond(&whole, &kept),
+        few(&kept),
+        few(&whole),
         before
             .iter()
             .filter(|(name, size)| after.get(*name) != Some(size))
@@ -419,8 +481,10 @@ pub fn silent_from(left: Pixels, cx: &mut VisualTestContext) -> Vec<String> {
     // Its lines may be others there than here.
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut told: Vec<String> = reads(cx).iter().map(|line| flat(line)).collect();
-    let hints = told_nodes(cx).into_iter();
-    told.extend(hints.filter_map(|(_, node)| Some(flat(node["aria"]["placeholder"].as_str()?))));
+    for (_, node) in told_nodes(cx) {
+        let beside = ["placeholder", "description"].map(|own| node["aria"][own].as_str().map(flat));
+        told.extend(beside.into_iter().flatten());
+    }
     let drawn = cx.update(|window, _| window.drawn_texts());
     let is_told = |text: &str| {
         // One that is cut where its room ends is told whole.
@@ -508,6 +572,16 @@ pub fn disabled(cx: &mut VisualTestContext) -> Vec<String> {
     let nodes = told_nodes(cx).into_iter();
     let nodes = nodes.filter(|(_, node)| node["aria"]["disabled"] == true);
     nodes.map(|(line, _)| line).collect()
+}
+
+/// What assistive technology is told that is pressed now, by its name alone.
+pub fn pressed(cx: &mut VisualTestContext) -> Vec<String> {
+    reads(cx);
+    let nodes = told_nodes(cx).into_iter();
+    let nodes = nodes.filter(|(_, node)| node["aria"]["toggled"] == "True");
+    nodes
+        .filter_map(|(_, node)| Some(node["aria"]["label"].as_str()?.to_owned()))
+        .collect()
 }
 
 /// The controls that take no press of assistive technology now though none is told so: each either

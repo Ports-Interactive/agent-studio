@@ -3,7 +3,7 @@
 //! a browser breaks them, and what does not fit on one line cut short with an ellipsis.
 use crate::{
     computed::{Aligned, Computed, Letters, White},
-    motion::tinted,
+    motion::{fading, pulses_in, tinted},
     notes::note,
     paint,
 };
@@ -663,8 +663,16 @@ impl Element for Inline {
                         let corner = point(left, base - above - shape.raised);
                         if letters.visible {
                             let high = px(letters.line_px(scale));
+                            let align = TextAlign::Left;
                             // A letter without a drawing leaves its place empty.
-                            let _ = shown.paint(corner, high, TextAlign::Left, None, window, cx);
+                            let mut draw = |window: &mut Window| {
+                                let _ = shown.paint(corner, high, align, None, window, cx);
+                            };
+                            let color = tinted(letters.color);
+                            match fading(color) {
+                                None => draw(window),
+                                own => window.with_letter_light(left, &pulses_in(color, own), draw),
+                            }
                         }
                         end = left + shown.width();
                         if let Some(color) = underlined {

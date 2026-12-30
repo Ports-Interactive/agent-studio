@@ -687,7 +687,7 @@ pre {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  color: var(--text-secondary);
+  color: var(--text);
   font-size: var(--text-base);
 }
 .snoozed-title > svg {
@@ -1044,13 +1044,18 @@ pre {
   flex-shrink: 0;
   gap: 4px;
 }
+/* It reaches the sidebar's edges, along which the lights of its rows lie beneath all of it
+   (RowLights.svelte): a layer of its own holds those. */
 .conversation-list {
+  --row-left: 10px;
+  --row-right: 10px;
   flex: 1;
-  overflow: auto;
-  padding: 4px 0 8px;
-  margin: 0 -4px;
-  padding-inline: 4px;
+  /* The lights beside its rows can go further than it is wide. */
+  overflow: hidden auto;
+  padding: 4px 10px 8px;
+  margin: 0 -10px;
   min-height: 60px;
+  isolation: isolate;
 }
 .conversation-section:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -1197,6 +1202,7 @@ pre {
   }
 }
 .conversation-folder {
+  --row-left: 26px;
   margin-left: 16px;
 }
 .conversation-folder + .conversation-folder {
@@ -1245,6 +1251,7 @@ pre {
 .workflow-list .conversation-item,
 .conversation-list .scratch-item {
   --gutter-icon: calc(10px / var(--control-scale));
+  --name-in: calc(15px + 14px * var(--control-scale));
   user-select: none;
   -webkit-touch-callout: none;
   position: relative;
@@ -1252,7 +1259,7 @@ pre {
   min-height: 30px;
   justify-content: flex-start;
   text-align: left;
-  padding: 5px 10px 5px calc(15px + 14px * var(--control-scale));
+  padding: 5px 10px 5px var(--name-in);
   color: var(--text-secondary);
   font-size: var(--text-base);
   font-weight: 400;
@@ -1272,51 +1279,158 @@ pre {
   color: var(--text);
   font-weight: 500;
 }
-/* A chat that works by itself steps back, its name as grey as Settings has it and its icon with it,
-   and one whose turn is its user's stands out: its name in white, and its row in the colour of its
-   mark until they saw what that is about (requested 2026-12-27; row-stand.ts). The native window's
-   rows go by the same (native/look/app.css). */
-:root[data-at-work='little'] .sidebar {
-  --at-work: color-mix(in srgb, var(--text-secondary) 50%, var(--text-muted));
-  --at-work-small: var(--text-muted);
+/* How a chat stands shows on its row in the ways chosen in Settings, any number of them at once
+   (requested 2026-12-28; row-ways.ts, row-stand.ts): the ink of its name while it works or waits,
+   what marks it once it ended, asks or failed, what is left of that after its user saw it, and the
+   light beside it (RowTitle, RowMark, RowEnd and RowLights.svelte). The native window's rows have
+   the same (native/look/ways.css). The colors and the inks are written on the root element. */
+.stands {
+  --is: var(--text);
+  --under: var(--bg-sidebar);
 }
-:root[data-at-work='medium'] .sidebar {
-  --at-work: var(--text-muted);
-  --at-work-small: var(--text-muted);
+.stands:hover {
+  --under: color-mix(in srgb, var(--text) 5%, var(--bg-sidebar));
 }
-:root[data-at-work='lot'] .sidebar {
-  --at-work: var(--text-quiet);
-  --at-work-small: var(--text-quiet);
+.stands.on {
+  --under: color-mix(in srgb, var(--text) 8%, var(--bg-sidebar));
 }
-:root:not([data-at-work='off']) .conversation-item.at-work {
-  color: var(--at-work);
+.stands.is-done {
+  --is: var(--row-done);
 }
-:root:not([data-at-work='off']) .subchat-item.at-work,
-:root:not([data-at-work='off']) .conversation-item.at-work .conversation-plan {
-  color: var(--at-work-small);
+.stands.is-asks {
+  --is: var(--row-asks);
 }
-:root:not([data-at-work='off'])
-  :is(.conversation-item, .subchat-item).at-work:is(.current, :hover) {
-  color: var(--text-secondary);
+.stands.is-bad {
+  --is: var(--row-bad);
 }
-:root:not([data-at-work='off']) :is(.conversation-item, .subchat-item).yours,
-:root:not([data-at-work='off']) .snoozed-title {
-  color: var(--text);
+.stands.is-read {
+  --is: var(--row-read);
 }
-:root.faded-icons
-  :is(.conversation-item, .subchat-item).at-work
+.stands.is-dim {
+  --is: var(--row-dim);
+}
+.stands.is-work {
+  --does: var(--row-work);
+  --ink: var(--row-works);
+}
+.stands.is-wait {
+  --does: var(--row-wait);
+  --ink: var(--row-waits);
+}
+.stands.is-work.under {
+  --ink: var(--row-below);
+}
+.stands.on:is(.is-work, .is-wait) {
+  --ink: var(--row-open);
+}
+.stands.on.under:is(.is-work, .is-wait) {
+  --ink: var(--text);
+}
+.conversation-list .stands > :is(.conversation-item, .subchat-item) {
+  color: var(--ink, var(--text));
+}
+/* How long it runs, the steps of its plan and what it does or waits for, in a smaller voice. */
+.conversation-list
+  .stands.is-work
+  > :is(.conversation-item, .subchat-item)
+  :is(.conversation-running, .conversation-plan) {
+  color: var(--row-when);
+  font-weight: 400;
+}
+.conversation-list
+  .stands:is(.is-work, .is-wait)
+  > :is(.conversation-item, .subchat-item)
+  :is(
+    .conversation-monitoring,
+    .conversation-limited,
+    .conversation-reserving,
+    .conversation-held,
+    .conversation-working,
+    .conversation-resting,
+    .conversation-paused,
+    .conversation-compacting:not(.idle)
+  ) {
+  color: var(--does);
+}
+/* What it uses stands there with a mark on it, or faded while it works. */
+:root[data-row-work~='faded']
+  .stands:is(.is-work, .is-wait)
+  > :is(.conversation-item, .subchat-item)
   > :is(.chat-uses, .chat-uses + svg, svg:first-child) {
   opacity: 0.42;
 }
-/* Over the ground the pointer or the open chat gives a row. */
-:root.coloured-rows :is(.conversation-item, .subchat-item).is-done {
-  background-image: linear-gradient(var(--info-soft), var(--info-soft));
+/* How far the plan is, as a line beneath the row. */
+:root[data-row-work~='line'] .stands.planned::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  bottom: 1px;
+  left: calc(15px + 14px * var(--control-scale));
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--does, var(--row-rest)) 72%, transparent) var(--at),
+    var(--hover) 0
+  );
 }
-:root.coloured-rows :is(.conversation-item, .subchat-item).is-needs {
-  background-image: linear-gradient(var(--warning-soft), var(--warning-soft));
+/* Over the ground the pointer gives a row; the open chat keeps its own. */
+:root[data-row-mark~='ground']
+  .stands.is-new:not(.on)
+  > :is(.conversation-item, .subchat-item) {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--is) 12%, transparent),
+    color-mix(in srgb, var(--is) 12%, transparent)
+  );
 }
-:root.coloured-rows :is(.conversation-item, .subchat-item).is-bad {
-  background-image: linear-gradient(var(--danger-soft), var(--danger-soft));
+:root[data-row-mark~='ground']
+  .stands.is-dim:not(.on)
+  > :is(.conversation-item, .subchat-item) {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--is) 6%, transparent),
+    color-mix(in srgb, var(--is) 6%, transparent)
+  );
+}
+:root[data-row-read~='ground']
+  .stands.is-read:not(.on)
+  > :is(.conversation-item, .subchat-item) {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--is) 7%, transparent),
+    color-mix(in srgb, var(--is) 7%, transparent)
+  );
+}
+:root[data-row-mark~='edge'] .stands.is-new::before,
+:root[data-row-read~='edge'] .stands.is-read::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: calc(var(--row-left) * -1);
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--is);
+}
+:root[data-row-read~='edge'] .stands.is-read::before {
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: color-mix(in srgb, var(--is) 60%, transparent);
+}
+:root[data-row-mark~='edge'] .stands.is-dim::before {
+  background: color-mix(in srgb, var(--is) 50%, transparent);
+}
+:root[data-row-mark~='name'] .stands.is-new .row-title {
+  color: var(--is);
+}
+:root[data-row-read~='name'] .stands.is-read .row-title,
+:root[data-row-mark~='name'] .stands.is-dim .row-title {
+  color: color-mix(in srgb, var(--is) 60%, var(--text));
+}
+:root[data-row-mark~='bold'] .stands.is-new .row-title {
+  font-weight: 650;
+}
+:root[data-row-mark~='bold'] .stands.is-dim .row-title {
+  font-weight: 550;
 }
 /* Scratch chats, new conversations not sent yet, are quieter rows marked by a pen. */
 .conversation-list .scratch-item:not(.current, :hover) {
@@ -1363,23 +1477,19 @@ pre {
 .conversation-item.current > .chat-uses + svg {
   color: var(--text-secondary);
 }
-/* A chat whose reply finished while you were reading elsewhere ends its row with a blue dot until
-   you open it, as blue as its row and as the native window's mark, or a red one where it failed. */
-:is(.conversation-item, .subchat-item) .conversation-finished {
+/* What news a row has that is told nowhere else ends it with a dot until you open its chat: that a
+   running reply's agent told you something meanwhile, and in History that a reply ended. */
+.conversation-item .conversation-told {
   flex: none;
   width: 8px;
   height: 8px;
   margin-inline: 3px;
   border-radius: 50%;
-  background: var(--info);
-  box-shadow: 0 0 0 3px var(--info-soft);
+  background: var(--row-done);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--row-done) 12%, transparent);
 }
-:is(.conversation-item, .subchat-item).is-bad .conversation-finished {
-  background: var(--danger);
-  box-shadow: 0 0 0 3px var(--danger-soft);
-}
-/* A running reply counts its time so far, as running calls do, and shows an orange question
-   instead while it waits for your answer. A reply whose start cannot be read keeps a spinner. */
+/* A running reply counts its time so far, as running calls do. One whose start cannot be read keeps
+   a spinner. A workflow that waits for your answer ends its row with a question. */
 .conversation-item .conversation-running {
   color: var(--accent-strong);
 }
@@ -1395,20 +1505,21 @@ pre {
 .conversation-item > .conversation-running.idle {
   color: var(--text-muted);
 }
-.conversation-item .conversation-waiting {
+:is(.conversation-item, .subchat-item) .conversation-waiting:not(.row-end) {
   display: inline-flex;
   flex: none;
-  color: var(--warning);
-}
-/* A chat a stop cut off, which goes on once its user says so. */
-:is(.conversation-item, .subchat-item) .conversation-cut {
-  flex: none;
-  color: var(--warning);
+  color: var(--row-asks);
 }
 /* The question tilts now and then, as if asking, while the answer is awaited (2026-12-06), unless
-   Settings keeps the sidebar still (sidebarMoves in sidebar-motion.ts). */
+   Settings keeps the sidebar still (sidebarMoves in sidebar-motion.ts), the one of a chat in its
+   mark or its tag. */
+.row-asks {
+  display: inline-block;
+}
 @media (prefers-reduced-motion: no-preference) {
-  :root.sidebar-motion :is(.conversation-item, .subchat-item) .conversation-waiting {
+  :root.sidebar-motion
+    :is(.conversation-item, .subchat-item)
+    :is(.conversation-waiting:not(.row-end), .row-asks) {
     animation: ask 3.2s ease-in-out infinite;
   }
 }
@@ -1546,6 +1657,13 @@ pre {
   position: relative;
   display: flex;
 }
+/* How much of its end its buttons take, before which a lamp stands (RowLights.svelte). */
+:is(.conversation-row, .subchat-row) {
+  --row-acts: 2px;
+}
+:is(.conversation-row, .subchat-row).archivable:hover {
+  --row-acts: calc(24px * var(--control-scale));
+}
 .conversation-archive {
   position: absolute;
   top: 50%;
@@ -1579,6 +1697,12 @@ pre {
   }
   .conversation-row > :is(.conversation-item, .scratch-item):not(:last-child) {
     padding-right: calc(8px + 24px * var(--control-scale));
+  }
+  :is(.conversation-row, .subchat-row):is(.archivable, .nested) {
+    --row-acts: calc(24px * var(--control-scale));
+  }
+  .conversation-row.nested.archivable {
+    --row-acts: calc(2px + 48px * var(--control-scale));
   }
 }
 /* What works for a chat or a workflow lies under its row, one step in (requested 2026-12-20): the
@@ -1654,6 +1778,7 @@ pre {
   list-style: none;
 }
 .subchat-item {
+  --name-in: calc(var(--subchat-in) + 8px + 16px * var(--control-scale));
   user-select: none;
   -webkit-touch-callout: none;
   position: relative;
@@ -1661,7 +1786,7 @@ pre {
   min-height: 26px;
   justify-content: flex-start;
   gap: 8px;
-  padding: 3px 10px 3px calc(var(--subchat-in) + 8px + 16px * var(--control-scale));
+  padding: 3px 10px 3px var(--name-in);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: var(--text-sm);
@@ -1691,7 +1816,7 @@ pre {
     padding-right: calc(8px + 24px * var(--control-scale));
   }
 }
-.subchat-item.idle:not(.current, :hover) {
+:not(.stands) > .subchat-item.idle:not(.current, :hover) {
   color: var(--text-muted);
 }
 .subchat-item.current {
@@ -1741,11 +1866,6 @@ pre {
 .subchat-item > .conversation-running:not(span) {
   flex: none;
   color: var(--accent-strong);
-}
-.subchat-item .conversation-waiting {
-  display: inline-flex;
-  flex: none;
-  color: var(--warning);
 }
 .subchat-item .conversation-paused {
   flex: none;
@@ -4102,6 +4222,9 @@ pre {
   }
   .sidebar .conversation-row > :is(.conversation-item, .scratch-item):not(:last-child) {
     padding-right: 44px;
+  }
+  :is(.conversation-row, .subchat-row):is(.archivable, .nested) {
+    --row-acts: 36px;
   }
   /* A row that can be put away is as tall as its button. */
   .sidebar .subchat-row > .subchat-item {

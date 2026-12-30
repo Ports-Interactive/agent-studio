@@ -793,6 +793,7 @@ mod tests {
                 questions: vec![],
                 plan_approval: None,
                 nonblocking,
+                asked_at: None,
                 response: None,
             },
             draft: None,

@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     kit::css,
-    look::HasLook,
     sidebar::{shutdown::shutdown, watch::watch},
     testing::{click, keys},
 };
@@ -99,6 +98,33 @@ fn a_reply_that_ends_behind_a_page_marks_its_chat(cx: &mut TestAppContext) {
     click("costs", cx);
     assert_eq!(shown(cx).as_deref(), Some("first"));
     assert_eq!(label("chat:first", cx), "First task");
+}
+
+/// Customize lies over all of the window: what comes of the chat beneath it is news as behind a page, until its reader is
+/// back at that.
+#[gpui_kit::test]
+fn a_reply_that_ends_beneath_customize_marks_its_chat(cx: &mut TestAppContext) {
+    let (staged, cx) = one_at_work(cx);
+    click("chat:first", cx);
+    let customize = |part: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::frame::customize(part, cx));
+        settle(cx);
+    };
+    let is_unread =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| watch(cx).read(cx).is_unread("first"));
+    customize("row", cx);
+    staged.ends("first-run", "complete");
+    settle(cx);
+    assert!(is_unread(cx));
+    assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);
+    customize("", cx);
+    assert_eq!(shown(cx).as_deref(), Some("first"));
+    assert!(!is_unread(cx));
+    assert_eq!(label("chat:first", cx), "First task");
+    // One that ends before their eyes is read, and stays so as Customize opens.
+    staged.asked("desktop_notification");
+    customize("row", cx);
+    assert!(!is_unread(cx));
 }
 
 #[gpui_kit::test]
@@ -309,12 +335,10 @@ fn a_failed_reply_needs_its_reader_whatever_its_monitor_does(cx: &mut TestAppCon
     settle(cx);
     assert_eq!(label("chat:first", cx), "First task, failed");
     assert_eq!(count(cx), 1);
-    let red = cx.update(|_, cx| cx.look()).danger_soft;
-    assert_eq!(
-        stands_out("chat:first", cx).0.map(css),
-        Some(css(red)),
-        "and so says all of its row"
-    );
+    let (light, texts) = shines("chat:first", cx);
+    let light = light.map(|light| css(Hsla { a: 1., ..light }));
+    assert_eq!(light, Some(hue(Hue::Red)), "and so says all of its row");
+    assert_eq!(texts, ["First task", "10m ago", "!"]);
     // Once that was seen the monitor is what there is to tell.
     click("chat:first", cx);
     click("chat:second", cx);
@@ -333,7 +357,9 @@ fn what_a_chat_did_for_its_starter_is_no_news_where_it_stands_by_itself(cx: &mut
     staged.ends("review-run", "complete");
     settle(cx);
     assert_eq!(label("chat:review", cx), "Review, studio");
-    assert_eq!(stands_out("chat:review", cx), (None, 0.));
+    // It is quiet, as one that was read: its light is that, and no more.
+    let (light, _) = shines("chat:review", cx);
+    assert!(light.is_some_and(|light| light.a < 0.4), "{light:?}");
 }
 
 /// The app's own compaction of a chat that is idle is no work of its agent's, and no reply that could fail.
@@ -363,9 +389,8 @@ fn a_chat_compacted_while_it_is_idle_stays_its_reader_s_turn(cx: &mut TestAppCon
     };
     becomes("running", cx);
     assert_eq!(label("chat:first", cx), "First task, compacting");
-    assert_eq!(
-        stands_out("chat:first", cx),
-        (None, 0.),
+    assert!(
+        shines("chat:first", cx).0.is_some(),
         "it does not step back"
     );
     // Beside a Monitor that keeps the chat at work it does.
@@ -377,15 +402,17 @@ fn a_chat_compacted_while_it_is_idle_stays_its_reader_s_turn(cx: &mut TestAppCon
             "monitored": on });
         tell(agent_studio_core::background_work::EVENT, told, cx);
         settle(cx);
-        stands_out("chat:first", cx).1
+        shines("chat:first", cx).0.is_none()
     };
-    assert!(keeps(true, cx) > 0.5);
+    assert!(keeps(true, cx));
     assert_eq!(label("chat:first", cx), "First task, compacting");
-    assert!(keeps(false, cx) < 0.01);
+    assert!(!keeps(false, cx));
     becomes("error", cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
-    let blue = cx.update(|_, cx| cx.look()).info_soft;
-    assert_eq!(stands_out("chat:first", cx).0.map(css), Some(css(blue)));
+    let light = shines("chat:first", cx)
+        .0
+        .map(|light| css(Hsla { a: 1., ..light }));
+    assert_eq!(light, Some(hue(Hue::Green)));
 }
 
 #[gpui_kit::test]

@@ -1,0 +1,71 @@
+{
+  "first": {
+    "work": ["grey", "tint", "sweep"],
+    "mark": ["tag", "badge"],
+    "read": ["same"],
+    "light": ["strip"],
+    "sides": ["right"],
+    "power": 60,
+    "reach": 35,
+    "colors": "Blue and green"
+  },
+  "plain": {
+    "work": ["soft"],
+    "mark": [],
+    "read": [],
+    "light": [],
+    "sides": ["left"],
+    "power": 60,
+    "reach": 60
+  },
+  "templates": [
+    { "name": "Studio" },
+    { "name": "Quiet", "colors": "Blue and green", "read": ["check"] },
+    {
+      "name": "Lamps",
+      "colors": "Teal and violet",
+      "mark": ["badge"],
+      "read": ["same"],
+      "light": ["halo"],
+      "power": 75
+    },
+    {
+      "name": "Headlines",
+      "colors": "Blue and white",
+      "work": ["soft", "white"],
+      "mark": ["tag", "says"],
+      "read": ["time"]
+    },
+    {
+      "name": "Outlined",
+      "colors": "Violet and pink",
+      "work": ["tint"],
+      "read": ["same"],
+      "light": ["rim"],
+      "reach": 70
+    },
+    {
+      "name": "Progress",
+      "colors": "Yellow and green",
+      "work": ["soft", "line"],
+      "mark": ["edge", "name"],
+      "read": ["edge"]
+    },
+    {
+      "name": "Beacon",
+      "colors": "Grey and orange",
+      "work": ["soft", "sweep"],
+      "mark": ["tag"],
+      "read": ["time"],
+      "light": ["wash", "breath"],
+      "power": 75,
+      "reach": 45
+    },
+    {
+      "name": "As in 2.0.4",
+      "colors": "Lime and blue",
+      "work": ["grey", "faded"],
+      "mark": ["ground"]
+    }
+  ]
+}

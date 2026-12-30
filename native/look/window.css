@@ -47,11 +47,7 @@
   .as .bar .loads-in > span { flex: none; } .as .bar .loads-in > span + span { margin-left: 3px; } .as .bar .loads .names { display: none; }
   .as .bar .loads .meter { width: 5px; height: 16px; border-radius: 1.5px; } .as .bar .loads .meter i { inset: auto 0 0; width: auto; height: var(--v); border-radius: 0; }
 }
-.as .bar .piece:has(> .loads) { flex: 999 1 0; } .as .bar .piece > .loads { width: 100%; }
 .as.px .loads { border-radius: var(--soft-md) !important; border-shape: var(--round-md); }
-.as .piece.is-above { margin-bottom: 4px; } .as .piece.is-above .loads { margin-bottom: 0; }
-/* The part that is chosen on the drawing of the window lies among the others there: the sidebar holds three of them. */
-.as .mp[aria-checked='true'] { z-index: auto; }
 .as .print.glyph { background: var(--active); color: var(--text-secondary); }
 /* Sections of a page that are drawn apart, as far from one another as the column has its lines. */
 .as .sections { display: grid; align-content: start; gap: 9px; }
@@ -227,7 +223,7 @@
 /* The files of an Undo are told as one group, and stand apart as what is right in a dialog does. */
 .as .undo-files { display: grid; gap: 11px; } .as .change-bar i.plain { flex: 1.4; background: var(--border-strong); }
 /* What stops chats from outside (src/stops), picked on 2026-12-28: a chat that was cut off, a command that waits for PowerShell, and the restart that has each chat save first. */
-.as .light.is-cut .ic { margin-left: 1px; color: inherit; fill: currentColor; }
+.as :is(.light, .tag).is-cut .ic { margin-left: 1px; color: inherit; fill: currentColor; } .as .row :is(.light.mark, .tag).is-cut .ic { stroke-width: 1.75; }
 .as .hold.is-cut { background: color-mix(in srgb, var(--warning) 4%, var(--surface-1)); box-shadow: inset 0 0 0 1px var(--warning-border); } .as .hold.is-cut > .ic { flex: none; color: var(--warning); } .as .hold.is-cut b { color: var(--text); }
 .as .went-on .ic { color: var(--accent-text); }
 .as .pc-ask p { display: grid; gap: 2px; } .as .pc-ask p > span { color: var(--text-secondary); }

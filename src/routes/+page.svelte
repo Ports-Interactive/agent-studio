@@ -78,7 +78,6 @@
     RefreshCw,
     MessageCircleQuestionMark,
     CirclePause,
-    CirclePlay,
     CircleStop,
     X,
     Pencil,
@@ -548,7 +547,17 @@
   } from '$lib/auto-continue';
   import { atLimit, limitedReply, limitedUntil, limitWait } from '$lib/limit-resets';
   import { rowIcon } from '$lib/row-icon';
-  import { rowStands } from '$lib/row-stand';
+  import {
+    rowClass,
+    rowMarked,
+    rowStands,
+    standsSince,
+    type RowStand,
+  } from '$lib/row-stand';
+  import RowEnd from '$lib/components/RowEnd.svelte';
+  import RowLights from '$lib/components/RowLights.svelte';
+  import RowMark from '$lib/components/RowMark.svelte';
+  import RowTitle from '$lib/components/RowTitle.svelte';
   import { cutOffShown } from '$lib/after-stop';
   import { cutOffReply, stillAsks } from '$lib/cut-off';
   import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
@@ -3407,6 +3416,11 @@
       view === 'chat' ? (activeId ?? undefined) : undefined,
       monitored.keeps,
     );
+  }
+  /** How a row looks that stands so since then: whether it is marked, and its classes. */
+  function rowLook(stand: RowStand | undefined, since: number | undefined) {
+    const marked = rowMarked(stand, since, appearance.settings.rows);
+    return { marked, classes: rowClass(stand, marked) };
   }
   // The conversation on screen is read, including one whose reply ended while Connections,
   // Settings or a scratch chat was open.
@@ -11538,19 +11552,12 @@
     ...(compacting ? ['Compacting context'] : []),
     ...(told ? ['New message'] : []),
     ...(rest ? [restingLabel(rest, clock.now)] : []),
+    ...((runningReply ? awaitingAnswer(runningReply) : asksToGoOn(c)) ? ['Waiting for you'] : []),
     ...(cut ? ['Cut off'] : []),
     ...(mailNote ? [mailNote] : []),
     ...standing.map((mark) => mark.title),
   ]}{@const asking =
-    runningReply ? awaitingAnswer(runningReply) : asksToGoOn(c)}{@const icon = rowIcon({
-    marks: standing,
-    asking,
-    compacting,
-    snoozed: !runningReply && snoozed,
-    limited,
-    monitored: !!(monitors?.running || monitors?.acting),
-    resting: !!rest,
-  })}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}{@const subchats =
+    runningReply ? awaitingAnswer(runningReply) : asksToGoOn(c)}{@const uses = rowUses(c, runningReply)}{@const current = chatShown(c)}{@const subchats =
     subchatsShown === 'off'
       ? noSubchats
       : (subchatPlaces.byChat.get(c.id) ?? noSubchats)}{@const agents =
@@ -11560,32 +11567,57 @@
     startedShown(started)}{@const nested =
     subchats.length > 0 || agents.length > 0 || shownBelow.length > 0}{@const folded =
     nested && !!foldedSubchats[`chat:${c.id}`]}{@const asksBelow =
-    folded ? started.filter(asksNow) : []}{@const archivable =
-    !c.archived && !conversationRunning(c) && !started.some(conversationRunning)}{@const stands =
+    folded ? started.filter(asksNow) : []}<!-- What asks is out of sight there, and the row looks as that
+    does, with nothing of its own beside it. -->{@const forBelow =
+    !asking && asksBelow.length > 0}{@const icon = rowIcon({
+    marks: standing,
+    asking: asking || forBelow,
+    compacting,
+    snoozed: !runningReply && snoozed,
+    limited,
+    monitored: !!(monitors?.running || monitors?.acting),
+    resting: !!rest,
+  })}{@const steps = forBelow ? undefined : plan}{@const archivable =
+    !c.archived && !conversationRunning(c) && !started.some(conversationRunning)}{@const stand =
     c.archived
-      ? ''
+      ? undefined
       : rowStands({
           // The app's own compaction of an idle chat is no work of its agent's.
           works:
             (!!runningReply && !runningReply.idleCompact) ||
             goesOn(c) ||
-            limited ||
             monitoredList.has(c.id) ||
             standing.length > 0,
-          asks: asking || cut || asksBelow.length > 0,
+          waits:
+            limited ||
+            !!rest ||
+            (!runningReply && monitoredList.has(c.id) && !monitors?.acting) ||
+            standing.some((mark) => mark.kind === 'waiting' || mark.kind === 'turn'),
+          asks: asking || forBelow,
+          cut,
           ended: finished,
           failed: finished && failedLast(c.messages),
           listed: true,
-        })}
+        })}{@const since = stand && !forBelow ? standsSince(c) : undefined}{@const look = rowLook(
+    stand,
+    since,
+  )}
   <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
   <div class="conversation-entry" data-order={c.id}>
-  <div class="conversation-row" class:nested class:folded class:archivable>
-    <button
-      class={['conversation-item', stands]}
+  <div
+    class={['conversation-row', look.classes, steps && 'planned']}
+    class:nested
+    class:folded
+    class:archivable
+    class:on={current}
+    style:--at={steps ? `${(100 * steps.count) / steps.total}%` : undefined}
+  >
+    {#if look.marked}<RowLights />{/if}<button
+      class="conversation-item"
       class:pinned-item={!!pinned}
       class:current={current}
       aria-current={current ? 'page' : undefined}
-      aria-describedby={`uses-${c.id}`}
+      aria-describedby={`uses-${c.id} stands-${c.id}`}
       aria-haspopup="menu"
       data-conversation={c.id}
       data-order-handle
@@ -11635,15 +11667,18 @@
         />{:else if pinned?.location?.path}<FolderIcon
           icon={folderIconOf(iconsByFolder, pinned.location)?.icon}
           size={13}
-        />{:else if pinned}<MessageCircle size={13} aria-hidden="true" />{/if}<span>{c.title}</span
-      ><!-- A message another chat sent it waits in an envelope, where its flight lands, until its
+        />{:else if pinned}<MessageCircle size={13} aria-hidden="true" />{/if}{#if stand && look.marked && appearance.settings.rows.mark.includes('badge')}<RowMark
+          {stand}
+          on
+        />{/if}<RowTitle title={c.title} {stand} marked={look.marked} /><!-- A message another chat sent it waits in an envelope, where its flight lands, until its
            agent reads it; the envelope's block is its chat's, so a row reused for another chat
-           never plays its going. -->{#key c.id}{#if mail}<i
+           never plays its going. Nor does one that gives way to what asks below: it is still to be
+           read. -->{#if !forBelow}{#key c.id}{#if mail}<i
             class="conversation-mail"
             class:arriving={mailArriving.has(c.id)}
             aria-hidden="true"
             out:mailRead><Mail size={14} /></i
-          >{/if}{/key}<!-- One icon at most for what the chat does or waits for (`rowIcon`, requested
+          >{/if}{/key}{/if}<!-- One icon at most for what the chat does or waits for (`rowIcon`, requested
            2026-12-16), which the row's hover says in full. It comes before the plan's count, which
            stays beside the reply's time (requested 2026-12-07).
       -->{#if icon?.kind === 'compacting'}<CompactingMark
@@ -11671,15 +11706,15 @@
         />{:else if icon && icon.kind !== 'resting'}<WorkMark
           kind={icon.kind}
           class="conversation-working"
-        />{/if}{#if plan}<small class="conversation-plan" aria-hidden="true"
-          >{plan.count}/{plan.total}</small
-        >{/if}{#if asking || asksBelow.length}<i class="conversation-waiting" aria-hidden="true"
-          ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
-        >{:else if cut}<CirclePlay
+        />{/if}{#if steps}<small class="conversation-plan" aria-hidden="true"
+          >{steps.count}/{steps.total}</small
+        >{/if}{#if asking || forBelow}{#if !stand}<i
+            class="conversation-waiting"
+            aria-hidden="true"><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
+          >{/if}{:else if goesOn(c)}<Spinner
           size={14}
-          class="conversation-cut"
-          aria-hidden="true"
-        />{:else if goesOn(c)}<Spinner size={14} class="conversation-running" />{:else if icon?.kind === 'resting'}<Moon
+          class="conversation-running"
+        />{:else if icon?.kind === 'resting'}<Moon
           size={14}
           class="conversation-resting"
           aria-hidden="true"
@@ -11689,10 +11724,14 @@
             class="conversation-running"
             class:idle={!!runningReply.idleCompact}
             aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
-          >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished || told}<i
-          class="conversation-finished"
+          >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if (told && !forBelow) || (finished && !stand)}<i
+          class="conversation-finished conversation-told"
           aria-hidden="true"
-        ></i>{/if}</button
+        ></i>{/if}{#if stand && (forBelow || !runningReply?.idleCompact)}<RowEnd
+          id={`stands-${c.id}`}
+          {stand}
+          {since}
+        />{/if}</button
     >{#if archivable}<button
         class="conversation-archive"
         title="Move to history"
@@ -11735,9 +11774,9 @@
         subagentView?.messageId === agent.messageId &&
         subagentView.agentId === agent.id}{@const account = chat
         ? rowAccounts.get(chat.settings.connectionId ?? '')
-        : undefined}<li>
+        : undefined}<li class="stands is-work under" class:on={shown}>
         <button
-          class="subchat-item at-work"
+          class="subchat-item"
           class:current={shown}
           aria-current={shown ? 'true' : undefined}
           title={[agent.name, agent.model].filter(Boolean).join(' · ')}
@@ -11747,9 +11786,10 @@
               mark={modelMark(agent.provider, agent.model)}
               color={account?.color}
               label={[agent.model, account?.name].filter(Boolean).join(' · ')}
-            />{:else}<Bot size={13} class="subchat-icon" aria-hidden="true" />{/if}<span
-            >{agent.name}</span
-          >{#if agent.startedAt !== undefined}<span class="conversation-running" aria-hidden="true"
+            />{:else}<Bot size={13} class="subchat-icon" aria-hidden="true" />{/if}<RowTitle
+            title={agent.name}
+            stand="works"
+          />{#if agent.startedAt !== undefined}<span class="conversation-running" aria-hidden="true"
               >{toolElapsed(Math.max(0, clock.now - agent.startedAt))}</span
             >{:else}<Spinner size={14} class="conversation-running" />{/if}</button
         >
@@ -11768,28 +11808,27 @@
         ...(cut ? ['Cut off'] : []),
         ...(limited ? limitNotes(sub, Date.now()) : []),
         ...(finished ? ['New reply'] : []),
-      ]}{@const archivable = !sub.archived && !conversationRunning(sub)}<li
-        class="subchat-row"
+      ]}{@const archivable = !sub.archived && !conversationRunning(sub)}{@const stand = rowStands({
+        works: (!!reply && !reply.idleCompact) || goesOn(sub) || monitoredList.has(sub.id),
+        waits: limited || (!reply && monitoredList.has(sub.id)),
+        asks: asking,
+        cut,
+        ended: finished,
+        failed: finished && failedLast(sub.messages),
+      })}{@const since = stand && standsSince(sub)}{@const look = rowLook(
+        stand,
+        since,
+      )}<li
+        class={['subchat-row under', look.classes]}
         class:archivable
+        class:on={shown}
       >
-        <button
-          class={[
-            'subchat-item',
-            rowStands({
-              works:
-                (!!reply && !reply.idleCompact) ||
-                goesOn(sub) ||
-                limited ||
-                monitoredList.has(sub.id),
-              asks: asking || cut,
-              ended: finished,
-              failed: finished && failedLast(sub.messages),
-            }),
-          ]}
+        {#if look.marked}<RowLights />{/if}<button
+          class="subchat-item"
           class:current={shown}
           class:idle={!reply}
           aria-current={shown ? 'page' : undefined}
-          aria-describedby={`subchat-uses-${sub.id}`}
+          aria-describedby={`subchat-uses-${sub.id} subchat-stands-${sub.id}`}
           aria-haspopup="menu"
           data-subchat={sub.id}
           title={[sub.title, ...notes].join(' · ')}
@@ -11816,22 +11855,23 @@
             mark={uses.mark}
             color={uses.color}
             label={uses.label}
-          /><span>{sub.title}</span>{#if limited}<LimitMark
+          />{#if stand && look.marked && appearance.settings.rows.mark.includes('badge')}<RowMark
+              {stand}
+              on
+            />{/if}<RowTitle title={sub.title} {stand} marked={look.marked} />{#if limited}<LimitMark
               wait={limitWait(sub.messages[sub.messages.length - 1], sub.settings.provider)}
               class="conversation-limited"
-            />{:else if asking}<i class="conversation-waiting" aria-hidden="true"
-              ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
-            >{:else if cut}<CirclePlay
+            />{:else if goesOn(sub)}<Spinner
               size={14}
-              class="conversation-cut"
-              aria-hidden="true"
-            />{:else if goesOn(sub)}<Spinner size={14} class="conversation-running" />{:else if reply}{#if Number.isFinite(began)}<span
+              class="conversation-running"
+            />{:else if reply && !asking}{#if Number.isFinite(began)}<span
                 class="conversation-running"
                 aria-hidden="true">{toolElapsed(Math.max(0, clock.now - began))}</span
-              >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if finished}<i
-              class="conversation-finished"
-              aria-hidden="true"
-            ></i>{/if}</button
+              >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}{#if stand}<RowEnd
+              id={`subchat-stands-${sub.id}`}
+              {stand}
+              {since}
+            />{/if}</button
         >{#if archivable}<button
             class="conversation-archive"
             title="Move to history"
@@ -11844,13 +11884,18 @@
           item.id,
         )}{#if sub}{@const reply = sub.messages.find((m) => m.status === 'running')}{@const asking =
             !!reply && awaitingAnswer(reply)}{@const uses = rowUses(sub, reply)}{@const shown =
-            chatShown(sub)}{@const started = reply ? Date.parse(reply.createdAt) : NaN}<li>
-            <button
-              class={['subchat-item', rowStands({ works: !!reply, asks: asking })]}
+            chatShown(sub)}{@const started = reply ? Date.parse(reply.createdAt) : NaN}{@const stand =
+            rowStands({ works: !!reply, asks: asking })}{@const since =
+            stand && standsSince(sub)}{@const look = rowLook(stand, since)}<li
+            class={['subchat-row under', look.classes]}
+            class:on={shown}
+          >
+            {#if look.marked}<RowLights />{/if}<button
+              class="subchat-item"
               class:current={shown}
               class:idle={!reply}
               aria-current={shown ? 'page' : undefined}
-              aria-describedby={`subchat-uses-${sub.id}`}
+              aria-describedby={`subchat-uses-${sub.id} subchat-stands-${sub.id}`}
               data-subchat={sub.id}
               title={[sub.title, ...(asking ? ['Waiting for you'] : [])].join(' · ')}
               aria-label={asking ? `${sub.title}, waiting for you` : undefined}
@@ -11860,13 +11905,24 @@
                 mark={uses.mark}
                 color={uses.color}
                 label={uses.label}
-              /><span>{sub.title}</span
-              >{#if asking}<i class="conversation-waiting" aria-hidden="true"
-                  ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
-                >{:else if reply}{#if Number.isFinite(started)}<span
+              />{#if stand && look.marked && appearance.settings.rows.mark.includes('badge')}<RowMark
+                  {stand}
+                  on
+                />{/if}<RowTitle
+                title={sub.title}
+                {stand}
+                marked={look.marked}
+              />{#if reply && !asking}{#if Number.isFinite(started)}<span
                     class="conversation-running"
                     aria-hidden="true">{toolElapsed(Math.max(0, clock.now - started))}</span
-                  >{:else}<Spinner size={14} class="conversation-running" />{/if}{/if}</button
+                  >{:else}<Spinner
+                    size={14}
+                    class="conversation-running"
+                  />{/if}{/if}{#if stand}<RowEnd
+                  id={`subchat-stands-${sub.id}`}
+                  {stand}
+                  {since}
+                />{/if}</button
             >
           </li>{/if}{:else}{@const run = workflows.summaries.get(item.id)}{#if run}{@const started =
             Date.parse(run.createdAt ?? '')}{@const shown = runShown(run.id)}{@const state =
@@ -11874,9 +11930,16 @@
               ? 'Waiting for you'
               : run.status === 'paused'
                 ? 'Paused'
-                : run.detail || 'Running'}<li>
-            <button
-              class={['subchat-item', rowStands({ works: true, asks: !!run.questions })]}
+                : run.detail || 'Running'}{@const stand = rowStands({
+            works: true,
+            waits: run.status === 'paused',
+            asks: !!run.questions,
+          })}{@const look = rowLook(stand, undefined)}<li
+            class={['subchat-row under', look.classes]}
+            class:on={shown}
+          >
+            {#if look.marked}<RowLights />{/if}<button
+              class="subchat-item"
               class:current={shown}
               aria-current={shown ? 'page' : undefined}
               title={`${run.title} · ${state}`}
@@ -11886,9 +11949,11 @@
                   size={13}
                   class="subchat-icon"
                   aria-hidden="true"
-                />{:else}<Workflow size={13} class="subchat-icon" aria-hidden="true" />{/if}<span
-                >{run.title}</span
-              >{#if run.questions}<i class="conversation-waiting" aria-hidden="true"
+                />{:else}<Workflow size={13} class="subchat-icon" aria-hidden="true" />{/if}<RowTitle
+                title={run.title}
+                {stand}
+                marked={look.marked}
+              />{#if run.questions}<i class="conversation-waiting" aria-hidden="true"
                   ><MessageCircleQuestionMark size={14} aria-hidden="true" /></i
                 >{:else if run.status === 'paused'}<CirclePause
                   size={14}

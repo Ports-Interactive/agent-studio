@@ -155,6 +155,23 @@ pub fn tabs_within<T: Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> El {
     let at = list.iter().position(|own| own.of == *value);
+    let (handle, shows) = in_sight(id, at, window, cx);
+    let own = row_of(label, value, list, choose, Some(Box::new(shows))).key(id);
+    sideways_by(id, &handle, own, window, cx)
+}
+
+/// What scrolls the row `id` sideways, and what the one of it at `at`, which is to be seen, tells of where it lies: it
+/// comes into view as another is that one, and as it lies elsewhere in the row or that has more or less room. Where
+/// its reader scrolls the row otherwise it stays.
+pub fn in_sight(
+    id: &'static str,
+    at: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (
+    ScrollHandle,
+    impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) {
     let kept = window.use_keyed_state(id, cx, |_, _| Shown::default());
     let Shown { row, last } = kept.read(cx).clone();
     let handle = row.clone();
@@ -174,8 +191,7 @@ pub fn tabs_within<T: Clone + PartialEq + 'static>(
             window.defer(cx, move |_, cx| ui::bring_into_view(bounds, within, cx));
         }
     };
-    let own = row_of(label, value, list, choose, Some(Box::new(shows))).key(id);
-    sideways_by(id, &handle, own, window, cx)
+    (handle, shows)
 }
 
 /// What a row of tabs is scrolled by, and the one that came into view last.

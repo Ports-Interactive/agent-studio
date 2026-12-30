@@ -12,7 +12,7 @@ mod strip;
 use self::moves::{Held, Laid, Stays};
 use super::{Fit, mac_buttons, window_keys};
 use crate::{
-    chat, composer, customize, frame,
+    chat, composer, frame,
     kit::{self, Child, El, Sign, el, ib, icon, item, menu_here, print, signed, standing},
     look::{
         self, HasLook,
@@ -390,9 +390,7 @@ impl TopTabs {
             true => bar.style(format!("padding-left:{beside}px")),
             false => bar,
         };
-        customize::part(bar, "tabs", 0, true)
-            .drags_window()
-            .put(own.clone().cached_while(fills, of))
+        bar.drags_window().put(own.clone().cached_while(fills, of))
     }
 }
 

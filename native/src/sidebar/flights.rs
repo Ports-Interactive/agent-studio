@@ -4,6 +4,7 @@ use super::{
     lines::Line,
     list::Shown,
     mail::Travels,
+    rows::Is,
     state::{Lists, lists},
 };
 use crate::{
@@ -17,7 +18,7 @@ use gpui_kit::{
 };
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -47,9 +48,21 @@ pub struct Stage {
     /// Where the sidebar itself does.
     pub side: Bounds<Pixels>,
     pub travels: Travels,
+    /// How each chat stood as its row was drawn last, and when it came to that before its reader's eyes.
+    pub stood: HashMap<SharedString, (Is, Option<Instant>)>,
+    /// The chats whose rows showed in the frame before, if the list did.
+    pub in_sight: HashSet<SharedString>,
+    /// Where the list lay as it was drawn last, and the line that had the pointer once it lay there twice.
+    pub went_to: Option<Point<Pixels>>,
+    pub pointed: Option<SharedString>,
 }
 
 pub type Shared = Rc<RefCell<Stage>>;
+
+/// How far down a row so high its middle is, or that of its first line.
+pub fn half_of(height: f32) -> f32 {
+    height.min(ROW) / 2.
+}
 
 impl Stage {
     /// The box the rows show in, and where the first of them begins.
@@ -61,9 +74,21 @@ impl Stage {
         }
     }
 
+    /// How far down the window the line known by `key` begins and ends, where any of it shows.
+    pub fn in_sight_at(&self, key: &str) -> Option<[Pixels; 2]> {
+        let laid = self.laid.as_ref()?;
+        let within = |at: Pixels| (at - laid.origin.y).as_f32();
+        let (top, bottom) = (within(laid.view.top()), within(laid.view.bottom()));
+        let lines = &laid.shown.lines;
+        let first = lines.partition_point(|placed| placed.bottom() <= top);
+        let mut shown = (first..lines.len()).take_while(|at| lines[*at].top < bottom);
+        let at = shown.find(|at| laid.shown.is_known_by(*at, key))?;
+        Some([lines[at].top, lines[at].bottom()].map(|at| laid.origin.y + px(at)))
+    }
+
     /// How far down the window the row of the chat is, or the heading it is folded away under.
-    fn row_of(&self, id: &str) -> Option<Pixels> {
-        let middle = |top: Pixels, height: f32| top + px(height.min(ROW) / 2.);
+    pub fn row_of(&self, id: &str) -> Option<Pixels> {
+        let middle = |top: Pixels, height: f32| top + px(half_of(height));
         if self.rail.is_some() {
             let peg = self.pegs.get(id)?;
             return Some(middle(peg.top(), peg.size.height.as_f32()));

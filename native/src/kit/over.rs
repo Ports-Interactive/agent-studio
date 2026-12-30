@@ -1,6 +1,7 @@
 //! What lies over the window for a moment: one line that tells what was done, with a way back where
 //! there is one. Menus and dialogs lie over it by `Nav`, the last opened in front.
 use super::{El, el};
+use crate::look::WayBack;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement, Render,
     SharedString, Task, Window,
@@ -9,6 +10,8 @@ use std::{rc::Rc, time::Duration};
 
 /// What a press does.
 pub(crate) type Does = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Whether something still holds.
+type Holds = Rc<dyn Fn(&App) -> bool>;
 
 /// What a line that was told offers to do.
 #[derive(Clone)]
@@ -20,6 +23,8 @@ pub struct Way {
 pub struct Toast {
     pub text: SharedString,
     pub way: Option<Way>,
+    /// What it tells holds as long as this does.
+    holds: Option<Holds>,
 }
 
 #[derive(Default)]
@@ -63,6 +68,9 @@ impl Over {
 
     fn line(&self, cx: &mut Context<Self>) -> Option<El> {
         let toast = self.toast.as_ref()?;
+        if toast.holds.as_ref().is_some_and(|holds| !holds(cx)) {
+            return None;
+        }
         let line = el("div.toast")
             .occlude()
             .role("status")
@@ -100,6 +108,7 @@ pub fn tell(text: impl Into<SharedString>, cx: &mut App) {
     let toast = Toast {
         text: text.into(),
         way: None,
+        holds: None,
     };
     over(cx).update(cx, |over, cx| over.tell(toast, cx));
 }
@@ -117,6 +126,24 @@ pub fn tell_with(
             name: name.into(),
             run: Rc::new(run),
         }),
+        holds: None,
+    };
+    over(cx).update(cx, |over, cx| over.tell(toast, cx));
+}
+
+/// Tells `text` of a change to the look, with Undo for that one, until it was taken back in another way.
+pub fn tell_undo(text: impl Into<SharedString>, back: WayBack, cx: &mut App) {
+    let (back, still) = {
+        let back = Rc::new(back);
+        (back.clone(), back)
+    };
+    let toast = Toast {
+        text: text.into(),
+        way: Some(Way {
+            name: "Undo".into(),
+            run: Rc::new(move |_, cx| back.take(cx)),
+        }),
+        holds: Some(Rc::new(move |cx| still.is_there(cx))),
     };
     over(cx).update(cx, |over, cx| over.tell(toast, cx));
 }

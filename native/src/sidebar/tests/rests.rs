@@ -308,6 +308,13 @@ fn goes_by_chance(seed: u64, times: usize, cx: &mut TestAppContext) {
         looks += 1;
         // By then it is at rest, but for the time replies take: nothing had it drawn as it was asked for.
         let drawn = |cx: &mut VisualTestContext| cx.update(|_, cx| list::drawn(cx));
+        // What went along as it was drawn is drawn again where it came to rest, a part of it with each frame: that is
+        // soon over at the pace of a display.
+        for _ in 0..120 {
+            cx.executor().advance_clock(Duration::from_millis(4));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
         let before = drawn(cx);
         for _ in 0..10 {
             cx.executor().advance_clock(Duration::from_millis(100));

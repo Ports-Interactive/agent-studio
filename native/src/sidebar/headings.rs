@@ -92,7 +92,7 @@ impl Heading {
             ib("plus", name.clone())
                 .key(SharedString::from(format!("{key}/new")))
                 .class("act")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .keeps_press()
                 .press(move |_, _, cx| plus(cx))
         });
         el("header").child(face).children(plus)
@@ -195,7 +195,7 @@ pub(super) fn moves(heading: El, key: &SharedString, list: &Entity<List>) -> El 
 }
 
 /// The icon and the name of the chats that do the same.
-pub(super) fn doing(what: Option<Standing>) -> (&'static str, &'static str) {
+pub fn doing(what: Option<Standing>) -> (&'static str, &'static str) {
     match what {
         Some(Standing::Needs) => ("message-circle-question-mark", "Needs you"),
         Some(Standing::Works) => ("activity", "Working"),

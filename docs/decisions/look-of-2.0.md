@@ -10,7 +10,7 @@ that reads them (`native/markup`), and the page is kept as the reference (`nativ
 fraction of a pixel, a look is a change of values in one place, and what the owner picks on a page is what they get.
 
 **Why so much of it can be chosen.** The owner explores by themselves and wants looks to differ. So how a part looks and what it does is a value that
-Customize can change, on a drawing of the window or by a picker, and only what differs from the first look is kept. A default that is changed later so
+Customize can change ([a workbench](customize-is-a-workbench.md) since), and only what differs from the first look is kept. A default that is changed later so
 reaches everyone who never chose another.
 
 **What the owner changed since,** each on seeing the window in use:

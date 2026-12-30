@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
-import { stands, yours } from './row-helper';
+import { read, stands } from './row-helper';
 
 // Compacting an idle Claude chat before its prompt cache expires (src/lib/idle-compact.ts).
 const minute = 60_000;
@@ -17,7 +17,13 @@ const midday = () => {
 };
 const runRequests = (page: Page) =>
   page.evaluate(
-    () => ((window as any).runRequests ?? []) as { compact?: boolean; messages: any[] }[],
+    () =>
+      ((window as any).runRequests ?? []) as {
+        runId: string;
+        conversationId: string;
+        compact?: boolean;
+        messages: any[];
+      }[],
   );
 const savedChat = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace')!).conversations[0]);
@@ -48,6 +54,8 @@ async function longReply(page: Page, contextInput = 250_000) {
   );
 }
 
+const choice = 'Compact idle Claude chats before their cache expires';
+
 test('an idle Claude chat compacts before its prompt cache expires, without an alert', async ({
   page,
 }) => {
@@ -56,7 +64,6 @@ test('an idle Claude chat compacts before its prompt cache expires, without an a
   await page.goto('/');
   const settings = page.getByRole('button', { name: 'Settings', exact: true });
   await settings.click();
-  const choice = 'Compact idle Claude chats before their cache expires';
   await expect(page.getByRole('combobox', { name: choice, exact: true })).toContainText('Off');
   await pick(page, choice, 'From 200K tokens');
   await expect
@@ -105,7 +112,7 @@ test('an idle Claude chat compacts before its prompt cache expires, without an a
   await expect(row.locator('.conversation-compacting')).toHaveCSS('color', muted);
   await expect(row.locator('span.conversation-running')).toHaveCSS('color', muted);
   // Nor does the row step back: it is its user's turn there still.
-  await expect.poll(() => stands(row)).toEqual(yours);
+  await expect.poll(() => stands(row)).toEqual(read);
   await page.evaluate(() => {
     const w = window as any;
     w.emitCapability({
@@ -138,7 +145,7 @@ test('an idle Claude chat compacts before its prompt cache expires, without an a
   // No alert, no unread mark, and the chat keeps its place in its list.
   expect(await notices(page)).toHaveLength(alerts);
   expect(await page.evaluate(() => localStorage.getItem('test-badge-count'))).toBe('1');
-  await expect(page.locator('.conversation-finished')).toHaveCount(0);
+  await expect(page.locator('.sidebar .conversation-finished')).toHaveCount(0);
   const after = await savedChat(page);
   expect(after.updatedAt).toBe(before.updatedAt);
   expect(after.messages.map((m: any) => [m.role, !!m.idleCompact, !!m.compact])).toEqual([
@@ -214,4 +221,81 @@ test('an idle chat stays as it is unless Settings turned compaction on, or below
   await page.clock.fastForward(55 * minute);
   await page.clock.fastForward(minute);
   expect(await runRequests(page)).toHaveLength(2);
+});
+
+test('a question folded away stays on the row of a chat that compacts by itself', async ({
+  page,
+}) => {
+  await page.clock.install({ time: midday() });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  await pick(page, choice, 'From 200K tokens');
+  await settings.click();
+  await chooseTestFolder(page);
+  await pick(page, 'Agent', 'Claude');
+  await page.getByLabel('Message', { exact: true }).fill('Map the dungeon');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  const runs = async (count: number) => {
+    await expect.poll(() => runRequests(page).then((all) => all.length)).toBe(count);
+    return runRequests(page);
+  };
+  const tells = (runId: string, event: unknown) =>
+    page.evaluate(({ runId, event }) => (window as any).capabilityRuns[runId].emit(event), {
+      runId,
+      event,
+    });
+  const [mine] = await runs(1);
+  await page.evaluate((call) => (window as any).emitTauriEvent('studio-workflow-call', call), {
+    id: crypto.randomUUID(),
+    runId: mine.runId,
+    conversationId: mine.conversationId,
+    connectionId: null,
+    tool: 'chat_start',
+    input: { title: 'Review of the map', message: 'Review it.' },
+    mission: null,
+  });
+  const [, review] = await runs(2);
+  await tells(review.runId, {
+    kind: 'question',
+    question: {
+      id: crypto.randomUUID(),
+      revision: 1,
+      status: 'pending',
+      questions: [
+        {
+          id: 'floor',
+          header: 'Floor',
+          question: 'Which floor?',
+          multiSelect: false,
+          options: [{ label: 'The first', description: '' }],
+        },
+      ],
+    },
+  });
+  const at = await page.evaluate(() => new Date().toISOString());
+  await tells(mine.runId, {
+    kind: 'usage',
+    revision: 1,
+    scope: 'reply',
+    contextInput: 250_000,
+    model: 'claude-opus-5-5',
+    cache: { at, ttl: 3600 },
+  });
+  await tells(mine.runId, { kind: 'text', text: 'The dungeon is mapped.' });
+  await page.evaluate(
+    (runId) => (window as any).capabilityRuns[runId].finish('complete'),
+    mine.runId,
+  );
+  const entry = page.locator('.conversation-entry').filter({ hasText: 'Map the dungeon' });
+  await entry.getByRole('button', { name: /: sub-chats$/ }).click();
+  const row = entry.locator('.conversation-item');
+  await expect(row.locator('.conversation-waiting .row-tag')).toBeVisible();
+  await page.clock.fastForward(55 * minute);
+  await runs(3);
+  expect((await runRequests(page))[2].compact).toBe(true);
+  await expect(row).toHaveAccessibleName(/Review of the map waits for you/);
+  await expect(row.locator('.conversation-compacting')).toHaveCount(0);
+  await expect(row.locator('.conversation-waiting .row-tag')).toBeVisible();
 });

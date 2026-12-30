@@ -79,6 +79,9 @@ pub struct Request {
     /// (Codex's `request_user_input_async`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub nonblocking: bool,
+    /// When it was asked: every device says since when it waits, also one that sees it only later.
+    #[serde(rename = "askedAt", skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response: Option<Answer>,
 }
@@ -252,6 +255,7 @@ pub fn answered_late(asked: &mut Value, answer: &Answer) -> Result<(), String> {
         questions,
         plan_approval: None,
         nonblocking: false,
+        asked_at: None,
         response: None,
     };
     if !valid_answer(&request, answer) {
@@ -593,6 +597,7 @@ impl Session {
             status: "pending".into(),
             questions,
             nonblocking: matches!(wire, Wire::CodexMessage),
+            asked_at: crate::protocol::moment(None),
             response: None,
         };
         let Ok(mut runs) = self.hub.0.lock() else {
@@ -1020,6 +1025,7 @@ mod tests {
             status: "pending".into(),
             questions: parse(&args(), false).unwrap(),
             nonblocking: false,
+            asked_at: None,
             response: None,
         };
         let mut answer = Answer {
@@ -1072,6 +1078,11 @@ mod tests {
         let request = pending(&session);
         assert!(request.nonblocking);
         let wire = serde_json::to_value(&request).unwrap();
+        let asked = wire["askedAt"].as_str().unwrap();
+        let asked = chrono::DateTime::parse_from_rfc3339(asked).unwrap();
+        let now = crate::protocol::now_ms().unwrap() as i64;
+        let passed = now - asked.timestamp_millis();
+        assert!((0..60_000).contains(&passed), "{passed}");
         assert_eq!(wire["nonblocking"], true);
         let ids: Vec<&str> = request.questions.iter().map(|q| q.id.as_str()).collect();
         assert_eq!(

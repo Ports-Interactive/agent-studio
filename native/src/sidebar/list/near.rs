@@ -8,12 +8,12 @@ use crate::{
     sidebar::{
         flights::{Laid, Shared},
         headings::{self, Heading},
-        lines::{BACKS, Empty, Line},
+        lines::{BACKS, Empty, Line, Placed},
         rows::{self, Drawing},
         state::{folder_key, lists, section_key},
         watch::watch,
     },
-    ui::{Pass, faded, kept},
+    ui::{Pass, faded, made_of, sliding_but_for},
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, Entity,
@@ -83,6 +83,7 @@ fn goes_by_all(cx: &mut App) {
     let _ = (model.accounts.read(cx), model.nav.read(cx));
     let _ = (model.next.read(cx), model.flows.read(cx));
     let _ = (model.reservations.read(cx), model.clock.read(cx));
+    let _ = model.computer.read(cx);
 }
 
 /// Draws the line `at`.
@@ -204,8 +205,8 @@ fn draw(
             message,
             agent,
         } => rows::agent(chat, [message, agent], &held, &of, cx),
-        Line::Started(id) => rows::started_chat(id, &held, &of, cx),
-        Line::Worker(id) => rows::worker(id, &held, &of, cx),
+        Line::Started(id) => rows::started_chat(id, &held, &of, window, cx),
+        Line::Worker(id) => rows::worker(id, &held, &of, window, cx),
         Line::Waiting(id) => {
             let run = shown.board.borrow().listed.get(id).cloned();
             match run {
@@ -213,6 +214,15 @@ fn draw(
                 None => el("div.row.sub"),
             }
         }
+    }
+}
+
+/// The chat whose row the line is, where that can have lights beside it, and whether it stands under another's.
+fn alight(line: &Line) -> Option<(SharedString, bool)> {
+    match line {
+        Line::Chat { id, .. } => Some((id.clone(), false)),
+        Line::Started(id) | Line::Worker(id) => Some((id.clone(), true)),
+        _ => None,
     }
 }
 
@@ -244,13 +254,21 @@ impl Element for Lines {
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) -> Drawn {
+        // What is kept of it goes with it: where the list was not there, as beneath Customize, none of its rows was
+        // in sight.
+        let was_there = id.is_some_and(|id| {
+            window.with_element_state(id, |known: Option<()>, _| (known.is_some(), ()))
+        });
+        if !was_there {
+            self.stage.borrow_mut().in_sight.clear();
+        }
         let view = window.content_mask().bounds;
         self.stage.borrow_mut().laid = Some(Laid {
             shown: self.shown.clone(),
@@ -412,34 +430,8 @@ impl Element for Lines {
             let at = (self.shown.left_of(first), item.top, item.bottom - item.top);
             lifted.push(place(surface, at, offset, window, cx));
         }
-        for at in near {
-            let placed = &self.shown.lines[at];
-            let left = self.shown.left_of(placed);
-            let (list, shown, stage) = (self.list.clone(), self.shown.clone(), self.stage.clone());
-            let height = px(placed.height);
-            // A line stays as it was drawn while the pointer passes over another, and while it tells the same: each
-            // is made again for whatever goes on in any chat, which takes a tenth of what drawing it does.
-            let line = kept(
-                "sidebar/line",
-                (ElementId::from(self.shown.key(at)), "line"),
-                bounds.size.width - px(left),
-                (
-                    &placed.line,
-                    placed.height.to_bits(),
-                    (self.shown.scope, self.shown.boards),
-                    standing(cx),
-                ),
-                move |window, cx| {
-                    goes_by_all(cx);
-                    // Each line is known by what it is of, wherever that lies.
-                    let line = draw(&list, &shown, &stage, at, window, cx);
-                    let line = el("div").key(shown.key(at)).child(line);
-                    tells_shown(&line, window);
-                    div().h(height).child(line).into_any_element()
-                },
-                window,
-                cx,
-            );
+        // Where each line stands, and how much of it shows: with what is held, on its way, or where it is.
+        let stands = |at: usize, cx: &App| {
             let is_held = held.as_ref().is_some_and(|item| item.lines.contains(&at));
             let by = if is_held {
                 offset
@@ -451,6 +443,103 @@ impl Element for Lines {
             let shows = sliding
                 .as_ref()
                 .map_or(1., |sliding| sliding.shows(at, now, &look));
+            (is_held, by, shows)
+        };
+        // Those beyond an edge are drawn too, for the keyboard.
+        let shows = |placed: &&Placed| placed.bottom() > top && placed.top < bottom;
+        let shown = near.iter().map(|at| &self.shown.lines[*at]).filter(shows);
+        let chats = shown.filter_map(|placed| alight(&placed.line));
+        let in_sight: HashSet<_> = chats.map(|(id, _)| id).collect();
+        // The line the pointer is on as the list rests. That one and the one it was on are drawn anew first once it does,
+        // and none of them for that on its way: until then what shows with the pointer stays with the one it was on, as
+        // in a browser.
+        let went_to = self.stage.borrow_mut().went_to.replace(bounds.origin);
+        if went_to == Some(bounds.origin) {
+            let pointer = window.mouse_position();
+            let at = (pointer.y - bounds.top()).as_f32();
+            let lines = &self.shown.lines;
+            let on = lines.partition_point(|placed| placed.bottom() <= at);
+            let on = (view.contains(&pointer) && on < lines.len()).then(|| self.shown.key(on));
+            self.stage.borrow_mut().pointed = on;
+        }
+        let pointed = self.stage.borrow().pointed.clone();
+        // Nothing of a line goes by what the list tells as it scrolls, or as one of them is dragged: it moves whole.
+        let own = [self.list.entity_id()];
+        // The lights of the rows lie beneath all of them: they reach out over the rows beside their own.
+        let lit = !cx.own().row.way.light.is_empty();
+        for at in near.iter().copied().filter(|_| lit) {
+            let placed = &self.shown.lines[at];
+            let Some((id, sub)) = alight(&placed.line) else {
+                continue;
+            };
+            let (list, shown, stage) = (self.list.clone(), self.shown.clone(), self.stage.clone());
+            let high = placed.height;
+            let of = made_of((
+                &placed.line,
+                high.to_bits(),
+                (self.shown.scope, self.shown.boards),
+                standing(cx),
+            ));
+            let lights = sliding_but_for(
+                "sidebar/lights-of",
+                (ElementId::from(self.shown.key(at)), "lights"),
+                bounds.size.width,
+                (of, &own),
+                move |window, cx| {
+                    goes_by_all(cx);
+                    let (list, shown, stage) = (&list, &shown, &stage);
+                    let of = Drawing { list, shown, stage };
+                    let lights = rows::alight(&id, sub, high, &of, window, cx);
+                    tells_shown(&lights, window);
+                    div().h(px(high)).child(lights).into_any_element()
+                },
+                window,
+                cx,
+            );
+            let (is_held, by, shows) = stands(at, cx);
+            let lights = match shows < 1. {
+                true => faded(lights, shows).into_any_element(),
+                false => lights,
+            };
+            let lights = place(lights, (0., placed.top, high), by, window, cx);
+            match is_held {
+                true => lifted.push(lights),
+                false => drawn.push(lights),
+            }
+        }
+        for at in near {
+            let placed = &self.shown.lines[at];
+            let left = self.shown.left_of(placed);
+            let (list, shown, stage) = (self.list.clone(), self.shown.clone(), self.stage.clone());
+            let height = px(placed.height);
+            let is_pointed = pointed.as_ref() == Some(&self.shown.key(at));
+            // A line stays as it was drawn while the pointer passes over another, and while it tells the same: each
+            // is made again for whatever goes on in any chat, which takes a tenth of what drawing it does. As the list
+            // scrolls it goes along as it was drawn.
+            let of = made_of((
+                &placed.line,
+                placed.height.to_bits(),
+                (self.shown.scope, self.shown.boards),
+                standing(cx),
+                is_pointed,
+            ));
+            let line = sliding_but_for(
+                "sidebar/line",
+                (ElementId::from(self.shown.key(at)), "line"),
+                bounds.size.width - px(left),
+                (of, &own),
+                move |window, cx| {
+                    goes_by_all(cx);
+                    // Each line is known by what it is of, wherever that lies.
+                    let line = draw(&list, &shown, &stage, at, window, cx);
+                    let line = el("div").key(shown.key(at)).child(line);
+                    tells_shown(&line, window);
+                    div().h(height).child(line).into_any_element()
+                },
+                window,
+                cx,
+            );
+            let (is_held, by, shows) = stands(at, cx);
             let line = match shows < 1. {
                 true => faded(line, shows).into_any_element(),
                 false => line,
@@ -464,6 +553,7 @@ impl Element for Lines {
             }
         }
         drawn.extend(lifted);
+        self.stage.borrow_mut().in_sight = in_sight;
         Drawn(drawn)
     }
 

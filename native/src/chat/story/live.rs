@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     chat::Of,
-    customize, format,
+    format,
     kit::{El, el, icon, many, nums, time},
     look::{
         HasLook,
@@ -226,7 +226,7 @@ pub fn head(
 
 /// What it does now as a part of the window by itself.
 fn apart(own: El) -> El {
-    customize::part(own.role("region").says("Working"), "live", 0, true)
+    own.role("region").says("Working")
 }
 
 /// How long something goes on that began at `since`.

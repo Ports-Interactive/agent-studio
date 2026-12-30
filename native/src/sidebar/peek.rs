@@ -11,7 +11,7 @@ use gpui_kit::{
     App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, Pixels, Point, Render,
     SharedString, Task, Window, point, px,
 };
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 /// How long the pointer rests on a row before its chat is told of, and on the next one while one is.
 const RESTS: Duration = Duration::from_millis(520);
@@ -19,11 +19,14 @@ const NEXT: Duration = Duration::from_millis(90);
 /// How long it stays once the pointer left.
 const LEAVES: Duration = Duration::from_millis(60);
 
+/// Where the row of a chat lies now, which goes along as its list scrolls. Nowhere once it is out of sight.
+type Lies = Rc<dyn Fn() -> Option<Bounds<Pixels>>>;
+
 /// The look that shows, over the window, which hears of nothing else.
 #[derive(Default)]
 pub struct Peeks {
     /// The chat, and where its row lies.
-    shows: Option<(SharedString, Bounds<Pixels>)>,
+    shows: Option<(SharedString, Lies)>,
     /// What is about to show, or to go, and the chat of which that is.
     waits: Option<(SharedString, Task<()>)>,
     /// The chat whose row was pressed, which is told of no more until the pointer leaves it.
@@ -89,10 +92,10 @@ pub(super) fn goes_on(cx: &mut App) {
     });
 }
 
-/// The pointer came to rest on the row of a chat, which lies at `row`, or left it.
+/// The pointer came to rest on the row of a chat, or left it. `lies` tells where that is.
 pub(super) fn hovers(
     chat: &SharedString,
-    row: Bounds<Pixels>,
+    lies: impl Fn() -> Option<Bounds<Pixels>> + 'static,
     on: bool,
     window: &mut Window,
     cx: &mut App,
@@ -129,20 +132,22 @@ pub(super) fn hovers(
         }
         return;
     }
-    let frame = cx.model().frame.read(cx);
-    if !look::acts(cx).peek || frame.picking || kit::open_menu(cx).is_some() {
+    if !look::acts(cx).peek || kit::open_menu(cx).is_some() {
         return;
     }
     let rests = if is_open { NEXT } else { RESTS };
     let (about, chat, own) = (chat.clone(), chat.clone(), peeks.downgrade());
     let shows = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(rests).await;
-        let _ = cx.update(|_, cx| {
-            if kit::open_menu(cx).is_some() {
+        let _ = cx.update(|window, cx| {
+            // The list may have taken the row along from under the pointer since.
+            let at = window.mouse_position();
+            let is_there = lies().is_some_and(|row| row.contains(&at));
+            if !is_there || kit::open_menu(cx).is_some() {
                 return;
             }
             let _ = own.update(cx, |peeks, cx| {
-                peeks.shows = Some((chat, row));
+                peeks.shows = Some((chat, Rc::new(lies)));
                 cx.notify();
             });
         });
@@ -151,6 +156,12 @@ pub(super) fn hovers(
 }
 
 impl Peeks {
+    /// The chat it tells of.
+    #[cfg(test)]
+    pub fn tells_of(&self) -> Option<&SharedString> {
+        self.shows.as_ref().map(|(chat, _)| chat)
+    }
+
     fn again<T>(&mut self, _: Entity<T>, cx: &mut Context<Self>) {
         if self.shows.is_some() {
             cx.notify();
@@ -235,13 +246,16 @@ impl Render for Peeks {
         let whole = el("div")
             .key("peek-place")
             .style("position:absolute;inset:0");
-        let shown = self.shows.clone();
-        let Some((own, row)) =
-            shown.and_then(|(chat, row)| Some((Self::draw(&chat, window, cx)?, row)))
-        else {
+        let shown = self.shows.clone().and_then(|(chat, lies)| {
+            let row = lies()?;
+            Some((Self::draw(&chat, window, cx)?, row, lies))
+        });
+        let Some((own, row, lies)) = shown else {
             return whole;
         };
         whole.child(afloat(own, move |own, whole| {
+            // The list is laid out by now, maybe elsewhere than as it was drawn last.
+            let row = lies().unwrap_or(row);
             let (after, before) = (row.right() + px(10.), row.left() - own.width - px(10.));
             let fits = !right && after + own.width < whole.width;
             let left = if fits { after } else { before.max(px(8.)) };

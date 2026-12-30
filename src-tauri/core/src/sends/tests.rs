@@ -1745,6 +1745,7 @@ async fn an_app_that_quits_cuts_its_replies_off_and_one_the_user_stops_is_stoppe
             questions: serde_json::from_value(asked(status)["questions"].clone()).unwrap(),
             plan_approval: None,
             nonblocking: false,
+            asked_at: None,
             response: None,
         },
         draft: None,

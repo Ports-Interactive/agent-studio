@@ -2,7 +2,7 @@
 //! and its row of tools, then under it where a new chat starts and what is left of its account.
 use super::{images::Source, standing::Standing, view::Composer};
 use crate::{
-    comparisons, customize,
+    comparisons,
     frame::{
         self,
         keys::{self, Does},
@@ -321,7 +321,7 @@ impl Composer {
         let own = cx.own();
         let lies = self.lies.clone();
         let whole = el("form.composer").key("composer");
-        customize::part(whole, "composer", 0, true)
+        whole
             .class(&format!("c-{}", own.composer.word()))
             .class_if(self.is_big(), "big")
             .role("form")

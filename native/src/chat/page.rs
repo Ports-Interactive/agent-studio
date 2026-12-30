@@ -15,7 +15,6 @@ use super::{
 use crate::{
     comparisons,
     composer::{self, Composer},
-    customize,
     frame::{self, Fit},
     kit::{El, el, icon, keeps, standing},
     model::{Chat, HasModel, Place, Told, Within, replies::Sends},
@@ -382,8 +381,7 @@ impl Render for ChatPage {
             Some(messages) => {
                 let filling = StyleRefinement::default().size_full();
                 let own = el("div.chat.pages").key("messages/box");
-                customize::part(own, "messages", 0, true)
-                    .put(messages.clone().cached_while(filling, standing(cx)))
+                own.put(messages.clone().cached_while(filling, standing(cx)))
             }
             None if whose::is_gone(&chat, cx) => {
                 let says = el("p").child("This sub-agent is no longer in its chat.");

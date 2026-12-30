@@ -3,8 +3,9 @@
 use crate::{page::Placed, touch::Touch};
 use gpui_kit::{
     AnyView, App, Bounds, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
-    Interactivity, Pixels, SharedString, StatefulInteractiveElement, Window, WindowId,
-    accesskit::{Role, Toggled},
+    Interactivity, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, SharedString,
+    StatefulInteractiveElement, Window, WindowId,
+    accesskit::{Action, Role, Toggled},
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -192,13 +193,21 @@ pub(crate) fn hear(
     placed: Option<Rc<Placed>>,
     pressed: Pressed,
 ) {
+    let down = touch.clone();
+    // Another button that goes down while that one is held is no press of it.
+    own.capture_any_mouse_down(move |event, _, _| {
+        if event.button == MouseButton::Left {
+            down.answers.set(!down.passed.get());
+        }
+    });
     let touch = touch.clone();
     let path = placed.as_ref().map_or(0, |placed| placed.path);
     own.on_click(move |event, window, cx| {
         let by_pointer = matches!(event, ClickEvent::Mouse(_));
-        // One that answers no pointer leaves it to what lies beneath.
+        // One that answers no pointer leaves it to what lies beneath, and so does one that did not as that went
+        // down: it may show by now, under a pointer that pressed what was there before.
         if by_pointer
-            && (touch.passed.get() || placed.as_ref().is_some_and(|placed| !is_told(placed, cx)))
+            && (!touch.answers.get() || placed.as_ref().is_some_and(|placed| !is_told(placed, cx)))
         {
             return;
         }
@@ -209,6 +218,43 @@ pub(crate) fn hear(
             event,
         };
         pressed(&press, window, cx);
+    });
+}
+
+/// Has assistive technology press `touch`'s element by its name while it answers no pointer. It presses in the middle of
+/// what it names, as a pointer would, and that counts though none rests there.
+pub(crate) fn named(own: &mut Interactivity, touch: &Touch, window: &Window) {
+    if !window.is_a11y_active() {
+        return;
+    }
+    let touch = touch.clone();
+    let _ = By(own).on_a11y_action(Action::Click, move |_, window, cx| {
+        let (button, position) = (MouseButton::Left, touch.lies.get().center());
+        let down = MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        let up = MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        };
+        touch.passed.set(false);
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    });
+}
+
+/// Has what `touch`'s element stands in hear nothing of the pointer that goes down on it, while it answers that.
+pub(crate) fn keep(own: &mut Interactivity, touch: &Touch) {
+    let touch = touch.clone();
+    own.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        if !touch.passed.get() {
+            cx.stop_propagation();
+        }
     });
 }
 

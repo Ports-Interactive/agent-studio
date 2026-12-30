@@ -2,21 +2,25 @@
 //! a draft, and a workflow. A row is one button; a small one over its end does the other thing one
 //! does with it.
 mod chat;
+mod face;
 mod flows;
 mod under;
 
-pub(super) use chat::{backs, chat, peg};
+pub(super) use chat::{alight, backs, chat, peg, saying};
+pub use face::{Is, Stands, ago};
 pub(super) use flows::{draft, new_workflow, workflow};
 pub(super) use under::{agent, started_chat, waiting_run, worker};
 
 use super::{
+    alert_text,
     flights::Shared,
     groups, headings,
-    lights::{Light, State},
+    lights::Light,
     list::{List, Shown},
     marks::Uses,
     menus::{Of, open_menu},
     peek,
+    watch::minutes,
 };
 use crate::{
     format,
@@ -27,10 +31,10 @@ use crate::{
     ui::{ModelMark, account_color, asks_menu, pointed},
 };
 use gpui_kit::{
-    App, Entity, FocusHandle, Hsla, InteractiveElement as _, KeyDownEvent, MouseButton,
-    MouseDownEvent, SharedString, StatefulInteractiveElement as _, Window,
+    App, Bounds, Entity, FocusHandle, Hsla, InteractiveElement as _, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, SharedString, StatefulInteractiveElement as _, Window,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 /// What every line is drawn with.
 pub struct Drawing<'a> {
@@ -77,12 +81,12 @@ fn act(
         .says(says)
         .key(key)
         .class("act")
+        .keeps_press()
         .press(move |_, window, cx| {
             // What holds it opens the chat.
             cx.stop_propagation();
             act(window, cx);
         })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// What has a chat that a stop cut off go on from there, in the place of what moves one to History.
@@ -142,20 +146,71 @@ fn signed_of(used: &Used, size: f32, framed: bool, sign: Sign) -> El {
     signed(&used.mark, size, used.account.filter(|_| framed), sign)
 }
 
-/// Has the look go by how the chat of a row or a peg stands: what works by itself steps back, and what is its
-/// reader's turn stands out, in the color of its light until they saw what that is about. One that does
-/// nothing is their turn where it is `listed` among those in use, and as any other elsewhere. History has
-/// none of it: its rows look as they always did.
-fn stands(own: El, light: &Light, listed: bool) -> El {
-    let (class, is) = match light.state {
-        Some(State::Works) if light.aside => return own.class_if(listed, "yours"),
-        Some(State::Works | State::Waits(_)) => return own.class("at-work"),
-        Some(State::Done) => ("yours", "is-done"),
-        Some(State::Asks | State::CutOff | State::Hangs) => ("yours", "is-needs"),
-        Some(State::Failed) => ("yours", "is-bad"),
-        None => return own.class_if(listed, "yours"),
+/// How the chat `id` stands, whose messages `voice` holds, as its row among those in use shows it.
+fn stands(
+    id: &SharedString,
+    voice: &Row,
+    light: &Light,
+    of: &Drawing,
+    window: &Window,
+    cx: &mut App,
+) -> Stands {
+    let Some(is) = Is::of(light, true) else {
+        return Stands::default();
     };
-    own.class(class).class(is)
+    let own = cx.own();
+    let just = just_came(id, is, of, window, cx);
+    let since = {
+        let model = cx.model();
+        let told = light.by.as_ref();
+        let told = told.and_then(|by| model.workspace.read(cx).row(by));
+        let told = told.unwrap_or(voice);
+        match is {
+            Is::Hangs => model.computer.read(cx).waits_since(&told.id),
+            _ => told.stands_since(),
+        }
+    };
+    let since = since.filter(|_| !matches!(is, Is::Works | Is::Waits));
+    let mut stands = Stands {
+        is: Some(is),
+        ago: since.map(|since| ago(cx.now() - since)),
+        just,
+        sub: false,
+        bare: !own.row.print,
+    };
+    // It goes by the minutes where its row says them.
+    if let Some(since) = since.filter(|_| stands.says_since(&own.row.way)) {
+        stands.ago = Some(ago(minutes(cx) - since));
+    }
+    stands
+}
+
+/// A row that is no chat's, as a workflow's, in the color of what it does.
+fn by_light(row: El, light: &Light) -> El {
+    match Is::of(light, false) {
+        Some(is) => row.class(is.class()),
+        None => row,
+    }
+}
+
+/// Whether the chat came to `is` a moment ago, before the eyes of whoever looks at its row: its marks grow in
+/// then. That its reader saw what it came to is nothing that comes, nor what it came to while its row was folded away or
+/// out of sight.
+fn just_came(id: &SharedString, is: Is, of: &Drawing, window: &Window, cx: &App) -> bool {
+    /// As long as what grows in takes, and a frame.
+    const LASTS: Duration = Duration::from_millis(900);
+    let now = cx.background_executor().now();
+    let mut stage = of.stage.borrow_mut();
+    let before = stage.stood.get(id).copied();
+    let came = match before {
+        Some((was, came)) if was == is => came,
+        Some(_) if is != Is::Read && stage.in_sight.contains(id) && !window.was_unseen() => {
+            Some(now)
+        }
+        _ => None,
+    };
+    stage.stood.insert(id.clone(), (is, came));
+    came.is_some_and(|came| now.saturating_duration_since(came) < LASTS)
 }
 
 /// How long something runs since `began`, counted on while it is on screen.
@@ -203,37 +258,47 @@ fn answers(row: El, what: Of, of: &Drawing) -> El {
     })
 }
 
-/// Has a short look at the chat show while the pointer rests on its row.
-fn peeked(row: El, id: &SharedString) -> El {
-    let (id, lies) = (
-        id.clone(),
-        Rc::new(std::cell::Cell::new(Default::default())),
-    );
-    let own = lies.clone();
+/// Has a short look at the chat `id` show while the pointer rests on its row. The list may have taken that along since
+/// it was drawn: it lies where its line does there, known by `listed`.
+fn peeked(row: El, id: &SharedString, listed: Option<(SharedString, &Shared)>) -> El {
+    let (id, listed) = (id.clone(), listed.map(|(key, stage)| (key, stage.clone())));
+    let drawn = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let own = drawn.clone();
     row.lies(move |bounds, _, _| own.set(bounds))
-        .on_hover(move |on, window, cx| peek::hovers(&id, lies.get(), *on, window, cx))
+        .on_hover(move |on, window, cx| {
+            let (listed, drawn) = (listed.clone(), drawn.clone());
+            let lies = move || {
+                let mut lies = drawn.get();
+                if let Some((key, stage)) = &listed {
+                    let [top, bottom] = stage.borrow().in_sight_at(key)?;
+                    lies.origin.y = (top + bottom - lies.size.height) / 2.;
+                }
+                Some(lies)
+            };
+            peek::hovers(&id, lies, *on, window, cx)
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        kit::{self, css},
-        look::{self, Tokens},
+        kit,
+        look::{self, Tokens, ways::Hue},
+        sidebar::lights::State,
         testing::{settle, stage},
     };
-    use gpui_kit::{IntoElement as _, TestAppContext, canvas};
+    use gpui_kit::{IntoElement as _, Rgba, TestAppContext, canvas};
+    use serde_json::json;
     use std::{cell::RefCell, collections::BTreeMap};
 
-    /// What works by itself is as grey as its reader has it, the app's own work beside an idle chat aside. What is
-    /// their turn is white, and a workflow that does nothing is as it always was.
+    /// What works by itself has the ink its reader chose, or all they chose at once, the app's own work beside an
+    /// idle chat aside. What is their turn is white, and a workflow that does nothing is as it always was.
     #[gpui_kit::test]
-    fn names_are_as_grey_as_their_reader_has_them(cx: &mut TestAppContext) {
+    fn names_have_the_inks_their_reader_chose(cx: &mut TestAppContext) {
         const WORKS: Option<State> = Some(State::Works);
         // The name of each, its row, what its chat does, and whether that is listed among those in use.
-        const ROWS: [(&str, &str, Option<State>, bool); 12] = [
-            // It lies under the pointer, which a window of these tests has in its corner.
-            ("pointed", "div.row", WORKS, true),
+        const ROWS: [(&str, &str, Option<State>, bool); 11] = [
             ("works", "div.row", WORKS, true),
             ("waits", "div.row", Some(State::Waits(None)), true),
             ("limited", "div.row", Some(State::Waits(Some(0.5))), true),
@@ -246,9 +311,10 @@ mod tests {
             ("asks below", "div.row.sub", Some(State::Asks), true),
             ("workflow", "div.row", None, false),
         ];
-        let seen: Rc<RefCell<BTreeMap<&str, String>>> = Rc::default();
+        let seen: Rc<RefCell<BTreeMap<&str, Hsla>>> = Rc::default();
         let told = seen.clone();
         let (_, cx) = stage(cx, move |_, cx| {
+            let own = cx.own();
             let rows = ROWS.map(|(name, sign, state, listed)| {
                 let mut light = Light::works();
                 (light.state, light.aside) = (state, name == "aside");
@@ -256,17 +322,19 @@ mod tests {
                 let ink = canvas(
                     |_, _, _| {},
                     move |_, _, window, _| {
-                        let color = window.text_style().color;
-                        told.borrow_mut().insert(name, css(color));
+                        told.borrow_mut().insert(name, window.text_style().color);
                     },
                 );
-                let own = stands(el(sign), &light, listed);
-                own.key(name).child(el("button").put(ink))
+                let stands = Stands {
+                    is: Is::of(&light, listed),
+                    ..Stands::default()
+                };
+                let row = stands.row(el(sign), &own.row.way);
+                row.key(name).child(el("button").put(ink))
             });
             kit::page(cx).children(rows).into_any_element()
         });
         let look = cx.update(|_, cx| cx.look());
-        let half = crate::look::mix(look.text_secondary, look.text_muted, 0.5);
         let Tokens {
             text,
             text_secondary: soft,
@@ -274,21 +342,39 @@ mod tests {
             text_quiet: quiet,
             ..
         } = *look;
-        for (fade, [works, open, below, yours]) in [
-            ("off", [soft, text, muted, soft]),
-            ("little", [half, soft, muted, text]),
-            ("medium", [muted, soft, muted, text]),
-            ("lot", [quiet, soft, quiet, text]),
+        let blue = Rgba::try_from(Hue::Blue.css(crate::look::Mode::Dark))
+            .unwrap()
+            .into();
+        let mixed = |one: Hsla, share: f32, other: Hsla| crate::look::mix(other, one, share);
+        // At work, waiting, open and below another, which goes for all that do either.
+        for (ways, [works, waits, open, below]) in [
+            (json!(["grey"]), [quiet, quiet, soft, quiet]),
+            (json!(["soft"]), [soft, soft, text, muted]),
+            // One that only moves goes over names in a soft white.
+            (json!(["sweep"]), [soft, soft, text, muted]),
+            (json!(["white"]), [text, text, text, soft]),
+            (
+                json!(["grey", "tint", "sweep"]),
+                [
+                    mixed(mixed(blue, 0.55, soft), 0.5, quiet),
+                    mixed(soft, 0.5, quiet),
+                    text,
+                    mixed(mixed(blue, 0.4, muted), 0.5, quiet),
+                ],
+            ),
         ] {
-            cx.update(|_, cx| look::set("row.fade", fade, cx));
+            cx.update(|_, cx| look::set("row.way.work", ways.clone(), cx));
             settle(cx);
-            let asks = if fade == "off" { muted } else { text };
             let own = [
-                soft, works, works, works, open, below, yours, yours, yours, yours, asks, soft,
+                works, waits, waits, open, below, text, text, text, text, text, soft,
             ];
-            let expected = ROWS.iter().zip(own);
-            let expected = expected.map(|((name, ..), color)| (*name, css(color)));
-            assert_eq!(*seen.borrow(), expected.collect(), "{fade}");
+            let seen = seen.borrow();
+            for ((name, ..), due) in ROWS.iter().zip(own) {
+                let (is, due) = (Rgba::from(seen[name]), Rgba::from(due));
+                let off = [is.r - due.r, is.g - due.g, is.b - due.b];
+                let near = off.iter().all(|off| off.abs() < 0.006);
+                assert!(near, "{name} is {is:?} and not {due:?} by {ways}");
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     sidebar::{
-        groups::{Folder, Pinned, Section},
+        groups::{Folder, Kind, Pinned, Section},
         order::Order,
     },
     workflows::Listed,
@@ -91,6 +91,7 @@ fn lay(
         open,
         kept,
         unread: &|row| row.id.starts_with("unread"),
+        saying: &HashSet::from(["says".into()]),
         now: 0,
     }
     .lay();

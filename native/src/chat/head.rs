@@ -4,7 +4,6 @@
 use super::{agent_menu, open_agent_menu, open_chat, open_find};
 use crate::{
     comparisons, composer,
-    customize::{self, Bar},
     frame::{self, At, Fit, keys, to_list, window_keys},
     history,
     kit::{El, Press, el, folder_icon, ib, icon, item, menu, menu_here, typed},
@@ -312,7 +311,8 @@ pub(super) fn head_of_agent(
         .child(more)
         .children(piece("panel", row, window, cx));
     let back = (!tabbed).then(|| to_list(window, cx)).flatten();
-    customize::part(el("header.head").key("chat/head"), "header", 0, true)
+    el("header.head")
+        .key("chat/head")
         .drags_window()
         .children(back.map(reached))
         .child(title)
@@ -370,21 +370,19 @@ fn drawn(
     // Its runs have branches, times and a side panel of their own.
     let of_all = |name: &&String| runs.is_none() || matches!(name.as_str(), "archive" | "more");
     let own = list.iter().filter(of_all);
-    let own: Vec<_> = own
-        .map(|name| (name.clone(), piece(name, row, window, cx)))
+    let own: Vec<El> = own
+        .filter_map(|name| piece(name, row, window, cx))
         .collect();
-    let runs = runs
-        .into_iter()
-        .flatten()
-        .map(|own| ("run".to_owned(), Some(own)));
-    let bar = customize::bar(Bar::Head, runs.chain(own).collect(), cx);
+    let bar = el("div.bar")
+        .children(runs.into_iter().flatten())
+        .children(own);
     let back = (!tabbed).then(|| to_list(window, cx)).flatten();
     let whole = el("header.head").key("chat/head");
     let whole = match tabbed {
         true => whole,
         false => frame::clear(whole, window, cx),
     };
-    customize::part(whole, "header", 0, true)
+    whole
         .drags_window()
         .children(back.map(reached))
         .child(title)

@@ -30,8 +30,8 @@ drew it, with its pictures.
 - **Colors, sizes and spaces are never written in Rust.** They are the sheets' in `native/look`. What only the window has goes into `window.css`. A
   rule of the page's own sheets is changed only for what a browser and the window cannot do alike, with the reason beside it.
 - **The page's words stay.** Names, titles and messages are the owner's choice after five rounds. What the page doesn't have is written as bare.
-- **What a reader can arrange** is a value of `native/src/look/arranged.rs`, read by `cx.own()`, and is shown to Customize by `customize::part`. While
-  "Hold for the original" is held, `cx.own()` gives the original: `look::chosen(cx)` is the reader's own.
+- **What a reader can arrange** is a value of `native/src/look/arranged.rs`, read by `cx.own()`. Customize has it once it is in
+  `native/src/customize/choices.rs`, and the part it is of has to look so in its sample there as well (`native/src/customize/samples`).
 - **Return `El` or `Vec<Child>`, not `AnyElement`.** What is `put` into an element is out of sight of `:has()` and `:nth-child()`, and so is a view of
   its own. Where a parent's look goes by a child's state, say it by a class of the parent.
 - An entity's outermost element needs a `.key` if it answers anything. A key is also the name by which tests find an element.

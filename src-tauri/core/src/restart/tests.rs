@@ -259,6 +259,7 @@ fn asks(status: &str, revision: u64, beside: bool) -> RunEvent {
             questions: serde_json::from_value(asked).unwrap(),
             plan_approval: None,
             nonblocking: beside,
+            asked_at: None,
             response: None,
         },
         draft: None,

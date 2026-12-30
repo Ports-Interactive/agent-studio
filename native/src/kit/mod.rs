@@ -26,23 +26,24 @@ mod words;
 
 pub use afloat::afloat;
 pub use agent_studio_markup::{
-    Child, Computed, El, Hooks, Ink, Press, Title, around, el, el_of, standing, stands_as, svg,
+    Child, Computed, El, Hooks, Ink, Press, Seen, Title, around, at_times, el, el_of, fitted,
+    leave_rooms, rooms_changed, scaled, standing, stands_as, svg, watch_rooms,
 };
 pub use dialog::{Dialog, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
 pub use drawings::{Sign, folder_icon, has_icon, icon, print, signed};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{grip, grip_held};
 pub use kept::{
-    apart, fills, keeps, kept, kept_but_for, slides, slides_but_for, slides_in, sliding,
+    apart, fills, keeps, keeps_in, kept, kept_but_for, slides, slides_but_for, slides_in, sliding,
     sliding_but_for, tells_shown,
 };
 pub use marks::{
-    Tab, Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, soft, state_dot,
-    switch, tabs, tabs_marked, tabs_within, tone,
+    Tab, Tone, css, danger, dot, error, figure, ib, ib_of, in_sight, meter, nums, opt, soft,
+    state_dot, switch, tabs, tabs_marked, tabs_within, tone,
 };
 pub use menu::{Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
 pub use name::name;
-pub use over::{copy, over, tell, tell_with};
+pub use over::{copy, over, tell, tell_undo, tell_with};
 pub use pick::{Choice, pick};
 pub use rich::rich;
 pub use scroll::{
@@ -52,7 +53,7 @@ pub use slider::{follows, slider};
 pub use words::{dollars, many, minus, time, tokens};
 
 use crate::{
-    look::{HasLook, Mode},
+    look::{Arranged, HasLook, Mode},
     ui,
 };
 use gpui_kit::{App, Bounds, ElementId, Pixels};
@@ -61,12 +62,18 @@ use gpui_kit::{App, Bounds, ElementId, Pixels};
 /// those.
 pub fn page(cx: &App) -> El {
     let own = cx.own();
-    el("div.as")
-        .key("window")
+    let calm = !cx.reduce_motion();
+    page_of(&own, cx.look().mode, calm).key("window")
+}
+
+/// The outermost element of a window that is arranged as `own`, in the dark or in the light, where things move
+/// by themselves or not.
+pub fn page_of(own: &Arranged, mode: Mode, calm: bool) -> El {
+    let page = el("div.as")
         .class_if(own.is_pixels(), "px")
         .attr(
             "data-base",
-            match cx.look().mode {
+            match mode {
                 Mode::Dark => "dark",
                 Mode::Light => "light",
             },
@@ -75,15 +82,11 @@ pub fn page(cx: &App) -> El {
         .attr("data-lines", own.lines.word())
         .attr("data-frame", own.frame.word())
         .attr("data-density", own.density.word())
-        .attr(
-            "data-motion",
-            if cx.reduce_motion() { "off" } else { "calm" },
-        )
+        .attr("data-motion", if calm { "calm" } else { "off" })
         .attr("data-side", own.side.at.word())
-        .attr("data-fade", own.row.fade.word())
-        .attr_if(own.row.dim, "data-dim")
-        .attr_if(own.row.lit, "data-lit")
-        .attr("data-panel", own.panel.at.word())
+        .attr("data-panel", own.panel.at.word());
+    let ways = own.row.way.attributes().into_iter();
+    ways.fold(page, |page, (name, words)| page.attr(name, words))
 }
 
 /// Whether the window is drawn in pixels.

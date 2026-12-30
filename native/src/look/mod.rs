@@ -13,6 +13,7 @@ pub mod sheet;
 pub mod themes;
 mod tokens;
 pub mod vars;
+pub mod ways;
 
 pub use arranged::Arranged;
 pub use sheet::Mode;
@@ -46,17 +47,47 @@ pub struct Mine {
     pub look: Value,
 }
 
+/// A part of the window as its reader made it, kept under a name of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Template {
+    /// The part, as Customize calls it.
+    pub part: String,
+    pub id: String,
+    pub name: String,
+    /// What of the part differs from the design's own.
+    pub set: Value,
+}
+
+/// All its reader made of it, which is what a step of Undo goes back to.
+#[derive(Clone, PartialEq)]
+struct Made {
+    own: Rc<Arranged>,
+    /// Their own themes, looks and templates, the newest last. Each step has all of the last two, so they share those that
+    /// stay as they were.
+    themes: Rc<Vec<Theme>>,
+    mine: Rc<Vec<Rc<Mine>>>,
+    templates: Rc<Vec<Rc<Template>>>,
+}
+
+/// A change that can be taken back or done again, by its number: what there was on its other side.
+struct Step {
+    number: u64,
+    made: Made,
+}
+
 /// The look now, and what it follows from.
 struct Shown {
-    own: Rc<Arranged>,
-    /// What shows in its place while the reader looks at the design's own.
-    first: Option<Rc<Arranged>>,
-    /// The reader's own themes and looks, the newest last.
-    themes: Rc<Vec<Theme>>,
-    mine: Rc<Vec<Mine>>,
-    /// What Undo goes back to, the last one first, and Redo on to.
-    past: Vec<Rc<Arranged>>,
-    ahead: Vec<Rc<Arranged>>,
+    now: Made,
+    /// How often the themes were changed.
+    themes_at: u64,
+    /// The changes Undo takes back and those Redo does again, the next one last, and the number of the newest.
+    past: Vec<Step>,
+    ahead: Vec<Step>,
+    newest: u64,
+    /// Something is dragged, whose step is the last of those past, and what Redo had as that began, until it comes to
+    /// something.
+    held: bool,
+    aside: Vec<Step>,
     /// What the system is, which System follows.
     system: Mode,
     /// The same as 1.x's settings say it.
@@ -89,29 +120,34 @@ impl HasLook for App {
     }
 
     fn own(&self) -> Rc<Arranged> {
-        let shown = self.global::<Shown>();
-        shown.first.as_ref().unwrap_or(&shown.own).clone()
+        self.global::<Shown>().now.own.clone()
     }
 }
 
-fn mode_of(appearance: WindowAppearance) -> Mode {
+fn mode_as(appearance: WindowAppearance) -> Mode {
     match appearance {
         WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,
         WindowAppearance::Dark | WindowAppearance::VibrantDark => Mode::Dark,
     }
 }
 
-/// What the device keeps of the look: the arrangement, the reader's themes and their looks. Where it
-/// keeps none yet, what 1.x's settings come to.
-fn read(kept: &BTreeMap<String, String>) -> (Arranged, Vec<Theme>, Vec<Mine>) {
+/// What the device keeps of the look. Where it keeps none yet, what 1.x's settings come to.
+fn read(kept: &BTreeMap<String, String>) -> Made {
     let text = |name: &str| kept.get(name).map(String::as_str);
     let saved = text(arranged::KEPT).and_then(|text| serde_json::from_str::<Value>(text).ok());
     let Some(saved) = saved else {
         let settings = text(appearance::SETTINGS);
         let over = arranged::taken_over(text(appearance::PREFERENCE), settings);
         let themes = Appearance::read(settings).own;
-        return (Arranged::of(&over), themes, Vec::new());
+        return Made {
+            own: Rc::new(Arranged::of(&over)),
+            themes: Rc::new(themes),
+            mine: Rc::default(),
+            templates: Rc::default(),
+        };
     };
+    let beside = text(arranged::BESIDE).and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let beside = beside.unwrap_or_default();
     let list = |name: &str| saved[name].as_array().cloned().unwrap_or_default();
     let mut themes: Vec<Theme> = Vec::new();
     for theme in list("themes").iter().filter_map(Theme::read) {
@@ -128,41 +164,58 @@ fn read(kept: &BTreeMap<String, String>) -> (Arranged, Vec<Theme>, Vec<Mine>) {
         if version < 4 {
             look = arranged::with_context(look);
         }
-        look
+        arranged::with_ways(look)
     };
     let mine = list("mine").into_iter().filter_map(|own| {
-        Some(Mine {
+        Some(Rc::new(Mine {
             id: own["id"].as_str()?.into(),
             name: own["name"].as_str()?.into(),
             look: look_of(&own),
-        })
+        }))
     });
     let look = match version < 2 {
         true => arranged::with_meters(look_of(&saved), text(appearance::SETTINGS)),
         false => look_of(&saved),
     };
-    (Arranged::of(&look), themes, mine.collect())
+    let look = arranged::with_way(look, &beside["way"]);
+    let templates = beside["templates"].as_array().cloned().unwrap_or_default();
+    let templates = templates.into_iter().filter_map(|own| {
+        Some(Rc::new(Template {
+            part: own["part"].as_str()?.into(),
+            id: own["id"].as_str()?.into(),
+            name: own["name"].as_str()?.into(),
+            set: own["set"].clone(),
+        }))
+    });
+    Made {
+        own: Rc::new(Arranged::of(&look)),
+        themes: Rc::new(themes),
+        mine: Rc::new(mine.collect()),
+        templates: Rc::new(templates.collect()),
+    }
 }
 
 /// Shows the look this device keeps in `kept`, its settings by name (the core's
 /// `device_settings`). Called once, before a window opens.
 pub fn init(kept: &BTreeMap<String, String>, keep: Option<Keep>, cx: &mut App) {
     fonts::load_own(cx);
-    let (own, themes, mine) = read(kept);
-    let system = mode_of(cx.window_appearance());
+    let now = read(kept);
+    let own = now.own.clone();
+    let system = mode_as(cx.window_appearance());
     let mode = own.preference().mode(system);
-    let settings = own.appearance(&themes);
+    let settings = own.appearance(&now.themes);
     let tokens = Rc::new(Tokens::new(&settings, mode, cx));
     frame(own.preference(), tokens.mode, cx);
     moves(&own, cx);
-    vars::show(&own, mode, &themes, cx);
+    vars::show(&own, mode, &now.themes, cx);
     cx.set_global(Shown {
-        own: Rc::new(own),
-        first: None,
-        themes: Rc::new(themes),
-        mine: Rc::new(mine),
+        now,
+        themes_at: 0,
         past: Vec::new(),
         ahead: Vec::new(),
+        newest: 0,
+        held: false,
+        aside: Vec::new(),
         scale: tokens.scale,
         system,
         settings,
@@ -187,28 +240,15 @@ pub fn keep_waiting(cx: &mut App) {
 /// What the window does, whatever it looks like: the usual where nothing says otherwise yet.
 pub fn acts(cx: &App) -> arranged::Acts {
     let shown = cx.try_global::<Shown>();
-    shown.map_or_else(|| Arranged::default().acts, |shown| shown.own.acts.clone())
+    shown.map_or_else(
+        || Arranged::default().acts,
+        |shown| shown.now.own.acts.clone(),
+    )
 }
 
-/// The reader's own arrangement, whatever shows in its place for a moment.
+/// The reader's own arrangement.
 pub fn chosen(cx: &App) -> Rc<Arranged> {
-    cx.global::<Shown>().own.clone()
-}
-
-/// Shows the design's own look for as long as it is `on`. What the window does stays the reader's.
-pub fn show_first(on: bool, cx: &mut App) {
-    let shown = cx.global_mut::<Shown>();
-    if shown.first.is_some() == on {
-        return;
-    }
-    shown.first = on.then(|| {
-        Rc::new(Arranged {
-            acts: shown.own.acts.clone(),
-            keys: shown.own.keys.clone(),
-            ..Arranged::default()
-        })
-    });
-    show(cx);
+    cx.global::<Shown>().now.own.clone()
 }
 
 /// The look as 1.x's settings say it, for what goes by those.
@@ -220,29 +260,69 @@ pub fn settings(cx: &App) -> &Appearance {
 /// for Dark, so what it draws with goes by `Tokens::mode` instead.
 pub fn mode(cx: &App) -> Mode {
     let shown = cx.global::<Shown>();
-    shown.own.preference().mode(shown.system)
+    shown.now.own.preference().mode(shown.system)
+}
+
+/// The one `own` would show with.
+pub fn mode_of(own: &Arranged, cx: &App) -> Mode {
+    own.preference().mode(cx.global::<Shown>().system)
 }
 
 /// The reader's own themes.
 pub fn themes(cx: &App) -> Rc<Vec<Theme>> {
-    cx.global::<Shown>().themes.clone()
+    cx.global::<Shown>().now.themes.clone()
 }
 
 /// The looks the reader kept.
-pub fn mine(cx: &App) -> Rc<Vec<Mine>> {
-    cx.global::<Shown>().mine.clone()
+pub fn mine(cx: &App) -> Rc<Vec<Rc<Mine>>> {
+    cx.global::<Shown>().now.mine.clone()
 }
 
-/// Changes the reader's themes, and shows what follows of it.
+/// Changes the reader's themes, which Undo takes back, and shows what follows of it.
 pub fn change_themes(cx: &mut App, change: impl FnOnce(&mut Vec<Theme>)) {
-    change(Rc::make_mut(&mut cx.global_mut::<Shown>().themes));
-    show(cx);
-    keep_soon(cx);
+    changes(cx, |now| change(Rc::make_mut(&mut now.themes)));
 }
 
-pub fn change_mine(cx: &mut App, change: impl FnOnce(&mut Vec<Mine>)) {
-    change(Rc::make_mut(&mut cx.global_mut::<Shown>().mine));
-    cx.refresh_windows();
+/// A number for the reader's own themes as they are now, for what is worked out of them.
+pub fn themes_at(cx: &App) -> u64 {
+    cx.global::<Shown>().themes_at
+}
+
+/// The templates of parts the reader kept.
+pub fn templates(cx: &App) -> Rc<Vec<Rc<Template>>> {
+    cx.global::<Shown>().now.templates.clone()
+}
+
+pub fn change_templates(cx: &mut App, change: impl FnOnce(&mut Vec<Rc<Template>>)) {
+    changes(cx, |now| change(Rc::make_mut(&mut now.templates)));
+}
+
+pub fn change_mine(cx: &mut App, change: impl FnOnce(&mut Vec<Rc<Mine>>)) {
+    changes(cx, |now| change(Rc::make_mut(&mut now.mine)));
+}
+
+/// Changes what the reader made of their own, which Undo takes back.
+fn changes(cx: &mut App, change: impl FnOnce(&mut Made)) {
+    begin(cx);
+    let shown = cx.global_mut::<Shown>();
+    let before = shown.now.clone();
+    change(&mut shown.now);
+    if shown.now != before {
+        shown.ahead.clear();
+        came_from(before, cx);
+    }
+    let_go(cx);
+}
+
+/// Something else is made of it than `before`: what goes by that shows it, and it is kept.
+fn came_from(before: Made, cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    let themes = !Rc::ptr_eq(&before.themes, &shown.now.themes);
+    shown.themes_at += u64::from(themes);
+    match themes || !Rc::ptr_eq(&before.own, &shown.now.own) {
+        true => show(cx),
+        false => cx.refresh_windows(),
+    }
     keep_soon(cx);
 }
 
@@ -250,10 +330,54 @@ pub fn change_mine(cx: &mut App, change: impl FnOnce(&mut Vec<Mine>)) {
 pub fn change(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
     begin(cx);
     drift(cx, change);
+    let_go(cx);
+}
+
+/// All that `does` changes is one step to take back.
+pub fn change_as_one(cx: &mut App, does: impl FnOnce(&mut App)) {
+    let shown = cx.global::<Shown>();
+    let (steps, before) = (shown.past.len(), shown.now.clone());
+    does(cx);
     let shown = cx.global_mut::<Shown>();
-    // One that changes nothing is no step to go back.
-    if shown.past.last().is_some_and(|before| *before == shown.own) {
-        shown.past.pop();
+    shown.past.truncate(steps);
+    if shown.now != before {
+        let number = shown.newest;
+        shown.past.push(Step {
+            number,
+            made: before,
+        });
+    }
+}
+
+/// A way back from the last change, for a line that tells of it and offers that alone.
+pub struct WayBack {
+    number: Option<u64>,
+    back: Box<dyn Fn(&mut App)>,
+}
+
+/// The one from the change that was the last to be made. `back` undoes that one alone where others came after it.
+pub fn way_back(back: impl Fn(&mut App) + 'static, cx: &App) -> WayBack {
+    let last = cx.global::<Shown>().past.last();
+    WayBack {
+        number: last.map(|step| step.number),
+        back: Box::new(back),
+    }
+}
+
+impl WayBack {
+    /// Whether it leads anywhere still: what was taken back already is not to be told of either.
+    pub fn is_there(&self, cx: &App) -> bool {
+        let mut past = cx.global::<Shown>().past.iter();
+        past.any(|step| Some(step.number) == self.number)
+    }
+
+    pub fn take(&self, cx: &mut App) {
+        let last = cx.global::<Shown>().past.last();
+        match last.is_some_and(|step| Some(step.number) == self.number) {
+            true => undo(cx),
+            false if self.is_there(cx) => (self.back)(cx),
+            false => {}
+        }
     }
 }
 
@@ -265,27 +389,54 @@ pub fn set(path: &str, to: impl Into<Value>, cx: &mut App) {
 
 /// Something begins to be dragged: Undo goes back to what is now.
 pub fn begin(cx: &mut App) {
+    let_go(cx);
     let shown = cx.global_mut::<Shown>();
-    shown.past.push(shown.own.clone());
-    shown.ahead.clear();
+    shown.held = true;
+    shown.newest += 1;
+    shown.past.push(Step {
+        number: shown.newest,
+        made: shown.now.clone(),
+    });
 }
 
-/// Nothing came of what began.
+/// It is let go of. Where nothing came of it that is no step to go back, and what was taken back before can still be done
+/// again.
 pub fn let_go(cx: &mut App) {
     let shown = cx.global_mut::<Shown>();
-    if shown.past.last().is_some_and(|before| *before == shown.own) {
+    if !std::mem::take(&mut shown.held) {
+        return;
+    }
+    let aside = std::mem::take(&mut shown.aside);
+    if shown.past.last().is_some_and(|step| step.made == shown.now) {
         shown.past.pop();
+        if shown.ahead.is_empty() {
+            shown.ahead = aside;
+        }
     }
 }
 
-/// Changes it while something is dragged, as `begin` said.
+/// Changes it while something is dragged, as `begin` said. Where that step was taken back meanwhile, or another change
+/// came after it, what is dragged further is a step of its own.
 pub fn drift(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
+    if !cx.global::<Shown>().held {
+        begin(cx);
+    }
+    if put(cx, change) {
+        let shown = cx.global_mut::<Shown>();
+        if !shown.ahead.is_empty() {
+            shown.aside = std::mem::take(&mut shown.ahead);
+        }
+    }
+}
+
+/// Has the window look or do as `change` says, and answers whether that is another way than before.
+fn put(cx: &mut App, change: impl FnOnce(&mut Arranged)) -> bool {
     let shown = cx.global_mut::<Shown>();
-    let before = shown.own.clone();
-    change(Rc::make_mut(&mut shown.own));
-    let now = shown.own.clone();
+    let before = shown.now.own.clone();
+    change(Rc::make_mut(&mut shown.now.own));
+    let now = shown.now.own.clone();
     if before == now {
-        return;
+        return false;
     }
     let mut dragged = Arranged::clone(&before);
     dragged.side.width = now.side.width;
@@ -299,6 +450,7 @@ pub fn drift(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
         false => show(cx),
     }
     keep_soon(cx);
+    true
 }
 
 /// How wide the sidebar is and how large the side panel, which change with every move of the pointer that
@@ -328,10 +480,11 @@ pub fn goes_by_edges(cx: &mut App) {
 /// Has it be as something else keeps it, which is no choice of the reader's to take back.
 pub fn learn(cx: &mut App, change: impl Fn(&mut Arranged)) {
     let shown = cx.global_mut::<Shown>();
-    for own in shown.past.iter_mut().chain(&mut shown.ahead) {
-        change(Rc::make_mut(own));
+    let (past, ahead) = (shown.past.iter_mut(), shown.ahead.iter_mut());
+    for step in past.chain(ahead).chain(&mut shown.aside) {
+        change(Rc::make_mut(&mut step.made.own));
     }
-    drift(cx, change);
+    put(cx, change);
 }
 
 /// Calls `does` whenever the reader's own arrangement may be another.
@@ -345,23 +498,30 @@ pub fn steps(cx: &App) -> (bool, bool) {
     (!shown.past.is_empty(), !shown.ahead.is_empty())
 }
 
+/// Takes the last step back. What is dragged then is let go of as it stands, and its step is the one that goes.
 pub fn undo(cx: &mut App) {
+    let_go(cx);
     let shown = cx.global_mut::<Shown>();
-    if let Some(before) = shown.past.pop() {
-        let now = std::mem::replace(&mut shown.own, before);
-        shown.ahead.push(now);
-        show(cx);
-        keep_soon(cx);
+    if let Some(step) = shown.past.pop() {
+        let before = std::mem::replace(&mut shown.now, step.made);
+        shown.ahead.push(Step {
+            number: step.number,
+            made: before.clone(),
+        });
+        came_from(before, cx);
     }
 }
 
 pub fn redo(cx: &mut App) {
+    let_go(cx);
     let shown = cx.global_mut::<Shown>();
-    if let Some(next) = shown.ahead.pop() {
-        let now = std::mem::replace(&mut shown.own, next);
-        shown.past.push(now);
-        show(cx);
-        keep_soon(cx);
+    if let Some(step) = shown.ahead.pop() {
+        let before = std::mem::replace(&mut shown.now, step.made);
+        shown.past.push(Step {
+            number: step.number,
+            made: before.clone(),
+        });
+        came_from(before, cx);
     }
 }
 
@@ -397,13 +557,13 @@ fn moves(own: &Arranged, cx: &mut App) {
 
 /// The system turned dark or light, which System follows.
 pub fn system_changed(appearance: WindowAppearance, cx: &mut App) {
-    let system = mode_of(appearance);
+    let system = mode_as(appearance);
     let shown = cx.global_mut::<Shown>();
     if shown.system == system {
         return;
     }
     shown.system = system;
-    if shown.own.preference() == Preference::System {
+    if shown.now.own.preference() == Preference::System {
         show(cx);
     }
 }
@@ -424,11 +584,11 @@ pub fn step_zoom(up: Option<bool>, cx: &mut App) {
 
 fn show(cx: &mut App) {
     let (own, shown) = (cx.own(), cx.global::<Shown>());
-    let (themes, scale) = (shown.themes.clone(), shown.scale);
+    let (themes, scale) = (shown.now.themes.clone(), shown.scale);
     if own.preference() == Preference::System {
         // Windows with an appearance of their own hear nothing of the system's.
         cx.set_window_appearance(None);
-        let system = mode_of(cx.window_appearance());
+        let system = mode_as(cx.window_appearance());
         cx.global_mut::<Shown>().system = system;
     }
     let mode = mode(cx);
@@ -448,20 +608,30 @@ fn show(cx: &mut App) {
 
 /// What this device keeps of the look.
 fn kept(shown: &Shown) -> BTreeMap<String, Option<String>> {
-    let look = shown.own.kept();
-    let themes: Vec<_> = shown.themes.iter().map(Theme::write).collect();
-    let mine: Vec<_> = shown
+    let now = &shown.now;
+    let look = now.own.kept().unwrap_or_else(|| json!({}));
+    let themes: Vec<_> = now.themes.iter().map(Theme::write).collect();
+    let mine: Vec<_> = now
         .mine
         .iter()
         .map(|own| json!({"id": own.id, "name": own.name, "look": own.look}))
         .collect();
+    let templates: Vec<_> = now
+        .templates
+        .iter()
+        .map(|own| json!({"part": own.part, "id": own.id, "name": own.name, "set": own.set}))
+        .collect();
+    let beside = json!({ "way": arranged::at(&look, "row.way"), "templates": templates });
     let all = json!({
         "version": VERSION,
-        "look": look.unwrap_or_else(|| json!({})),
+        "look": look,
         "themes": themes,
         "mine": mine,
     });
-    BTreeMap::from([(arranged::KEPT.into(), Some(all.to_string()))])
+    BTreeMap::from([
+        (arranged::KEPT.into(), Some(all.to_string())),
+        (arranged::BESIDE.into(), Some(beside.to_string())),
+    ])
 }
 
 /// Keeps the look a moment later, with what else changes meanwhile.
@@ -676,6 +846,54 @@ mod tests {
         });
     }
 
+    /// A release before 2.0.5 writes the look without what it does not know: that is kept beside, and is there again.
+    #[gpui_kit::test]
+    fn an_earlier_release_loses_nothing_of_the_rows_and_the_templates(cx: &mut TestAppContext) {
+        let start = |texts: &BTreeMap<String, Option<String>>, cx: &mut App| {
+            let texts = texts.iter();
+            let texts = texts.filter_map(|(name, text)| Some((name.clone(), text.clone()?)));
+            init(&texts.collect(), None, cx);
+        };
+        // What such a one makes of it, with another change of its own.
+        let written_by_another = |texts: &mut BTreeMap<String, Option<String>>, row: Value| {
+            let text = texts[arranged::KEPT].clone().unwrap();
+            let mut own: Value = serde_json::from_str(&text).unwrap();
+            own.as_object_mut().unwrap().remove("templates");
+            own["look"] = json!({"corners": "soft"});
+            if !row.is_null() {
+                own["look"]["row"] = row;
+            }
+            texts.insert(arranged::KEPT.into(), Some(own.to_string()));
+        };
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            set("row.way.mark", json!(["edge"]), cx);
+            let own = Rc::new(Template {
+                part: "row".into(),
+                id: "own".into(),
+                name: "Mine".into(),
+                set: json!({"row": {"way": {"mark": ["edge"]}}}),
+            });
+            change_templates(cx, |all| all.push(own.clone()));
+            let mut texts = kept(cx.global::<Shown>());
+            start(&texts, cx);
+            assert_eq!(cx.own().row.way.mark, [ways::Mark::Edge]);
+            written_by_another(&mut texts, Value::Null);
+            start(&texts, cx);
+            assert_eq!(cx.own().corners, arranged::Corners::Soft);
+            assert_eq!(cx.own().row.way.mark, [ways::Mark::Edge]);
+            assert_eq!(*templates(cx), [own]);
+            // What was chosen of the rows there is the last word on them.
+            written_by_another(&mut texts, json!({"lit": false}));
+            start(&texts, cx);
+            assert!(cx.own().row.way.mark.is_empty());
+            // Rows that are as at first again are so at the next start too.
+            set("row.way", json!(ways::Way::first()), cx);
+            start(&kept(cx.global::<Shown>()), cx);
+            assert_eq!(cx.own().row.way, ways::Way::first());
+        });
+    }
+
     #[gpui_kit::test]
     fn undo_takes_a_change_back_and_a_whole_drag_at_once(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -696,17 +914,206 @@ mod tests {
             assert_eq!(steps(cx), (false, true));
             redo(cx);
             assert_eq!(width(cx), 430.);
-            // The design's own shows for a moment, and nothing of the reader's is lost.
-            show_first(true, cx);
-            assert_eq!((width(cx), chosen(cx).panel.width), (400., 430.));
-            show_first(false, cx);
-            assert_eq!(width(cx), 430.);
             // A look is taken on whole, and what the window does stays.
             set("do.enter", "line", cx);
             wear(&(arranged::LOOKS[4].own)(), cx);
             assert!(cx.own().is_pixels());
             assert_eq!(width(cx), 400.);
             assert_eq!(cx.own().acts.enter, arranged::Enter::Line);
+        });
+    }
+
+    fn template(name: &str) -> Rc<Template> {
+        Rc::new(Template {
+            part: "row".into(),
+            id: name.to_lowercase(),
+            name: name.into(),
+            set: json!({}),
+        })
+    }
+
+    /// Whatever comes while something is dragged is in all that can be gone back to and on to, and nothing that is
+    /// dragged is without a step.
+    #[gpui_kit::test]
+    fn what_is_dragged_can_be_taken_back_whatever_happens_meanwhile(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            let width = |cx: &App| cx.own().panel.width;
+            let first = width(cx);
+            learn(cx, |own| own.acts.chime = false);
+            set("corners", "soft", cx);
+            undo(cx);
+            // What something else keeps is another meanwhile.
+            begin(cx);
+            drift(cx, |own| own.panel.width = 480.);
+            learn(cx, |own| own.acts.chime = true);
+            drift(cx, |own| own.panel.width = first);
+            let_go(cx);
+            assert_eq!(steps(cx), (false, true));
+            redo(cx);
+            assert_eq!(cx.own().corners, arranged::Corners::Soft);
+            assert!(cx.own().acts.chime, "nobody chose another");
+            undo(cx);
+            // It is taken back while it is held, and dragged further from there.
+            begin(cx);
+            drift(cx, |own| own.panel.width = 480.);
+            undo(cx);
+            assert_eq!((width(cx), steps(cx)), (first, (false, true)));
+            drift(cx, |own| own.panel.width = 410.);
+            drift(cx, |own| own.panel.width = 420.);
+            let_go(cx);
+            assert_eq!((width(cx), steps(cx)), (420., (true, false)));
+            undo(cx);
+            assert_eq!((width(cx), steps(cx)), (first, (false, true)));
+            redo(cx);
+            assert_eq!(width(cx), 420.);
+            // Something else is chosen while it is held, as by a key.
+            begin(cx);
+            drift(cx, |own| own.panel.width = 430.);
+            set("corners", "square", cx);
+            drift(cx, |own| own.panel.width = 440.);
+            let_go(cx);
+            for (wide, corners) in [
+                (430., arranged::Corners::Square),
+                (430., arranged::Corners::Round),
+                (420., arranged::Corners::Round),
+                (first, arranged::Corners::Round),
+            ] {
+                undo(cx);
+                assert_eq!((width(cx), cx.own().corners), (wide, corners));
+            }
+            assert_eq!(steps(cx), (false, true));
+        });
+    }
+
+    /// What changes nothing leaves what was taken back to be done again.
+    #[gpui_kit::test]
+    fn what_was_taken_back_can_be_done_again_until_something_is_another(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            set("corners", "soft", cx);
+            undo(cx);
+            let there = (false, true);
+            assert_eq!(steps(cx), there);
+            set("corners", "round", cx);
+            wear(&json!({}), cx);
+            change_templates(cx, |_| ());
+            begin(cx);
+            drift(cx, |own| own.panel.width = 400.);
+            let_go(cx);
+            assert_eq!(steps(cx), there);
+            // One that is dragged away and back is where it was.
+            begin(cx);
+            for to in [430., 470., 400.] {
+                drift(cx, |own| own.panel.width = to);
+                assert!(!steps(cx).1, "it is on its way");
+            }
+            let_go(cx);
+            assert_eq!(steps(cx), there);
+            // What something else keeps is no choice of the reader's.
+            learn(cx, |own| own.acts.chime = false);
+            assert_eq!(steps(cx), there);
+            redo(cx);
+            assert_eq!(cx.own().corners, arranged::Corners::Soft);
+            assert!(!cx.own().acts.chime);
+            undo(cx);
+            set("panel.width", 420, cx);
+            assert_eq!(steps(cx), (true, false));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn undo_takes_back_what_was_done_to_templates_looks_and_themes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            let names = |cx: &App| -> Vec<String> {
+                templates(cx).iter().map(|own| own.name.clone()).collect()
+            };
+            for name in ["One", "Two", "Three"] {
+                change_templates(cx, |all| all.push(template(name)));
+            }
+            for gone in ["one", "two"] {
+                change_templates(cx, |all| all.retain(|own| own.id != gone));
+            }
+            assert_eq!(names(cx), ["Three"]);
+            undo(cx);
+            assert_eq!(names(cx), ["Two", "Three"]);
+            undo(cx);
+            assert_eq!(names(cx), ["One", "Two", "Three"]);
+            redo(cx);
+            assert_eq!(names(cx), ["Two", "Three"]);
+            // The window follows a theme that is taken back, as it does any other.
+            let at = themes_at(cx);
+            let theme = Theme {
+                id: "own".into(),
+                name: "Own".into(),
+                ..themes::PRESETS[0].clone()
+            };
+            change_as_one(cx, |cx| {
+                change_themes(cx, |all| all.push(theme));
+                change(cx, |own| own.dark = arranged::Paint::of("own"));
+            });
+            assert_eq!((cx.own().dark.theme.as_str(), themes(cx).len()), ("own", 1));
+            undo(cx);
+            assert!(themes(cx).is_empty() && cx.own().dark.theme != "own");
+            assert_eq!(themes_at(cx), at + 2);
+            assert_eq!(names(cx), ["Two", "Three"]);
+            redo(cx);
+            assert_eq!(themes(cx).len(), 1);
+        });
+    }
+
+    /// A line that offers to take something back takes that back alone, whatever was done since.
+    #[gpui_kit::test]
+    fn what_a_line_offers_to_take_back_is_that_change(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            let names = |cx: &App| -> Vec<String> {
+                templates(cx).iter().map(|own| own.name.clone()).collect()
+            };
+            for name in ["One", "Two"] {
+                change_templates(cx, |all| all.push(template(name)));
+            }
+            let deletes = |id: &'static str, cx: &mut App| {
+                let gone = templates(cx).iter().find(|own| own.id == id).cloned();
+                change_templates(cx, |all| all.retain(|own| own.id != id));
+                let back = move |cx: &mut App| {
+                    change_templates(cx, |all| {
+                        if all.iter().all(|own| own.id != id) {
+                            all.extend(gone.clone());
+                        }
+                    });
+                };
+                way_back(back, cx)
+            };
+            // Both come back, one by its line and the other by Undo.
+            let first = deletes("one", cx);
+            let back = deletes("two", cx);
+            assert!(first.is_there(cx) && back.is_there(cx));
+            back.take(cx);
+            assert_eq!(names(cx), ["Two"]);
+            undo(cx);
+            assert_eq!(names(cx), ["One", "Two"]);
+            // It is back already, and whatever its reader did after that stays, with all that can be done again.
+            let (at, back) = (steps(cx), deletes("one", cx));
+            undo(cx);
+            back.take(cx);
+            assert_eq!((names(cx).len(), steps(cx)), (2, (at.0, true)));
+            for _ in 0..2 {
+                undo(cx);
+            }
+            assert!(!back.is_there(cx));
+            back.take(cx);
+            assert_eq!((names(cx).len(), steps(cx)), (0, (false, true)));
+            for _ in 0..2 {
+                redo(cx);
+            }
+            // Another change came after it, which stays.
+            let back = deletes("one", cx);
+            set("corners", "soft", cx);
+            back.take(cx);
+            assert_eq!(names(cx), ["Two", "One"]);
+            assert_eq!(cx.own().corners, arranged::Corners::Soft);
         });
     }
 }

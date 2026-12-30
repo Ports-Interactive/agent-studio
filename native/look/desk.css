@@ -1,0 +1,78 @@
+/* Customize (desk.js; src/customize): the part one customizes, drawn over chats nobody has, with its templates and its
+   choices beside it. Every color is a token of the look. */
+.as .desk { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / 172px minmax(0, 1fr); background: var(--bg-sidebar); outline: 0; }
+.as .desk h2 { margin: 0; font-size: calc(var(--fs) + 2px); font-weight: 600; } .as .desk h4 { font-size: var(--fs); font-weight: 600; }
+.as .desk-head { grid-column: 1 / 3; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 0 0 16px; } .as .desk-head > .ic { color: var(--text-muted); margin-right: 3px; } .as .desk-head > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as .d-parts { display: flex; flex-direction: column; gap: 1px; min-height: 0; padding: 4px 8px 8px; overflow: hidden auto; scrollbar-width: none; }
+.as .d-parts button { display: flex; align-items: center; gap: 9px; flex: none; height: 31px; padding: 0 8px; border-radius: var(--r2); color: var(--text-secondary); white-space: nowrap; } .as .d-parts button > span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.as .d-parts .ic { color: var(--text-muted); } .as .d-parts button:hover { background: var(--hover); } .as .d-parts [aria-current] { background: var(--selected); color: var(--text); font-weight: 500; } .as .d-parts [aria-current] .ic { color: var(--text); }
+.as .desk-top { grid-column: 1 / 3; display: flex; height: 44px; min-width: 0; } .as .d-side { display: flex; min-width: 0; min-height: 0; } .as .d-side > *, .as .d-side .d-parts, .as .desk-top .desk-head { width: 100%; height: 100%; }
+.as .d-parts .d-apart { margin-top: 11px; } .as .d-touched { width: 6px; height: 6px; border-radius: 99px; background: var(--accent-strong); flex: none; }
+.as .desk-in { position: relative; display: flex; min-width: 0; min-height: 0; margin: 0 7px 7px 0; border-radius: var(--r3); background: var(--bg); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.as .desk-in > .d-stage { flex: 1 1 0; min-width: 0; } .as .desk-in > .d-choices { flex: none; width: 41%; min-width: 330px; max-width: 920px; }
+.as .d-only { flex: 1; min-height: 0; display: flex; justify-content: center; } .as .d-only > .d-choices { width: 100%; max-width: 620px; }
+
+/* ---------- the stage ---------- */
+.as .d-stage { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; background: var(--bg-sidebar); box-shadow: 1px 0 0 var(--line); position: relative; }
+.as :is(.d-stage, .d-choices) > header { display: flex; align-items: center; gap: 4px; flex: none; height: 46px; padding: 0 9px 0 16px; box-shadow: 0 1px 0 var(--line); z-index: 1; } .as .desk h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as .tabs.views { flex: none; background: var(--surface-1); } .as .tabs.views button { gap: 6px; padding: 0 9px; } .as .views .ic { opacity: 0.8; } @container (max-width: 460px) { .as .views .ic { display: none; } }
+.as .d-mid { flex: 1; min-height: 0; display: flex; } .as .d-floor { flex: 1; min-width: 0; position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; background: radial-gradient(var(--border-strong) 0.8px, transparent 1px) 50% 0 / 17px 17px; }
+.as .d-title { display: flex; align-items: center; gap: 4px; width: 100%; height: 100%; min-width: 0; } .as .d-in { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
+/* A part by itself stands in a look of its own. */
+.as.worn { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; place-items: center; padding: 18px 22px 58px; overflow: hidden; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: none; }
+.as.worn > * { background: var(--bg-sidebar); box-shadow: 0 0 0 1px var(--border-hover), var(--shadow-lg); border-radius: var(--r3); overflow: hidden; }
+.as.worn > .side { padding: 0; } .as.worn > .s-list { width: 100%; max-width: 430px; height: 100%; } .as .s-list > .scroll { padding: 8px 8px 12px; } .as.in-shot .s-list > .scroll { overflow: hidden; } .as.in-card .s-list > .scroll { padding: 5px 8px; }
+.as.worn > .side-box { height: 100%; max-width: 100%; } .as.worn > .side-box .side { max-width: 100%; border-radius: inherit; }
+.as.worn > .s-foot { width: 100%; max-width: 320px; }
+.as .s-top { width: 100%; max-width: 860px; min-width: 0; } .as .s-top .main { background: var(--bg); border-radius: var(--r3) var(--r3) 0 0; box-shadow: 0 0 0 1px var(--line); margin: 7px 0 0; min-height: 90px; } .as .s-top .toptabs { padding-top: 5px; } .as .s-top .winkeys { display: none; }
+.as.worn > :is(.s-chat, .s-box, .s-now) { width: 100%; } .as .s-chat { background: var(--bg); } .as.worn > .s-chat { max-height: 100%; } .as .s-chat .col { min-height: 0; justify-content: flex-start; } .as.in-shot .s-chat { overflow: visible; }
+.as .s-box { background: var(--bg); padding: 26px 0 14px; } .as .s-box .below { padding: 0; } .as.in-shot .s-box { padding: 0 0 4px; } .as.in-shot .s-box .col { width: calc(100% - 4px); }
+.as.worn > .s-panel { height: 100%; width: 100%; max-width: 420px; } .as .s-panel .panel { width: 100%; height: 100%; } .as .s-panel { display: grid; background: var(--bg); }
+.as.worn > .s-now { height: 100%; } .as .s-now { display: flex; flex-direction: column; background: var(--bg); } .as .s-now .winkeys { display: none; }
+/* Over the sample: what zooms it, and what one can have happen in it, which stands above that where both have no room beside each other. */
+.as .d-below { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap-reverse; align-items: flex-start; gap: 6px; z-index: 4; pointer-events: none; } .as .d-below > * { pointer-events: auto; } .as .d-below > .cv-tools { position: static; }
+.as .d-plays { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; } .as .d-plays .tabs { padding: 3px; border-radius: var(--r2); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--border-strong); } .as .d-plays .soft { background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--border-strong); } .as .d-plays .soft:hover { background: var(--surface-3); }
+
+/* ---------- the window around the part ---------- */
+.as .scene { position: relative; overflow: hidden; min-height: 0; touch-action: none; cursor: grab; outline-offset: -3px; }
+.as.in-scene { border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-xl); }
+/* Another look is there at once: a window that glides from one to the other is drawn anew with each frame of that. */
+.as:is(.in-scene, .worn, .in-shot) :is(*, *::before, *::after) { transition: none !important; }
+.as .d-floor .w-zoom { display: grid; place-items: center; min-width: calc(var(--fs) * 3.6); } .as .w-zoom > span { width: 100%; line-height: 26px; text-align: center; } .as .cv-tools > i { width: 1px; height: 16px; margin: 0 3px; background: var(--border-strong); }
+
+/* ---------- templates ---------- */
+.as .shot { position: relative; display: block; overflow: hidden; border-radius: 8px; background: var(--bg-sidebar); pointer-events: none; text-align: start; }
+.as .shot.on-page { background: var(--bg); } .as .shot::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border-hover); }
+.as.in-shot { height: auto; background: none; overflow: visible; } .as.in-shot > .s-list { width: 100%; padding: 0; } .as.in-shot > .side { padding: 0; } .as.in-shot > .side-box .side { height: 520px; } .as.in-shot > .side-box .side:not(.rail) { width: 100% !important; } .as.in-shot > .s-foot { width: 100%; }
+.as.in-shot > .side-box { width: 100%; } .as.in-shot :is(.verb, .look-in) { animation: none !important; } .as.in-shot.whole { background: var(--bg-sidebar); } .as.in-shot > .win { height: 800px; }
+.as .keep-it { flex: none; margin-left: 2px; }
+.as .d-large { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); align-content: start; gap: 18px 16px; padding: 8px 16px 24px; }
+.as .large-box { position: relative; display: grid; } .as .large-one { display: grid; align-content: start; gap: 7px; color: var(--text-secondary); text-align: start; } .as .large-one b { font-weight: 500; } .as .large-one:hover, .as .large-one[aria-pressed='true'] { color: var(--text); } .as .large-one .shot { width: 100%; border-radius: var(--r3); } .as .large-one:hover .shot::after { box-shadow: inset 0 0 0 1px var(--text-muted); } .as .large-one[aria-pressed='true'] .shot { box-shadow: 0 0 0 2px var(--accent-strong); }
+.as .large-one b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .large-box.mine b { margin-right: 52px; }
+.as .tp-x { position: absolute; top: -3px; right: 0; width: 24px; height: 24px; opacity: 0; pointer-events: none; } .as .tp-x.tp-name { right: 25px; } .as .large-box:hover .tp-x, .as .tp-x:focus-visible { opacity: 1; pointer-events: auto; }
+.as .d-choices { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; background: var(--bg); } .as .halves-of { flex: none; padding: 9px 12px 6px; }
+
+/* ---------- choices ---------- */
+.as .choice-tabs { flex: none; padding: 9px 12px 7px; overflow: auto hidden; scrollbar-width: none; } .as .choice-tabs .tabs { flex: none; } .as .choice-tabs .tabs button { padding: 0 8px; }
+.as .choice-in { display: grid; align-content: start; gap: 18px; padding: 6px 16px 24px; position: relative; } .as .choice-in > .switch { margin: -6px 0; } .as .d-only .choice-in { padding-top: 16px; }
+.as .d-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } .as .d-cards.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .as .d-cards.pics-cards { grid-template-columns: repeat(auto-fill, minmax(92px, 130px)); }
+@container (min-width: 620px) { .as .d-cards:not(.pics-cards) { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); } .as .knobs { max-width: 560px; } }
+@container (min-width: 760px) { .as .d-cards:not(.pics-cards) { grid-template-columns: repeat(auto-fill, minmax(206px, 1fr)); } } @container (min-width: 880px) { .as .d-cards:not(.pics-cards) { grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); } }
+.as .card-way { position: relative; display: grid; align-content: start; gap: 6px; padding: 5px; border-radius: 11px; background: var(--surface-1); color: var(--text-secondary); font-size: var(--fs-s); text-align: start; transition: background-color 0.12s; } .as .card-way:hover { background: var(--surface-2); color: var(--text); }
+.as .card-way .d-cap { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; padding: 0 4px; line-height: 1.3; } .as .card-way > .pic { justify-self: center; width: 72px; margin-top: 4px; }
+.as .card-way[aria-pressed='true'] { color: var(--text); font-weight: 500; box-shadow: inset 0 0 0 1.5px var(--accent-strong); }
+.as .d-tick { display: grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--border-hover); color: transparent; } .as .d-tick .ic { stroke-width: 3.2; } .as [aria-pressed='true'] .d-tick { background: var(--accent); box-shadow: none; color: var(--accent-fg); }
+.as .d-chips { display: flex; flex-wrap: wrap; gap: 6px; } .as .d-chips button { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 11px; border-radius: var(--r2); background: var(--surface-1); color: var(--text-secondary); } .as .d-chips button:hover { background: var(--surface-3); color: var(--text); } .as .d-chips :is([aria-pressed='true'], [aria-checked='true']) { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-border); } .as .d-chips .ic { opacity: 0.8; } .as .d-chips .held { box-shadow: 0 0 0 1px var(--accent-strong), var(--shadow-md); }
+.as .part-of { display: grid; gap: 14px; padding-bottom: 6px; } .as .part-of + .part-of { padding-top: 16px; box-shadow: 0 -1px 0 var(--line); } .as .part-of h4 { color: var(--text); margin: 0; } .as .part-of .switch { margin: -6px 0; }
+.as .part-of .keys-list > legend { color: var(--text); font-weight: 600; } .as .by-name { grid-template-columns: minmax(0, 1fr); } .as .knobs { display: grid; gap: 14px; transition: opacity 0.2s; } .as .knobs.is-off { opacity: 0.45; } .as .knobs .tabs { gap: 3px; } .as .knobs [aria-pressed='true'] { background: var(--selected); color: var(--text); font-weight: 500; }
+.as .d-sets { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; } .as .d-sets button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 11px; border-radius: var(--r2); background: var(--surface-1); color: var(--text-secondary); font-size: var(--fs-s); white-space: nowrap; } .as .d-sets button:hover { background: var(--surface-2); color: var(--text); } .as .d-sets [aria-pressed='true'] { color: var(--text); font-weight: 500; box-shadow: inset 0 0 0 1.5px var(--accent-strong); }
+.as .dots5 { display: flex; flex: none; gap: 4px; } .as .dots5 i { flex: none; width: 9px; height: 9px; border-radius: 99px; } .as .d-sets span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.as .hues { display: grid; gap: 3px; } .as .hues > div { display: grid; grid-template-columns: 68px minmax(0, 1fr); align-items: center; } .as .hues > div > span { color: var(--text-secondary); } .as .hues p { display: flex; justify-content: space-between; max-width: 400px; } .as .hues button { display: grid; place-items: center; width: 24px; height: 28px; border-radius: 7px; } .as .hues button i { width: 14px; height: 14px; border-radius: 99px; } .as .hues button:hover { background: var(--hover); } .as .hues [aria-pressed='true'] { box-shadow: inset 0 0 0 1.5px var(--text); }
+
+/* A narrow window: the parts in a row above, the sample over its choices. */
+.as[data-low] .desk { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); } .as[data-low] :is(.desk-head, .desk-top) { grid-column: 1; } .as[data-low] .d-side { height: 39px; } .as[data-low] .d-parts { flex-direction: row; padding: 0 10px 8px; overflow: auto hidden; } .as[data-low] .d-parts button { padding: 0 10px; } .as[data-low] .d-parts .d-apart { margin: 0; }
+.as[data-low] .desk-in { flex-direction: column; margin-left: 7px; } .as[data-low] .desk-in > .d-stage { flex: 55 1 0; box-shadow: none; } .as[data-low] .desk-in > .d-choices { flex: 45 1 0; width: auto; max-width: none; box-shadow: 0 -1px 0 var(--line); }
+.as[data-low] .desk-in > .d-choices { min-width: 0; }
+/* Too low for both: one goes down from the sample to its choices. */
+.as[data-short] .desk-in { overflow: hidden auto; } .as[data-short] .desk-in > .d-stage { flex: none; height: 196px; } .as[data-short] .desk-in > .d-choices { flex: none; height: 240px; }
+.as[data-phone] .desk-head { gap: 2px; padding-left: 10px; } .as .desk-head.tight { gap: 0; } .as .desk-head.tight .ib { width: 30px; } .as[data-phone] .desk-head > :not(b):not(.gap) { flex: none; } .as[data-phone] .desk-head > .ic, .as[data-phone] .desk-head .soft > span { display: none; } .as[data-phone] .desk-head .soft { padding: 0 8px; } .as[data-phone] .d-stage > header { padding-left: 11px; } .as[data-phone] .d-stage h2 { font-size: var(--fs); }

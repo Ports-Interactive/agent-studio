@@ -14,7 +14,8 @@ use crate::{
     comparisons, composer,
     format::{self, Millis},
     model::{
-        Event, HasModel, Model, ReplyTold, Row, Stamp, Status, Told, asks_the_user, limits, new_id,
+        Clock, Event, HasModel, Model, ReplyTold, Row, Stamp, Status, Told, asks_the_user, limits,
+        new_id,
         started::{self, Standing, Starters},
     },
     settings::{Tells, tells_of},
@@ -29,6 +30,8 @@ use std::{
 
 /// The least time between two looks at every chat, however fast replies report.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// How often a row says anew how long ago something was, which goes by minutes.
+const MINUTES: Duration = Duration::from_secs(15);
 /// How often the relay hears which chat the user reads, whose alerts their phone then leaves out.
 const LEASE_EVERY: Duration = Duration::from_secs(5);
 
@@ -48,6 +51,8 @@ pub struct Watch {
     completed: HashMap<SharedString, SharedString>,
     /// The running replies whose agent called a question tool that has yet to say its question.
     asking: HashSet<SharedString>,
+    /// The time by which rows say since when something is so.
+    minutes: Entity<Clock>,
     pending: usize,
     /// All that waits for the user, told apart from the rest so that nothing else is drawn as it changes.
     waiting: Entity<Waiting>,
@@ -57,6 +62,8 @@ pub struct Watch {
     reading: Option<SharedString>,
     /// The chats on screen, in front or not.
     shown: Vec<SharedString>,
+    /// Customize lies over all of the window, and none is.
+    covered: bool,
     view: SharedString,
     revision: u64,
     /// A look that waits for its turn, and whether another was asked for since.
@@ -85,6 +92,12 @@ pub fn watch(cx: &mut App) -> Entity<Watch> {
     watch
 }
 
+/// The time now, for what is drawn by the minutes that passed: it is drawn again a few times in each.
+pub fn minutes(cx: &mut App) -> Millis {
+    let minutes = watch(cx).read(cx).minutes.clone();
+    Clock::read(&minutes, cx)
+}
+
 /// Has the chats looked at and their lists drawn again: something told beside them changed, such as
 /// which of them the workflows have started.
 pub fn look_again(cx: &mut App) {
@@ -109,6 +122,8 @@ impl Watch {
             reservations,
             computer,
             nav,
+            clock,
+            frame,
             ..
         } = cx.model().clone();
         // A picture's or a test's clock stands elsewhere than this app's start.
@@ -138,6 +153,13 @@ impl Watch {
             .detach();
         cx.observe(&nav, |watch, _, cx| watch.follow_reader(cx))
             .detach();
+        cx.observe(&frame, |watch, frame, cx| {
+            let covered = frame.read(cx).edit.is_some();
+            if std::mem::replace(&mut watch.covered, covered) != covered {
+                watch.follow_reader(cx);
+            }
+        })
+        .detach();
         let mut watch = Self {
             finished: Finished::new(started),
             alerts: Tracker::new(started),
@@ -147,11 +169,16 @@ impl Watch {
             monitored: HashSet::new(),
             completed: HashMap::new(),
             asking: HashSet::new(),
+            minutes: {
+                let minutes = clock.read(cx).paced(MINUTES);
+                cx.new(|_| minutes)
+            },
             pending: 0,
             waiting: cx.new(|_| Waiting::default()),
             counting: false,
             reading: None,
-            shown: on_screen(nav.read(cx).chat(), cx),
+            shown: on_screen(shown_chat(cx).as_ref(), cx),
+            covered: frame.read(cx).edit.is_some(),
             view: new_id(),
             revision: 0,
             looking: None,
@@ -171,7 +198,7 @@ impl Watch {
     /// away, it shows nobody anything.
     fn reads(&mut self, cx: &mut Context<Self>) {
         let model = cx.model().clone();
-        let shown = on_screen(model.nav.read(cx).chat(), cx);
+        let shown = on_screen(shown_chat(cx).as_ref(), cx);
         let left = std::mem::replace(&mut self.shown, shown.clone());
         if cx.active_window().is_none() {
             // One that was left unseen has its light from now on.
@@ -552,8 +579,7 @@ impl Watch {
             .installation()
             .and_then(|here| here.server);
         let in_front = cx.active_window().is_some() && server != Some(true);
-        let open = model.nav.read(cx).chat().cloned();
-        let reading = open.filter(|_| in_front);
+        let reading = shown_chat(cx).filter(|_| in_front);
         if reading == self.reading {
             return;
         }
@@ -593,6 +619,14 @@ impl Watch {
         })
         .detach();
     }
+}
+
+/// The chat the window shows, if any: none while Customize lies over it.
+fn shown_chat(cx: &App) -> Option<SharedString> {
+    let model = cx.model();
+    let covered = model.frame.read(cx).edit.is_some();
+    let open = model.nav.read(cx).chat().filter(|_| !covered);
+    open.cloned()
 }
 
 /// The chats that are read as the window shows `chat`: every run of a comparison that stands in its place.

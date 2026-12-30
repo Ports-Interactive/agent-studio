@@ -1,16 +1,17 @@
 //! How a box is drawn: its shadows, what fills it, its line, and the corners of the look drawn in
 //! pixels, which GPUI's own boxes have none of.
 use crate::{
-    computed::{Cells, Computed, Layer, Outline, Paint, Round, places, within},
+    computed::{Cells, Computed, Layer, Outline, Paint, Reach, Round, places, within},
     draw::{dots, pulsing_box, round_within, turned_line},
-    glow::glow,
-    motion::pulsing,
+    fade::{Way, fade, one_color},
+    glow::{glow, to_corner},
+    motion::{pulsing, tinted},
     value::{Length, Sum},
 };
 use gpui_kit::{
-    BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla, PathBuilder, Pixels, Point,
-    SharedString, TimedTransformation, TransformationMatrix, Window, checkerboard, fill,
-    linear_color_stop, linear_gradient, outline, point, px, quad, size,
+    BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla, LetterLight, PathBuilder,
+    Pixels, Point, SharedString, TimedTransformation, TransformationMatrix, Window, checkerboard,
+    fill, linear_color_stop, linear_gradient, outline, point, px, quad, size,
 };
 use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
@@ -37,6 +38,38 @@ pub fn in_round<R>(
     ROUND.with_borrow_mut(|round| round.push((bounds, corners)));
     let result = draw();
     ROUND.with_borrow_mut(|round| round.pop());
+    result
+}
+
+/// Draws `draw`, which is laid out elsewhere than it shows in the box `within`, and `times` smaller: `before` says
+/// where what shows at a place lies. The round corners of that box cut it, and none further around: it goes on being
+/// seen as it was drawn as the box is moved among those, or it in the box. The cells of what is around are not its own.
+pub fn seen_from<R>(
+    within: Bounds<Pixels>,
+    before: impl Fn(Point<Pixels>) -> Point<Pixels>,
+    times: f32,
+    draw: impl FnOnce() -> R,
+) -> R {
+    let cells = CELLS.take();
+    let round = ROUND.take();
+    let is_near = |one: Point<Pixels>, other: Point<Pixels>| {
+        let far = (one - other).map(|far| far.abs());
+        far.x < px(0.1) && far.y < px(0.1)
+    };
+    let fills = |around: &Bounds<Pixels>| {
+        is_near(around.origin, within.origin)
+            && is_near(around.bottom_right(), within.bottom_right())
+    };
+    let own = round.iter().filter(|(around, _)| fills(around));
+    let own = own.map(|(bounds, corners)| {
+        let corner = before(bounds.origin);
+        let bounds = Bounds::from_corners(corner, before(bounds.bottom_right()));
+        (bounds, corners.map(|radius| *radius / times))
+    });
+    ROUND.set(own.collect());
+    let result = draw();
+    ROUND.set(round);
+    CELLS.set(cells);
     result
 }
 
@@ -74,7 +107,16 @@ pub fn clipped(
                 bottom_right: cut(own.bottom_right, right, bottom, corners.bottom_right),
                 bottom_left: cut(own.bottom_left, left, bottom, corners.bottom_left),
             };
-            bounds = inside;
+            // One that lies whole in it stays to the last digit, by which its rim is drawn one way or another.
+            let sides = [
+                bounds.left() >= around.left(),
+                bounds.top() >= around.top(),
+                bounds.right() <= around.right(),
+                bounds.bottom() <= around.bottom(),
+            ];
+            if sides.contains(&false) {
+                bounds = inside;
+            }
         }
     });
     (bounds, corners)
@@ -118,11 +160,12 @@ fn lit(color: Hsla, computed: &Computed) -> Hsla {
 
 /// Draws what lies beneath the children of a box.
 pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window) {
-    if !computed.letters.visible {
+    // What colors the letters in it fills no box (`letters_in`).
+    if !computed.letters.visible || computed.on_letters {
         return;
     }
     if let Some(shape) = computed.shape.as_ref().or(computed.clip.as_ref()) {
-        return shaped(computed, shape, bounds, window);
+        return shaped(computed, shape, bounds, bounds, window);
     }
     if let Some(round) = computed.round {
         return rounded(computed, round, bounds, window);
@@ -130,7 +173,7 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
     let corners = radii(computed, bounds);
     if computed.notched && corners != Corners::default() && CELLS.get().is_none() {
         let (seen, corners) = clipped(bounds, corners);
-        return shaped(computed, &notched(seen, corners), seen, window);
+        return shaped(computed, &notched(seen, corners), seen, bounds, window);
     }
     if computed.shadows.iter().any(|shadow| !shadow.inset) {
         drop_shadows(computed, bounds, corners, window);
@@ -150,6 +193,40 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
         let own = quad(bounds, corners, clear, widths, line, BorderStyle::Solid);
         window.paint_quad(own);
     }
+}
+
+/// The light that the letters of an element stand in, where it colors those and not its box, with where that
+/// begins: along the first line of its background, whose place goes by the box.
+pub fn letters_in(computed: &Computed, bounds: Bounds<Pixels>) -> Option<(Pixels, LetterLight)> {
+    let layer = computed.layers.last().filter(|_| computed.on_letters)?;
+    let (long, from) = match layer.size {
+        Some((wide, _)) if wide != Length::Auto => {
+            let long = within(wide, bounds.size.width);
+            (long, within(layer.at.0, bounds.size.width - long))
+        }
+        _ => (bounds.size.width, px(0.)),
+    };
+    let mut colors: SmallVec<[(Hsla, Pixels); 6]> = match &layer.paint {
+        Paint::Plain(color) => SmallVec::from_iter([(*color, px(0.))]),
+        Paint::Linear { stops, .. } => {
+            let placed = places(stops, long.as_f32()).into_iter();
+            placed.map(|(color, at)| (color, long * at)).collect()
+        }
+        _ => return None,
+    };
+    if matches!(layer.paint, Paint::Linear { angle, .. } if (angle - 270.).abs() < 0.1) {
+        colors.reverse();
+        colors.iter_mut().for_each(|(_, at)| *at = long - *at);
+    }
+    let shown = |color: Hsla| lit(tinted(color), computed);
+    colors
+        .iter_mut()
+        .for_each(|(color, _)| *color = shown(*color));
+    let light = LetterLight {
+        colors,
+        ..LetterLight::default()
+    };
+    Some((bounds.left() + from, light))
 }
 
 /// Draws the round that shows of the one color of a box. One that stands still is drawn as one that pulses,
@@ -228,14 +305,32 @@ fn drop_shadows(
     window: &mut Window,
 ) {
     // Where the box fills a round corner of what cuts it, so does its shadow, which would show beyond it.
-    let (_, corners) = clipped(bounds, corners);
+    let own = corners;
+    let (shown, corners) = clipped(bounds, corners);
     let covers = |layer: &Layer| {
         matches!(layer.paint, Paint::Plain(color) if color.a >= 1.) && layer.size.is_none()
     };
-    if computed.layers.iter().any(covers) {
+    if !computed.layers.iter().any(covers) {
+        return window.paint_outer_shadows(bounds, corners, &computed.shadows);
+    }
+    if shown == bounds {
         return window.paint_drop_shadows(bounds, corners, &computed.shadows);
     }
-    window.paint_outer_shadows(bounds, corners, &computed.shadows);
+    // One that goes on beyond what cuts it leaves its own corners there, and one with a firm edge, as a line
+    // around the box, is cut as a box of its own.
+    for shadow in computed.shadows.iter().filter(|own| !own.inset) {
+        if shadow.blur_radius > px(0.) {
+            window.paint_drop_shadows(bounds, corners, std::slice::from_ref(shadow));
+            continue;
+        }
+        let wider = |radius: Pixels| match radius > px(0.) {
+            true => (radius + shadow.spread_radius).max(px(0.)),
+            false => radius,
+        };
+        let shape = bounds.dilate(shadow.spread_radius) + shadow.offset;
+        let (shape, corners) = clipped(shape, own.map(|radius| wider(*radius)));
+        window.paint_quad(gpui_kit::fill(shape, shadow.color).corner_radii(corners));
+    }
 }
 
 /// Where what is in a box lies: within its line and its padding.
@@ -447,6 +542,18 @@ fn paint_in(
                 stops.reverse();
                 stops.iter_mut().for_each(|(_, at)| *at = 1. - *at);
             }
+            // What pulses is a mask, which has one color.
+            if pulsing().is_some()
+                && !repeats
+                && CELLS.get().is_none()
+                && let Some(color) = one_color(&stops)
+            {
+                let way = if across { Way::Across } else { Way::Down };
+                let (seen, corners) = clipped(bounds, corners);
+                return window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+                    fade(way, &stops, lit(color, computed), bounds, corners, window);
+                });
+            }
             // Two colors over all of it are one box, which keeps its corners.
             if let [(from, 0.), (to, 1.)] = stops.as_slice()
                 && !repeats
@@ -565,15 +672,34 @@ fn paint_in(
                 slice(*at, 1., *color, window);
             }
         }
-        Paint::Radial { stops, at } => {
-            let (bounds, corners) = clipped(bounds, corners);
-            let from = point(
-                within(at.0, bounds.size.width),
-                within(at.1, bounds.size.height),
-            );
+        Paint::Radial { stops, at, reach } => {
+            let whole = bounds;
+            let (seen, corners) = clipped(bounds, corners);
+            // One that goes to a corner goes by what of its box shows.
+            let bounds = if *reach == Reach::Corner { seen } else { whole };
+            let (wide, high) = (bounds.size.width, bounds.size.height);
+            let from = point(within(at.0, wide), within(at.1, high));
+            let out = match *reach {
+                Reach::Corner => [to_corner(from, wide, high); 2],
+                Reach::Side => [from.x.min(wide - from.x), from.y.min(high - from.y)],
+                Reach::Of(across, down) => [within(across, wide), within(down, high)],
+            };
             let lit = |(color, at): &(Hsla, Option<Length>)| (lit(*color, computed), *at);
             let stops: Vec<_> = stops.iter().map(lit).collect();
-            glow(bounds, corners, from, &stops, window);
+            let placed = places(&stops, out[0].as_f32());
+            match one_color(&placed).filter(|_| *reach != Reach::Corner) {
+                Some(color) => {
+                    let of = |at: Pixels, side: Pixels| at / side.max(px(f32::EPSILON));
+                    let way = Way::Out {
+                        from: [of(from.x, wide), of(from.y, high)],
+                        reach: [of(out[0], wide), of(out[1], high)],
+                    };
+                    window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+                        fade(way, &placed, color, bounds, corners, window);
+                    });
+                }
+                None => glow(bounds, corners, from, out, &stops, window),
+            }
         }
     }
 }
@@ -924,8 +1050,15 @@ fn paint_row(
     window.paint_quad(fill(bounds, color));
 }
 
-/// Draws a box of another outline than a rounded one, whose shadows and lines follow that.
-fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: &mut Window) {
+/// Draws a box of another outline than a rounded one, whose shadows and lines follow that. `bounds` is what of it
+/// shows, and what its colors go by the `whole` of it.
+fn shaped(
+    computed: &Computed,
+    shape: &Outline,
+    bounds: Bounds<Pixels>,
+    whole: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let scale = window.scale_factor();
     let rows = Rows::of(shape, bounds, scale);
     if let (Some(moves), Some(Paint::Plain(color))) =
@@ -933,12 +1066,12 @@ fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: 
     {
         return rows.pulse(bounds, *color, moves, scale, window);
     }
-    let whole = |length: Pixels| (length.as_f32() * scale).round();
+    let device = |length: Pixels| (length.as_f32() * scale).round();
     let shadow = |shadow: &BoxShadow| {
         (
-            whole(shadow.spread_radius),
-            whole(shadow.offset.x),
-            whole(shadow.offset.y),
+            device(shadow.spread_radius),
+            device(shadow.offset.x),
+            device(shadow.offset.y),
         )
     };
     for own in computed.shadows.iter().filter(|shadow| !shadow.inset) {
@@ -967,7 +1100,9 @@ fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: 
                     }
                 }
             }
-            _ => fill_layer(computed, layer, bounds, Corners::default(), window),
+            _ => window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                fill_layer(computed, layer, whole, Corners::default(), window);
+            }),
         }
     }
     for own in computed.shadows.iter().filter(|shadow| shadow.inset) {
@@ -979,7 +1114,7 @@ fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: 
         return;
     };
     if widths == Edges::all(widths.top) {
-        let hole = rows.grown(-whole(widths.top).max(1.), 0., 0.);
+        let hole = rows.grown(-device(widths.top).max(1.), 0., 0.);
         return rows.paint_around(&hole, line, scale, window);
     }
     let clear = gpui_kit::transparent_black();

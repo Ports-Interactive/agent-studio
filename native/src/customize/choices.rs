@@ -161,9 +161,6 @@ const fn w(word: &'static str) -> Val {
 /// A part of the window: how it looks, and what it does (`Act`).
 pub struct Part {
     pub id: &'static str,
-    pub name: &'static str,
-    /// What it is called on the small drawing of the window.
-    pub short: &'static str,
     pub options: &'static [Choice],
     pub does: &'static [&'static str],
 }
@@ -171,8 +168,6 @@ pub struct Part {
 pub const PARTS: [Part; 9] = [
     Part {
         id: "sidebar",
-        name: "Sidebar",
-        short: "Sidebar",
         options: &[
             Choice::of("Lists", "lists", Kind::Order(Ordered::Lists)),
             pick(
@@ -218,8 +213,6 @@ pub const PARTS: [Part; 9] = [
     },
     Part {
         id: "row",
-        name: "Chat in the list",
-        short: "A chat",
         options: &[
             pick(
                 "Lines",
@@ -243,18 +236,6 @@ pub const PARTS: [Part; 9] = [
             flag("Step of the plan", "row.plan"),
             flag("Running time", "row.time"),
             pick(
-                "Grey at work",
-                "row.fade",
-                &[
-                    (w("off"), "Off"),
-                    (w("little"), "A little"),
-                    (w("medium"), "Medium"),
-                    (w("lot"), "A lot"),
-                ],
-            ),
-            flag("Faded icons at work", "row.dim"),
-            flag("Colored rows", "row.lit"),
-            pick(
                 "Below a chat",
                 "row.subs",
                 &[
@@ -269,15 +250,11 @@ pub const PARTS: [Part; 9] = [
     },
     Part {
         id: "tabs",
-        name: "Tabs above",
-        short: "Tabs",
         options: &[flag("Tabs above", "top.tabs")],
         does: &["row"],
     },
     Part {
         id: "header",
-        name: "Head of the chat",
-        short: "Head",
         options: &[
             Choice::of("Buttons", "head", Kind::Pieces(Bar::Head)),
             flag("Name of the project", "headProject"),
@@ -286,8 +263,6 @@ pub const PARTS: [Part; 9] = [
     },
     Part {
         id: "messages",
-        name: "Messages",
-        short: "Messages",
         options: &[
             pick(
                 "Width",
@@ -357,8 +332,6 @@ pub const PARTS: [Part; 9] = [
     },
     Part {
         id: "composer",
-        name: "Message box",
-        short: "Message box",
         options: &[
             pick(
                 "Shape",
@@ -395,8 +368,6 @@ pub const PARTS: [Part; 9] = [
     },
     Part {
         id: "panel",
-        name: "Side panel",
-        short: "Side panel",
         options: &[
             flag("Open in new chats", "panel.open"),
             pick(
@@ -411,8 +382,6 @@ pub const PARTS: [Part; 9] = [
     },
     Part {
         id: "now",
-        name: "Now",
-        short: "Now",
         options: &[
             pick(
                 "Drawn as",
@@ -427,8 +396,6 @@ pub const PARTS: [Part; 9] = [
     },
     Part {
         id: "footer",
-        name: "Foot of the sidebar",
-        short: "Foot",
         options: &[
             Choice::of("Buttons", "foot", Kind::Pieces(Bar::Foot)),
             pick(
@@ -445,20 +412,6 @@ pub const PARTS: [Part; 9] = [
         does: &[],
     },
 ];
-
-/// The part `id` names, a smaller one of the window by the one it belongs to.
-pub fn part(id: &str) -> &'static Part {
-    let own = match id {
-        "live" => "messages",
-        "limits" => "composer",
-        "lists" => "sidebar",
-        own => own,
-    };
-    PARTS
-        .iter()
-        .find(|part| part.id == own)
-        .unwrap_or(&PARTS[0])
-}
 
 // ---------- what the window does ----------
 /// Something the window does: how it is called among the rest, and by itself beside a part.
@@ -712,6 +665,25 @@ pub const SHAPE: [Choice; 7] = [
         "motion",
         &[(w("off"), "Still"), (w("calm"), "Calm")],
     ),
+];
+
+/// What goes for the whole window and is told of beside no part of it, by where the look keeps it.
+pub const WHOLE: [&str; 15] = [
+    "mode",
+    "dark",
+    "light",
+    "font",
+    "codeFont",
+    "text",
+    "codeText",
+    "leading",
+    "ligatures",
+    "game",
+    "corners",
+    "lines",
+    "frame",
+    "zoom",
+    "motion",
 ];
 
 /// The colors of a theme by the names it keeps them by, those most look for first.

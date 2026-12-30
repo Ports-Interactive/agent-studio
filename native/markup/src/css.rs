@@ -67,12 +67,14 @@ properties! {
     GridColumnStart = "grid-column-start", GridColumnEnd = "grid-column-end",
     OverflowX = "overflow-x", OverflowY = "overflow-y",
     Background = "background", BackgroundSize = "background-size",
-    BackgroundPosition = "background-position", BoxShadow = "box-shadow", Opacity = "opacity", Filter = "filter",
+    BackgroundPosition = "background-position", BackgroundLeft = "background-position-x",
+    BackgroundClip = "background-clip", BoxShadow = "box-shadow", Opacity = "opacity", Filter = "filter",
     RadiusTopLeft = "border-top-left-radius", RadiusTopRight = "border-top-right-radius",
     RadiusBottomRight = "border-bottom-right-radius", RadiusBottomLeft = "border-bottom-left-radius",
     CornerShape = "corner-shape", Shape = "border-shape", ClipPath = "clip-path", Mask = "mask",
     OutlineWidth = "outline-width", OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Translate = "translate", Scale = "scale", Rotate = "rotate", Transform = "transform",
+    TransformOrigin = "transform-origin",
     Transition = "transition", Animation = "animation", AnimationDelay = "animation-delay",
     AnimationName = "animation-name", AnimationTiming = "animation-timing-function",
     Content = "content", Container = "container-type", ScrollbarWidth = "scrollbar-width",
@@ -487,6 +489,7 @@ fn of_a_page(name: &str) -> bool {
         "appearance"
             | "-webkit-appearance"
             | "-webkit-box-orient"
+            | "-webkit-text-fill-color"
             | "-webkit-user-select"
             | "-webkit-box-decoration-break"
             | "box-decoration-break"
@@ -506,7 +509,6 @@ fn of_a_page(name: &str) -> bool {
             | "scroll-snap-type"
             | "shape-rendering"
             | "touch-action"
-            | "transform-origin"
             | "transition-delay"
             | "border-collapse"
     )

@@ -1,5 +1,5 @@
 //! The letters of the window, of the chat and of code: those the app brings, and any other this computer has.
-use super::{choices::Letters, draw::choice, studio::Studio};
+use super::{bench::Bench, choices::Letters, draw::choice};
 use crate::{
     kit::{Choice, El, el, pick},
     look::{self, arranged::Arranged, fonts::BUNDLED, vars::stack},
@@ -64,7 +64,7 @@ impl Letters {
     }
 }
 
-impl Studio {
+impl Bench {
     /// Asks this computer for its letters, once.
     fn read_letters(&mut self, cx: &mut Context<Self>) {
         if self.reads_letters {

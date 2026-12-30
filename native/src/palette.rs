@@ -70,6 +70,8 @@ struct Found {
     mark: Mark,
     /// Listed only once something is looked for.
     deep: bool,
+    /// It changes the look, which Customize goes on showing.
+    of_look: bool,
     run: Run,
 }
 
@@ -89,6 +91,7 @@ impl Found {
             keys: SharedString::default(),
             mark: Mark::Icon(icon),
             deep: false,
+            of_look: false,
             run: Rc::new(run),
         }
     }
@@ -105,6 +108,11 @@ impl Found {
 
     fn deep(mut self) -> Self {
         self.deep = true;
+        self
+    }
+
+    fn of_look(mut self) -> Self {
+        self.of_look = true;
         self
     }
 
@@ -322,16 +330,13 @@ fn everything(cx: &mut App) -> Vec<Found> {
     let does = |name: &'static str, icon, act: fn(&mut Window, &mut App)| {
         Found::new("Do", name, icon, move |_, window, cx| act(window, cx))
     };
-    all.push(does("Customize the window", "paintbrush", |_, cx| {
+    let window = does("Customize the window", "paintbrush", |_, cx| {
         frame::customize("", cx)
-    }));
-    all.push(does(
-        "Customize what it does",
-        "mouse-pointer-2",
-        |_, cx| {
-            frame::customize("do", cx);
-        },
-    ));
+    });
+    let acts = does("Customize what it does", "mouse-pointer-2", |_, cx| {
+        frame::customize("do", cx);
+    });
+    all.extend([window.of_look(), acts.of_look()]);
     all.push(does("Plan first", "list-checks", |_, cx| {
         composer::toggle_plan(cx);
     }));
@@ -375,17 +380,18 @@ fn everything(cx: &mut App) -> Vec<Found> {
             stops::ask_to_restart(cx);
         }));
     }
-    all.push(does("Top tabs", "app-window", |_, cx| {
+    let tabs = does("Top tabs", "app-window", |_, cx| {
         let on = cx.own().top.tabs;
         look::set("top.tabs", !on, cx);
-    }));
+    });
+    all.push(tabs.of_look());
     for own in &LOOKS {
         let wears = own.own;
         let name = format!("Look: {}", own.name);
         let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| {
             look::wear(&wears(), cx)
         });
-        all.push(own.deep());
+        all.push(own.deep().of_look());
     }
     for own in look::mine(cx).iter() {
         let wears = own.look.clone();
@@ -393,7 +399,7 @@ fn everything(cx: &mut App) -> Vec<Found> {
         let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| {
             look::wear(&wears, cx)
         });
-        all.push(own.deep());
+        all.push(own.deep().of_look());
     }
     all
 }
@@ -468,10 +474,16 @@ impl Palette {
         let Some(own) = self.found.get(at).map(|at| &self.all[*at]) else {
             return;
         };
-        let run = own.run.clone();
+        let (run, of_look) = (own.run.clone(), own.of_look);
         shut(cx);
         // Once the field is gone and gave the keyboard back.
-        window.defer(cx, move |window, cx| run(apart, window, cx));
+        window.defer(cx, move |window, cx| {
+            // Anything else shows on the page, or over it.
+            if !of_look && cx.model().frame.read(cx).edit.is_some() {
+                crate::customize::close(cx);
+            }
+            run(apart, window, cx);
+        });
     }
 
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> El {

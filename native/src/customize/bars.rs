@@ -1,19 +1,18 @@
-//! The bars of the window, made of the buttons their reader chose: which there are, and how one is dragged
-//! into another place or bar, or out of its own, while the part it is in is being customized. A press still
-//! does what it does.
-use super::parts;
+//! The bars of the window, made of the buttons their reader chose: which there are, and how those are chosen and put
+//! in order, as chips of which a press puts one into its bar or takes it out, and a drag moves one among the others.
+use super::{bench::Bench, draw::choice};
 use crate::{
-    kit::{El, el, icon},
+    kit::{El, el, follows, icon},
     look::{
-        self, HasLook,
+        self,
         arranged::{Arranged, Meters},
     },
 };
 use gpui_kit::{
-    App, AppContext as _, Bounds, Entity, Global, InteractiveElement as _, MouseButton,
-    MouseDownEvent, Pixels, Point, px,
+    App, Bounds, Context, InteractiveElement as _, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, SharedString, StatefulInteractiveElement as _,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Bar {
@@ -23,24 +22,12 @@ pub enum Bar {
 }
 
 impl Bar {
-    pub(super) const ALL: [Self; 3] = [Self::Head, Self::Tools, Self::Foot];
-
-    /// How the look and the sheets call it.
-    pub(super) fn word(self) -> &'static str {
+    /// How the look calls it.
+    fn word(self) -> &'static str {
         match self {
             Self::Head => "head",
             Self::Tools => "tools",
             Self::Foot => "foot",
-        }
-    }
-
-    /// The bar that is arranged with the part `id` of the window.
-    pub(super) fn of_part(id: &str) -> Option<Self> {
-        match id {
-            "header" => Some(Self::Head),
-            "composer" => Some(Self::Tools),
-            "footer" => Some(Self::Foot),
-            _ => None,
         }
     }
 
@@ -126,294 +113,251 @@ pub(super) fn called(id: &str) -> (&'static str, &'static str) {
     known(id).map_or(("", "minus"), |piece| (piece.name, piece.icon))
 }
 
-/// The buttons that `bar` could have and has not.
-pub(super) fn missing(bar: Bar, own: &Arranged) -> Vec<&'static str> {
-    let has = bar.pieces(own);
-    let fits = PIECES
-        .iter()
-        .filter(|piece| piece.of.contains(&bar) && piece.id != "gap");
-    fits.map(|piece| piece.id)
-        .filter(|id| !has.iter().any(|own| own == id))
-        .collect()
-}
-
-// ---------- one that is dragged ----------
-/// How far a button is dragged before it moves.
-const FIRM: f32 = 5.;
-
-/// A button that is held, and where it would go.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Drag {
-    pub piece: String,
-    /// The bar it comes of, none for one that shows nowhere yet.
-    pub from: Option<Bar>,
-    start: Point<Pixels>,
-    pub at: Point<Pixels>,
-    pub moved: bool,
-    /// The bar it is over, with the button it would stand before there.
-    pub to: Option<(Bar, Option<String>)>,
-}
-
-#[derive(Default)]
-pub(super) struct Held(pub Option<Drag>);
-
-struct Shared(Entity<Held>);
-
-impl Global for Shared {}
-
-pub(super) fn held(cx: &mut App) -> Entity<Held> {
-    if !cx.has_global::<Shared>() {
-        let held = cx.new(|_| Held::default());
-        cx.set_global(Shared(held));
-    }
-    cx.global::<Shared>().0.clone()
-}
-
-/// Where a button lies, in which bar.
-type Lie = (Bar, String, Bounds<Pixels>);
-
-thread_local! {
-    /// Where the bars lie, and the buttons in them, while they can be moved.
-    static BARS: RefCell<Vec<(Bar, Bounds<Pixels>)>> = RefCell::default();
-    static LIE: RefCell<Vec<Lie>> = RefCell::default();
-}
-
-/// The button `piece` is pressed at `at`, and may be dragged from there.
-pub(super) fn hold(piece: &str, from: Option<Bar>, at: Point<Pixels>, cx: &mut App) {
-    let piece = piece.to_owned();
-    held(cx).update(cx, |held, cx| {
-        held.0 = Some(Drag {
-            piece,
-            from,
-            start: at,
-            at,
-            moved: false,
-            to: None,
-        });
-        cx.notify();
-    });
-}
-
 /// Whether `piece` stands above the buttons of its bar, in a row of its own: so do the computer's meters in full.
 pub fn is_above(piece: &str, own: &Arranged) -> bool {
     piece == "meters" && own.meters == Meters::Full
 }
 
-/// The bar at `at`, a little around it too, with the button that comes after there.
-fn place_at(piece: &str, at: Point<Pixels>, own: &Arranged) -> Option<(Bar, Option<String>)> {
-    let fits = known(piece)?.of;
-    let there = |own: &Bounds<Pixels>| {
-        at.x >= own.left() - px(34.)
-            && at.x <= own.right() + px(34.)
-            && at.y >= own.top() - px(26.)
-            && at.y <= own.bottom() + px(26.)
-    };
-    let bar = BARS.with_borrow(|bars| {
-        let bar = bars
-            .iter()
-            .find(|(bar, own)| fits.contains(bar) && there(own));
-        bar.map(|own| own.0)
-    })?;
-    // One that stands above the others stays among them where it was, or comes first.
-    if is_above(piece, own) {
-        let all = bar.pieces(own);
-        let after = all
-            .iter()
-            .position(|other| other == piece)
-            .map_or(0, |at| at + 1);
-        return Some((bar, all.get(after).cloned()));
-    }
-    let next = LIE.with_borrow(|all| {
-        let others = || {
-            let others = bar.pieces(own).iter().filter(|id| *id != piece);
-            others.filter_map(|id| all.iter().find(|own| own.0 == bar && own.1 == *id))
-        };
-        // A bar can take several lines: the pointer is on the one nearest to it.
-        let far = |own: &Lie| (own.2.center().y - at.y).abs().as_f32();
-        let line = others()
-            .min_by(|one, other| far(one).total_cmp(&far(other)))?
-            .2;
-        let after = |own: &&Lie| {
-            let beside = own.2.bottom() > line.top() && own.2.center().x >= at.x;
-            own.2.top() >= line.bottom() || beside
-        };
-        others().find(after).map(|own| own.1.clone())
-    });
-    Some((bar, next))
+/// All that `bar` can have: what it has as that stands there, and before what stands at its end what it has not.
+pub(super) fn all_of(bar: Bar, own: &Arranged) -> Vec<&'static str> {
+    let has = bar.pieces(own);
+    let mut all: Vec<&'static str> = has.iter().filter_map(|id| Some(known(id)?.id)).collect();
+    let fits = PIECES.iter().filter(|piece| piece.of.contains(&bar));
+    let more: Vec<&'static str> = (fits.map(|piece| piece.id))
+        .filter(|id| !all.contains(id))
+        .collect();
+    let at = all.iter().position(|id| *id == "gap").unwrap_or(all.len());
+    all.splice(at..at, more);
+    all
 }
 
-pub(super) fn drag_to(at: Point<Pixels>, cx: &mut App) {
-    let arranged = look::chosen(cx);
-    held(cx).update(cx, |held, cx| {
-        let Some(own) = &mut held.0 else { return };
-        let (x, y) = ((at.x - own.start.x).as_f32(), (at.y - own.start.y).as_f32());
-        if !own.moved && x.hypot(y) < FIRM {
+/// How far a chip is dragged before it moves.
+const FIRM: f32 = 5.;
+
+/// A chip that is held.
+struct Held {
+    id: &'static str,
+    from: Point<Pixels>,
+    moved: bool,
+}
+
+/// The chips of a bar, in the order they stand in while one chooses among them: one that is put in or taken out stays
+/// where it is.
+#[derive(Default)]
+pub(super) struct Chips {
+    of: Option<Bar>,
+    list: Vec<&'static str>,
+    held: Option<Held>,
+    /// The press that ends a drag does nothing else.
+    dropped: bool,
+    lies: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
+}
+
+impl Chips {
+    /// Those of `list` that `bar` has, as they stand in it.
+    fn on(list: &[&'static str], has: &[String]) -> Vec<String> {
+        let own = list.iter().filter(|id| has.iter().any(|own| own == *id));
+        own.map(|id| (*id).to_owned()).collect()
+    }
+
+    /// The chips of `bar` in their order.
+    fn stand(&mut self, bar: Bar, own: &Arranged) -> Vec<&'static str> {
+        let has = bar.pieces(own);
+        let known: Vec<&String> = has.iter().filter(|id| known(id).is_some()).collect();
+        let same = self.of == Some(bar) && Self::on(&self.list, has).iter().eq(known);
+        if !same && self.held.is_none() {
+            (self.of, self.list) = (Some(bar), all_of(bar, own));
+        }
+        self.list.clone()
+    }
+
+    /// The one that is held stays where it is, whoever lets go of it later.
+    pub(super) fn let_go(&mut self) {
+        self.held = None;
+    }
+
+    /// Moves the chip `id` to the place `to` of the others.
+    fn move_to(&mut self, id: &'static str, to: usize) -> bool {
+        let Some(from) = self.list.iter().position(|own| *own == id) else {
+            return false;
+        };
+        let to = to.min(self.list.len() - 1);
+        if from == to {
+            return false;
+        }
+        let own = self.list.remove(from);
+        self.list.insert(to, own);
+        true
+    }
+}
+
+/// Has `bar` hold those of `list` it has, in the order of that.
+fn arrange(bar: Bar, list: &[&'static str], cx: &mut App) {
+    look::change(cx, |own| {
+        let pieces = bar.pieces_mut(own);
+        *pieces = Chips::on(list, pieces);
+    });
+}
+
+/// Puts the button `id` into `bar`, where it stands in `list`, or takes it out.
+fn turn(bar: Bar, id: &'static str, list: &[&'static str], cx: &mut App) {
+    look::change(cx, |own| {
+        let pieces = bar.pieces_mut(own);
+        match pieces.iter().any(|own| own == id) {
+            true => pieces.retain(|own| own != id),
+            false => {
+                pieces.push(id.into());
+                *pieces = Chips::on(list, pieces);
+            }
+        }
+    });
+}
+
+impl Bench {
+    /// The chip that is held takes the place of the one at `at`.
+    fn chip_passes(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(held) = &mut self.chips.held else {
+            return;
+        };
+        let far = (at - held.from).map(|far| far.as_f32());
+        let is_far = far.x.hypot(far.y) >= FIRM;
+        if !held.moved && !is_far {
             return;
         }
-        own.moved = true;
-        own.at = at;
-        own.to = place_at(&own.piece, at, &arranged);
-        cx.notify();
-    });
-}
-
-/// The button is let go of: it goes where it is, out of its bar where that is none, or was only pressed.
-pub(super) fn drop_it(cx: &mut App) {
-    let held = held(cx);
-    let own = held.update(cx, |held, cx| {
-        cx.notify();
-        held.0.take()
-    });
-    let Some(Drag {
-        piece, from, to, ..
-    }) = own.filter(|own| own.moved)
-    else {
-        return;
-    };
-    match to {
-        Some((bar, before)) => put(&piece, bar, before.as_deref(), cx),
-        None if from.is_some() => take_away(&piece, cx),
-        None => {}
-    }
-}
-
-/// Puts the button `piece` into `bar`, before another or at its end.
-pub(super) fn put(piece: &str, bar: Bar, before: Option<&str>, cx: &mut App) {
-    look::change(cx, |own| {
-        for bar in Bar::ALL {
-            bar.pieces_mut(own).retain(|other| other != piece);
+        if !std::mem::replace(&mut held.moved, true) {
+            cx.notify();
         }
-        let all = bar.pieces_mut(own);
-        let at = before.and_then(|before| all.iter().position(|own| own == before));
-        all.insert(at.unwrap_or(all.len()), piece.to_owned());
-    });
-}
-
-/// Shows the button `piece` in `bar`, before what stands at its end.
-pub(super) fn add(piece: &str, bar: Bar, cx: &mut App) {
-    let gap = bar.pieces(&look::chosen(cx)).iter().any(|own| own == "gap");
-    put(piece, bar, gap.then_some("gap"), cx);
-}
-
-fn take_away(piece: &str, cx: &mut App) {
-    look::change(cx, |own| {
-        for bar in Bar::ALL {
-            bar.pieces_mut(own).retain(|other| other != piece);
-        }
-    });
-}
-
-/// The bar `of` with its buttons, each by its name, those with nothing to do left out. While it is arranged
-/// each can be dragged and taken away.
-pub fn bar(of: Bar, pieces: Vec<(String, Option<El>)>, cx: &mut App) -> El {
-    let whole = el("div.bar").attr("data-bar", of.word());
-    if !parts::arranges(of) {
-        return whole.children(pieces.into_iter().filter_map(|(_, own)| own));
-    }
-    LIE.with_borrow_mut(|all| all.retain(|own| own.0 != of));
-    let drag = held(cx).read(cx).0.clone().filter(|drag| drag.moved);
-    let to = drag
-        .as_ref()
-        .filter(|drag| !is_above(&drag.piece, &look::chosen(cx)))
-        .and_then(|drag| drag.to.clone())
-        .filter(|(bar, _)| *bar == of);
-    let mut drawn: Vec<El> = Vec::new();
-    let mut dropped = false;
-    for (id, own) in pieces {
-        // A button that has nothing to do in this chat has its place all the same.
-        let own = match own {
-            None if id == "pr" => el("span.pr-chip")
-                .child(icon("git-pull-request", 14.))
-                .child("#"),
-            None => continue,
-            Some(own) => own,
+        let id = held.id;
+        let over = {
+            let lies = self.chips.lies.borrow();
+            let is_there = |own: &&str| lies.get(*own).is_some_and(|own| own.contains(&at));
+            self.chips.list.iter().position(is_there)
         };
-        // What belongs to the page rather than to its reader stays where it is.
-        if known(&id).is_none() {
-            drawn.push(own);
-            continue;
+        if over.is_some_and(|to| self.chips.move_to(id, to)) {
+            cx.notify();
         }
-        if drag.as_ref().is_some_and(|drag| drag.piece == id) {
-            continue;
-        }
-        if to
-            .as_ref()
-            .is_some_and(|(_, before)| before.as_deref() == Some(id.as_str()))
-        {
-            drawn.push(el("i.drop").key("drop"));
-            dropped = true;
-        }
-        drawn.push(moved(of, id, own, true));
     }
-    if to.is_some() && !dropped {
-        drawn.push(el("i.drop").key("drop"));
+
+    fn chip_drops(&mut self, bar: Bar, cx: &mut Context<Self>) {
+        let held = self.chips.held.take();
+        cx.notify();
+        if !held.is_some_and(|held| held.moved) {
+            return;
+        }
+        self.chips.dropped = true;
+        arrange(bar, &self.chips.list, cx);
+        let bench = cx.weak_entity();
+        cx.defer(move |cx| _ = bench.update(cx, |bench, _| bench.chips.dropped = false));
     }
-    let lies = move |bounds, _: &mut gpui_kit::Window, _: &mut App| {
-        BARS.with_borrow_mut(|all| {
-            all.retain(|own| own.0 != of);
-            all.push((of, bounds));
+
+    /// The buttons `bar` can have, those it has lit.
+    pub(super) fn chips(&mut self, name: &'static str, bar: Bar, cx: &mut Context<Self>) -> El {
+        let own = look::chosen(cx);
+        let list = self.chips.stand(bar, &own);
+        let has = bar.pieces(&own);
+        let held = self.chips.held.as_ref().filter(|held| held.moved);
+        let held = held.map(|held| held.id);
+        let chips = list.iter().enumerate().map(|(at, id)| {
+            let id = *id;
+            let (name, glyph) = called(id);
+            let on = has.iter().any(|own| own == id);
+            let (bench, pressed, keyed) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+            let lies = self.chips.lies.clone();
+            el("button")
+                .key(SharedString::from(format!("chip/{}/{id}", bar.word())))
+                .pressed(on)
+                .class_if(held == Some(id), "held")
+                .aria_keyshortcuts("Alt+ArrowLeft Alt+ArrowRight")
+                .lies(move |bounds, _, _| {
+                    lies.borrow_mut().insert(id, bounds);
+                })
+                .child(icon(glyph, 15.))
+                .child(name)
+                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+                    let _ = pressed.update(cx, |bench, cx| {
+                        bench.chips.held = Some(Held {
+                            id,
+                            from: event.position,
+                            moved: false,
+                        });
+                        cx.notify();
+                    });
+                })
+                .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                    let to = match event.keystroke.key.as_str() {
+                        _ if !event.keystroke.modifiers.alt => return,
+                        "left" => at.saturating_sub(1),
+                        "right" => at + 1,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    let _ = keyed.update(cx, |bench, cx| {
+                        if bench.chips.move_to(id, to) {
+                            arrange(bar, &bench.chips.list, cx);
+                            cx.notify();
+                        }
+                    });
+                })
+                .press(move |_, _, cx| {
+                    let list = bench.update(cx, |bench, _| {
+                        (!bench.chips.dropped).then(|| bench.chips.list.clone())
+                    });
+                    if let Ok(Some(list)) = list {
+                        turn(bar, id, &list, cx);
+                    }
+                })
         });
-    };
-    whole.lies(lies).children(drawn)
-}
-
-/// The button `id` of the bar `of` where it stands above the others, as `draw` draws it. One that is dragged
-/// shows there for as long as that is where it goes.
-pub fn above(
-    of: Bar,
-    id: &str,
-    draw: impl FnOnce(&mut App) -> Option<El>,
-    cx: &mut App,
-) -> Option<El> {
-    let own = cx.own();
-    if !is_above(id, &own) {
-        return None;
-    }
-    let has = of.pieces(&own).iter().any(|piece| piece == id);
-    if !parts::arranges(of) {
-        return has.then(|| draw(cx)).flatten();
-    }
-    let drag = held(cx).read(cx).0.clone();
-    let shows = match drag.filter(|drag| drag.moved && drag.piece == id) {
-        Some(drag) => drag.to.is_some_and(|(bar, _)| bar == of),
-        None => has,
-    };
-    let own = shows.then(|| draw(cx)).flatten()?;
-    Some(moved(of, id.to_owned(), own, false).class("is-above"))
-}
-
-/// A button of a bar that is arranged: it can be dragged, and taken away by its cross. `among`: others can go
-/// before it.
-fn moved(bar: Bar, id: String, own: El, among: bool) -> El {
-    let key = |part: &str| gpui_kit::SharedString::from(format!("piece/{id}{part}"));
-    let (held, goes, named) = (id.clone(), id.clone(), id.clone());
-    let away = el("b.off")
-        .key(key("/away"))
-        .role("button")
-        .says(format!("Take {} away", called(&id).0))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            take_away(&goes, cx);
-        })
-        .child("\u{d7}");
-    el("span.piece")
-        .key(key(""))
-        .class_if(id == "gap", "is-gap")
-        .attr("data-piece", &id)
-        .lies(move |bounds, _, _| {
-            LIE.with_borrow_mut(|all| {
-                all.retain(|own| (own.0, own.1.as_str()) != (bar, named.as_str()));
-                if among {
-                    all.push((bar, named.clone(), bounds));
-                }
-            });
-        })
-        .capture_any_mouse_down(move |event: &MouseDownEvent, _, cx| {
-            if event.button == MouseButton::Left {
-                hold(&held, Some(bar), event.position, cx);
+        let chips = el("div.d-chips.with-ic").children(chips.collect::<Vec<_>>());
+        let chips = match self.chips.held {
+            None => chips,
+            Some(_) => {
+                let (moves, ends) = (cx.weak_entity(), cx.weak_entity());
+                chips.still(follows(
+                    move |at, _, cx| _ = moves.update(cx, |bench, cx| bench.chip_passes(at, cx)),
+                    move |_, cx| _ = ends.update(cx, |bench, cx| bench.chip_drops(bar, cx)),
+                ))
             }
-        })
-        .child(own)
-        .child(away)
+        };
+        choice(name).child(chips)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_put_in_stands_before_what_is_at_the_end() {
+        let own = Arranged::default();
+        let all = all_of(Bar::Foot, &own);
+        assert_eq!(all[..2], ["meters", "usage"]);
+        assert_eq!(all[all.len() - 2..], ["gap", "settings"]);
+        assert_eq!(
+            all.len(),
+            PIECES
+                .iter()
+                .filter(|own| own.of.contains(&Bar::Foot))
+                .count()
+        );
+        // Without room between them what is missing comes last.
+        let all = all_of(Bar::Head, &own);
+        assert_eq!(all[..4], ["pr", "archive", "more", "panel"]);
+    }
+
+    #[test]
+    fn a_chip_stays_where_it_is_as_it_is_put_in_or_taken_out() {
+        let (mut chips, mut own) = (Chips::default(), Arranged::default());
+        let first = chips.stand(Bar::Foot, &own);
+        own.foot.retain(|id| id != "usage");
+        assert_eq!(chips.stand(Bar::Foot, &own), first);
+        // Another order, as a template or Undo brings, is what they stand in then.
+        own.foot = ["settings", "gap", "usage"].map(String::from).to_vec();
+        let then = chips.stand(Bar::Foot, &own);
+        assert_eq!((then[0], then[then.len() - 1]), ("settings", "usage"));
+        assert!(chips.move_to("usage", 0) && !chips.move_to("usage", 0));
+        assert_eq!(
+            Chips::on(&chips.list, &own.foot),
+            ["usage", "settings", "gap"]
+        );
+    }
 }

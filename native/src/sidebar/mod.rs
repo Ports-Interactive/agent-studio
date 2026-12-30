@@ -43,22 +43,23 @@ pub use actions::{
     stay,
 };
 pub use deletion::{ask_to_delete, delete_chats};
+pub use headings::doing;
 pub use lights::{
     Light, State as LightState, active_chats, alone as light_alone, finished, next_that_needs,
     of as light_of, of_flow as flow_light_of, stands_for, step, under, waiting, working,
 };
-pub use lines::Standing;
+pub use lines::{Gap, Shape, Sizes, Standing};
 pub use menus::of_chat as chat_menu;
 pub use opening::begin;
 pub use peek::peeks;
-pub use rows::used;
+pub use rows::{Is, Stands, ago, used};
 pub use shutdown::shutdown;
 pub use state::is_agent_open;
 pub use watch::{look_again, reads};
 
 use crate::{
     badge::Waiting,
-    composer, customize,
+    composer,
     frame::{self, Fit, RAIL},
     kit::{Child, El, el, ib, kept, scrolled, standing},
     look::{HasLook, arranged::SideKind},
@@ -266,7 +267,7 @@ impl Sidebar {
             true => whole.style(format!("padding-top:{above}px")),
             false => whole,
         };
-        self.lies(customize::part(whole, "sidebar", 0, true))
+        self.lies(whole)
             .drags_window()
             .child(top::logo())
             .child(top::find_button(cx))
@@ -361,7 +362,7 @@ impl Render for Sidebar {
         let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
         let list = self.list.clone().cached_while(fills, standing(cx));
         // Not by the sheet's own value, by which every element in it would be worked out again for each width.
-        let whole = customize::part(el("aside.side"), "sidebar", 0, true);
+        let whole = el("aside.side");
         let whole = match phone {
             true => whole,
             false => whole.adjust(move |style| style.size.width = Some(inner.into())),

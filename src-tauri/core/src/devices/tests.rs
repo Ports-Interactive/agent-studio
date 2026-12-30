@@ -354,6 +354,7 @@ async fn a_question_reaches_the_phone_at_once_and_a_failure_says_why() {
         .unwrap()],
         plan_approval: None,
         nonblocking: false,
+        asked_at: None,
         response: None,
     };
     played.reports(RunEvent::Question {

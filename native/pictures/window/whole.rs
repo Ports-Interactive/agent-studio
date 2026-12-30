@@ -1,11 +1,11 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
 //! moves and sizes it and its own buttons as the system asks for them, more tabs than have room, the
 //! keyboard with an input method, what opens over the page and gives the keyboard back, a web page beside
-//! its chat with something over it, made wider, and as the chat is rewound, the window on displays of other
-//! scales, and lines longer than their box, which go with its bar.
+//! its chat with something over it, made wider, and as the chat is rewound, Customize over all of it, the window
+//! on displays of other scales, and lines longer than their box, which go with its bar.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
-    composer, history,
+    composer, frame, history, look,
     model::{HasModel, How, Place},
     web::{self, Phase},
 };
@@ -85,6 +85,7 @@ pub async fn the_window_works(
     what_opens_gives_the_keyboard_back(&stage, say, cx).await?;
     a_page_stands_beneath_what_opens(&stage, say, folder, scale, cx).await?;
     a_page_has_a_width_of_its_own(&stage, say, folder, scale, cx).await?;
+    customize_lies_over_it(&stage, say, folder, scale, cx).await?;
     it_is_sharp_on_every_display(&mut stage, say, folder, scale, cx).await?;
     stage.close(cx).await;
     a_bar_goes_with_the_pointer(say, scale, cx).await?;
@@ -731,6 +732,152 @@ async fn a_page_has_a_width_of_its_own(
     drags("grip/side panel", -70., cx).await?;
     say(
         "ok - a page has a width of its own beside its chat, and the tabs of the panel have theirs",
+    );
+    Ok(())
+}
+
+/// Customize takes all of the window, with the page beside the chat, which is as it was once that is closed. Its
+/// head moves the window but where something of its own stands in it. The window of its sample is looked at from
+/// elsewhere by the wheel and by a drag, and Center leads back; a template shows there while the pointer is on it,
+/// and stays once it is pressed.
+async fn customize_lies_over_it(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    folder: &Path,
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    /// Of a hundred pixels of the sample as many change by themselves at most, where its chats are at work.
+    const BY_ITSELF: f32 = 3.;
+    const RAIL: &str = "template/sidebar/rail";
+    open_page(stage, cx).await?;
+    let page = page_pictured(stage, scale, cx).await?;
+    let place = stage.places(cx).await?["page/in"];
+    cx.update(|cx| frame::customize("sidebar", cx));
+    stage.rest(1500, cx).await;
+    let whole = async |cx: &mut AsyncApp| {
+        let size = WINDOW.map(|length| (length * scale) as u32);
+        stage.picture(size, cx).await
+    };
+    let cut = |whole: &image::RgbaImage, place: [f32; 4]| {
+        let [x, y, width, height] = place.map(|length| (length * scale).round() as u32);
+        image::imageops::crop_imm(whole, x, y, width, height).to_image()
+    };
+    let places = stage.places(cx).await?;
+    ensure!(!places.contains_key("page/in"), "the page shows on");
+    // Its paper is white, and nothing there is now.
+    let first = whole(cx).await?;
+    first.save(folder.join("customize.png"))?;
+    let over = cut(&first, place);
+    let white = |pixel: &&image::Rgba<u8>| pixel.0[..3].iter().all(|own| *own > 235);
+    let light = over.pixels().filter(white).count() * 100 / over.pixels().len();
+    ensure!(light < 5, "the page shows through: {light}% of it is white");
+
+    for (name, part) in [
+        ("customize/undo", HTCLIENT),
+        ("customize/redo", HTCLIENT),
+        ("customize/original", HTCLIENT),
+        ("customize/done", HTCLIENT),
+        ("minimize", HTMINBUTTON),
+        ("maximize", HTMAXBUTTON),
+        ("close", HTCLOSE),
+    ] {
+        let is = stage.part_at(stage.middle(name, cx).await?);
+        ensure!(is == part, "the system takes {name} for {is}, not {part}");
+    }
+    let [undo, close] = ["customize/undo", "close"].map(|name| places[name]);
+    let is = stage.part_at([undo[0] - 60., close[1] + close[3] / 2.]);
+    ensure!(is == HTCAPTION, "its head is {is}, which moves nothing");
+
+    let floor = places["customize/window"];
+    let middle = [floor[0] + floor[2] / 2., floor[1] + floor[3] / 2.];
+    // How many of a hundred pixels of the sample are others than at first.
+    let changed = async |name: &str, cx: &mut AsyncApp| {
+        let now = whole(cx).await?;
+        now.save(folder.join(format!("customize-{name}.png")))?;
+        let [was, is] = [&first, &now].map(|whole| cut(whole, floor));
+        anyhow::Ok(differ(&was, &is, 24) as f32 * 100. / is.pixels().len() as f32)
+    };
+    let is_as_at_first = async |name: &str, cx: &mut AsyncApp| {
+        stage.rest(900, cx).await;
+        let share = changed(name, cx).await?;
+        ensure!(
+            share < BY_ITSELF,
+            "{name}: {share}% of the sample is another"
+        );
+        anyhow::Ok(())
+    };
+    let is_another = async |name: &str, cx: &mut AsyncApp| {
+        stage.rest(900, cx).await;
+        let share = changed(name, cx).await?;
+        ensure!(
+            share > BY_ITSELF * 2.,
+            "{name}: only {share}% of the sample is another"
+        );
+        anyhow::Ok(())
+    };
+    is_as_at_first("rests", cx).await?;
+    for way in [-1, 1] {
+        for _ in 0..3 {
+            stage.wheel(middle, way);
+            stage.rest(40, cx).await;
+        }
+        is_another(if way < 0 { "nearer" } else { "further" }, cx).await?;
+        stage.click("customize/center", cx).await?;
+        is_as_at_first("centered", cx).await?;
+    }
+    stage.point_at(middle, cx).await;
+    stage.button(middle, true);
+    for part in 1..=6 {
+        stage.rest(16, cx).await;
+        stage.moves(
+            [middle[0] + 30. * part as f32, middle[1] - 15. * part as f32],
+            true,
+        );
+    }
+    stage.button([middle[0] + 180., middle[1] - 90.], false);
+    is_another("dragged", cx).await?;
+    stage.click("customize/center", cx).await?;
+    is_as_at_first("brought back", cx).await?;
+
+    let own = |cx: &mut AsyncApp| cx.update(|cx| look::chosen(cx));
+    let before = own(cx);
+    // It is the last of them, below those in sight.
+    let column = stage.middle("customize/body", cx).await?;
+    for _ in 0..20 {
+        stage.wheel(column, 1);
+        stage.rest(40, cx).await;
+    }
+    stage.rest(700, cx).await;
+    let at = stage.middle(RAIL, cx).await?;
+    stage.point_at(at, cx).await;
+    is_another("tried", cx).await?;
+    ensure!(own(cx) == before, "to try one changed the look");
+    stage
+        .point_at([undo[0] - 60., close[1] + close[3] / 2.], cx)
+        .await;
+    is_as_at_first("left", cx).await?;
+    stage.click_at(at, cx).await;
+    is_another("worn", cx).await?;
+    ensure!(own(cx) != before, "a press on it changed nothing");
+    stage.click("customize/undo", cx).await?;
+    is_as_at_first("undone", cx).await?;
+    ensure!(own(cx) == before, "Undo left something of it");
+
+    stage.click("customize/done", cx).await?;
+    stage.rest(1500, cx).await;
+    ensure!(!stage.has("customize", cx).await?, "Done leaves it open");
+    let after = page_pictured(stage, scale, cx).await?;
+    after.save(folder.join("page-after-customize.png"))?;
+    let changed = differ(&page, &after, 24);
+    ensure!(
+        changed == 0,
+        "{changed} pixels of the page are not as they were"
+    );
+    stage.click("panel/back", cx).await?;
+    stage.rest(600, cx).await;
+    say(
+        "ok - Customize lies over all of it, its sample goes with the wheel and a drag and shows what is tried, and the page beneath is as it was",
     );
     Ok(())
 }

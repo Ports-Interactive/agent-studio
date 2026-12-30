@@ -13,7 +13,7 @@ use crate::{
     value::{self, filled},
 };
 use gpui_kit::{
-    App, Bounds, Corners, Edges, Hsla, Pixels, RenderImage, Rgba, SharedString, Size,
+    App, Bounds, Corners, DevicePixels, Edges, Hsla, Pixels, RenderImage, Rgba, SharedString, Size,
     TimedTransformation, TransformationMatrix, Window, point, px, radians, size,
 };
 use rustc_hash::{FxHashMap, FxHasher};
@@ -31,6 +31,16 @@ use tiny_skia::{
 
 /// How many pixels of a raster stand side by side in one of the display.
 const FINE: f32 = 2.;
+
+/// For which size a drawing is drawn that shows `times` as large as it is laid out: for the one it has where the
+/// two are near, as those of a button that is pressed, and by steps where they are not, so that one that is
+/// looked at more and more closely takes few. Its lines would tear or blur were it stretched.
+fn drawn_for(times: f32) -> f32 {
+    match times {
+        0.8..1.25 => 1.,
+        times => ((times.max(1e-3).log2() * 4.).round() / 4.).exp2(),
+    }
+}
 
 /// An SVG taken apart.
 #[derive(Debug)]
@@ -510,7 +520,8 @@ impl Drawing {
         cx: &mut App,
     ) -> Rc<Shown> {
         let key = (placed.key(), self.id);
-        let known = cx.global::<Page>().drawn.by.borrow().get(&key).cloned();
+        let all = cx.global::<Page>().known(placed.is_apart()).clone();
+        let known = all.drawn.by.borrow().get(&key).cloned();
         if let Some(shown) = known {
             return shown;
         }
@@ -519,7 +530,7 @@ impl Drawing {
         self.gather(placed, &self.parts, 1., &mut marks, window, cx);
         let one = one_color(&marks);
         let alike = looks(&marks, one.is_some());
-        let drawn = &cx.global::<Page>().drawn;
+        let drawn = &all.drawn;
         // Those of one color are apart by it here, though they share their mask.
         let of = (made_of_color(alike, one), self.id);
         let shown = drawn.alike.borrow().get(&of).cloned();
@@ -568,6 +579,7 @@ impl Drawing {
                         hinted: &part.hinted,
                         said: &part.said,
                         holds: &|_, _| 0,
+                        apart: None,
                         touched: &mut |_, _, _, _| States::default(),
                     },
                     window,
@@ -703,6 +715,12 @@ impl Shown {
             point(bounds.left() - px(left), bounds.top() - px(top)),
             point(bounds.right() + px(right), bounds.bottom() + px(bottom)),
         );
+        // What is turned is turned by the display's own pixels.
+        let (display, fine) = match turned == 0. {
+            true => (scale, drawn_for(window.painted_scale())),
+            false => (scale, 1.),
+        };
+        let scale = display * fine;
         let raster = Raster {
             laid,
             scale,
@@ -719,6 +737,21 @@ impl Shown {
                     .translate(middle.scale(-scale)),
             };
             let (shown, moves) = (tinted(color), pulsing());
+            if fine != 1. {
+                let dots = area
+                    .size
+                    .map(|side| (side.as_f32() * scale * FINE).ceil().max(1.));
+                let own = dots.map(|side| side as u32);
+                let name = format!("{} {fine} {own:?}", self.name).into();
+                let dots = dots.map(|side| DevicePixels(side as i32));
+                let _ = window.paint_spread_mask(area, name, dots, moves, shown, &mut || {
+                    let Some(pixels) = self.raster(drawing, &raster, own, Some(color)) else {
+                        return vec![0; (own.width * own.height) as usize];
+                    };
+                    pixels.pixels().iter().map(|pixel| pixel.alpha()).collect()
+                });
+                return;
+            }
             let name = self.name.clone();
             let _ = window.paint_mask(area, name, turn, moves, shown, &mut |size, _| {
                 let size = size.map(|side| i32::from(side) as u32);
@@ -1222,7 +1255,7 @@ mod tests {
         passes(cx, 0);
         cx.update(|_, cx| {
             let page = cx.global::<crate::Page>();
-            let drawn = page.drawn.by.borrow();
+            let drawn = page.known(false).drawn.by.borrow();
             let shown = drawn.values();
             names
                 .borrow_mut()

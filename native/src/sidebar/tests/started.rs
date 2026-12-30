@@ -1,7 +1,7 @@
 //! What works for a chat, under its row: the chats its agent started, its sub-agents, and the chats
 //! of the runs it started.
 use super::*;
-use crate::{kit::css, look::HasLook, testing::click};
+use crate::{kit::css, testing::click};
 use std::time::Duration;
 
 const HOST: &str = "Fix the login";
@@ -133,15 +133,155 @@ fn a_question_folded_away_shows_on_the_row_above(cx: &mut TestAppContext) {
         "status": "pending", "questions": [] } });
     staged.says("review-run", vec![question]);
     settle(cx);
-    let amber = cx.update(|_, cx| cx.look()).warning_soft;
-    let ground = |cx: &mut VisualTestContext| stands_out("chat:mine", cx).0.map(css);
-    assert_eq!(ground(cx), None, "its own row says it");
+    let light = |cx: &mut VisualTestContext| {
+        let light = shines("chat:mine", cx).0;
+        light.map(|light| css(Hsla { a: 1., ..light }))
+    };
+    // Its tag and its mark, in the row of whoever asks.
+    let marks = |name: &str, cx: &mut VisualTestContext| {
+        let texts = shines(name, cx).1.into_iter();
+        texts.filter(|text| text == "?").count()
+    };
+    // On a print with the sign of a sub-chat the mark has the corner above, and elsewhere the one below.
+    let mark_at = |name: &str, cx: &mut VisualTestContext| {
+        let row = place(name, cx).unwrap();
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        let marks = texts.filter(|(text, at)| text == "?" && row.contains(&at.center()));
+        let first = marks
+            .map(|(_, at)| at.center())
+            .reduce(|one, other| if one.x < other.x { one } else { other });
+        (first.unwrap().y - row.center().y).as_f32()
+    };
+    assert!(mark_at("started:review", cx) < -3.);
+    // Whole within its row, also where rows are low.
+    for density in ["compact", "normal", "roomy"] {
+        cx.update(|_, cx| look::set("density", density, cx));
+        settle(cx);
+        let row = place("started:review", cx).unwrap();
+        let marks = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.rendered_scene().quads.iter();
+            let quads = quads.map(|own| own.bounds.map(|side| px(side.as_f32() / scale)));
+            let round = quads.filter(|at| at.size == size(px(12.), px(12.)));
+            let own: Vec<_> = round.filter(|at| row.contains(&at.center())).collect();
+            own
+        });
+        assert!(!marks.is_empty(), "{density}");
+        for own in marks {
+            let whole = own.top() >= row.top() && own.bottom() <= row.bottom();
+            assert!(whole, "{own:?} in {row:?}, {density}");
+        }
+    }
+    cx.update(|_, cx| look::set("density", "normal", cx));
+    settle(cx);
+    assert_eq!(light(cx), None, "its own row says it");
+    assert_eq!(
+        (marks("chat:mine", cx), marks("started:review", cx)),
+        (0, 2)
+    );
     ask_menu("chat:mine", cx);
     click("menu/Sub-chats", cx);
-    assert_eq!(ground(cx), Some(css(amber)));
+    settle(cx);
+    settle(cx);
+    assert_eq!(light(cx), Some(hue(Hue::Amber)));
+    assert_eq!(marks("chat:mine", cx), 2);
+    assert!(mark_at("chat:mine", cx) > 3.);
     let says = "Fix the login, waits for Review of the diff, 1 folded below, \
         Review of the diff waits for you";
     assert_eq!(label("chat:mine", cx), says);
+    // No message that waits for its agent takes the place of that.
+    let sent = format::parse(NOW).unwrap();
+    let message = json!({ "id": 1, "from": "other", "to": "mine", "sentAt": sent });
+    tell("studio-pc", json!({ "messages": [message] }), cx);
+    for _ in 0..40 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        settle(cx);
+    }
+    let has_mail = label("chat:mine", cx);
+    assert!(
+        has_mail.contains("Message from Something else"),
+        "{has_mail}"
+    );
+    assert_eq!(marks("chat:mine", cx), 2);
+}
+
+/// So does one there that a stop cut off, but not the chat that started it: that one alone can go on by itself.
+#[gpui_kit::test]
+fn a_chat_cut_off_and_folded_away_shows_on_the_row_above(cx: &mut TestAppContext) {
+    let mut chats = with_sub_chats();
+    let cut = json!({ "at": "2026-12-22T14:48:00.000Z", "by": "app" });
+    let ended = json!({ "status": "cancelled", "durationMs": 5, "cutOff": cut });
+    with(&mut chats[1]["messages"][1], ended);
+    let (_, cx) = open(workspace(chats, json!({})), "other", cx);
+    assert_eq!(of_kind("started:", cx), ["review"]);
+    assert_eq!(label("started:review", cx), "Review of the diff, cut off");
+    assert!(has("started:review/go-on", cx) && !has("started:review/archive", cx));
+    assert_eq!(label("chat:mine", cx), "Fix the login");
+    ask_menu("chat:mine", cx);
+    click("menu/Sub-chats", cx);
+    let says = "Fix the login, 1 folded below, Review of the diff waits for you";
+    assert_eq!(label("chat:mine", cx), says);
+    // Since when is nothing of the chat above, and nor has that anything of its own to say meanwhile: its row is as
+    // high as it is drawn.
+    let told = read("chat:mine", cx).unwrap()["description"].clone();
+    assert_eq!(told, "Opus \u{b7} Personal");
+    let rows = |cx: &mut VisualTestContext| {
+        ["chat:mine", "chat:other"].map(|name| {
+            let at = place(name, cx).unwrap();
+            (at.top().as_f32(), at.size.height.as_f32())
+        })
+    };
+    let [(from, high), (next, _)] = rows(cx);
+    cx.update(|_, cx| look::set("row.way.mark", json!(["says"]), cx));
+    settle(cx);
+    let [(from_now, high_now), (next_now, _)] = rows(cx);
+    assert_eq!((next_now - from_now, high_now), (next - from, high));
+}
+
+/// While its row tells of that one, nothing of its own stands beside: neither for how long it works itself, nor what it
+/// does, nor where it is.
+#[gpui_kit::test]
+fn a_row_that_tells_of_one_below_says_nothing_of_its_own(cx: &mut TestAppContext) {
+    let mut chats = with_sub_chats();
+    let cut = json!({ "at": "2026-12-22T14:48:00.000Z", "by": "app" });
+    let ended = json!({ "status": "cancelled", "durationMs": 5, "cutOff": cut });
+    with(&mut chats[1]["messages"][1], ended);
+    chats[0] = running("mine", HOST, "14:30", json!({}));
+    chats.push(chat("still", "Still", "12:00", json!({})));
+    let (_, cx) = open(workspace(chats, json!({})), "other", cx);
+    let texts = |cx: &mut VisualTestContext| {
+        let row = place("chat:mine", cx).unwrap();
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        let texts = texts.filter(|(_, at)| row.contains(&at.center()));
+        texts.map(|(text, _)| text).collect::<Vec<_>>()
+    };
+    let works = |all: &[String]| all.iter().any(|text| text.contains("30m"));
+    assert!(works(&texts(cx)), "{:?}", texts(cx));
+    assert!(has("light/mine", cx));
+    ask_menu("chat:mine", cx);
+    click("menu/Sub-chats", cx);
+    assert!(
+        !has("light/mine", cx),
+        "that of what works is not beside it"
+    );
+    let own = texts(cx);
+    assert!(!works(&own) && own.contains(&"+1".to_owned()), "{own:?}");
+    let highs = |cx: &mut VisualTestContext| {
+        ["chat:mine", "chat:still"].map(|name| place(name, cx).unwrap().size.height)
+    };
+    for lines in [1, 2] {
+        cx.update(|_, cx| look::set("row.lines", lines, cx));
+        settle(cx);
+        let own = texts(cx);
+        // As much of it as its row has room for.
+        let waits = own
+            .iter()
+            .any(|text| text.starts_with("Review of the diff wait"));
+        assert_eq!(waits, lines == 2, "{own:?}");
+        assert!(!works(&own) && !own.iter().any(|text| text == "Thinking"));
+        let [mine, still] = highs(cx);
+        assert_eq!(mine, still, "with {lines}");
+    }
 }
 
 #[gpui_kit::test]

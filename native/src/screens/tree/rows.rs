@@ -5,7 +5,6 @@ use super::{
     parts::{lifted, noted},
 };
 use crate::{
-    customize,
     kit::{self, Child, El, el, ib_of, icon, item},
     model::{HasModel, Place},
     screens::{
@@ -142,7 +141,7 @@ impl Tree {
                 tree.update(cx, |tree, cx| tree.open_screen(opened.clone(), apart, cx));
             });
         let tree = cx.entity();
-        let row = customize::part(el("div.row"), "row", customize::of(&key), current)
+        let row = el("div.row")
             .key(SharedString::from(format!("row/{key}")))
             .class_if(current, "on")
             .child(face);
@@ -240,7 +239,7 @@ impl Tree {
             .class("act")
             .key(SharedString::from(format!("{key}/more")))
             .says(format!("Actions for {}", group.name))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .keeps_press()
             .press(move |press, window, cx| {
                 let group = group.clone();
                 kit::menu("screengroup", press).label("Group").ends().open(

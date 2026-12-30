@@ -10,14 +10,18 @@ import {
   isOwn,
   openingLooks,
   readAppearance,
+  rowsText,
   removeTheme,
   settingTokens,
   textRoles,
   textSizes,
   themeFor,
   zoomSteps,
+  withRows,
+  mergedAppearance,
   type AppearanceSettings,
 } from './appearance-settings';
+import { firstWays, rowTemplates } from './row-ways';
 import { presetTheme } from './themes';
 
 const css = readFileSync('src/lib/theme.css', 'utf8');
@@ -25,11 +29,13 @@ const changed = (change: Partial<AppearanceSettings>): AppearanceSettings => ({
   ...defaultAppearance,
   ...change,
 });
-const again = (settings: AppearanceSettings) => readAppearance(appearanceText(settings) ?? null);
+const again = (settings: AppearanceSettings) =>
+  readAppearance(appearanceText(settings) ?? null, rowsText(settings) ?? null);
 
 describe('saved appearance', () => {
   it("saves nothing while the look is the app's own, so a later release's look reaches it", () => {
     expect(appearanceText(defaultAppearance)).toBeUndefined();
+    expect(rowsText(defaultAppearance)).toBeUndefined();
     expect(readAppearance(null)).toEqual(defaultAppearance);
     expect(settingTokens(defaultAppearance)).toEqual({});
     for (const mode of ['dark', 'light'] as const)
@@ -37,7 +43,7 @@ describe('saved appearance', () => {
   });
 
   it('saves only what differs and reads it back whole', () => {
-    const settings = editTheme(
+    const changes = editTheme(
       changed({
         themes: { dark: 'nord', light: 'paper' },
         fonts: { interface: '', chat: 'Georgia', code: '' },
@@ -54,6 +60,7 @@ describe('saved appearance', () => {
       { color: ['accent', '#aa3355'], contrast: 0.5 },
       'mine',
     );
+    const settings = withRows(changes, { ...firstWays, mark: ['edge'], power: 80 });
     const text = appearanceText(settings)!;
     expect(JSON.parse(text)).toEqual({
       version: 1,
@@ -69,7 +76,129 @@ describe('saved appearance', () => {
       resourceMeters: 'button',
       subchats: 'workflows',
     });
+    // By itself: a tab left open on a release without it would leave it out of what it saves.
+    expect(JSON.parse(rowsText(settings)!)).toEqual({ version: 1, mark: ['edge'], power: 80 });
     expect(again(settings)).toEqual(settings);
+  });
+
+  it("keeps the rows the user made themselves beside a template's", () => {
+    const own = { ...firstWays, power: 90, colors: { ...firstWays.colors, bad: 'pink' as const } };
+    const made = withRows(defaultAppearance, own);
+    expect(JSON.parse(rowsText(made)!)).toMatchObject({ power: 90, colors: { bad: 'pink' } });
+    expect(JSON.parse(rowsText(made)!)).not.toHaveProperty('own');
+    const quiet = again(withRows(again(made), rowTemplates[1].ways));
+    expect(quiet.rows).toEqual(rowTemplates[1].ways);
+    expect(quiet.ownRows).toEqual({ ways: own, colors: own.colors });
+    // Reset as well.
+    const first = again(withRows(quiet, firstWays));
+    expect(first.rows).toEqual(firstWays);
+    expect(again(withRows(first, first.ownRows.ways!)).rows).toEqual(own);
+    expect(appearanceText(first)).toBeUndefined();
+  });
+
+  it('takes in what another tab changed beside what was changed here', () => {
+    const here = withRows(defaultAppearance, { ...firstWays, power: 90 });
+    const there = changed({ corners: 2, sizes: { ...defaultAppearance.sizes, chat: 17 } });
+    const both = mergedAppearance(defaultAppearance, here, there);
+    expect(both).toEqual({ ...there, rows: here.rows, ownRows: here.ownRows });
+    // Of the same setting each part by itself, and of one part what was chosen here.
+    const sizes = (more: object) => changed({ sizes: { ...defaultAppearance.sizes, ...more } });
+    expect(mergedAppearance(defaultAppearance, sizes({ code: 14, chat: 16 }), there).sizes).toEqual(
+      {
+        interface: 13,
+        chat: 16,
+        code: 14,
+      },
+    );
+    // What was changed back there goes back here too.
+    expect(mergedAppearance(there, there, defaultAppearance)).toEqual(defaultAppearance);
+    expect(mergedAppearance(here, { ...here, corners: 0 }, defaultAppearance)).toEqual(
+      changed({ corners: 0 }),
+    );
+  });
+
+  it('takes in each theme by itself', () => {
+    const own = (id: string, name = id, more = {}) => ({
+      ...presetTheme('nord')!,
+      id,
+      name,
+      ...more,
+    });
+    const themes = (...own: AppearanceSettings['own']) => changed({ own });
+    const names = (one: AppearanceSettings, other: AppearanceSettings, was = both) =>
+      mergedAppearance(was, one, other).own.map(({ name }) => name);
+    const both = themes(own('day'), own('autumn'));
+    // One is deleted here as the other gets another name there.
+    expect(names(themes(own('day')), themes(own('day', 'Noon'), own('autumn')))).toEqual(['Noon']);
+    expect(names(themes(own('day', 'Noon'), own('autumn')), themes(own('day')))).toEqual(['Noon']);
+    // Each of them gets one, and each place makes one.
+    const [here, there] = [own('here'), own('there')];
+    expect(
+      names(
+        themes(own('day', 'Noon'), own('autumn'), here),
+        themes(own('day'), own('autumn', 'Fall'), there),
+      ),
+    ).toEqual(['Noon', 'Fall', 'there', 'here']);
+    // Of the same theme each part by itself, and what was changed since comes back.
+    const one = mergedAppearance(
+      both,
+      themes(own('day', 'Noon'), own('autumn')),
+      themes(own('day', 'day', { contrast: 0.7 })),
+    );
+    expect(one.own).toEqual([own('day', 'Noon', { contrast: 0.7 })]);
+    expect(names(themes(own('day')), themes(own('day'), own('autumn', 'Fall')))).toEqual([
+      'day',
+      'Fall',
+    ]);
+  });
+
+  it('deletes a theme for good, in whatever order its parts are kept', () => {
+    // What was changed of it comes last, and stands before what it was made from once it is read again.
+    const made = editTheme(defaultAppearance, 'dark', { contrast: 0.4 }, 'mine');
+    const kept = again(made);
+    expect(JSON.stringify(kept.own)).not.toBe(JSON.stringify(made.own));
+    expect(kept).toEqual(made);
+    expect(mergedAppearance(made, removeTheme(made, 'mine'), kept)).toEqual(defaultAppearance);
+  });
+
+  it('chooses no theme that another tab deleted', () => {
+    const own = [{ ...presetTheme('nord')!, id: 'day' }];
+    const both = changed({ own });
+    const here = changed({ own, themes: { dark: 'day', light: 'paper' } });
+    const merged = mergedAppearance(both, here, changed({ corners: 2 }));
+    expect(merged.themes).toEqual({ dark: defaultAppearance.themes.dark, light: 'paper' });
+    expect(merged).toMatchObject({ own: [], corners: 2 });
+  });
+
+  it("keeps what is one's own of the rows in both of two tabs", () => {
+    // Here they are made by hand, and there a color of them is another.
+    const here = withRows(defaultAppearance, { ...firstWays, power: 90 });
+    const colors = { ...firstWays.colors, bad: 'pink' as const };
+    const there = withRows(defaultAppearance, { ...firstWays, colors });
+    const merged = mergedAppearance(defaultAppearance, here, there);
+    const ways = { ...firstWays, power: 90, colors };
+    expect(merged.rows).toEqual(ways);
+    expect(merged.ownRows).toEqual({ ways, colors });
+    expect(again(merged)).toEqual(merged);
+  });
+
+  it('keeps the rows of whoever changed what a release before had for them', () => {
+    const rows = (saved: object, own?: object) =>
+      readAppearance(JSON.stringify({ version: 1, ...saved }), own ? JSON.stringify(own) : null)
+        .rows;
+    expect(rows({ corners: 2 })).toEqual(firstWays);
+    expect(rows({ atWork: 'off', colouredRows: false })).toMatchObject({
+      work: ['soft', 'faded'],
+      mark: [],
+    });
+    // Once they chose among the ways, those are what counts.
+    expect(rows({ atWork: 'off' }, { work: ['white'] })).toEqual({
+      ...firstWays,
+      work: ['white'],
+    });
+    expect(readAppearance('{"atWork":"off"}', 'not json').rows).toMatchObject({
+      work: ['soft', 'faded'],
+    });
   });
 
   it("shows the app's own look for each value it cannot read, and keeps the others", () => {
@@ -90,6 +219,7 @@ describe('saved appearance', () => {
           subchats: 'some',
           hologram: true,
         }),
+        '["grey"]',
       ),
     ).toEqual(
       changed({
@@ -274,7 +404,8 @@ describe('before the app has loaded', () => {
     const media = () => ({ matches: systemLight });
     const window = handed === undefined ? {} : { __AGENT_STUDIO_SETTINGS__: { values: handed } };
     const session = {
-      getItem: (key: string) => (key === 'agent-studio.device-settings' ? (reloaded ?? null) : null),
+      getItem: (key: string) =>
+        key === 'agent-studio.device-settings' ? (reloaded ?? null) : null,
     };
     new Function('localStorage', 'sessionStorage', 'window', 'matchMedia', 'document', script)(
       storage,
@@ -337,7 +468,13 @@ describe('before the app has loaded', () => {
     const dark = JSON.stringify({ values: { ...kept, 'agent-studio.theme': 'dark' }, changed: [] });
     expect(opening(earlier, false, { handed: kept, reloaded: dark })).toEqual(nord);
     // A copy of the session that cannot be read leaves what was handed over.
-    for (const reloaded of ['not JSON', '"x"', '[]', '{"values":{"a":1}}', '{"values":{},"copy":5}'])
+    for (const reloaded of [
+      'not JSON',
+      '"x"',
+      '[]',
+      '{"values":{"a":1}}',
+      '{"values":{},"copy":5}',
+    ])
       expect(opening(earlier, false, { handed: kept, reloaded }), reloaded).toEqual(paper);
     // Until the app keeps anything, what the browser kept shows, which the page copies over.
     expect(opening(kept, false, { handed: null })).toEqual(paper);

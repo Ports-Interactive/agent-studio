@@ -75,6 +75,34 @@ fn a_new_chat_works_in_the_project_that_is_pressed(cx: &mut TestAppContext) {
     assert_eq!(shown.next().1, "");
 }
 
+/// Alt with a digit is a key of the page: beneath Customize it chooses nothing.
+#[gpui_kit::test]
+fn a_new_chat_beneath_customize_keeps_its_project(cx: &mut TestAppContext) {
+    let mut shown = open(pictured(), Place::NewChat, cx);
+    shown.app.answers("list_folders", |asked| {
+        Ok(json!({ "path": asked["path"], "entries": [] }))
+    });
+    let before = shown.next().1;
+    let press = |shown: &mut Shown| {
+        let event = gpui_kit::KeyDownEvent {
+            keystroke: gpui_kit::Keystroke::parse("alt-2").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let did = shown
+            .cx
+            .update(|_, cx| crate::frame::keys::pressed(&event, cx));
+        settle(shown.cx);
+        did
+    };
+    shown.cx.update(|_, cx| crate::frame::customize("row", cx));
+    assert!(!press(&mut shown));
+    assert_eq!(shown.next().1, before);
+    shown.cx.update(|_, cx| crate::frame::customize("", cx));
+    assert!(press(&mut shown));
+    assert_ne!(shown.next().1, before);
+}
+
 /// Alt with a digit chooses the project at that place, and one after the last no folder, while the
 /// projects stay where they are.
 #[gpui_kit::test]

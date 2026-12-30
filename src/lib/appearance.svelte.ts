@@ -7,13 +7,16 @@ import {
   appearanceLook,
   appearanceText,
   defaultAppearance,
+  mergedAppearance,
   openingLooks,
   readAppearance,
+  rowsText,
   textSizes,
   zoomSteps,
   type AppearanceSettings,
 } from './appearance-settings';
 import { deviceStorage } from './device-storage';
+import { rowTokens } from './row-ways';
 import type { ThemeLook, ThemeMode } from './themes';
 import { desktop, setWindowLook } from './transport';
 
@@ -21,6 +24,7 @@ export type ThemePreference = ThemeMode | 'system';
 
 const modeKey = 'agent-studio.theme';
 const settingsKey = 'agent-studio.appearance';
+const rowsKey = 'agent-studio.rows';
 /** What the script in app.html shows before the app has loaded. */
 const openingKey = 'agent-studio.opening-looks';
 /** How long changes made one after another, as a drag makes them, wait to be saved together. */
@@ -60,14 +64,18 @@ function apply({ mode, look } = shown()) {
   dataset.theme = look.base;
   // What moves in the sidebar moves only under it (sidebarMoves in sidebar-motion.ts).
   classList.toggle('sidebar-motion', appearance.settings.sidebarMotion);
-  // How the sidebar's rows stand while their chats work, and once they are done (row-stand.ts).
-  dataset.atWork = appearance.settings.atWork;
-  classList.toggle('faded-icons', appearance.settings.fadedIcons);
-  classList.toggle('coloured-rows', appearance.settings.colouredRows);
-  for (const name of Object.keys(written)) if (!(name in look.tokens)) style.removeProperty(name);
-  for (const [name, value] of Object.entries(look.tokens))
+  // The ways the sidebar's rows look while their chats work, once they ended and after that, which
+  // their styles ask for, with the colors of each state (row-ways.ts).
+  const { rows } = appearance.settings;
+  dataset.rowWork = rows.work.join(' ');
+  dataset.rowMark = rows.mark.join(' ');
+  dataset.rowRead = rows.read.join(' ');
+  dataset.rowLight = rows.light.join(' ');
+  const tokens = { ...look.tokens, ...rowTokens(rows, look.base, look.shown) };
+  for (const name of Object.keys(written)) if (!(name in tokens)) style.removeProperty(name);
+  for (const [name, value] of Object.entries(tokens))
     if (written[name] !== value) style.setProperty(name, value);
-  written = look.tokens;
+  written = tokens;
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', look.shown.background);
@@ -98,12 +106,26 @@ function crossOver() {
     });
 }
 
+/** What the device keeps, as this page saw it last. */
+const kept: { preference: ThemePreference; settings: AppearanceSettings } = {
+  preference: 'dark',
+  settings: defaultAppearance,
+};
+/** Takes in what the device keeps by now, beside what was changed here and has yet to be saved. */
+function take(storage = deviceStorage()) {
+  const saved = storage?.getItem(modeKey);
+  const preference = saved === 'light' || saved === 'system' ? saved : 'dark';
+  if (appearance.preference === kept.preference) appearance.preference = preference;
+  const settings = readAppearance(
+    storage?.getItem(settingsKey) ?? null,
+    storage?.getItem(rowsKey) ?? null,
+  );
+  appearance.settings = mergedAppearance(kept.settings, appearance.settings, settings);
+  Object.assign(kept, { preference, settings });
+}
 function read() {
   try {
-    const storage = deviceStorage();
-    const saved = storage?.getItem(modeKey);
-    appearance.preference = saved === 'light' || saved === 'system' ? saved : 'dark';
-    appearance.settings = readAppearance(storage?.getItem(settingsKey) ?? null);
+    take();
   } catch {
     // Storage can be unavailable in private windows; the app's own look still applies.
   }
@@ -113,14 +135,20 @@ let saving: ReturnType<typeof setTimeout> | undefined;
 function save() {
   clearTimeout(saving);
   saving = undefined;
-  const { preference, settings } = appearance;
   try {
     const storage = deviceStorage();
+    // Another tab may have saved something else since, which this one has yet to hear of.
+    take(storage);
+    const { preference, settings } = appearance;
     storage?.setItem(modeKey, preference);
-    const text = appearanceText(settings);
-    if (text) storage?.setItem(settingsKey, text);
-    else storage?.removeItem(settingsKey);
+    for (const [key, text] of [
+      [settingsKey, appearanceText(settings)],
+      [rowsKey, rowsText(settings)],
+    ] as const)
+      if (text) storage?.setItem(key, text);
+      else storage?.removeItem(key);
     storage?.setItem(openingKey, openingLooks(settings));
+    Object.assign(kept, { preference, settings });
   } catch {
     // The choices still apply for this session.
   }
@@ -166,7 +194,7 @@ export function initAppearance() {
     });
     // Another tab of the Viewer changed it.
     window.addEventListener('storage', (event) => {
-      if (event.key !== null && event.key !== modeKey && event.key !== settingsKey) return;
+      if (event.key !== null && ![modeKey, settingsKey, rowsKey].includes(event.key)) return;
       read();
       crossOver();
     });

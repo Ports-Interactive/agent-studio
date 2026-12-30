@@ -1,0 +1,77 @@
+/* The chats of the lists: how names at work look, what marks those that ended or ask, what is left of that once they
+   were read, and the light beside them. Any number of the ways are on at once (data-work, data-mark, data-read and
+   data-light of the page), and the colors of the states are values of the look (src/look/ways.rs). */
+.as { --ease: cubic-bezier(0.3, 0.7, 0.2, 1); }
+.as .rows { position: relative; z-index: 0; }
+.as .row { --is: var(--text); --under: var(--bg-sidebar); }
+.as .row.is-done { --is: var(--c-done); } .as .row.is-asks { --is: var(--c-asks); } .as .row.is-bad { --is: var(--c-bad); } .as .row.is-read { --is: var(--c-read); }
+.as .row.dim { --is: var(--c-dim); }
+.as .row:hover { --under: color-mix(in srgb, var(--text) 5%, var(--bg-sidebar)); } .as .row.on { --under: color-mix(in srgb, var(--text) 8%, var(--bg-sidebar)); }
+.as .row > button:first-child { position: relative; }
+.as .row:is(.is-done, .is-asks, .is-bad, .is-read, .yours) > button:first-child { color: var(--text); }
+.as .row.is-work > button:first-child { color: var(--works); } .as .row.is-wait > button:first-child { color: var(--waits); }
+.as .row.sub.is-work > button:first-child { color: var(--below); } .as .row.sub.on > button:first-child { color: var(--text); }
+.as .row.on:is(.is-work, .is-wait) > button:first-child { color: var(--open); }
+.as .row:is(.is-work, .is-wait) small { color: color-mix(in srgb, currentcolor 80%, transparent); } .as .row.is-work .end time { color: var(--when); font-weight: 400; }
+.as .row .name > span { justify-self: start; max-width: 100%; }
+.as .end > small.needs { color: var(--c-asks); font-weight: 500; }
+/* A light in the color of working goes over the names. */
+.as[data-work~='sweep'] .row.is-work .name > span { background: linear-gradient(90deg, currentcolor 980px, var(--band) 1045px, var(--core) 1070px, var(--band) 1095px, currentcolor 1160px) -1200px 0 / 2200px 100%; background-clip: text; -webkit-text-fill-color: transparent; }
+.as[data-work~='sweep']:not([data-motion='off']) .row.is-work .name > span { animation: sweep 3.8s linear infinite; }
+@keyframes sweep { from { background-position-x: -1150px; } 70%, to { background-position-x: -560px; } }
+/* How far the plan is, as a line beneath the row. */
+.as[data-work~='line'] .row.planned::after { content: ''; position: absolute; left: 34px; right: 8px; bottom: 1px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--fill, var(--c-rest)) var(--at), var(--hover) 0); }
+.as[data-work~='line'] .row.is-work { --fill: color-mix(in srgb, var(--c-work) 72%, transparent); }
+/* A mark fades under a veil of the ground's color: with opacity each would be drawn apart from all else, at every frame. */
+.as .row .print { position: relative; }
+.as .row .print::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: transparent; transition: background 0.45s var(--ease); }
+.as[data-work~='faded'] .row:is(.is-work, .is-wait) .print::after { background: color-mix(in srgb, var(--bg-sidebar) 58%, transparent); }
+.as[data-work~='faded'] .row:is(.is-work, .is-wait) > button:first-child > .ic { color: var(--text-faint); }
+
+/* ---------- what ended, asks or failed ---------- */
+.as .row .light.mark { background: var(--is); color: var(--bg-sidebar); transition: background 0.45s var(--ease), color 0.45s var(--ease), box-shadow 0.45s var(--ease); } .as .row .light.mark .ic { color: inherit; stroke-width: 3.8; }
+.as .print-box { position: relative; display: grid; flex: none; }
+.as .light.on-print { position: absolute; left: 10px; top: 7.5px; box-shadow: 0 0 0 2px var(--under); } .as .sub .light.on-print { left: 8px; top: 5px; }
+/* The lower corner of a print is a sign's, where it has one. */
+.as .signed + .light.on-print { left: 9px; top: -4px; width: 12px; height: 12px; box-shadow: 0 0 0 1px var(--under); }
+.as[data-mark~='ground'] .row.new:not(.on) { background: color-mix(in srgb, var(--is) 12%, transparent); }
+.as[data-mark~='edge'] .row.new::before { content: ''; position: absolute; left: -8px; top: 5px; bottom: 5px; width: 3px; border-radius: 0 3px 3px 0; background: var(--is); }
+.as[data-mark~='name'] .row.new .name > span { color: var(--is); }
+.as .tag { display: flex; align-items: center; gap: 4px; flex: none; height: 20px; margin-right: -3px; padding: 0 7px; border-radius: var(--pill); background: var(--is); color: var(--bg-sidebar); font-size: 11.5px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background 0.45s var(--ease), color 0.45s var(--ease), box-shadow 0.45s var(--ease); }
+.as .tag .ic { color: inherit; stroke-width: 3.6; margin-left: -1px; } .as .tag b { font-weight: 700; font-size: 12px; }
+.as[data-mark~='says'] .row:is(.is-asks, .is-bad).new small { color: var(--is); }
+.as[data-mark~='bold'] .row.new .name > span { font-weight: 650; }
+/* It gives its place to what one can do with the chat, as a light does. */
+.as .row:hover:has(.act) .end :is(.tag, .since) { opacity: 0; }
+
+/* ---------- what was read: marked as before, only paler, or with a mark of its own ---------- */
+.as .since { flex: none; color: var(--c-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.as .row.is-read .light.mark { background: transparent; color: var(--is); box-shadow: inset 0 0 0 1.4px color-mix(in srgb, var(--is) 65%, transparent); }
+.as .row.is-read .light.on-print { background: var(--under); box-shadow: 0 0 0 2px var(--under), inset 0 0 0 1.4px color-mix(in srgb, var(--is) 65%, transparent); } .as .row.is-read .signed + .light.on-print { box-shadow: 0 0 0 1px var(--under), inset 0 0 0 1.4px color-mix(in srgb, var(--is) 65%, transparent); }
+.as .row.dim .tag { background: var(--under); color: var(--is); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--is) 48%, transparent); }
+.as[data-read~='name'] .row.is-read .name > span, .as[data-mark~='name'] .row.dim .name > span { color: color-mix(in srgb, var(--is) 60%, var(--text)); }
+.as[data-read~='edge'] .row.is-read::before { content: ''; position: absolute; left: -8px; top: 7px; bottom: 7px; width: 2px; border-radius: 0 3px 3px 0; background: color-mix(in srgb, var(--is) 60%, transparent); }
+.as[data-mark~='edge'] .row.dim::before { background: color-mix(in srgb, var(--is) 50%, transparent); }
+.as[data-read~='ground'] .row.is-read:not(.on) { background: color-mix(in srgb, var(--is) 7%, transparent); } .as[data-mark~='ground'] .row.dim:not(.on) { background: color-mix(in srgb, var(--is) 6%, transparent); }
+.as[data-mark~='bold'] .row.dim .name > span { font-weight: 550; }
+
+/* ---------- the lights, beneath all rows ---------- */
+.as .shine { position: absolute; z-index: -1; inset: 0; border-radius: inherit; pointer-events: none; transition: opacity 0.45s var(--ease); }
+.as .shine.l-rim-in { inset: 1px; border-radius: calc(var(--r2) - 1px); }
+.as .shine.l-line { inset: auto 7px 0; height: 1px; border-radius: 1px; }
+.as .shine:is(.l-strip, .l-halo) { inset: 50% auto auto; translate: 0 -50%; border-radius: 0; }
+.as .shine.l-strip.left { left: -8px; transform-origin: left; } .as .shine.l-strip.right { right: -8px; transform-origin: right; }
+.as .shine.l-strip::after { content: ''; position: absolute; top: 50%; translate: 0 -50%; width: 2px; height: 17px; border-radius: 2px; background: color-mix(in srgb, var(--is) 78%, white); box-shadow: 0 0 5px color-mix(in srgb, var(--is) 75%, transparent); }
+.as .shine.l-strip.left::after { left: 0; } .as .shine.l-strip.right::after { right: 0; }
+.as .dim > .shine { opacity: 0.38; } .as .dim > .shine.l-rim-in { opacity: 1; }
+.as .lit-name { background-clip: text; -webkit-text-fill-color: transparent; }
+/* In a list each line is drawn by itself, and its lights before all lines. */
+.as .row.alight { background: none; pointer-events: none; } .as .row.alight::before, .as .row.alight::after { content: none; }
+
+/* ---------- as they come ---------- */
+.as:not([data-motion='off']) .just :is(.mark, .tag) { animation: comes 0.4s var(--ease); }
+.as:not([data-motion='off']) .just > :is(.l-wash, .l-rim, .l-rim-in, .l-line, .l-line-up) { animation: enters 0.8s var(--ease); } .as:not([data-motion='off']) .just > :is(.l-strip, .l-halo) { animation: comes 0.8s var(--ease); }
+.as[data-light~='breath']:not([data-motion='off']) .row.new:not(.dim) > .shine:not(.l-rim-in) { animation: dims 3.4s ease-in-out infinite; }
+@keyframes dims { 50% { opacity: 0.3; } }
+@keyframes comes { from { scale: 0.3; opacity: 0; } }
+@keyframes enters { from { clip-path: var(--from); opacity: 0; } to { clip-path: inset(0); } }

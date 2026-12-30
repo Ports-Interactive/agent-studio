@@ -206,6 +206,7 @@ impl Grip {
                     "enter" => {
                         look::begin(cx);
                         keyed(first, cx);
+                        look::let_go(cx);
                         return cx.stop_propagation();
                     }
                     _ => return,
@@ -213,6 +214,7 @@ impl Grip {
                 let far = if key.modifiers.shift { 50. } else { 10. };
                 look::begin(cx);
                 keyed((at + way * sign * far).clamp(low, high), cx);
+                look::let_go(cx);
                 cx.stop_propagation();
             })
             .still(drags)

@@ -249,6 +249,10 @@ const large = (name, of, tool, at = 0) => [world.names.kinds[of], ['click', `${n
 /** More chats in tabs of their own than have room above the page. */
 const tabs = ['week', 'map', 'forecast', 'icon', 'offline', 'last', 'export', 'readings', 'radio', 'photos'];
 const many = [...tabs.map((name) => ['middle', `chat:${chat(name)}`]), ['click', `chat:${chat('forecast')}`], ['away']];
+/** Customize on a part of the window: its templates, or a tab of its choices. */
+const custom = (part, tab) => [chat('tide'), ['customize', part], ...(tab ? [['click', 'tab/Choices'], ...(tab === 'Look' ? [] : [['click', `tab/${tab}`]])] : []), ['away'], ['wait', 900]];
+/** The part by itself rather than in its window. */
+const alone = [['click', 'customize/view/Focused'], ['away'], ['wait', 900]];
 /** The page of a sub-agent. */
 const agent = (name) => `agent:${chat('tide')}/${helper(name)}`;
 MORE.agentqueue = MORE.agentwith;
@@ -265,6 +269,8 @@ MORE.agentpassed = {
 };
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
+  // A light on its way over the names of what works.
+  passing: [chat('tide'), ['wait', 1100]],
   document: large('document', 'files', 'sent-plan'),
   sound: large('sound', 'files', 'sent-horn'),
   model: large('model-bar', 'files', 'sent-lantern'),
@@ -346,25 +352,49 @@ const PLACES = {
   images: [...start, ['click', 'plus'], ['click', 'menu/Images']],
   undo: [chat('tide'), ['click', 'tab/Changes'], ['click', 'changes/undo'], ['away']],
   undone: [chat('tide'), ['click', 'tab/Changes'], ['away']],
-  looks: [chat('tide'), ['customize', '']],
-  colors: [chat('tide'), ['customize', ''], ['click', 'tab/Colors']],
-  letters: [chat('tide'), ['customize', ''], ['click', 'tab/Letters']],
-  shape: [chat('tide'), ['customize', ''], ['click', 'tab/Shape']],
+  looks: [...custom('window')],
+  colors: [...custom('window', 'Colors')],
+  letters: [...custom('window', 'Letters')],
+  shape: [...custom('window', 'Shape')],
   behavior: [chat('tide'), ['customize', 'do']],
-  messages: [chat('tide'), ['customize', 'messages']],
-  tabs: [chat('tide'), ['customize', 'tabs']],
+  messages: [...custom('messages')],
+  messagesof: [...custom('messages', 'Look')],
+  tabs: [...custom('tabs')],
   many: [chat('tide'), ...many],
   manylist: [chat('tide'), ...many, ['click', 'tabs-before'], ['away']],
   kept: [chat('tide'), ['menu', 'tab-1'], ['click', 'menu/Keep open'], ['click', `chat:${chat('map')}`], ['away']],
-  sidebar: [chat('tide'), ['customize', 'sidebar']],
-  rows: [chat('tide'), ['customize', 'row']],
-  box: [chat('tide'), ['customize', 'composer']],
-  pick: [chat('tide'), ['customize', ''], ['click', 'customize/pick'], ['hover', 'message']],
-  arrange: [chat('tide'), ['customize', 'composer'], ['click', 'tray/attach'], ['away']],
-  heads: [chat('tide'), ['customize', 'header']],
-  foot: [chat('tide'), ['customize', 'footer']],
-  own: [chat('tide'), ['customize', ''], ['click', 'tab/Colors'], ['click', 'theme/nord'], ['click', 'accent/Orange'], ['away'], ['wheel', 'customize/body', 40]],
-  color: [chat('tide'), ['customize', ''], ['click', 'tab/Colors'], ['click', 'color/accent']],
+  sidebar: [...custom('sidebar')],
+  sidebarof: [...custom('sidebar', 'Look')],
+  sidebaralone: [...custom('sidebar'), ...alone],
+  rows: [...custom('row')],
+  rowsalone: [...custom('row'), ...alone],
+  working: [...custom('row', 'At work')],
+  finished: [...custom('row', 'Finished')],
+  read: [...custom('row', 'Read')],
+  lights: [...custom('row', 'Light')],
+  states: [...custom('row', 'Colors')],
+  rowof: [...custom('row', 'Row')],
+  box: [...custom('composer')],
+  boxof: [...custom('composer', 'Look')],
+  boxalone: [...custom('composer'), ...alone],
+  arrange: [...custom('composer', 'Look'), ['click', 'chip/tools/attach'], ['away']],
+  heads: [...custom('header')],
+  headsalone: [...custom('header'), ...alone],
+  foot: [...custom('footer')],
+  footof: [...custom('footer', 'Look')],
+  beside: [...custom('panel')],
+  besideof: [...custom('panel', 'Look')],
+  besidealone: [...custom('panel'), ...alone],
+  atnow: [...custom('now')],
+  atnowof: [...custom('now', 'Look')],
+  atnowalone: [...custom('now'), ...alone],
+  messagesalone: [...custom('messages'), ...alone],
+  looksmore: [...custom('window'), ['wheel', 'customize/body', 9]],
+  // The window of the sample from nearer, and from elsewhere.
+  nearer: [...custom('row'), ['wheel', 'customize/window', -5], ['wait', 900]],
+  further: [...custom('composer'), ['wheel', 'customize/window', 4], ['wait', 900]],
+  own: [...custom('window', 'Colors'), ['click', 'theme/nord'], ['click', 'accent/Orange'], ['away'], ['wheel', 'customize/body', 40]],
+  color: [...custom('window', 'Colors'), ['click', 'color/accent']],
   keys: [chat('tide'), ['customize', 'do'], ['wheel', 'customize/body', 60]],
   now: ['now'],
   usage: ['usage'],

@@ -36,7 +36,6 @@
 .as .toptabs { grid-area: 1 / 2; }
 .as .sheet { grid-area: 2 / 2; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; min-height: 0; margin: 7px 7px 7px 0; overflow: hidden; border-radius: var(--r3); background: var(--bg); box-shadow: 0 0 0 1px var(--line); position: relative; }
 .as:not([data-tabs]) .sheet { grid-row: 1 / 3; }
-.as .win > .studio { grid-area: 1 / 3 / 3 / 4; }
 .as[data-frame='full'] .sheet { margin: 0; border-radius: 0; box-shadow: -1px 0 0 var(--line); }
 .as[data-side='right'] .win { grid-template-columns: minmax(0, 1fr) auto auto; }
 .as[data-side='right'] .side-box { grid-column: 2; } .as[data-side='right'] :is(.sheet, .toptabs) { grid-column: 1; }
@@ -93,12 +92,12 @@
 .as .fleet .ic { color: var(--text-muted); }
 .as .lights { flex: 1; display: flex; justify-content: flex-end; gap: 3px; overflow: hidden; }
 .as .lamp { width: 5px; height: 13px; border-radius: 2px; background: var(--text-faint); }
-.as .lamp.needs { background: var(--warning); }
-.as .lamp.bad { background: var(--danger); }
-.as .lamp.work { background: var(--accent-strong); }
-.as .lamp.done { background: var(--info); }
+.as .lamp.needs { background: var(--c-asks); }
+.as .lamp.bad { background: var(--c-bad); }
+.as .lamp.work { background: var(--c-work); }
+.as .lamp.done { background: var(--c-done); }
 .as .lamp.wait { opacity: 0.55; }
-.as .need { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--pill); background: var(--warning); color: var(--bg); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.as .need { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--pill); background: var(--c-asks); color: var(--bg); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .as .lists button:hover { color: var(--text); background: var(--hover); }
 .as .group + .group { margin-top: calc(10px * var(--air)); }
 .as .group > header { display: flex; align-items: center; height: calc(var(--row) - 1px); padding-right: 2px; }
@@ -115,52 +114,29 @@
 .as .row.sub { margin-left: 26px; }
 .as .row.sub > button:first-child { height: calc(var(--row) - 3px); font-size: var(--fs-s); color: var(--text-muted); }
 .as .row.on.sub > button:first-child { color: var(--text); }
-/* A chat that works by itself steps back, its name as grey as is chosen, with what is written beside that, and its mark.
-   One whose turn is its reader's stands out: its name in white, and its row in the color of its light until they saw it. */
-.as[data-fade='little'] { --at-work: color-mix(in srgb, var(--text-secondary) 50%, var(--text-muted)); --at-work-small: var(--text-muted); }
-.as[data-fade='medium'] { --at-work: var(--text-muted); --at-work-small: var(--text-muted); }
-.as[data-fade='lot'] { --at-work: var(--text-quiet); --at-work-small: var(--text-quiet); }
-.as:not([data-fade='off']) .row.at-work > button:first-child { color: var(--at-work); }
-.as:not([data-fade='off']) .row.at-work:not(.on, :hover) :is(small, time) { color: var(--at-work-small); }
-.as:not([data-fade='off']) .row.sub.at-work > button:first-child { color: var(--at-work-small); }
-.as:not([data-fade='off']) .row.at-work:is(.on, :hover) > button:first-child { color: var(--text-secondary); }
-.as:not([data-fade='off']) .row.yours > button:first-child { color: var(--text); }
-/* The mark fades under a veil of the ground's color: with opacity each would be drawn apart from all else, at every frame. */
-.as :is(.row:is(.at-work, .yours) > button:first-child, .peg) > .print { position: relative; }
-.as :is(.row:is(.at-work, .yours) > button:first-child, .peg) > .print::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: transparent; transition: background 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
-.as[data-dim] :is(.row.at-work > button:first-child, .peg.at-work) > .print::after { background: color-mix(in srgb, var(--bg-sidebar) 58%, transparent); }
-.as[data-dim] .row.at-work > button:first-child > .ic { color: var(--text-faint); }
-.as .end > small.needs { color: var(--warning); font-weight: 500; }
-.as[data-lit] :is(.row.is-done > button:first-child, .peg.is-done:not(.on, :hover)) { background: var(--info-soft); }
-.as[data-lit] :is(.row.is-needs > button:first-child, .peg.is-needs:not(.on, :hover)) { background: var(--warning-soft); }
-.as[data-lit] :is(.row.is-bad > button:first-child, .peg.is-bad:not(.on, :hover)) { background: var(--danger-soft); }
-.as[data-lit] .row.is-done:hover > .act { background: color-mix(in srgb, var(--info) 12%, color-mix(in srgb, var(--text) 9%, var(--bg-sidebar))); }
-.as[data-lit] .row.is-bad:hover > .act { background: color-mix(in srgb, var(--danger) 11%, color-mix(in srgb, var(--text) 9%, var(--bg-sidebar))); }
-.as .row:is(.at-work, .yours):not(.on, :hover) > button:first-child { transition: color 0.45s cubic-bezier(0.3, 0.7, 0.2, 1), background 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
-.as[data-motion='off'] .row > button:first-child, .as[data-motion='off'] :is(.row > button:first-child, .peg) > .print::after { transition: none; }
 .as .name { flex: 1; display: grid; overflow: hidden; }
 .as .name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as .name small { line-height: 1.35; font-size: var(--fs-s); }
 .as .end { display: flex; align-items: center; gap: 8px; flex: none; }
 .as .end time { color: var(--accent-text); font-size: var(--fs-s); font-weight: 500; }
-.as .act { position: absolute; right: 2px; top: 50%; translate: 0 -50%; opacity: 0; background: inherit; width: 26px; height: 26px; }
-.as .row:hover .act, .as .act:focus-visible, .as .group > header:hover .act { opacity: 1; }
+.as .act { position: absolute; right: 2px; top: 50%; translate: 0 -50%; opacity: 0; pointer-events: none; background: inherit; width: 26px; height: 26px; }
+.as .row:hover .act, .as .act:focus-visible, .as .group > header:hover .act { opacity: 1; pointer-events: auto; }
 .as .row:hover:has(.act) .end .light { opacity: 0; }
 .as .group > header { position: relative; }
 .as .light { display: grid; place-items: center; width: 14px; height: 14px; flex: none; border-radius: 99px; font: 700 10px / 1 var(--ui); font-style: normal; }
-.as .light.needs { background: var(--warning); color: var(--bg); }
-.as .light.bad { background: var(--danger); }
-.as .light.done { background: var(--info); color: var(--bg); } .as .light.done .ic { color: inherit; stroke-width: 3.8; }
-.as .light.wait { background: conic-gradient(var(--text-muted) var(--left, 50%), transparent 0) content-box; padding: 2.5px; box-shadow: inset 0 0 0 1.3px var(--text-muted); }
-.as .light.work { width: 10px; height: 10px; margin: 0 2px; background: var(--accent-strong); }
+.as .light.needs { background: var(--c-asks); color: var(--bg); }
+.as .light.bad { background: var(--c-bad); }
+.as .light.done { background: var(--c-done); color: var(--bg); } .as .light.done .ic { color: inherit; stroke-width: 3.8; }
+.as .light.wait { background: conic-gradient(var(--c-wait) var(--left, 50%), transparent 0) content-box; padding: 2.5px; box-shadow: inset 0 0 0 1.3px var(--c-wait); }
+.as .light.work { width: 10px; height: 10px; margin: 0 2px; background: var(--c-work); }
 /* A chat at work: a dot, which draws in as the steps of its plan come to stand around it. */
 .as .light.goes { position: relative; } .as .light b { display: block; }
-.as .light .heart { width: 14px; height: 14px; background: var(--accent-strong); clip-path: circle(35.71%); transition: clip-path 0.45s cubic-bezier(0.3, 0.7, 0.2, 1), background 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.6s cubic-bezier(0.3, 0.7, 0.2, 1); }
-.as .light .far { position: absolute; inset: 0; border-radius: 99px; background: conic-gradient(var(--accent-strong) var(--at, 0%), color-mix(in srgb, var(--accent-strong) 25%, transparent) 0); mask: radial-gradient(farthest-side, transparent 75%, #000 78%); opacity: 0; scale: 0.7; transition: background 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.3s, scale 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.as .light .heart { width: 14px; height: 14px; background: var(--c-work); clip-path: circle(35.71%); transition: clip-path 0.45s cubic-bezier(0.3, 0.7, 0.2, 1), background 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.6s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.as .light .far { position: absolute; inset: 0; border-radius: 99px; background: conic-gradient(var(--c-work) var(--at, 0%), color-mix(in srgb, var(--c-work) 25%, transparent) 0); mask: radial-gradient(farthest-side, transparent 75%, #000 78%); opacity: 0; scale: 0.7; transition: background 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.3s, scale 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
 .as .light.planned .heart { clip-path: circle(17.86%); } .as .light.planned .far { opacity: 1; scale: 1; }
 /* The same while it waits, grey and still. */
-.as .light.still .heart { background: var(--text-faint); clip-path: circle(28.57%); } .as .light.still.planned .heart { background: var(--text-muted); clip-path: circle(17.86%); }
-.as .light.still .far { background: conic-gradient(var(--text-muted) var(--at, 0%), color-mix(in srgb, var(--text-muted) 25%, transparent) 0); }
+.as .light.still .heart { background: var(--c-rest); clip-path: circle(28.57%); } .as .light.still.planned .heart { background: var(--c-wait); clip-path: circle(17.86%); }
+.as .light.still .far { background: conic-gradient(var(--c-wait) var(--at, 0%), color-mix(in srgb, var(--c-wait) 25%, transparent) 0); }
 .as .print { display: inline-block; flex: none; border-radius: 26%; overflow: hidden; }
 .as .print[data-framed] { padding: 2.4px; background: var(--of); }
 .as .print[data-framed] svg { border-radius: 20%; box-shadow: 0 0 0 1px var(--bg-sidebar); }
@@ -181,7 +157,7 @@
 .as .peg:hover { background: var(--hover); }
 .as .peg.on { background: var(--selected); }
 .as .peg .light { position: absolute; right: 1px; bottom: 1px; box-shadow: 0 0 0 2px var(--bg-sidebar); }
-.as .peg .light.wait { background: conic-gradient(var(--text-muted) var(--left, 50%), transparent 0) content-box, var(--bg-sidebar); box-shadow: inset 0 0 0 1.3px var(--text-muted), 0 0 0 2px var(--bg-sidebar); }
+.as .peg .light.wait { background: conic-gradient(var(--c-wait) var(--left, 50%), transparent 0) content-box, var(--bg-sidebar); box-shadow: inset 0 0 0 1.3px var(--c-wait), 0 0 0 2px var(--bg-sidebar); }
 .as .peg .light.goes { bottom: -1px; background: var(--bg-sidebar); } .as .peg .light.goes:not(.planned) { box-shadow: none; }
 
 /* ---------- head ---------- */
@@ -411,9 +387,6 @@
 .as .toast { position: absolute; z-index: 60; left: 50%; bottom: 104px; translate: -50% 0; max-width: min(90%, 460px); padding: 9px 15px; border-radius: var(--r2); background: var(--surface-inverse); color: var(--text-inverse); font-weight: 500; box-shadow: var(--shadow-lg); }
 
 /* ---------- customize ---------- */
-.as .studio { width: 326px; display: flex; flex-direction: column; min-height: 0; margin: 7px 7px 7px 0; border-radius: var(--r3); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--accent-border); z-index: 6; overflow: hidden; }
-.as .studio .head { padding-left: 14px; box-shadow: none; } .as .studio .head:has(> .ib:first-child) { padding-left: 8px; } .as .studio .head .title { flex: 0 1 auto; }
-.as .studio-tabs { padding: 0 6px 6px; } .as .studio .tabs button { padding: 0 9px; } .as .studio .panel-in { gap: 18px; padding: 8px 14px 20px; } .as .studio > footer { display: flex; gap: 6px; padding: 9px; box-shadow: 0 -1px 0 var(--border); }
 .as .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px 10px; } .as .look { display: grid; gap: 6px; justify-items: center; color: var(--text-muted); } .as .look[aria-pressed='true'] { color: var(--text); font-weight: 500; } .as .look[aria-pressed='true'] .look-pic { box-shadow: 0 0 0 1px var(--border-hover), 0 0 0 3px var(--as-accent, #c4e88c); } .as .look:hover { color: var(--text); }
 .look-pic { display: flex; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px rgb(128 128 128 / 0.3); } .look-pic i { display: grid; align-content: start; gap: 9%; padding: 7%; font-style: normal; } .look-pic b { display: block; height: 3px; border-radius: 2px; background: var(--text-faint); }
 .look-pic .lp-side { background: var(--bg-sidebar); padding: 11px 5px; gap: 6px; } .look-pic .lp-side .a { background: var(--accent-strong); } .look-pic .lp-main { flex: 1; gap: 6px; padding: 10px 9px; } .look-pic .lp-me { justify-self: end; width: 44%; height: 9px; border-radius: var(--r1); background: var(--surface-3); } .look-pic .lp-main b:not(.lp-me, .lp-box) { background: var(--text-muted); } .look-pic .lp-box { display: flex; justify-content: flex-end; align-items: flex-end; width: 100%; height: 17px; margin-top: 7px; padding: 3px; border-radius: var(--r1); background: var(--surface-2); } .look-pic u { width: 6px; height: 6px; border-radius: 2px; background: var(--accent); } .look-pic .lp-panel { width: 24%; gap: 5px; padding: 11px 6px; box-shadow: -1px 0 0 var(--border-strong); } .look-pic .lp-panel b { width: 100%; } .look-pic .lp-panel b:nth-child(2) { width: 70%; }
@@ -424,22 +397,9 @@
 .as .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 10px 9px; } .as .themes button { display: grid; gap: 5px; width: 100%; color: var(--text-muted); font-size: 11.5px; line-height: 1.3; text-align: center; } .as .themes button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .themes button:hover, .as .themes [aria-pressed='true'] { color: var(--text); } .as .swatch { position: relative; aspect-ratio: 1.5; overflow: hidden; border-radius: var(--r1); box-shadow: 0 0 0 1px rgb(128 128 128 / 0.35); } .as .themes [aria-pressed='true'] .swatch { box-shadow: 0 0 0 2px var(--surface-overlay), 0 0 0 4px var(--accent-strong); } .as .swatch i { position: absolute; left: 40%; top: 32%; width: 44%; height: 3px; border-radius: 2px; background: var(--ink); } .as .swatch i:nth-child(1) { inset: 0 auto 0 0; width: 28%; height: auto; border-radius: 0; background: var(--sb); } .as .swatch i:nth-child(3) { top: 56%; width: 28%; background: var(--acc); } .as .themes .look-x { top: 2px; right: 2px; }
 .as .wells { display: grid; gap: 1px; margin: 0 -7px; } .as .well { display: flex; align-items: center; gap: 2px; } .as .well label { position: relative; flex: 1; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 7px; border-radius: var(--r2); cursor: pointer; } .as .well label:hover { background: var(--hover); } .as .well label:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; } .as .well i { flex: none; width: 34px; height: 20px; border-radius: var(--r1); box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.4); } .as .well input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .as .well label > span { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; } .as .well small { font-family: var(--mono); font-size: var(--fs-xs); } .as .theme-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .as .dots { display: flex; flex-wrap: wrap; gap: 9px; } .as .wells + .dots { justify-content: space-between; gap: 4px; } .as .wells + .dots button { width: 21px; height: 21px; } .as .dots button, .as .any { width: 24px; height: 24px; border-radius: 99px; } .as .dots [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--surface-overlay), 0 0 0 4px var(--text); } .as .any { position: relative; overflow: hidden; background: conic-gradient(#fb8276, #eed469, #7cdd93, #5fd3cf, #71b2fb, #aa94fd, #f79cd0, #fb8276); cursor: pointer; } .as .any input { position: absolute; inset: -8px; width: 60px; height: 60px; opacity: 0; cursor: pointer; }
-.as .tray { display: grid; gap: 8px; padding: 10px; border-radius: 10px; background: var(--input-bg); box-shadow: inset 0 0 0 1px var(--border-strong); } .as .tray > div { display: flex; flex-wrap: wrap; gap: 6px; } .as .tray-piece, .as .ghost { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 8px; border-radius: 8px; background: var(--surface-3); color: var(--text-secondary); font-size: 12px; cursor: grab; touch-action: none; } .as .tray-piece:hover { color: var(--text); }
 .as .order { display: flex; align-items: center; gap: 8px; min-height: 32px; } .as .order span { flex: 1; } .as .order .ic { color: var(--text-muted); }
-.as .map-box { flex: none; padding: 4px 14px 12px; } .as .map { position: relative; aspect-ratio: 298 / 196; border-radius: var(--r3); overflow: hidden; background: var(--bg-sidebar); box-shadow: 0 0 0 1px var(--border-hover); } .as .map svg { position: absolute; inset: 0; width: 100%; height: 100%; } .as .m-box { fill: var(--surface-3); } .as .m-bg { fill: var(--bg); } .as .m-rim { fill: var(--border-strong); } .as .m-line { fill: var(--text-faint); opacity: 0.6; } .as .m-text { fill: var(--text-secondary); } .as .m-acc { fill: var(--accent-strong); } .as .m-need { fill: var(--warning); } .as .m-bad { fill: var(--danger); } .as .m-ok { fill: var(--success); } .as .m-info { fill: var(--info); } .as .m-none { fill: none; stroke: var(--border-hover); stroke-dasharray: 3 3; }
-.as .mp { position: absolute; border-radius: 4px; } .as .mp:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: inset 0 0 0 1.5px var(--accent-strong); outline: 0; } .as .mp[aria-checked='true'] { box-shadow: inset 0 0 0 1.5px var(--accent-strong); z-index: 1; pointer-events: auto; } .as .mp > span { position: absolute; left: 50%; top: 50%; translate: -50% -50%; padding: 2px 7px; border-radius: var(--pill); background: var(--accent); color: var(--accent-fg); font-size: 10.5px; font-weight: 600; line-height: 1.35; white-space: nowrap; opacity: 0; pointer-events: none; } .as .mp:is(:hover, :focus-visible, [aria-checked='true']) > span { opacity: 1; z-index: 2; } @media (hover: none) { .as .mp:not([aria-checked='true']) > span { opacity: 0.9; background: var(--surface-overlay); color: var(--text-secondary); } }
-.as .map-part { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin: 0 -6px -8px 0; font-size: calc(var(--fs) + 1px); }
-/* The picker: the part under the pointer has a frame and its name. */
-.as .framed { position: absolute; z-index: 40; border-radius: var(--r2); box-shadow: inset 0 0 0 2px var(--accent-strong); background: color-mix(in srgb, var(--accent) 7%, transparent); pointer-events: none; } .as .framed.said-below > span { top: calc(100% + 6px); left: 0; } .as .framed.said-above > span { top: auto; bottom: calc(100% + 6px); left: 0; } .as .framed > span { white-space: nowrap; position: absolute; left: 8px; top: 8px; padding: 3px 9px; border-radius: var(--pill); background: var(--accent); color: var(--accent-fg); font-size: var(--fs-s); font-weight: 600; white-space: nowrap; } .as[data-picking] .win > :not(.studio), .as[data-picking] .win > :not(.studio) * { cursor: crosshair !important; }
-.as .ghost { position: absolute; z-index: 90; translate: -50% -50%; pointer-events: none; background: var(--accent); color: var(--accent-fg); font-weight: 500; box-shadow: var(--shadow-lg); } .as .ghost.leaving { background: var(--danger-solid); color: #fff; }
-.as .drop { width: 3px; height: 26px; margin: 0 2px; border-radius: 2px; background: var(--accent-strong); flex: none; }
-.as .piece { position: relative; display: flex; border-radius: var(--r2); box-shadow: inset 0 0 0 1px var(--accent-border); touch-action: none; user-select: none; -webkit-user-select: none; } .as .piece.is-gap { flex: 1; min-width: 24px; height: 30px; box-shadow: inset 0 0 0 1px var(--border); cursor: grab; } .as .bar:has(.is-gap), .as .bar:has(> .gap) { flex: 1; }
-.as .piece .off { position: absolute; z-index: 2; top: -6px; right: -5px; display: none; place-items: center; width: 15px; height: 15px; border-radius: 99px; background: var(--text); color: var(--bg); font: 700 11px / 1 var(--ui); cursor: pointer; } .as .piece:hover .off { display: grid; }
+.as .bar:has(> .gap) { flex: 1; }
 
-/* Where there is no room beside the app, Customize stands below it, and the app goes on above. */
-.as[data-low] { --low: 50%; } .as[data-low] .win { height: calc(100% - var(--low)); } .as[data-low] .studio { position: absolute; inset: auto 0 0; width: auto; height: var(--low); margin: 0; border-radius: var(--r4) var(--r4) 0 0; box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-xl); }
-.as[data-low] .studio .head { padding-left: 14px; } .as[data-low]:not([data-phone]) .studio { display: grid; grid-template: auto auto minmax(0, 1fr) auto / 316px minmax(0, 1fr); } .as[data-low]:not([data-phone]) .studio > * { grid-column: 1 / 3; } .as[data-low]:not([data-phone]) .studio > .map-box { grid-area: 3 / 1; } .as[data-low]:not([data-phone]) .studio > .map-box + .scroll { grid-area: 3 / 2; }
-.as[data-phone][data-low] { --low: 57%; } .as[data-phone] .map-box { margin: -4px -14px 0; }
 
 /* ---------- the phone ---------- */
 .as[data-phone] { --bar: 52px; } .as[data-phone] .win { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); } .as[data-phone] .side.side, .as[data-phone] .win .sheet.sheet { grid-area: 1 / 1; } .as[data-phone] .side { width: auto; padding: 0; } .as[data-phone] .side .foot { display: none; } .as[data-phone] .row > button:first-child { height: 44px; } .as[data-phone] .row.two > button:first-child { height: 54px; } .as[data-phone] :is(.ib, .find) { height: 38px; } .as[data-phone] .ib { width: 38px; } .as[data-phone] .find kbd { display: none; } .as[data-phone] .act { display: none; } .as[data-phone] .row:hover .end .light { opacity: 1 !important; } .as[data-phone] .lists button { height: 36px; }

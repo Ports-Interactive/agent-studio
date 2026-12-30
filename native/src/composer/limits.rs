@@ -2,7 +2,6 @@
 //! that is known of them.
 use super::view::Composer;
 use crate::{
-    customize,
     frame::{self, At},
     kit::{El, el, meter},
     look::{
@@ -45,7 +44,6 @@ impl Composer {
         let all: Vec<Share> = self.context.clone().into_iter().chain(limits).collect();
         let says: Vec<&str> = all.iter().map(|own| &*own.says).collect();
         let button = el("button.limits").key("limits").class(how.word());
-        let button = customize::part(button, "limits", 0, true);
         // Nothing is known of the account, and the room stays for what comes.
         if all.is_empty() {
             return Some(el("div.limits").class(how.word()).key("limits"));

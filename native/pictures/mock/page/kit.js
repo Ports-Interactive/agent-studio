@@ -27,11 +27,11 @@ function draw() {
   if (queued || !mount) return;
   queued = true;
   // With the next picture of the screen, or shortly after where the browser holds those back.
-  const go = () => { if (!queued) return; queued = false; cfg = S.peekLook ? merge(DEFAULT, { do: own.do, keys: own.keys }) : own; render(html`<${App} />`, mount); };
+  const go = () => { if (!queued) return; queued = false; cfg = own; render(html`<${S.edit ? Desk : App} />`, mount); };
   requestAnimationFrame(go); setTimeout(go, 100);
 }
 /** Draws at once, for what has to be measured before the next picture. */
-function drawNow() { queued = false; cfg = S.peekLook ? merge(DEFAULT, { do: own.do, keys: own.keys }) : own; render(html`<${App} />`, mount); }
+function drawNow() { queued = false; cfg = own; render(html`<${S.edit ? Desk : App} />`, mount); }
 const set = (more) => { Object.assign(S, more); draw(); };
 const looked = () => { store.put('look', differs(own)); draw(); document.dispatchEvent(new Event('look')); };
 /** A change of the look or the behavior, which Undo takes back. */

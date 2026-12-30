@@ -1,11 +1,13 @@
 //! What works for a chat or a run now, under its row: sub-agents, chats their agents started, and the
 //! chats of runs. What has ended is on the Work tab of the chat, but for what shows in the window.
 use super::{
-    Drawing, act, answers, began, button, chat::open as open_row, flows::open_run, named,
-    of_account, peeked, print_of, runs, signed_of, stands, used,
+    Drawing, Is, Stands, act, answers, began, button, by_light,
+    chat::{described, open as open_row},
+    flows::open_run,
+    named, of_account, peeked, print_of, runs, signed_of, stands, used,
 };
 use crate::{
-    chat, composer, customize, frame,
+    chat, composer, frame,
     kit::{self, El, Sign, el, icon},
     look::{self, HasLook},
     model::{HasModel, Row, WorkingAgent, started},
@@ -18,9 +20,8 @@ use crate::{
 };
 use gpui_kit::{App, FocusHandle, SharedString, StatefulInteractiveElement as _, Window};
 
-fn sub(id: &str, current: bool) -> El {
-    let own = el("div.row.sub").class_if(current, "on");
-    customize::part(own, "row", customize::of(id), current)
+fn sub(current: bool) -> El {
+    el("div.row.sub").class_if(current, "on")
 }
 
 /// Opens the page of a sub-agent as a chat of a row is opened.
@@ -58,7 +59,7 @@ pub(in crate::sidebar) fn agent(
         Some((voice.clone(), agent, works))
     });
     let Some((row, agent, works)) = found else {
-        return sub(id, false);
+        return sub(false);
     };
     let current = is_agent_open(&row.id, id, cx);
     let model = agent.model.clone();
@@ -101,22 +102,38 @@ pub(in crate::sidebar) fn agent(
         id: id.clone(),
         line,
     };
-    let whole = sub(id, current).class_if(works, "at-work").child(face);
+    let whole = sub(current).class_if(works, Is::Works.class()).child(face);
     kit::middle(answers(whole, what, of), move |window, cx| {
         open_agent(&apart.0, &apart.1, true, window, cx);
     })
 }
 
 /// A chat under another: one its agent started, or one of a run it works for.
-fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, cx: &mut App) -> El {
+fn chat_under(
+    id: &SharedString,
+    kind: &str,
+    held: &FocusHandle,
+    of: &Drawing,
+    window: &Window,
+    cx: &mut App,
+) -> El {
     let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
-        return sub(id, false);
+        return sub(false);
     };
     let own = cx.own();
+    let way = &own.row.way;
     let light = lights::of(id, cx);
+    let stands = Stands {
+        sub: true,
+        // Its print stands there whether those of the others do.
+        bare: false,
+        ..stands(id, &row, &light, of, window, cx)
+    };
     let used = used(&row, &row, cx);
     let current = is_open(&row, cx);
-    let time = match row.running().filter(|_| own.row.time) {
+    // Where its tag says since when it needs its reader, how long it runs is no news.
+    let running = row.running().filter(|_| own.row.time);
+    let time = match running.filter(|_| !stands.is_marked(way)) {
         Some(reply) => runs(began(reply), cx),
         None => None,
     };
@@ -124,6 +141,9 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
         true => row.title.to_string(),
         false => format!("{}, {}", row.title, light.told()),
     };
+    let shines = matches!(stands.is, Some(Is::Works | Is::Waits));
+    let shines = shines || light.aside || light.mail.is_some() && !light.needs();
+    let told = stands.end(shines.then(|| light.draw()).flatten(), &light.why, way);
     let (opened, within) = (id.clone(), kind == "worker");
     // A chat of a run is the workflow's, and one an agent of it started is that chat's.
     let mark = match started::starter(&row) {
@@ -133,11 +153,11 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
     let face = button(held)
         .key(SharedString::from(format!("{kind}:{id}")))
         .says(says)
-        .aria_description(used.label.clone())
+        .aria_description(described(&used, &stands))
         .aria_selected(current)
-        .child(mark)
-        .child(named(row.title.clone(), None))
-        .child(el("span.end").children(time).children(light.draw()))
+        .child(stands.mark(mark, way))
+        .child(stands.name(row.title.clone(), None, way))
+        .child(el("span.end").children(time).children(told))
         .press(move |press, window, cx| {
             let apart = press.event.modifiers().secondary(cx);
             match within && !apart {
@@ -162,10 +182,8 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
             },
         )
     });
-    let whole = stands(sub(id, current), &light, true)
-        .child(face)
-        .children(away)
-        .children(on);
+    let whole = stands.row(sub(current), way);
+    let whole = whole.child(face).children(away).children(on);
     let whole = match kind {
         "started" => answers(whole, Of::Started(id.clone()), of),
         _ => whole,
@@ -174,7 +192,7 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
     let whole = kit::middle(whole, move |window, cx| {
         open_row(&apart, true, window, cx);
     });
-    peeked(whole, id)
+    peeked(whole, id, Some((format!("{kind}:{id}").into(), of.stage)))
 }
 
 /// A chat another's agent started, under that chat's row.
@@ -182,9 +200,10 @@ pub(in crate::sidebar) fn started_chat(
     id: &SharedString,
     held: &FocusHandle,
     of: &Drawing,
+    window: &Window,
     cx: &mut App,
 ) -> El {
-    chat_under(id, "started", held, of, cx)
+    chat_under(id, "started", held, of, window, cx)
 }
 
 /// A chat of a workflow's run, under the row it works for.
@@ -192,9 +211,10 @@ pub(in crate::sidebar) fn worker(
     id: &SharedString,
     held: &FocusHandle,
     of: &Drawing,
+    window: &Window,
     cx: &mut App,
 ) -> El {
-    chat_under(id, "worker", held, of, cx)
+    chat_under(id, "worker", held, of, window, cx)
 }
 
 /// A run none of whose chats works now, under the chat whose agent started it.
@@ -218,6 +238,6 @@ pub(in crate::sidebar) fn waiting_run(
         .child(named(run.title.clone(), None))
         .child(el("span.end").children(time).children(light.draw()))
         .press(move |_, _, cx| open_run(&opened, cx));
-    let whole = sub(&run.id, workflows::shows(&run.id, cx));
-    stands(whole, &light, false).child(face)
+    let whole = sub(workflows::shows(&run.id, cx));
+    by_light(whole, &light).child(face)
 }

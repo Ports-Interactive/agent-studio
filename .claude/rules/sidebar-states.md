@@ -1,26 +1,36 @@
 ---
 paths:
-  - "src/lib/{sidebar-motion,snoozes,pins,sidebar-order,reorder,row-icon,row-stand}.ts"
+  - "src/lib/{sidebar-motion,snoozes,pins,sidebar-order,reorder,row-icon,row-stand,row-ways}.ts"
+  - "src/lib/row-templates.json"
   - "src/lib/components/{MessageFlights,CompactingMark,MonitorMark,HourglassMark,GaugeMark,WorkMark,LimitMark}.svelte"
+  - "src/lib/components/Row{Title,Mark,End,Lights,Sample,Choices}.svelte"
   - "native/src/sidebar/{lights,snoozes,groups,lines,order,pins,reorder,marks,flights,faces,waiting,top}.rs"
   - "native/src/sidebar/rows/**"
   - "native/src/now/**"
+  - "native/src/look/ways.rs"
+  - "native/look/ways.css"
 ---
 
 # How a chat stands: lights, rows, Now, snooze, pins and order
 
 **Lights (2.0).** One light for a chat, the same on its row, its tab, in Now, in the side panel and on the rail (`sidebar/lights.rs`). The marks are the owner's picks:
 
-- Finished: a blue disc with a check. Waiting: a still grey dot, but for the slice of a wait whose end is known. At work: a dot in the accent that beats, with a ring of the plan's steps around it once there is a plan. A chat that waits in the middle of its plan keeps its ring, in grey.
+- Finished: a disc with a check. Waiting: a still grey dot, but for the slice of a wait whose end is known. At work: a dot that beats, with a ring of the plan's steps around it once there is a plan. Their colors are the rows' below, wherever they show. A chat that waits in the middle of its plan keeps its ring, in grey.
 - The steps are those of the plan the agent goes through, whichever reply made it. A turn nobody asked for goes on with it; only what its user, or the chat that started it, asks for begins anew.
 - A failure comes before a Monitor that still watches. A question of a chat folded away under a row shows on that row. The app's own compaction of a chat at rest is neither work nor news. A comparison goes by the run its light is about, never by the first one.
 - Screens and visuals draw the same lights from a copy, `.light` in `src/lib/kit/kit.css`: change it with that of `native/look/app.css`.
 - The sheet leads from one light to the next: no duration in Rust, and nothing replays as a row comes into view.
 
-**Rows (2.0 and the phone).** White is the user's turn, seen or not, until the chat runs again. A new state gets a place in `stands` and `rowStands`.
+**Rows (2.0 and the phone).** A row says how its chat stands by one word, `Is` in `rows/face.rs` and `rowStands` in `row-stand.ts`, and a new state gets its place in both. How that looks is its user's: any number of ways at once, a color for each state, and a light beside what is their turn.
 
-- The grey names of chats at work, picked on 2026-12-27, were turned down after a day of use: most of the list was grey. What takes their place is picked and being built with a new Customize. Don't build on the grey.
+- **A new way has to look right beside every other.** It goes into four places: `ways.rs` with `ways.css`, the design's page (`ways.js`), `row-ways.ts` with the phone's styles, and a template in `row-templates.json`. `row-ways.test.ts` holds the names and colors of the first and the third together. A phone's rows have one line, so no way that needs a second.
+- Since when a question waits is what the computer that asked it noted (`askedAt`). Where an earlier release noted nothing, the mark stands without a time: never work one out from when a window came to see it.
 - Judge the look of a state over a list as it mostly stands, many at work and few done, and not over one with some of each.
+- Any color that is picked is made lighter or darker until it reads on the list's ground, and what is to be read never fades.
+- The lights reach over the rows beside theirs, so all lie beneath all rows, in a layer of their own. What pulses or passes is moved by the window, and draws no row again.
+- As the list scrolls its rows are moved as they were drawn. What shows with the pointer stays with the row it was on until the list rests, as in a browser: followed on its way, it cost a third more in the slowest frames.
+- The mark on a print stands in its lower corner, and in the upper one where the lower has the sign of a sub-agent or a sub-chat: both are the owner's picks, and neither covers the other.
+- A row that stands for a chat folded away beneath it looks as one that asks and says what for, with nothing of its own beside that.
 
 **Now (2.0),** which the owner calls the inbox, holds every chat in use until it is moved to History: reading one never takes it away. What was read stands under Read and is no news anywhere: no other number counts it. A chat an agent started comes here only as it needs the user. A place there follows from its light, never by hand. Whatever shows other chats while the window goes nowhere calls `sidebar::reads`, or their news counts as seen.
 

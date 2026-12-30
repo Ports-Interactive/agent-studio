@@ -53,6 +53,9 @@ async fn elicitation_forms_and_urls_round_trip_all_actions_without_persisting_pr
                 // Duplicate native request IDs never create a second prompt or response.
                 assert!(matches!(submit(&mut session, claude, &call), Some(None)));
                 assert_eq!(events.lock().unwrap().len(), 1);
+                // Every device says since when it waits.
+                let asked = events.lock().unwrap()[0]["elicitation"]["askedAt"].clone();
+                assert!(chrono::DateTime::parse_from_rfc3339(asked.as_str().unwrap()).is_ok());
                 let id = events.lock().unwrap()[0]["elicitation"]["id"]
                     .as_str()
                     .unwrap()

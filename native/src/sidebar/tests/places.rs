@@ -7,8 +7,8 @@ use crate::{
     testing::{self, click, focused, keys, places},
 };
 use gpui_kit::{
-    App, Bounds, MouseDownEvent, MouseExitEvent, MouseUpEvent, ScrollDelta, ScrollEvent, accesskit,
-    point,
+    App, Bounds, MouseDownEvent, MouseExitEvent, MouseUpEvent, PlatformInput, ScrollDelta,
+    ScrollEvent, accesskit, point,
 };
 use serde_json::Map;
 use std::{collections::BTreeMap, fmt::Debug, time::Duration};
@@ -1235,6 +1235,241 @@ fn a_look_opens_at_what_is_scrolled_to_a_resting_pointer(cx: &mut TestAppContext
         pass(1200, cx);
         assert!(has("peek", cx), "they scrolled to it by {by}");
     }
+}
+
+/// The list scrolled `rows` of its rows up by its reader, whose pointer rests at `at`.
+fn scrolls(rows: f32, at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-rows * ROW))),
+        ..ScrollEvent::default()
+    });
+    cx.run_until_parked();
+}
+
+/// A look opens beside where its row is by then, though that was drawn elsewhere.
+#[gpui_kit::test]
+fn a_look_opens_beside_its_row(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    let at = place("chat:c5", cx).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.run_until_parked();
+    // It scrolls on for longer than the look takes to open, a pixel at a time, under a pointer that is moved a little.
+    scrolls(3., at, cx);
+    let at = at + point(px(1.), px(0.));
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    for _ in 0..120 {
+        scrolls(1. / ROW, at, cx);
+        pass(20, cx);
+        if has("peek", cx) {
+            break;
+        }
+    }
+    pass(300, cx);
+    let look = place("peek", cx).expect("the look at a chat");
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let title = texts.iter().filter(|(_, own)| look.contains(&own.center()));
+    let title = title.map(|(text, _)| text.clone()).next().unwrap();
+    let row = chats(cx).into_iter().find(|(id, _)| {
+        let number = title.trim_start_matches("Chat ");
+        *id == format!("chat:c{number}")
+    });
+    let row = place(&row.expect("its row").0, cx).unwrap();
+    let off = (look.top() - (row.top() - px(6.))).as_f32();
+    assert!(off.abs() <= 1., "{title} is {off} beside its row");
+}
+
+/// Of a row that the edge of the list cuts one is told as of any other, beside where that is.
+#[gpui_kit::test]
+fn a_look_opens_at_a_row_that_shows_in_part(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    let (atop, row) = (view(cx).top(), place("chat:c5", cx).unwrap());
+    wheel((row.bottom() - atop).as_f32() - 11., cx);
+    let row = place("chat:c5", cx).unwrap();
+    let shows = (row.bottom() - atop).as_f32();
+    assert!((1. ..ROW / 2.).contains(&shows), "{shows} of it");
+    let at = point(row.center().x, atop + px(shows / 2.));
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    pass(700, cx);
+    let look = place("peek", cx).expect("the look at a chat");
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let mut within = texts.iter().filter(|(_, own)| look.contains(&own.center()));
+    assert!(within.any(|(text, _)| text == "Chat 5"), "{texts:?}");
+}
+
+/// It stays beside its row as the list scrolls under a pointer that stays on that, and opens at none that has gone from
+/// under it by then.
+#[gpui_kit::test]
+fn an_open_look_goes_along_with_its_row(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    // The row goes up by as much as it is scrolled, and is under the pointer all the while.
+    let at = place("chat:c5", cx).unwrap().center() - point(px(0.), px(8.));
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    pass(700, cx);
+    let [look, row] = ["peek", "chat:c5"].map(|name| place(name, cx).expect(name).top());
+    assert!((look - (row - px(6.))).as_f32().abs() <= 1.);
+    // Its name stands in both, where the last frame drew it: looked up in another way all would be drawn anew for that.
+    let names = |cx: &mut VisualTestContext| -> Vec<f32> {
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        let names = texts.filter(|(text, _)| text == "Chat 5");
+        names.map(|(_, at)| at.top().as_f32()).collect()
+    };
+    let before = names(cx);
+    assert_eq!(before.len(), 2, "{before:?}");
+    for further in 1..=3 {
+        scrolls(4. / ROW, at, cx);
+        for _ in 0..2 {
+            let by = names(cx).into_iter().zip(&before).map(|(at, was)| at - was);
+            let by: Vec<f32> = by.collect();
+            assert!(
+                by.iter().all(|by| (by + 4. * further as f32).abs() <= 1.),
+                "{by:?}"
+            );
+            pass(1200, cx);
+        }
+    }
+    // Out of sight there is nothing it could stand beside.
+    scrolls(12., at, cx);
+    assert!(!has("peek", cx));
+    pass(1200, cx);
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let look = place("peek", cx).expect("the look at the one that came there");
+    let mut within = texts.iter().filter(|(_, own)| look.contains(&own.center()));
+    assert!(!within.any(|(text, _)| text == "Chat 5"));
+}
+
+/// None opens at a row that has gone from under the pointer by the time it would, as in a list that goes on for longer
+/// than that takes.
+#[gpui_kit::test]
+fn no_look_opens_at_a_row_that_was_scrolled_away(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(8, cx);
+    let row = place("chat:c5", cx).unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    let away = Bounds::new(row.origin - point(px(0.), px(3. * ROW)), row.size);
+    for (lies, opens) in [(Some(away), false), (None, false), (Some(row), true)] {
+        cx.update(|window, cx| {
+            let peeks = crate::sidebar::peeks(cx);
+            crate::sidebar::peek::hovers(&"c5".into(), move || lies, true, window, cx);
+            assert_eq!(peeks.read(cx).tells_of(), None);
+        });
+        pass(700, cx);
+        assert_eq!(has("peek", cx), opens, "{lies:?}");
+    }
+}
+
+/// What shows with the pointer stays with the row it was on while the list goes on, which draws none anew for that, and
+/// is on the one beneath it once the list rests.
+#[gpui_kit::test]
+fn the_pointer_is_on_another_row_once_the_list_rests(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(60, cx);
+    point_at("chat:c5", cx);
+    let at = place("chat:c5/archive", cx).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    pass(300, cx);
+    crate::ui::drawn();
+    // A little further with each frame, four rows in all, as a wheel has it that is turned.
+    let steps = (4. * ROW / 4.) as usize;
+    cx.update(|window, cx| {
+        for _ in 0..steps {
+            let scrolls = ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-4.))),
+                ..ScrollEvent::default()
+            };
+            window.dispatch_event(PlatformInput::Scroll(scrolls), cx);
+            window.draw(cx).clear(cx);
+        }
+    });
+    // Followed on its way, the pointer would have two more drawn for each row it is on for a moment.
+    let came = crate::ui::drawn().remove("sidebar/line").unwrap_or(0);
+    assert!(came <= 10, "only what came into sight is drawn: {came}");
+    // What the row beneath it has for the pointer is there, and does what it says.
+    pass(60, cx);
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    let archived = |id: &str| staged.chat(id).unwrap()["archived"] == true;
+    assert!(archived("c9") && !archived("c5"));
+}
+
+/// What lies over the end of a row, and shows with the pointer, takes no press before it does: what is there until then
+/// is the chat's, whose row the list brought under a pointer that rests.
+#[gpui_kit::test]
+fn a_button_takes_no_press_before_it_shows(cx: &mut TestAppContext) {
+    let mut chats: Vec<Value> = (1..=60)
+        .map(|at| {
+            let used = format!("{:02}:{:02}", 13 - at / 60, 59 - at % 60);
+            chat(&format!("c{at}"), &format!("Chat {at}"), &used, json!({}))
+        })
+        .collect();
+    let cut = json!({ "at": "2026-12-22T14:48:00.000Z", "by": "computer" });
+    for chat in &mut chats[7..12] {
+        with(
+            &mut chat["messages"][1],
+            json!({ "status": "cancelled", "durationMs": 5, "cutOff": cut }),
+        );
+    }
+    let (staged, cx) = open(workspace(chats, json!({})), "c1", cx);
+    staged.answers("go_on_after_stop", |_| Ok(json!([])));
+    let press = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        pass(60, cx);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        settle(cx);
+    };
+    // The frame that brings a row under the pointer shows nothing of that yet, and the button of the mouse goes down
+    // with it. What lies there shows by the time it is let go of.
+    let press_at_once =
+        |rows: f32, at: Point<Pixels>, beside: Option<MouseButton>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let scrolls = ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-rows * ROW))),
+                    ..ScrollEvent::default()
+                };
+                window.dispatch_event(PlatformInput::Scroll(scrolls), cx);
+                window.draw(cx).clear(cx);
+                let down = MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            });
+            pass(60, cx);
+            // Another button is no press of what shows by now.
+            if let Some(button) = beside {
+                cx.simulate_mouse_down(at, button, Modifiers::default());
+            }
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            settle(cx);
+        };
+    let asked = |staged: &Staged| staged.asked("go_on_after_stop").len();
+    let archived = |id: &str| staged.chat(id).unwrap()["archived"] == true;
+    point_at("chat:c5", cx);
+    let at = place("chat:c5/archive", cx).unwrap().center();
+    // The fourth below it is one a stop cut off, whose time shows there.
+    press_at_once(4., at, Some(MouseButton::Middle), cx);
+    assert_eq!(asked(&staged), 0, "another button pressed nothing");
+    press_at_once(-4., at, None, cx);
+    assert!(!archived("c5"));
+    point_elsewhere(cx);
+    point_at("chat:c5", cx);
+    press_at_once(4., at, None, cx);
+    assert_eq!(asked(&staged), 0, "nobody saw a button there");
+    assert_eq!(shown(cx).as_deref(), Some("c9"), "its chat opens");
+    // With the pointer on it for a moment it shows, and does what it says.
+    pass(200, cx);
+    press(at, cx);
+    assert_eq!(asked(&staged), 1);
+    // Back up again: one that would be put away.
+    press_at_once(-4., at, None, cx);
+    assert!(!archived("c5"));
+    assert_eq!(shown(cx).as_deref(), Some("c5"));
+    pass(200, cx);
+    press(at, cx);
+    assert!(archived("c5"));
 }
 
 #[gpui_kit::test]

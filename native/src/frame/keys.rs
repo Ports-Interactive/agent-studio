@@ -330,13 +330,6 @@ pub fn stop_listening() {
 /// Puts away the outermost thing Escape puts away, which what has the keyboard did not hear itself.
 fn escaped(window: &mut Window, cx: &mut App) -> bool {
     let model = cx.model().clone();
-    if model.frame.read(cx).picking {
-        model.frame.update(cx, |frame, cx| {
-            frame.picking = false;
-            cx.notify();
-        });
-        return true;
-    }
     if kit::open_menu(cx).is_some() {
         kit::close_menu(window, cx);
         return true;
@@ -367,7 +360,21 @@ fn act(does: Does, window: &mut Window, cx: &mut App) -> bool {
     if covered && !(does == Search && crate::palette::is_open(cx)) {
         return false;
     }
-    cx.model().workspace.read(cx).is_ready() && run(does, window, cx)
+    if !cx.model().workspace.read(cx).is_ready() {
+        return false;
+    }
+    if cx.model().frame.read(cx).edit.is_none() {
+        return run(does, window, cx);
+    }
+    // Customize shows in the place of the page, so what is about that has nothing to do. Going somewhere puts it away.
+    match does {
+        Panel | Find | Plan | Steer | Away => false,
+        Close => {
+            crate::customize::close(cx);
+            true
+        }
+        Search | New | Now | Next | Prev | Needs => run(does, window, cx),
+    }
 }
 
 fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
@@ -415,6 +422,7 @@ pub fn pressed(event: &KeyDownEvent, cx: &mut App) -> bool {
         return false;
     };
     let covered = cx.model().nav.read(cx).over().next().is_some();
+    let covered = covered || cx.model().frame.read(cx).edit.is_some();
     // Alt with a digit chooses a project for a new chat.
     let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;
     let is_free = |cx: &App| Does::ALL.into_iter().all(|does| kept(does, cx) != told);
@@ -439,7 +447,7 @@ pub fn left_over(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
     }
     let model = cx.model().clone();
     let covered = model.nav.read(cx).over().next().is_some();
-    if covered || ui::typing(window) || model.frame.read(cx).picking {
+    if covered || ui::typing(window) || model.frame.read(cx).edit.is_some() {
         return false;
     }
     if key.key == "f2" && model.nav.read(cx).chat().is_some() {

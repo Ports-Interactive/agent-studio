@@ -34,7 +34,7 @@ pub use pulls::{Pull, Pulls, State as PullState};
 pub use time::{Line, bar as time_bar, scale_of};
 
 use crate::{
-    composer, customize,
+    composer,
     format::{self, Millis},
     frame::{self, At, Fit, Lay, window_keys},
     kit::{self, Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, tabs_within},
@@ -551,8 +551,7 @@ impl Render for View {
         crate::ui::draws("panel");
         crate::ui::counts_on_the_model(cx);
         let whole = "width:100%;height:100%";
-        let empty =
-            || customize::part(el("aside.panel").key("panel"), "panel", 0, true).style(whole);
+        let empty = || el("aside.panel").key("panel").style(whole);
         let Some((id, over)) = stands(window, cx) else {
             return empty();
         };

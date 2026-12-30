@@ -919,6 +919,7 @@ impl Canvas {
         let undo = edits.then(|| {
             button("undo-2", "Undo")
                 .class_if(!undoes, "dim")
+                .disabled(!undoes)
                 .press(does(|_, cx| cx.emit(Told::Undo)))
         });
         let redo = (edits && redoes)

@@ -10,11 +10,13 @@ const DOTS: f32 = 128.;
 /// How many are kept, the last drawn first: a box that changes its size takes others.
 const KEPT: usize = 24;
 
-/// What one looks like: its dots, where it goes out from in them, and its colors with how far each is.
+/// What one looks like: its dots, where it goes out from in them and how far, and its colors with how far
+/// each is.
 #[derive(Clone, PartialEq)]
 struct Looks {
     dots: [u32; 2],
     from: [f32; 2],
+    out: [f32; 2],
     stops: Vec<(Hsla, f32)>,
 }
 
@@ -35,23 +37,30 @@ fn color_at(stops: &[(Hsla, f32)], share: f32) -> Hsla {
 
 /// Its picture, with a dot more at each side than the box has, which is what its edge is blended with.
 fn drawn(looks: &Looks) -> RenderImage {
-    let [wide, high] = looks.dots.map(|dots| dots as f32);
     let [left, top] = looks.from;
-    // As far as the corner furthest from where it begins.
-    let reach = left.max(wide - left).hypot(top.max(high - top));
+    let [across_all, down_all] = looks.out;
     let picture = image::RgbaImage::from_fn(looks.dots[0] + 2, looks.dots[1] + 2, |x, y| {
         let (across, down) = (x as f32 - 0.5 - left, y as f32 - 0.5 - top);
-        let Rgba { r, g, b, a } = color_at(&looks.stops, across.hypot(down) / reach).into();
+        let Rgba { r, g, b, a } =
+            color_at(&looks.stops, (across / across_all).hypot(down / down_all)).into();
         image::Rgba([b, g, r, a].map(|part| (part * 255.).round() as u8))
     });
     RenderImage::new(SmallVec::from_elem(image::Frame::new(picture), 1))
 }
 
-/// Fills `bounds` with the colors `stops` going out from `from`, a place in it.
+/// How far it is from a place in a box of these sides to the corner furthest from it.
+pub fn to_corner(from: Point<Pixels>, wide: Pixels, high: Pixels) -> Pixels {
+    let across = from.x.max(wide - from.x).as_f32();
+    px(across.hypot(from.y.max(high - from.y).as_f32()))
+}
+
+/// Fills `bounds` with the colors `stops` going out from `from`, a place in it, so far across and so far
+/// down.
 pub fn glow(
     bounds: Bounds<Pixels>,
     corners: Corners<Pixels>,
     from: Point<Pixels>,
+    out: [Pixels; 2],
     stops: &[(Hsla, Option<Length>)],
     window: &mut Window,
 ) {
@@ -63,12 +72,11 @@ pub fn glow(
     let dots = [wide, high].map(|side| (side / dot).ceil().max(1.) as u32);
     let of = |at: Pixels, side: f32, dots: u32| at.as_f32() / side * dots as f32;
     let from = [of(from.x, wide, dots[0]), of(from.y, high, dots[1])];
-    let reach = from[0].max(dots[0] as f32 - from[0]);
-    let reach = reach.hypot(from[1].max(dots[1] as f32 - from[1])) * dot;
     let looks = Looks {
         dots,
         from,
-        stops: places(stops, reach),
+        out: out.map(|far| far.as_f32().max(f32::EPSILON) / dot),
+        stops: places(stops, out[0].as_f32()),
     };
     let (picture, gone) = DRAWN.with_borrow_mut(|all| {
         let known = all.iter().position(|(own, _)| *own == looks);
@@ -106,6 +114,7 @@ mod tests {
         let looks = Looks {
             dots: [16, 10],
             from: [8., 4.],
+            out: [10., 10.],
             stops: vec![(inner, 0.), (outer, 1.)],
         };
         let picture = drawn(&looks);

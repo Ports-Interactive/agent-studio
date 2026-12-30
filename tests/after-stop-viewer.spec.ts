@@ -235,7 +235,7 @@ test('the Viewer has chats a restart cut off go on through their computer', asyn
     await expect(row('Pick a store').locator('.conversation-waiting')).toBeVisible();
     // Each needs its user, as a question does, and none of them ended with something new.
     for (const title of ['Move the store', 'Name the store', 'Pick a store'])
-      await expect(row(title)).toHaveClass(/yours is-needs/);
+      await expect(row(title).locator('..')).toHaveClass(/is-asks is-new/);
     await expect(page.locator('.conversation-finished')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('rows.png') });
 

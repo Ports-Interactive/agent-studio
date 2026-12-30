@@ -62,13 +62,11 @@ const GONE = new Set();
 // ---------- what stands at the right ----------
 /** One place for all of it: the side panel, a page or a file in it, the settings of a step. What a reply made has a size
     of its own there. Each keeps the one it was given as long as the chat has room beside it. */
-const STUDIO_W = 333, leftWide = () => (S.w < 640 || own.side.kind === 'hidden' ? 0 : own.side.kind === 'rail' ? 52 : own.side.width), leastRight = () => (tabbed() ? 230 : 276), mostRight = () => Math.max(leastRight(), S.w - leftWide() - (S.edit ? STUDIO_W : 0) - 360), hasMade = () => S.page === 'chat' && !!chatOf() && ['result', 'visual'].includes(panelOf().at?.kind), sizeIn = (o) => (hasMade() ? o.panel.made : o.panel), rightWide = () => Math.round(clamp(sizeIn(cfg).width, leastRight(), mostRight()));
-/** While Customize is open it takes the place of the panel in a small window, until one asks for the panel. */
-const rightFits = () => !S.edit || S.w > 1480 || S.edit.beside || (S.edit.tab === 'parts' && S.edit.part === 'panel');
+const leftWide = () => (S.w < 640 || own.side.kind === 'hidden' ? 0 : own.side.kind === 'rail' ? 52 : own.side.width), leastRight = () => (tabbed() ? 230 : 276), mostRight = () => Math.max(leastRight(), S.w - leftWide() - 360), hasMade = () => S.page === 'chat' && !!chatOf() && ['result', 'visual'].includes(panelOf().at?.kind), sizeIn = (o) => (hasMade() ? o.panel.made : o.panel), rightWide = () => Math.round(clamp(sizeIn(cfg).width, leastRight(), mostRight()));
 const RightGrip = ({ shut }) => html`<${Grip} of=${hasMade() ? 'artifact' : 'side panel'} flip at=${rightWide} low=${leastRight()} high=${mostRight} first=${DEFAULT.panel.width} shut=${shut} put=${(v) => drift((o) => { sizeIn(o).width = v; })} />`;
 /** Opens the side panel of the open chat on one of its tabs, or on something inside one. */
-function showTab(tab, at = null) { if (S.page !== 'chat') openChat(S.chat); const p = panelOf(); Object.assign(p, { open: true, tab, at }); if (S.edit) S.edit.beside = true; set({ sheet: true, menu: null }); }
-const togglePanel = () => { const p = panelOf(); if (S.w < 900) return set({ sheet: !S.sheet }); const on = p.open && rightFits(); p.open = !on; if (S.edit) S.edit.beside = !on; draw(); };
+function showTab(tab, at = null) { if (S.page !== 'chat') openChat(S.chat); const p = panelOf(); Object.assign(p, { open: true, tab, at }); set({ sheet: true, menu: null }); }
+const togglePanel = () => { const p = panelOf(); if (S.w < 900) return set({ sheet: !S.sheet }); p.open = !p.open; draw(); };
 
 // ---------- what presses do ----------
 Object.assign(PRESS, {
@@ -80,7 +78,7 @@ Object.assign(PRESS, {
   power: () => { S.power = !S.power; tell(S.power ? 'Shuts down once every chat has finished.' : 'Stays on.'); },
 });
 const goBack = () => { const t = S.tabs.find((x) => x.page === 'chat'); chatOf(S.chat)?.in !== undefined ? openChat(S.chat, { focus: false }) : t && openTab(t); };
-const isOn = (p) => ({ panel: S.page === 'chat' && (S.w < 900 ? S.sheet : panelOf().open && rightFits()), pin: chatOf()?.pin, mode: !!S.opts.plan, fast: !!engineOf()?.fast, power: S.power, settings: S.page === 'settings', usage: S.page === 'usage', customize: !!S.edit })[p];
+const isOn = (p) => ({ panel: S.page === 'chat' && (S.w < 900 ? S.sheet : panelOf().open), pin: chatOf()?.pin, mode: !!S.opts.plan, fast: !!engineOf()?.fast, power: S.power, settings: S.page === 'settings', usage: S.page === 'usage', customize: !!S.edit })[p];
 const engineOf = () => (S.page === 'start' ? S.start : chatOf());
 
 // ---------- bars made of pieces ----------
@@ -92,49 +90,22 @@ const PrChecks = ({ p }) => { const k = checksOf(p); return p.state !== 'open' ?
 Object.assign(SHOWS, {
   meters: () => { const load = [loadNow(0), loadNow(1), loadNow(2)], waits = CHATS.filter((c) => c.run?.b?.b === 'hold').length; return html`<button type="button" class="meters" title=${`This computer: CPU ${load[0]}%, memory ${load[1]}%, graphics ${load[2]}%`} aria-label="This computer" onClick=${PRESS.meters}>${load.map((v) => html`<i><b style=${`height:${v}%`} /></i>`)}${waits > 0 && html`<small>${waits} waits</small>`}</button>`; },
   gap: () => html`<span class="gap" />`,
-  pr: () => { const p = PRS[chatOf()?.prs[0]]; return p && p.open !== false ? html`<button type="button" class="pr-chip" title=${p.title} onClick=${PRESS.pr}><${PrMark} p=${p} />#${p.id}<${PrChecks} p=${p} /></button>` : arranging('head') ? html`<span class="pr-chip"><${Icon} n="git-pull-request" s=${14} />#</span>` : null; },
+  pr: () => { const p = PRS[chatOf()?.prs[0]]; return p && p.open !== false ? html`<button type="button" class="pr-chip" title=${p.title} onClick=${PRESS.pr}><${PrMark} p=${p} />#${p.id}<${PrChecks} p=${p} /></button>` : null; },
   archive: () => { const old = chatOf()?.in === 'history'; return html`<${IB} n=${old ? 'inbox' : 'archive'} t=${old ? 'Back to Chats' : `Move to history (${keyOf('away')})`} click=${PRESS.archive} />`; },
 });
 /** How busy the computer is: a calm wave, higher while something builds or tests. */
 const loadNow = (i) => { const n = CHATS.filter((c) => c.run && /build|test|run/.test(c.run.b?.b)).length, t = S.clock; return Math.round(clamp([16, 58, 7][i] + n * [15, 4, 3][i] + Math.sin(t / 7 + i) * [6, 1.5, 3][i], 2, 97)); };
-const Bar = ({ id, list }) => {
-  const to = S.drag?.to?.bar === id ? S.drag.to.i : -1, shown = list.filter((p) => S.drag?.p !== p), out = [];
-  shown.forEach((p, i) => { if (i === to) out.push(html`<i class="drop" key="drop" />`); out.push(html`<${Piece} key=${p} p=${p} bar=${id} />`); });
-  if (to >= shown.length) out.push(html`<i class="drop" key="drop" />`);
-  return html`<div class="bar" data-bar=${id}>${out}</div>`;
+const Bar = ({ id, list }) => html`<div class="bar" data-bar=${id}>${list.map((p) => html`<${Piece} key=${p} p=${p} />`)}</div>`;
+const Piece = ({ p }) => {
+  const it = PIECES[p], keys = { panel: 'panel', find: 'find', mode: 'plan' }[p];
+  return SHOWS[p] ? SHOWS[p]() : html`<${IB} n=${it.icon} t=${it.name + (keys ? ` (${keyOf(keys)})` : '')} on=${isOn(p)} click=${(e) => PRESS[p](e)} />`;
 };
-/** Whether the buttons of a bar can be moved now: while that part is the one being customized. A press still does what it does. */
-const BAR_OF = { header: 'head', composer: 'tools', footer: 'foot' }, arranging = (bar) => !!S.edit && !S.picking && S.edit.half === 'look' && S.edit.tab === 'parts' && BAR_OF[S.edit.part] === bar;
-const Piece = ({ p, bar }) => {
-  const it = PIECES[p], keys = { panel: 'panel', find: 'find', mode: 'plan' }[p], view = SHOWS[p] ? SHOWS[p]() : html`<${IB} n=${it.icon} t=${it.name + (keys ? ` (${keyOf(keys)})` : '')} on=${isOn(p)} click=${(e) => PRESS[p](e)} />`;
-  if (!view || !arranging(bar)) return view;
-  return html`<span class=${cx('piece', p === 'gap' && 'is-gap')} data-piece=${p} onPointerDown=${(e) => dragPiece(e, p, bar)}>${view}<b class="off" role="button" aria-label=${`Take ${it.name} away`} onPointerDown=${(e) => { e.stopPropagation(); e.preventDefault(); takeAway(p, bar); }}>×</b></span>`;
-};
-const takeAway = (p, bar) => change((c) => { c[bar] = c[bar].filter((x) => x !== p); });
 /** Follows the pointer from a press until it is let go. */
 function follow(e, { start, move, end }) {
   const [x0, y0] = [e.clientX, e.clientY]; let moved = false;
   const onMove = (ev) => { if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return; if (!moved) { moved = true; start?.(ev); } const box = mount.firstElementChild, b = box.getBoundingClientRect(), k = b.width / box.offsetWidth || 1; move(ev, (ev.clientX - b.left) / k, (ev.clientY - b.top) / k); };
   const onUp = (ev) => { removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp); end(moved, ev); };
   addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);
-}
-function dragPiece(e, p, from) {
-  if (e.button) return; if (!from) e.preventDefault();
-  const at = (ev) => {
-    for (const id of PIECES[p].in) {
-      const bar = mount.querySelector(`[data-bar="${id}"]`); if (!bar) continue; const r = bar.getBoundingClientRect();
-      if (ev.clientX < r.left - 34 || ev.clientX > r.right + 34 || ev.clientY < r.top - 26 || ev.clientY > r.bottom + 26) continue;
-      return { bar: id, i: [...bar.querySelectorAll('[data-piece]')].filter((el) => el.dataset.piece !== p).filter((el) => { const q = el.getBoundingClientRect(); return ev.clientX > q.left + q.width / 2; }).length };
-    }
-    return null;
-  };
-  follow(e, { start: () => { getSelection()?.removeAllRanges(); }, move: (ev, x, y) => { ev.preventDefault(); set({ drag: { p, from, x, y, to: at(ev) } }); }, end: (moved) => {
-    const d = S.drag; S.drag = null; if (!moved) return;
-    // The press that ends a drag does nothing else.
-    const stop_ = (ev) => { ev.preventDefault(); ev.stopPropagation(); }; addEventListener('click', stop_, true); setTimeout(() => removeEventListener('click', stop_, true), 60);
-    if (d) { if (d.to) change((c) => { for (const id of PIECES[p].in) c[id] = c[id].filter((x) => x !== p); c[d.to.bar].splice(d.to.i, 0, p); }); else if (from) takeAway(p, from); }
-    draw();
-  } });
 }
 /** Drags an entry among its neighbors: `list` changes place as the pointer passes them. */
 function dragAmong(e, sel, key, list, done, side = 'x') {
@@ -161,7 +132,7 @@ const Light = ({ c }) => {
 };
 
 /** How a chat's row stands: what works by itself steps back, and what its reader has to look at has the color of its light. */
-const standing = (c, chats) => (/work|wait/.test(c.state || '') ? 'at-work' : cx((chats || c.state) && 'yours', c.state === 'done' && 'is-done', c.state === 'needs' && (c.bad ? 'is-bad' : 'is-needs')));
+const standing = (c, chats) => (chats || c.state ? 'is-' + isOf(c) : '');
 
 // ---------- the sidebar ----------
 const Brand = ({ s = 18 }) => html`<svg class="brand" width=${s} height=${s} viewBox="0 0 64 64" aria-hidden="true"><path d="M12 56 L32 25 L52 56" /><circle cx="32" cy="10.5" r="7" /><path class="on" d="M23.5 45 H40.5" /></svg>`;
@@ -171,15 +142,15 @@ const Fleet = () => {
   return html`<button type="button" class=${cx('fleet', S.page === 'now' && 'on')} title=${parts.map(([k, n]) => `${n} ${STATE[k].toLowerCase()}`).join(', ')} onClick=${() => go('now')}><${Icon} n="inbox" /><span>Now</span><span class="lights">${parts.flatMap(([k]) => lit(k)).map((c) => html`<i key=${c.id} class=${cx('lamp', c.state, c.bad && 'bad')} />`)}</span>${need > 0 && html`<b class="need">${need}</b>`}</button>`;
 };
 let peeking;
-const peekOn = (e, id) => { if (!cfg.do.peek || e.pointerType !== 'mouse' || S.menu || S.picking) return; const el = e.currentTarget; clearTimeout(peeking); peeking = setTimeout(() => { if (el.isConnected && !S.menu && !S.moving) set({ peek: { id, ...boxOf(el) } }); }, S.peek ? 90 : 520); };
+const peekOn = (e, id) => { if (!cfg.do.peek || e.pointerType !== 'mouse' || S.menu) return; const el = e.currentTarget; clearTimeout(peeking); peeking = setTimeout(() => { if (el.isConnected && !S.menu && !S.moving) set({ peek: { id, ...boxOf(el) } }); }, S.peek ? 90 : 520); };
 const peekOff = () => { clearTimeout(peeking); peeking = setTimeout(() => S.peek && set({ peek: null }), 60); };
 const Row = ({ c, sub, among }) => {
-  const on = S.page === 'chat' && S.chat === c.id && !S.sub, two = cfg.row.lines === 2 && !sub, r = cfg.row, running = c.run && !c.run.still && c.state === 'work', d = running ? doing(c) : null;
-  return html`<div class=${cx('row', standing(c, true), sub && 'sub', on && 'on', two && 'two', S.moving === c.id && 'moving')} data-part="row" data-chat=${c.id} data-key=${c.id} onPointerEnter=${(e) => peekOn(e, c.id)} onPointerLeave=${peekOff} onContextMenu=${(e) => menuHere('chat', e, { c: c.id })}>
+  const on = S.page === 'chat' && S.chat === c.id && !S.sub, r = cfg.row, running = c.run && !c.run.still && c.state === 'work', d = running ? doing(c) : null, as = standsAs(c, sub), two = (r.lines === 2 && !sub) || as.says;
+  return html`<div class=${cx('row', as.row, sub && 'sub', on && 'on', two && 'two', S.moving === c.id && 'moving')} style=${as.style} data-part="row" data-chat=${c.id} data-key=${c.id} onPointerEnter=${(e) => peekOn(e, c.id)} onPointerLeave=${peekOff} onContextMenu=${(e) => menuHere('chat', e, { c: c.id })}>
     <button type="button" onPointerDown=${(e) => { clearTimeout(peeking); among && dragAmong(e, '.row:not(.sub)', c.id, () => CHATS, () => {}, 'y'); }} onClick=${(e) => { if (!justDropped()) openChat(c.id, { tab: e.ctrlKey || e.metaKey }); }} onMouseDown=${calmMiddle} onPointerUp=${(e) => e.button === 1 && openChat(c.id, { tab: true })} onDblClick=${usedTab} aria-current=${on ? 'page' : undefined}>
-    ${c.runs ? html`<${Icon} n="columns-3" s=${16} />` : r.print && html`<${Mark} x=${c} a=${r.account ? c.a : undefined} s=${sub ? 15 : 17} />`}<span class="name"><span>${c.title}</span>${two && html`<small>${d ? `${d.verb} ${d.what}` : c.why || projectOf(c.p).name}</small>`}</span>
-    <span class="end">${r.time && running && html`<time>${time(c.since)}</time>`}<${Light} c=${c} /></span></button>
-    ${!c.run && html`<${IB} n="archive" s=${14} t="Move to history" c="act" click=${() => archive(c.id)} />`}</div>`;
+    ${c.runs ? as.print(html`<${Icon} n="columns-3" s=${16} />`) : r.print && as.print(html`<${Mark} x=${c} a=${r.account ? c.a : undefined} s=${sub ? 15 : 17} />`)}<span class="name">${as.name}${two && html`<small>${as.says || (d ? `${d.verb} ${d.what}` : c.why || projectOf(c.p).name)}</small>`}</span>
+    <span class="end">${r.time && running && html`<time>${time(c.since)}</time>`}${as.end}</span></button>
+    ${as.marked && html`<${Shines} w=${as.w} />`}${!c.run && html`<${IB} n="archive" s=${14} t="Move to history" c="act" click=${() => archive(c.id)} />`}</div>`;
 };
 /** Below a chat stands only what is at work, and what shows: what has ended is kept on its Work tab. */
 const Under = ({ c }) => {
@@ -239,7 +210,7 @@ function Wires() {
 function Side() {
   const rail = cfg.side.kind === 'rail' && S.w >= 640, List = LISTED[S.list] || ChatList, foot = S.update === 'ready' && html`<button type="button" class="restart" onClick=${() => restart()}><${Icon} n="refresh-cw" s=${14} />Restart to update</button>`;
   if (rail) return html`<aside class="side rail" data-part="sidebar"><button type="button" class="logo" title="Now" onClick=${() => go('now')}><${Brand} /></button><${IB} n="search" t=${`Search or run (${keyOf('search')})`} click=${() => palette()} /><${IB} n="plus" t=${`New chat (${keyOf('new')})`} click=${() => newStart()} />
-      <div class="scroll"><div class="rows"><${Wires} />${chats().filter((c) => !c.under && !c.flow && !c.hidden).map((c) => html`<button type="button" key=${c.id} data-chat=${c.id} class=${cx('peg', standing(c, true), S.chat === c.id && S.page === 'chat' && 'on')} aria-label=${c.title} onPointerEnter=${(e) => peekOn(e, c.id)} onPointerLeave=${peekOff} onContextMenu=${(e) => menuHere('chat', e, { c: c.id })} onClick=${() => openChat(c.id)}><${Print} m=${c.m} a=${c.a} s=${22} /><${Light} c=${c} /></button>`)}</div></div>
+      <div class="scroll"><div class="rows"><${Wires} />${chats().filter((c) => !c.under && !c.flow && !c.hidden).map((c) => html`<button type="button" key=${c.id} data-chat=${c.id} class=${cx('peg', S.chat === c.id && S.page === 'chat' && 'on')} aria-label=${c.title} onPointerEnter=${(e) => peekOn(e, c.id)} onPointerLeave=${peekOff} onContextMenu=${(e) => menuHere('chat', e, { c: c.id })} onClick=${() => openChat(c.id)}><${Print} m=${c.m} a=${c.a} s=${22} /><${Light} c=${c} /></button>`)}</div></div>
       <${IB} n="rotate-ccw-clock" t="History" click=${(e) => menu('raillist', e, { list: 'history' })} /><${IB} n="settings" t="Settings" on=${S.page === 'settings'} click=${PRESS.settings} /></aside>`;
   return html`<aside class=${cx('side', cfg.side.kind === 'hidden' && S.w >= 640 && 'drawer')} data-part="sidebar">
     <div class="side-top"><button type="button" class="logo" title="Now" aria-label="Now" onClick=${() => go('now')}><${Brand} /></button>

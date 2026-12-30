@@ -23,6 +23,13 @@ const opens = (button) => `setTimeout(()=>mount.querySelector(${JSON.stringify(b
 /** More chats in tabs of their own than have room above the page. */
 const MANY = 'for(const id of ["week","map","forecast","icon","offline","last","export","readings","radio","photos"]){openChat(id,{tab:true,focus:false});drawNow()}openChat("forecast",{focus:false})';
 
+/** Customize on a part of the window: its templates, or a tab of its choices. */
+const custom = (part, tab) => `customize("${part}");setD({view:"in",half:"${tab ? 'choices' : 'templates'}",tab:{${part}:"${tab ?? ''}"}})`;
+/** The part by itself rather than in its window. */
+const alone = (part) => `customize("${part}");setD({view:"alone",half:"templates"})`;
+/** What there is to choose, at its end. */
+const toEnd = 'setTimeout(()=>mount.querySelector(".choice-in").scrollTo(0,99999),700)';
+
 /** What the page is told to show, by the name of the place. */
 export const PLACES = {
   chat: '',
@@ -51,19 +58,38 @@ export const PLACES = {
   time: 'go("usage",{usage:"time"})',
   computer: 'go("usage",{usage:"computer"})',
   now: 'go("now")',
-  sidebar: 'customize("sidebar")',
-  rows: 'customize("row")',
-  behavior: 'customize("do")',
-  looks: 'customize()',
-  colors: 'customize();S.edit.tab="colors";draw()',
-  letters: 'customize();S.edit.tab="letters";draw()',
-  shape: 'customize();S.edit.tab="shape";draw()',
-  box: 'customize("composer")',
-  pick: 'customize();set({picking:true});pointOut("composer")',
-  arrange: 'customize("composer");change((c)=>{c.tools=["plus","templates","attach"]})',
-  heads: 'customize("header");draw()',
-  own: 'customize();S.edit.tab="colors";change((c)=>{c.dark={theme:"nord",contrast:0,colors:{accent:"#fca864"}}});draw();setTimeout(()=>mount.querySelector(".studio .body, .studio .scroll")?.scrollTo(0,9999),200)',
-  keys: 'customize("do");setTimeout(()=>{const e=[...mount.querySelectorAll(".studio *")].find((x)=>x.scrollHeight>x.clientHeight+40&&getComputedStyle(x).overflowY!=="visible");e?.scrollTo(0,99999)},200)',
+  sidebar: custom('sidebar'),
+  sidebarof: custom('sidebar', 'look'),
+  sidebaralone: alone('sidebar'),
+  rows: custom('row'),
+  rowsalone: alone('row'),
+  working: custom('row', 'work'),
+  finished: custom('row', 'mark'),
+  read: custom('row', 'read'),
+  lights: custom('row', 'light'),
+  states: custom('row', 'colors'),
+  rowof: custom('row', 'row'),
+  behavior: custom('do'),
+  looks: custom('window'),
+  colors: custom('window', 'colors'),
+  letters: custom('window', 'letters'),
+  shape: custom('window', 'shape'),
+  box: custom('composer'),
+  boxof: custom('composer', 'look'),
+  boxalone: alone('composer'),
+  arrange: `${custom('composer', 'look')};change((c)=>{c.tools=["plus","templates","attach"]})`,
+  heads: custom('header'),
+  headsalone: alone('header'),
+  foot: custom('footer'),
+  footof: custom('footer', 'look'),
+  beside: custom('panel'),
+  besideof: custom('panel', 'look'),
+  besidealone: alone('panel'),
+  atnow: custom('now'),
+  atnowof: custom('now', 'look'),
+  atnowalone: alone('now'),
+  own: `${custom('window', 'colors')};change((c)=>{c.dark={theme:"nord",contrast:0,colors:{accent:"#fca864"}}});${toEnd}`,
+  keys: `${custom('do')};${toEnd}`,
   start: 'newStart()',
   folder: 'dialog("folder",{run(){}})',
   templates: 'dialog("templates")',
@@ -110,8 +136,10 @@ export const PLACES = {
   file: 'showTab("changes",{kind:"file",id:"src/lib/TideChart.svelte"})',
   servers: 'showTab("context",{kind:"reads",id:"Servers"})',
   skills: 'showTab("context",{kind:"reads",id:"Skills"})',
-  messages: 'customize("messages")',
-  tabs: 'customize("tabs")',
+  messages: custom('messages'),
+  messagesof: custom('messages', 'look'),
+  messagesalone: alone('messages'),
+  tabs: custom('tabs'),
   kept: 'S.tabs[0].keep=true;openChat("map",{focus:false})',
   many: MANY,
   manylist: `${MANY};setTimeout(()=>mount.querySelector(".tt-more").click(),150)`,

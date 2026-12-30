@@ -26,6 +26,8 @@ use windows_sys::Win32::UI::{Input::KeyboardAndMouse::SetActiveWindow, Shell::Se
 /// Everything it can do, in this order.
 const PARTS: &[&str] = &[
     "now",
+    "rows",
+    "rows-wheel",
     "accounts",
     "looks",
     "about",
@@ -42,6 +44,13 @@ const PARTS: &[&str] = &[
     "swap-chats",
     "resize-chat",
     "resize-page",
+    "customize",
+    "customize-flies",
+    "customize-zoom",
+    "customize-drag",
+    "customize-hover",
+    "customize-scroll",
+    "customize-rests",
 ];
 
 pub fn run(
@@ -182,6 +191,17 @@ impl Pages {
                 cx.update(|cx| frame::go_usage(page, cx));
                 self.wheel(part, cx).await
             }
+            // The list beside a chat, whose rows are those of what works, waits, ended and asks.
+            "rows" | "rows-wheel" => {
+                self.goes(Place::Chat(self.long()?), cx);
+                self.stage.rest(1800, cx).await;
+                if part == "rows-wheel" {
+                    return self.wheel_at([130., 700.], part, cx).await;
+                }
+                let watching = Watching::begin(&self.stage, false, cx)?;
+                self.stage.rest(6000, cx).await;
+                Ok(watching.end(part))
+            }
             "long-chat" => self.scrolls(part, Place::Chat(self.long()?), cx).await,
             "time" => {
                 let chat = self.long()?;
@@ -208,8 +228,96 @@ impl Pages {
                 self.stage.rest(900, cx).await;
                 resizes(&self.stage, part, cx).await
             }
+            part if part.starts_with("customize") => self.customizes(part, cx).await,
             _ => Err(anyhow!("it cannot do {part}")),
         }
+    }
+
+    /// Customize over the window: opened and ended, going from part to part, its window looked at from nearer and
+    /// from elsewhere, and its templates.
+    async fn customizes(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+        let turns = |on: &'static str, cx: &mut AsyncApp| cx.update(|cx| frame::customize(on, cx));
+        self.goes(Place::Chat(self.long()?), cx);
+        self.stage.rest(900, cx).await;
+        if part == "customize" {
+            let watching = Watching::begin(&self.stage, true, cx)?;
+            for _ in 0..8 {
+                turns("", cx);
+                self.stage.rest(600, cx).await;
+            }
+            return Ok(watching.end(part));
+        }
+        let of_window = matches!(part, "customize-hover" | "customize-scroll");
+        turns(if of_window { "window" } else { "row" }, cx);
+        self.stage.rest(1800, cx).await;
+        let floor = self.stage.middle("customize/window", cx).await?;
+        let told = match part {
+            "customize-scroll" => {
+                let body = self.stage.middle("customize/body", cx).await?;
+                self.wheel_at(body, part, cx).await?
+            }
+            _ => {
+                let watching = Watching::begin(&self.stage, true, cx)?;
+                self.looks_on(part, floor, cx).await?;
+                watching.end(part)
+            }
+        };
+        turns("", cx);
+        self.stage.rest(500, cx).await;
+        Ok(told)
+    }
+
+    async fn looks_on(&self, part: &str, floor: [f32; 2], cx: &mut AsyncApp) -> Result<()> {
+        const PARTS: [&str; 9] = [
+            "sidebar", "messages", "composer", "panel", "header", "footer", "tabs", "window", "row",
+        ];
+        match part {
+            "customize-flies" => {
+                for own in PARTS {
+                    cx.update(|cx| frame::customize(own, cx));
+                    self.stage.rest(700, cx).await;
+                }
+            }
+            "customize-zoom" => {
+                self.stage.point_at(floor, cx).await;
+                for way in [-1, 1, -1] {
+                    for _ in 0..7 {
+                        self.stage.wheel(floor, way);
+                        self.stage.rest(50, cx).await;
+                    }
+                    self.stage.rest(300, cx).await;
+                }
+            }
+            "customize-drag" => {
+                self.stage.point_at(floor, cx).await;
+                self.stage.button(floor, true);
+                for step in 0..700 {
+                    let turn = step as f32 / 110.;
+                    let at = [
+                        floor[0] + turn.sin() * 260.,
+                        floor[1] + turn.cos() * 160. - 160.,
+                    ];
+                    self.stage.moves(at, true);
+                    self.stage.rest(4, cx).await;
+                }
+                self.stage.button(floor, false);
+            }
+            "customize-hover" => {
+                for _ in 0..3 {
+                    for own in ["studio", "paper"] {
+                        let at = self
+                            .stage
+                            .middle(&format!("template/window/{own}"), cx)
+                            .await?;
+                        self.stage.point_at(at, cx).await;
+                        self.stage.rest(500, cx).await;
+                    }
+                }
+            }
+            "customize-rests" => self.stage.rest(4000, cx).await,
+            _ => return Err(anyhow!("it cannot do {part}")),
+        }
+        Ok(())
     }
 
     /// Turns the wheel over the middle of the window, down all of it and up again.

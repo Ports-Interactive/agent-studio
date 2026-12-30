@@ -164,6 +164,23 @@ pub fn keeps<V: 'static>(
     kept_but_for(name, id, width, (ui::made_of(of), &own), draw, window, cx)
 }
 
+/// As `keeps`, for a part as large as the flex box it stands in has it.
+pub fn keeps_in<V: 'static>(
+    name: &'static str,
+    of: impl Hash,
+    draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> El + 'static,
+    cx: &mut Context<V>,
+) -> Child {
+    let (of, view, own) = (ui::made_of(of), cx.entity(), [cx.entity_id()]);
+    let draw = move |window: &mut Window, cx: &mut App| {
+        view.update(cx, |view, cx| draw(view, window, cx).into_any_element())
+    };
+    Part::of(move |window, cx| {
+        let of = (ui::made_of((of, standing(cx))), own.as_slice());
+        ui::kept_in(name, name, of, draw, window, cx)
+    })
+}
+
 /// As `sliding`, for a part as large as the flex box it stands in has it, of which `of` tells all that `draw` shows.
 pub fn fills(
     name: &'static str,

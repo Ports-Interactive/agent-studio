@@ -6,7 +6,7 @@ use super::{
     looks::{add_theme, paste},
 };
 use crate::{
-    kit::{self, El, el, ib_of, icon, menu, slider, soft, tell, tell_with},
+    kit::{self, El, el, ib_of, icon, menu, slider, soft, tell},
     look::{
         self, Mode,
         arranged::{Arranged, Paint, Shade},
@@ -108,22 +108,42 @@ fn of_mode(own: &Arranged, mode: Mode, name: &'static str, cx: &mut App) -> El {
 
 /// Deletes a theme of the reader's own, which can be taken back.
 fn forget(theme: &Theme, cx: &mut App) {
-    let (before, id, mode) = (look::themes(cx), theme.id.clone(), theme.mode);
-    look::change_themes(cx, |themes| themes.retain(|own| own.id != id));
-    if look::chosen(cx).paint(mode).theme == id {
-        look::change(cx, |own| {
-            *own.paint_mut(mode) = Paint::of(default_theme(mode))
-        });
-    }
-    let says = format!("\u{201c}{}\u{201d} is gone.", theme.name);
-    let back = move |_: &mut Window, cx: &mut App| {
-        let before = before.clone();
-        look::change_themes(cx, |themes| *themes = (*before).clone());
-        if look::chosen(cx).paint(mode).theme == default_theme(mode) {
-            look::change(cx, |own| own.paint_mut(mode).theme.clone_from(&id));
-        }
+    let (id, mode) = (theme.id.clone(), theme.mode);
+    let known = look::themes(cx);
+    let Some(at) = known.iter().position(|own| own.id == id) else {
+        return;
     };
-    tell_with(says, "Undo", back, cx);
+    // Its colors that were changed go with it, and come back with it.
+    let paint = look::chosen(cx).paint(mode).clone();
+    let paint = Some(paint).filter(|paint| paint.theme == id);
+    let shows = paint.is_some();
+    look::change_as_one(cx, |cx| {
+        look::change_themes(cx, |themes| themes.retain(|own| own.id != id));
+        if shows {
+            look::change(cx, |own| {
+                *own.paint_mut(mode) = Paint::of(default_theme(mode))
+            });
+        }
+    });
+    let says = format!("\u{201c}{}\u{201d} is gone.", theme.name);
+    let gone = theme.clone();
+    let back = move |cx: &mut App| {
+        look::change_as_one(cx, |cx| {
+            look::change_themes(cx, |themes| {
+                if themes.iter().all(|own| own.id != gone.id) {
+                    themes.insert(at.min(themes.len()), gone.clone());
+                }
+            });
+            // Unless something else was chosen since.
+            let now = look::chosen(cx);
+            if let Some(paint) = &paint
+                && *now.paint(mode) == Paint::of(default_theme(mode))
+            {
+                look::change(cx, |own| own.paint_mut(mode).clone_from(paint));
+            }
+        });
+    };
+    kit::tell_undo(says, look::way_back(back, cx), cx);
 }
 
 /// One color: what it is now, changed where that is pressed. One that was changed can go back.
@@ -254,13 +274,15 @@ fn keep(name: &str, mode: Mode, cx: &mut App) {
 fn save(id: &str, mode: Mode, cx: &mut App) {
     let now = look::chosen(cx).theme(mode, &look::themes(cx));
     let mut name = String::new();
-    look::change_themes(cx, |themes| {
-        if let Some(own) = themes.iter_mut().find(|own| own.id == id) {
-            (own.colors, own.contrast) = (now.colors, now.contrast);
-            name.clone_from(&own.name);
-        }
+    look::change_as_one(cx, |cx| {
+        look::change_themes(cx, |themes| {
+            if let Some(own) = themes.iter_mut().find(|own| own.id == id) {
+                (own.colors, own.contrast) = (now.colors, now.contrast);
+                name.clone_from(&own.name);
+            }
+        });
+        look::change(cx, |own| *own.paint_mut(mode) = Paint::of(id));
     });
-    look::change(cx, |own| *own.paint_mut(mode) = Paint::of(id));
     tell(format!("\u{201c}{name}\u{201d} is saved."), cx);
 }
 

@@ -11,6 +11,7 @@ mod computed;
 mod css;
 mod draw;
 mod el;
+mod fade;
 mod glow;
 mod inline;
 mod motion;
@@ -19,6 +20,7 @@ pub mod notes;
 mod page;
 mod paint;
 mod press;
+mod scaled;
 mod select;
 mod split;
 mod touch;
@@ -29,7 +31,10 @@ pub use css::Sheet;
 pub use draw::{Drawing, drawing};
 pub use el::{Child, El, el, el_of, stands_as, svg};
 pub use names::Name;
-pub use page::{Faces, Page, Placed, around, room, standing};
+pub use page::{
+    Apart, Faces, Page, Placed, around, leave_rooms, room, rooms_changed, standing, watch_rooms,
+};
 pub use paint::clipped;
 pub use press::{Hooks, Press, Title, stays_out_of_view};
+pub use scaled::{Scaled, Seen, at_times, fitted, scaled};
 pub use value::{Own, color};

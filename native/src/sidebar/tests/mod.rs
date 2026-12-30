@@ -13,15 +13,17 @@ mod waiting;
 
 use super::state::{Lists, lists};
 use crate::{
-    format, look,
+    format,
+    kit::css,
+    look::{self, ways::Hue},
     model::{HasModel, Model, Place, staged::Staged},
     shell::Shell,
     testing::{self, place, settle},
     ui::Measures,
 };
 use gpui_kit::{
-    AppContext as _, Hsla, IntoElement as _, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, px, size,
+    AppContext as _, Hsla, IntoElement as _, Modifiers, MouseButton, Pixels, Point, Rgba,
+    TestAppContext, VisualTestContext, px, size,
 };
 use serde_json::{Value, json};
 
@@ -288,37 +290,40 @@ fn of_kind(kind: &str, cx: &mut VisualTestContext) -> Vec<String> {
     own.collect()
 }
 
-/// What the row `name` lies on by itself, and how much its chat's mark is veiled.
-fn stands_out(name: &str, cx: &mut VisualTestContext) -> (Option<Hsla>, f32) {
+/// A color of the rows as the dark has it.
+fn hue(hue: Hue) -> String {
+    let color = Rgba::try_from(hue.css(crate::look::Mode::Dark)).unwrap();
+    css(color.into())
+}
+
+/// The color of what was read, which is greyer than that of what was not.
+fn dimmed(hue: Hue, cx: &mut VisualTestContext) -> String {
+    use crate::look::{Mode, themes, ways::Shows};
+    let mut way = cx.update(|_, cx| look::chosen(cx).row.way.clone());
+    way.colors.read = Some(hue);
+    let theme = themes::preset("graphite").unwrap().look();
+    let values = way.values(Mode::Dark, Shows::of(&theme)).into_iter();
+    let dim = values.into_iter().find(|(name, _)| *name == "--c-dim");
+    let dim = Rgba::try_from(dim.unwrap().1.as_str()).unwrap();
+    css(dim.into())
+}
+
+/// The light beside the row `name`, by its color with how much of that shows, and all that is written there.
+fn shines(name: &str, cx: &mut VisualTestContext) -> (Option<Hsla>, Vec<String>) {
     let row = place(name, cx).unwrap();
     cx.update(|window, _| {
         let scale = window.scale_factor();
-        let quads = window.rendered_scene().quads.iter();
-        let quads: Vec<_> = quads
-            .filter_map(|quad| {
-                let color = quad.background.as_solid().filter(|color| color.a > 0.)?;
-                let origin = quad.bounds.origin.map(|at| px(at.as_f32() / scale));
-                let size = quad.bounds.size.map(|side| px(side.as_f32() / scale));
-                Some((gpui_kit::Bounds { origin, size }, color))
-            })
-            .collect();
-        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.7);
-        let is_row = |at: &gpui_kit::Bounds<Pixels>| {
-            near(at.top(), row.top()) && near(at.bottom(), row.bottom())
-        };
-        let ground = quads
-            .iter()
-            .find(|(at, _)| is_row(at) && near(at.size.width, row.size.width));
-        // The frame of its print, in the color of the account, and what lies over all of that.
-        let marks = quads.iter().filter(|(at, _)| {
-            near(at.size.width, px(17.))
-                && near(at.center().y, row.center().y)
-                && at.left() < row.left() + px(12.)
+        let near = |one: Pixels, other: f32| (one.as_f32() - other / scale).abs() < 0.7;
+        let lights = window.rendered_scene().monochrome_sprites.iter();
+        // Twice as high as the row and as wide as its reader has it go.
+        let light = lights.filter(|own| {
+            let is_one = near(px(68.), own.bounds.size.height.as_f32());
+            is_one && near(row.center().y, own.bounds.center().y.as_f32())
         });
-        let marks: Vec<f32> = marks.map(|(_, color)| color.a).collect();
-        assert!(marks.contains(&1.), "its mark is there: {marks:?}");
-        let veil = marks.into_iter().find(|shows| *shows < 1.);
-        (ground.map(|(_, color)| *color), veil.unwrap_or(0.))
+        let light = light.map(|own| own.color).next();
+        let texts = window.drawn_texts().into_iter();
+        let texts = texts.filter(|(_, at)| row.contains(&at.center()));
+        (light, texts.map(|(text, _)| text).collect())
     })
 }
 

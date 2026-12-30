@@ -1,5 +1,5 @@
 //! The rows of workflows, and of drafts that were never sent.
-use super::{Drawing, act, answers, button, named, stands};
+use super::{Drawing, act, answers, button, by_light, named};
 use crate::{
     composer, format,
     kit::{El, el, icon},
@@ -106,7 +106,7 @@ pub(in crate::sidebar) fn workflow(
         .child(named(listed.title.clone(), Some(why)))
         .children(end)
         .press(move |_, _, cx| open_run(&opened, cx));
-    stands(el("div.row.two"), &light, false)
+    by_light(el("div.row.two"), &light)
         .class_if(workflows::shows(&id, cx), "on")
         .child(face)
 }

@@ -1,13 +1,11 @@
 //! What the lists show: their order, History's sessions and what is folded away.
 use super::*;
 use crate::{
-    kit::css,
-    look::HasLook,
     model::Start,
-    sidebar::{LightState, state::Scope},
+    sidebar::{LightState, list, state::Scope},
     testing::{click, focused, keys},
 };
-use gpui_kit::{App, Hsla};
+use gpui_kit::App;
 use std::time::Duration;
 
 #[gpui_kit::test]
@@ -309,6 +307,37 @@ fn the_rows_are_read_whatever_else_is_drawn(cx: &mut TestAppContext) {
     assert!(told.contains("Second chat"), "{told}");
 }
 
+/// The row of a chat under another has its print whatever those of the others have, and one mark on that.
+#[gpui_kit::test]
+fn a_chat_under_another_asks_once(cx: &mut TestAppContext) {
+    let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
+        "questions": [] }] });
+    let mut below = running("below", "Below", "14:41", question);
+    with(&mut below, json!({ "startedBy": { "chatId": "above" } }));
+    let above = running("above", "Above", "14:40", json!({}));
+    let chats = vec![above, below, chat("open", "Open", "12:00", json!({}))];
+    let (_, cx) = open(workspace(chats, json!({})), "open", cx);
+    for (print, mark) in [
+        (true, json!(["tag", "badge"])),
+        (false, json!(["tag", "badge"])),
+        (false, json!(["badge"])),
+    ] {
+        cx.update(|_, cx| {
+            look::set("row.print", print, cx);
+            look::set("row.way.mark", mark.clone(), cx);
+        });
+        settle(cx);
+        let says = shines("started:below", cx).1;
+        // In its tag as well, since nobody noted when it asked.
+        let marks = 1 + usize::from(mark.as_array().unwrap().len() == 2);
+        assert_eq!(
+            says.iter().filter(|text| *text == "?").count(),
+            marks,
+            "{print} {says:?}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
     let plan = json!({ "plan": { "revision": 1, "steps": [
@@ -346,11 +375,11 @@ fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
     );
     assert_eq!(label("chat:quiet", cx), "Quiet");
     let quiet = read("chat:quiet", cx).unwrap();
-    assert_eq!(quiet["description"], "Opus · Personal");
+    assert_eq!(quiet["description"], "Opus · Personal, finished 1h ago");
 }
 
-/// All of a row goes by what its chat does: one that works by itself steps back, and one whose turn is its
-/// reader's has the color of its light until they saw what that is about.
+/// All of a row goes by what its chat does: a light passes over the name of one that works, and one whose turn is
+/// its reader's has a tag, a mark on its icon and a light in the color of what it is about, until they saw that.
 #[gpui_kit::test]
 fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
     let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
@@ -364,101 +393,368 @@ fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
         chat("open", "Open", "12:00", json!({})),
     ];
     let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
-    let look = cx.update(|_, cx| cx.look());
-    let [seen, faded] = [0., 0.58];
-    let is = |name: &str, ground: Option<Hsla>, veil: f32, cx: &mut VisualTestContext| {
-        let (own, lies) = stands_out(name, cx);
-        assert_eq!(own.map(css), ground.map(css), "what {name} lies on");
-        assert!((lies - veil).abs() < 0.01, "{name} has a veil of {lies}");
+    // The light beside a row by its color, whole or paler, and what its row says.
+    let is = |name: &str, light: Option<(Hue, bool)>, says: &[&str], cx: &mut VisualTestContext| {
+        let (own, texts) = shines(name, cx);
+        let color = own.map(|own| css(Hsla { a: 1., ..own }));
+        let due = light.map(|(color, pale)| match pale {
+            true => dimmed(color, cx),
+            false => hue(color),
+        });
+        assert_eq!(color, due, "beside {name}");
+        if let Some((own, (_, pale))) = own.zip(light) {
+            // As much of it as is chosen, 43 hundredths, and 38 of those once it was read.
+            let due = if pale { 0.432 * 0.38 } else { 0.432 };
+            assert!((own.a - due).abs() < 0.01, "{name} shows {}", own.a);
+        }
+        assert_eq!(texts, says, "{name}");
     };
-    is("chat:works", None, faded, cx);
-    is("chat:ends", None, faded, cx);
-    is("chat:asks", Some(look.warning_soft), seen, cx);
-    is("chat:quiet", None, seen, cx);
+    is("chat:works", None, &["Works", "30m 00s"], cx);
+    is("chat:ends", None, &["Ends", "13m 00s"], cx);
+    is(
+        "chat:asks",
+        Some((Hue::Amber, false)),
+        &["Asks", "?", "?"],
+        cx,
+    );
+    // It asked before this window was there, and nobody noted when: only one whose question it saw come says that.
+    let shown = read("chat:asks", cx).unwrap();
+    assert_eq!(shown["description"], "Opus \u{b7} Personal");
+    // One light over the names of the three that work, and all of them together.
+    let passes = cx.update(|window, cx| window.letter_lights(cx));
+    let places: Vec<i32> = (passes.iter())
+        .map(|(colors, _)| colors[2].1.as_f32().round() as i32)
+        .collect();
+    assert_eq!(places, [places[0]; 3]);
     // The mark of each would be drawn apart from all else, at every frame, were it to fade by itself.
     let apart =
         |window: &mut gpui_kit::Window, _: &mut App| window.rendered_scene().group_opacities.len();
     assert_eq!(cx.update(apart), 0);
     staged.ends("ends-run", "complete");
     staged.ends("fails-run", "error");
+    // What comes to a row grows in there for longer than one of these.
     settle(cx);
-    is("chat:ends", Some(look.info_soft), seen, cx);
-    is("chat:fails", Some(look.danger_soft), seen, cx);
-    is("chat:works", None, faded, cx);
-    // It was seen, so that it lies on the ground of the one that is open alone.
+    settle(cx);
+    is(
+        "chat:ends",
+        Some((Hue::Green, false)),
+        &["Ends", "13m ago"],
+        cx,
+    );
+    is(
+        "chat:fails",
+        Some((Hue::Red, false)),
+        &["Fails", "15m ago", "!"],
+        cx,
+    );
+    is("chat:works", None, &["Works", "30m 00s"], cx);
+    // It was seen, so that it is paler, and so is every other whose turn is its reader's.
     click("chat:ends", cx);
-    is("chat:ends", Some(look.selected), seen, cx);
-    is("chat:open", None, seen, cx);
+    // Under the pointer its tag gives its place to what one can do with it.
+    is("chat:ends", Some((Hue::Green, true)), &["Ends"], cx);
+    point_at("now", cx);
+    settle(cx);
+    is(
+        "chat:ends",
+        Some((Hue::Green, true)),
+        &["Ends", "13m ago"],
+        cx,
+    );
+    let (light, _) = shines("chat:open", cx);
+    assert!(light.is_some_and(|light| light.a < 0.4));
+    assert_eq!(cx.update(apart), 0);
     // In History its row looks as it always did, seen or not.
     point_at("chat:fails", cx);
     click("chat:fails/archive", cx);
     click("list/history", cx);
     point_at("now", cx);
-    is("chat:fails", None, seen, cx);
+    is("chat:fails", None, &["Fails", "!"], cx);
     assert_eq!(label("chat:fails", cx), "Fails, failed");
     click("list/chats", cx);
-    // Whoever wants neither has neither.
+    // Whoever wants none of it has none.
     cx.update(|_, cx| {
-        look::set("row.dim", false, cx);
-        look::set("row.lit", false, cx);
+        for ways in ["mark", "read", "light"] {
+            look::set(&format!("row.way.{ways}"), json!([]), cx);
+        }
     });
     settle(cx);
-    for name in ["chat:works", "chat:asks", "chat:open"] {
-        is(name, None, seen, cx);
-    }
+    is("chat:asks", None, &["Asks", "?"], cx);
+    is("chat:ends", None, &["Ends"], cx);
 }
 
-/// As a chat ends its row goes to how it stands from then on, without a leap, and rests there.
+/// Where the look has it so, a chat that ended, asks or failed says under its name what that is about, and its row
+/// alone is higher for it.
 #[gpui_kit::test]
-fn a_row_goes_to_how_its_chat_stands(cx: &mut TestAppContext) {
+fn a_row_says_what_its_chat_came_to(cx: &mut TestAppContext) {
+    let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
+        "questions": [{ "id": "a", "question": "How **large** may it get?" }] }] });
+    let answer =
+        json!([{ "type": "markdown", "text": "It reads `twice` a day now.\n\nNothing else." }]);
+    let mut told = chat("told", "Told", "13:00", json!({}));
+    told["messages"][1]["blocks"] = answer;
     let chats = vec![
-        running("ends", "Ends", "14:47", json!({})),
+        running("asks", "Asks", "14:40", question),
+        running("works", "Works", "14:30", json!({})),
+        told,
         chat("open", "Open", "12:00", json!({})),
     ];
-    let (staged, cx) = open_unread(workspace(chats, json!({})), "open", cx);
-    let blue = cx.update(|_, cx| cx.look()).info_soft.a;
-    let moves = |cx: &mut VisualTestContext| {
-        cx.executor().advance_clock(Duration::from_millis(50));
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
-        let (ground, veil) = stands_out("chat:ends", cx);
-        (ground.map_or(0., |ground| ground.a), veil)
-    };
-    assert_eq!(moves(cx), (0., 0.58));
-    staged.ends("ends-run", "complete");
-    cx.run_until_parked();
-    let way: Vec<(f32, f32)> = (0..20).map(|_| moves(cx)).collect();
-    let between = way.iter().filter(|(ground, veil)| {
-        (0.001..blue - 0.001).contains(ground) && (0.001..0.579).contains(veil)
-    });
-    assert!((6..=10).contains(&between.count()), "{way:?}");
-    let steps = way.windows(2);
-    let goes_on = |two: &[(f32, f32)]| two[0].0 <= two[1].0 && two[0].1 >= two[1].1;
-    assert!(steps.into_iter().all(goes_on), "{way:?}");
-    assert_eq!(way.last(), Some(&(blue, 0.)));
+    let (_, cx) = open(workspace(chats, json!({})), "open", cx);
+    let high =
+        |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap().size.height.as_f32();
+    assert_eq!(high("chat:asks", cx), 31.);
+    cx.update(|_, cx| look::set("row.way.mark", json!(["tag", "says"]), cx));
+    settle(cx);
+    let says = shines("chat:asks", cx).1;
+    assert_eq!(says, ["Asks", "How large may it get?", "?"]);
+    assert_eq!(
+        shines("chat:told", cx).1[..2],
+        ["Told", "It reads twice a day…"]
+    );
+    assert_eq!([high("chat:asks", cx), high("chat:told", cx)], [46.; 2]);
+    assert_eq!(high("chat:works", cx), 31.);
+    // What was read says nothing more where it has no marks of its own.
+    cx.update(|_, cx| look::set("row.way.read", json!([]), cx));
+    settle(cx);
+    assert_eq!([high("chat:asks", cx), high("chat:told", cx)], [46., 31.]);
 }
 
-/// While it is on its way it alone is drawn for each frame, and then nothing is.
+/// What a stop cut off, and what waits for a PowerShell that does not start, goes on once its reader sees to that: it
+/// has the color of a question, a sign of its own, and since when it stands so.
 #[gpui_kit::test]
-fn a_row_on_its_way_is_drawn_by_itself(cx: &mut TestAppContext) {
+fn what_a_stop_cut_off_is_marked_as_one_that_asks(cx: &mut TestAppContext) {
+    let cut_off = |id: &str, title: &str, more: Value| {
+        let mut own = chat(id, title, "14:20", json!({}));
+        let last = &mut own["messages"][1];
+        let cut = json!({ "at": "2026-12-22T14:48:00.000Z", "by": "computer" });
+        with(
+            last,
+            json!({ "status": "cancelled", "durationMs": 5, "cutOff": cut }),
+        );
+        with(last, more);
+        own
+    };
+    let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
+        "questions": [{ "id": "a", "question": "How large?" }] }] });
+    // A plan is no question of it any more.
+    let asked = [
+        ("14:44", "pending"),
+        ("14:41", "pending"),
+        ("14:39", "answered"),
+    ];
+    let mut several: Vec<Value> = (asked.iter())
+        .map(|(at, status)| {
+            json!({ "id": at, "revision": 1, "status": status, "questions": [],
+                "askedAt": format!("2026-12-22T{at}:00.000Z") })
+        })
+        .collect();
+    several.push(
+        json!({ "id": "plan", "revision": 1, "status": "pending", "questions": [],
+        "askedAt": "2026-12-22T14:40:00.000Z",
+        "planApproval": { "action": "exit", "text": "A plan" } }),
+    );
+    // Nor is a form, whose server is gone.
+    let form = json!({ "id": "form", "runId": "several-run", "revision": 1, "status": "pending",
+        "mode": "form", "serverName": "tides", "askedAt": "2026-12-22T14:27:00.000Z" });
+    let chats = vec![
+        cut_off("cut", "Cut", json!({})),
+        cut_off("asked", "Asked", question),
+        cut_off(
+            "several",
+            "Several",
+            json!({ "questions": several, "elicitations": [form] }),
+        ),
+        running("hangs", "Hangs", "14:30", json!({})),
+        chat("open", "Open", "12:00", json!({})),
+    ];
+    let (_, cx) = open(workspace(chats, json!({})), "open", cx);
+    let since = format::parse("2026-12-22T14:51:00.000Z").unwrap();
+    let powershell = json!({ "hangs": true, "since": since, "chats": { "hangs": since } });
+    tell("studio-computer", json!({ "powershell": powershell }), cx);
+    // What comes to a row grows in there for longer than one of these.
+    settle(cx);
+    settle(cx);
+    let is = |name: &str, says: &[&str], told: &str, cx: &mut VisualTestContext| {
+        let (light, texts) = shines(name, cx);
+        let color = light.map(|own| css(Hsla { a: 1., ..own }));
+        assert_eq!(color, Some(hue(Hue::Amber)), "beside {name}");
+        assert_eq!(texts, says, "{name}");
+        let shown = read(name, cx).unwrap()["description"].clone();
+        assert_eq!(shown, format!("Opus \u{b7} Personal{told}"), "{name}");
+    };
+    is("chat:cut", &["Cut", "12m ago"], ", cut off 12m ago", cx);
+    is("chat:hangs", &["Hangs", "9m ago", "!"], ", hung 9m ago", cx);
+    // Nobody noted when it had asked that.
+    is("chat:asked", &["Asked", "?", "?"], "", cx);
+    // Since the first of those that wait.
+    let since = ", asked 19m ago";
+    is("chat:several", &["Several", "19m ago", "?"], since, cx);
+    assert_eq!(label("chat:cut", cx), "Cut, cut off");
+    // Where the look has it so, each says under its name what that is about.
+    cx.update(|_, cx| look::set("row.way.mark", json!(["says"]), cx));
+    settle(cx);
+    let mut says = |name: &str| shines(name, cx).1[1].clone();
+    let cut = says("chat:cut");
+    assert!(cut.starts_with("Cut off as the computer"), "{cut}");
+    assert_eq!(says("chat:hangs"), "PowerShell does not start");
+    assert_eq!(says("chat:asked"), "How large?");
+}
+
+/// Since when a chat asks is what its computer noted, whenever this window came to see that, and nothing of the question
+/// before it.
+#[gpui_kit::test]
+fn since_when_a_chat_asks_is_told_by_its_computer(cx: &mut TestAppContext) {
+    let asked = |id: &str, status: &str, at: Option<&str>| {
+        let mut asked = json!({ "id": id, "revision": 1, "status": status, "questions": [] });
+        if let Some(at) = at {
+            asked["askedAt"] = json!(format!("2026-12-22T{at}:00.000Z"));
+        }
+        asked
+    };
+    let before = json!({ "questions": [asked("first", "pending", Some("14:41"))] });
+    let chats = vec![
+        running("asks", "Asks", "14:40", before),
+        chat("open", "Open", "12:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    let tells = |cx: &mut VisualTestContext| {
+        let told = read("chat:asks", cx).unwrap()["description"].clone();
+        (shines("chat:asks", cx).1, told.as_str().unwrap().to_owned())
+    };
+    let says = |ago: &str| {
+        (
+            vec!["Asks".to_owned(), ago.to_owned(), "?".to_owned()],
+            format!("Opus \u{b7} Personal, asked {ago}"),
+        )
+    };
+    assert_eq!(tells(cx), says("19m ago"));
+    // The next one came between two looks at it.
+    let question = |own: Value| json!({ "kind": "question", "question": own });
+    let mut answered = asked("first", "answered", Some("14:41"));
+    answered["revision"] = json!(2);
+    let next = asked("next", "pending", Some("14:48"));
+    staged.says("asks-run", vec![question(answered), question(next)]);
+    settle(cx);
+    settle(cx);
+    assert_eq!(tells(cx), says("12m ago"));
+    // One of a release that noted nothing has no age that is made up.
+    let mut next = asked("next", "answered", None);
+    next["revision"] = json!(2);
+    let old = asked("old", "pending", None);
+    staged.says("asks-run", vec![question(next), question(old)]);
+    settle(cx);
+    settle(cx);
+    assert_eq!(shines("chat:asks", cx).1, ["Asks", "?", "?"]);
+    let told = read("chat:asks", cx).unwrap()["description"].clone();
+    assert_eq!(told, "Opus \u{b7} Personal");
+}
+
+/// What a chat came to while its row was out of sight is there as that is, and does not come once more. And nothing is
+/// kept of how one stood that is gone.
+#[gpui_kit::test]
+fn what_came_out_of_sight_does_not_come_again(cx: &mut TestAppContext) {
+    let chats = vec![
+        running("ends", "Ends", "14:47", json!({})),
+        running("seen", "Seen", "14:47", json!({})),
+        chat("open", "Open", "12:00", json!({})),
+    ];
+    let mut chats = chats;
+    chats.push(running("covered", "Covered", "14:47", json!({})));
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    let came = |id: &str, cx: &mut VisualTestContext| cx.update(|_, cx| list::came(id, cx));
+    staged.ends("seen-run", "complete");
+    settle(cx);
+    assert!(came("seen", cx).0, "it ended before its reader's eyes");
+    // Beneath Customize nobody sees the list.
+    cx.update(|_, cx| crate::frame::customize("row", cx));
+    settle(cx);
+    staged.ends("covered-run", "complete");
+    settle(cx);
+    keys("escape", cx);
+    assert!(has("chat:covered", cx) && !came("covered", cx).0);
+    let folder = of_kind("folder:active/", cx).remove(0);
+    click(&format!("folder:active/{folder}"), cx);
+    assert!(!has("chat:ends", cx));
+    staged.ends("ends-run", "complete");
+    settle(cx);
+    click(&format!("folder:active/{folder}"), cx);
+    assert!(has("chat:ends", cx));
+    assert!(!came("ends", cx).0);
+    let known = came("ends", cx).1;
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |own, cx| own.remove_chats(&["seen".into()], cx));
+    });
+    settle(cx);
+    assert_eq!(came("ends", cx).1, known - 1);
+}
+
+/// Rows beyond an edge of the list are drawn too, for the keyboard, and nobody sees those.
+#[gpui_kit::test]
+fn what_ends_beyond_the_edge_of_the_list_does_not_come(cx: &mut TestAppContext) {
+    let mut chats: Vec<Value> = (0..40)
+        .map(|at| {
+            let since = format!("14:{:02}", 59 - at);
+            running(&format!("c{at}"), &format!("Chat {at}"), &since, json!({}))
+        })
+        .collect();
+    chats.push(chat("open", "Open", "12:00", json!({})));
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    let came = |id: &str, cx: &mut VisualTestContext| cx.update(|_, cx| list::came(id, cx));
+    let edge = place("list", cx).unwrap().bottom();
+    let ids: Vec<String> = (0..40).map(|at| format!("c{at}")).collect();
+    let (seen, beyond): (Vec<_>, Vec<_>) = (ids.iter())
+        .filter_map(|id| Some((id, place(&format!("chat:{id}"), cx)?)))
+        .partition(|(_, at)| at.top() < edge);
+    let (last, next) = (seen.last().unwrap().0, beyond.first().unwrap().0);
+    for id in [last, next] {
+        staged.ends(&format!("{id}-run"), "complete");
+    }
+    settle(cx);
+    assert!(came(last, cx).0 && !came(next, cx).0, "{last} and {next}");
+}
+
+/// As a chat ends its marks grow in and its name goes to how it stands from then on, without a leap, and rest
+/// there: only its own row is drawn for that.
+#[gpui_kit::test]
+fn a_row_goes_to_how_its_chat_stands(cx: &mut TestAppContext) {
     let mut chats = vec![running("ends", "Ends", "14:47", json!({}))];
     let others = ["one", "two", "three", "four", "open"];
     chats.extend(others.map(|id| chat(id, id, "12:00", json!({}))));
     let (staged, cx) = open_unread(workspace(chats, json!({})), "open", cx);
+    let moves = |cx: &mut VisualTestContext| {
+        crate::ui::drawn();
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let mut drawn = crate::ui::drawn();
+        let mut count = |part: &str| drawn.remove(part).unwrap_or(0);
+        let lines = [count("sidebar/line"), count("sidebar/lights-of")];
+        let light = shines("chat:ends", cx).0;
+        (light.map_or(0., |light| light.a), lines)
+    };
+    assert_eq!(moves(cx).0, 0.);
     staged.ends("ends-run", "complete");
     cx.run_until_parked();
-    let lines: Vec<usize> = (0..20)
-        .map(|_| {
-            crate::ui::drawn();
-            cx.executor().advance_clock(Duration::from_millis(50));
-            cx.update(|window, cx| window.simulate_next_frame(cx));
-            cx.run_until_parked();
-            crate::ui::drawn().remove("sidebar/line").unwrap_or(0)
-        })
-        .collect();
-    assert!(lines[2..].iter().all(|lines| *lines <= 1), "{lines:?}");
-    assert!(lines[2..7].iter().all(|lines| *lines == 1), "{lines:?}");
-    assert!(lines[13..].iter().all(|lines| *lines == 0), "{lines:?}");
+    let way: Vec<(f32, [usize; 2])> = (0..30).map(|_| moves(cx)).collect();
+    let light: Vec<f32> = way.iter().map(|own| own.0).collect();
+    let between = light.iter().filter(|light| (0.001..0.431).contains(*light));
+    assert!((8..=17).contains(&between.count()), "{light:?}");
+    assert!(
+        light.windows(2).all(|two| two[0] <= two[1] + 1e-4),
+        "{light:?}"
+    );
+    assert!((light[29] - 0.432).abs() < 0.001, "{light:?}");
+    let lines = &way[2..];
+    assert!(
+        lines
+            .iter()
+            .all(|(_, lines)| lines.iter().all(|own| *own <= 1)),
+        "{way:?}"
+    );
+    assert!(
+        way[20..].iter().all(|(_, lines)| *lines == [0, 0]),
+        "{way:?}"
+    );
 }
 
 /// The steps of a plan stand around the light of its chat, which goes from what it showed to what it is to

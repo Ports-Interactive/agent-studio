@@ -9,7 +9,6 @@ mod tile;
 pub use feed::{News, Of, feed};
 
 use crate::{
-    customize,
     format::Millis,
     frame,
     kit::{El, Tone, el, icon, item, menu_here, meter, scrolled_by, slides_but_for, switch, time},
@@ -388,7 +387,8 @@ impl Render for Now {
                 slides_but_for(name, name, wide, (0, but_for), Self::news, window, cx)
             }),
         ];
-        let page = customize::part(el("div.page.now").key("now-page"), "now", 1, true)
+        let page = el("div.page.now")
+            .key("now-page")
             .child(el("div").put(measures))
             .children(parts.into_iter().flatten())
             .on_mouse_down(MouseButton::Right, |event, window, cx| {

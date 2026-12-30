@@ -100,6 +100,20 @@ impl Light {
         Self::new(Some(State::Works), "Working", None)
     }
 
+    /// Of a chat nobody has, as Customize draws them: how it stands, and the step it is at of how many.
+    pub fn invented(state: Option<State>, plan: Option<[usize; 2]>, rings: bool) -> Self {
+        let plan = plan.map(|[count, total]| Progress {
+            count,
+            complete: count.saturating_sub(1),
+            total,
+        });
+        Self {
+            plan,
+            rings,
+            ..Self::new(state, "", None)
+        }
+    }
+
     fn in_short(self, brief: impl Into<SharedString>) -> Self {
         let brief = brief.into();
         Self { brief, ..self }
@@ -131,6 +145,14 @@ impl Light {
     pub fn needs(&self) -> bool {
         use State::{Asks, CutOff, Failed, Hangs};
         matches!(self.state, Some(Asks | Failed | CutOff | Hangs))
+    }
+
+    /// The same without its steps around it, for a row that shows them otherwise.
+    pub fn without_ring(&self) -> Self {
+        Self {
+            rings: false,
+            ..self.clone()
+        }
     }
 
     /// The steps that stand around it.

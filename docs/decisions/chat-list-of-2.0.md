@@ -26,6 +26,7 @@ can you redo it?"), and what was read got its mark only then ("I also would like
 - A chat whose question came from an earlier release has a "?" without a time.
 - Whoever had changed the grey, the faded icons or the colored rows of 2.0.4 keeps them, as the ways they stand for.
 - The phone leaves out the way that says under a name what the chat asks, since its rows have one line.
+- On the icon of a sub-chat, whose lower corner has the speech bubble, the mark of what it came to stands in the upper corner, a little smaller.
 
 **What holds besides.**
 

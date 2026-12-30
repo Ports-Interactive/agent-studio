@@ -2257,7 +2257,18 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
+        // AppKit shows native views at their new places with its next transaction, so a
+        // frame that moves any is presented with that, and with them.
+        let is_in_step = !native_view_layout.is_empty();
+        let presents_with_transaction = this.renderer.presents_with_transaction();
+        if is_in_step {
+            this.renderer.set_presents_with_transaction(true);
+        }
         this.renderer.draw(scene);
+        if is_in_step {
+            this.renderer
+                .set_presents_with_transaction(presents_with_transaction);
+        }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
     }
@@ -2274,6 +2285,14 @@ impl PlatformWindow for MacWindow {
 
     fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {
         native_views::set_focused(&self.0, id);
+    }
+
+    fn set_native_view_entry(&self, back: Option<bool>) {
+        self.0.lock().native_views.entry = back;
+    }
+
+    fn set_native_view_keeps_keys(&self, id: gpui::NativeViewId, keeps: bool) {
+        self.0.lock().native_views.set_keeps_keys(id, keeps);
     }
 
     fn on_hit_test_native_view(

@@ -7,7 +7,8 @@
 //!
 //! A native view with keyboard input sees each key press first. GPUI is only
 //! offered a key ahead of it for a pending or reserved binding, and otherwise
-//! receives the keys that no view used, as AppKit passes them back up.
+//! receives the keys that no view used, as AppKit passes them back up, unless
+//! the view keeps its keys.
 
 use super::{
     MacWindowState, convert_mouse_position, current_capslock, current_modifiers,
@@ -19,12 +20,14 @@ use gpui::{
     Point, Rgba, ScaledPixels, Scene, WindowBackgroundAppearance,
 };
 use objc2::{
-    class, msg_send,
+    class, ffi, msg_send,
     rc::Retained,
     runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
     sel,
 };
-use objc2_app_kit::{NSColor, NSEventType, NSView, NSWindowOrderingMode, NSWorkspace};
+use objc2_app_kit::{
+    NSColor, NSEventType, NSSelectionDirection, NSView, NSWindowOrderingMode, NSWorkspace,
+};
 use objc2_foundation::{NSComparisonResult, NSPoint, NSRect, NSSize};
 use parking_lot::Mutex;
 use std::{
@@ -52,6 +55,9 @@ pub(super) struct NativeViews {
     /// Set while first responder is being matched to GPUI's focus, so that
     /// the requests this makes don't each start matching it again.
     reconciling: bool,
+    /// Where a view begins that is given first responder now: at its last element for
+    /// `Some(true)`, at its first for `Some(false)`, or wherever it had it.
+    pub(super) entry: Option<bool>,
     /// Set while AppKit delivers a mouse press over a native view that GPUI
     /// kept, so that the press, and with it the drag and release that follow,
     /// goes to the GPUI view. GPUI has already been told of the press.
@@ -94,6 +100,8 @@ struct AttachedView {
     container: Retained<NSView>,
     /// Where the view was last placed, or `None` while it is hidden.
     placement: Option<Placement>,
+    /// Whether the keys it doesn't use go no further in the window.
+    keeps_keys: bool,
 }
 
 /// Where a native view is shown, as `[x, y, width, height]` frames in points.
@@ -206,6 +214,12 @@ impl NativeViews {
     /// was already told of, which the view must not dispatch again.
     pub(super) fn is_delivering_press_kept_by_gpui(&self) -> bool {
         self.delivering_press_kept_by_gpui
+    }
+
+    pub(super) fn set_keeps_keys(&mut self, id: NativeViewId, keeps: bool) {
+        if let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) {
+            attached.keeps_keys = keeps;
+        }
     }
 
     fn note_button_pressed_in_view(&mut self, button: isize) {
@@ -322,12 +336,21 @@ pub(super) unsafe fn attach(
         let _: () = msg_send![&*container, setClipsToBounds: true];
         container.setHidden(true);
         container.addSubview(&view);
+        let undo_manager: Retained<AnyObject> = msg_send![class!(NSUndoManager), new];
+        ffi::objc_setAssociatedObject(
+            Retained::as_ptr(&container).cast_mut().cast(),
+            (&raw const UNDO_MANAGER).cast(),
+            Retained::as_ptr(&undo_manager).cast_mut(),
+            ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        );
         let content_view: *mut AnyObject = msg_send![gpui_view, superview];
+        // Beneath the views that show: the app may show this one unseen, where it
+        // would take the pointer from them.
         let _: () = msg_send![
             content_view,
             addSubview: &*container,
             positioned: NSWindowOrderingMode::Below,
-            relativeTo: gpui_view
+            relativeTo: ptr::null::<AnyObject>()
         ];
         container
     };
@@ -336,12 +359,16 @@ pub(super) unsafe fn attach(
         view,
         container,
         placement: None,
+        keeps_keys: false,
     });
     Some(Box::new(Attachment {
         window_state: Rc::downgrade(window_state),
         id,
     }))
 }
+
+/// What a container's undo manager is kept by, for as long as it lives.
+static UNDO_MANAGER: u8 = 0;
 
 /// The class of the view each native view is put inside.
 fn container_class() -> &'static AnyClass {
@@ -358,6 +385,14 @@ fn container_class() -> &'static AnyClass {
                 sel!(performKeyEquivalent:),
                 container_perform_key_equivalent as extern "C" fn(_, Sel, *mut AnyObject) -> Bool,
             );
+            decl.add_method(
+                sel!(scrollWheel:),
+                container_scroll_wheel as extern "C" fn(_, Sel, *mut AnyObject),
+            );
+            decl.add_method(
+                sel!(undoManager),
+                container_undo_manager as extern "C" fn(_, Sel) -> *mut AnyObject,
+            );
         }
         decl.register()
     })
@@ -370,13 +405,38 @@ extern "C" fn container_perform_key_equivalent(_: &AnyObject, _: Sel, _: *mut An
     Bool::NO
 }
 
+/// Gives GPUI the scrolling the native view inside leaves, which comes here up the
+/// responder chain, for what holds the view to scroll by.
+extern "C" fn container_scroll_wheel(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+    // SAFETY: `this` is a live view, whose window is null or live, and the GPUI view is live
+    // for as long as the window's state. That is unlocked for the call, which locks it.
+    unsafe {
+        let window: *mut AnyObject = msg_send![this, window];
+        let Some(window_state) = window.as_ref().and_then(|window| window_state_if_set(window))
+        else {
+            return;
+        };
+        let gpui_view = window_state.lock().native_view.as_ptr();
+        let _: () = msg_send![gpui_view, scrollWheel: event];
+    }
+}
+
+/// The undo manager of the native view inside, which asks up the responder chain for one.
+/// The window has one for everything in it, by which undoing in one view would take back
+/// what was written in another since.
+extern "C" fn container_undo_manager(this: &AnyObject, _: Sel) -> *mut AnyObject {
+    // SAFETY: `this` is a live container, which keeps what it answers with.
+    unsafe {
+        ffi::objc_getAssociatedObject(this, (&raw const UNDO_MANAGER).cast()).cast_mut()
+    }
+}
+
 /// Shows the scene's native view background behind the window's content.
 ///
-/// A view's frame change reaches the screen a frame or two before the scene
-/// that moves its opening, so the opening briefly uncovers whatever is behind
-/// the views. That is the window's background, which is given the color the
-/// scene asks for. Presenting scenes in step with AppKit would close the gap,
-/// but costs every frame of a window that shows a native view.
+/// A scene that moves a view is presented together with the view's new frame, but
+/// what the view shows there can come later, as a web view draws a new size of its
+/// own accord. The opening then uncovers whatever is behind the views. That is the
+/// window's background, which is given the color the scene asks for.
 ///
 /// The color stays until a scene without native views is drawn. The last
 /// view's opening is still on screen when the view goes, and would show the
@@ -418,6 +478,13 @@ pub(super) struct Layout {
     placements: Vec<(NativeViewId, Option<Placement>)>,
     /// The views the scene shows, from back to front, if that order changed.
     stacking: Option<Vec<NativeViewId>>,
+}
+
+impl Layout {
+    /// Whether every view stays as it is.
+    pub(super) fn is_empty(&self) -> bool {
+        self.placements.is_empty() && self.stacking.is_none()
+    }
 }
 
 /// Works out which attached views the scene moves, shows, hides, or restacks.
@@ -473,7 +540,7 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
 /// Applies a planned layout. The window state must be unlocked, because AppKit
 /// calls back into it when a view's frame or first responder changes.
 pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Layout) {
-    if layout.placements.is_empty() && layout.stacking.is_none() {
+    if layout.is_empty() {
         return;
     }
     let (native_window, gpui_view, placements, stacking) = {
@@ -526,8 +593,15 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
         match placement {
             Some(placement) => {
                 container.setFrame(to_rect(placement.container));
-                view.setFrame(to_rect(placement.view));
+                // A web view is in a window of its own while a part of its page fills the
+                // screen. What stands for it here has its place, which it takes on again
+                // as it comes back.
+                for standing in container.subviews() {
+                    standing.setFrame(to_rect(placement.view));
+                }
                 round_corners(&container, &placement);
+                // The app may have shown it unseen until now.
+                container.setAlphaValue(1.);
                 container.setHidden(false);
             }
             None => {
@@ -537,8 +611,10 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
             }
         }
     }
+    // One view alone has its place as well: before those the app shows unseen, which would
+    // take the pointer from it, and what else lies behind the GPUI view.
     if let Some(mut stacking) = stacking
-        && stacking.front_to_back.len() > 1
+        && !stacking.front_to_back.is_empty()
     {
         // SAFETY: The GPUI view is live and in the content view, the comparison
         // function only reads `stacking`, which outlives the call, and sorting
@@ -827,6 +903,10 @@ pub(super) fn add_window_methods(decl: &mut ClassBuilder) {
         decl.add_method(
             sel!(keyDown:),
             window_key_down as extern "C" fn(_, Sel, *mut AnyObject),
+        );
+        decl.add_method(
+            sel!(keyViewSelectionDirection),
+            key_view_selection_direction as extern "C" fn(_, Sel) -> NSSelectionDirection,
         );
     }
 }
@@ -1187,6 +1267,22 @@ extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut Any
     }
 }
 
+/// Which way the user goes from view to view with Tab. A view that becomes first responder
+/// asks for this, and a web view then focuses the first or the last element of its page.
+extern "C" fn key_view_selection_direction(this: &AnyObject, _: Sel) -> NSSelectionDirection {
+    // SAFETY: `this` is a live GPUI window.
+    unsafe {
+        // The state is locked while a window is still being set up.
+        let entry = window_state_if_set(this)
+            .and_then(|window_state| window_state.try_lock()?.native_views.entry);
+        match entry {
+            Some(true) => NSSelectionDirection::SelectingPrevious,
+            Some(false) => NSSelectionDirection::SelectingNext,
+            None => msg_send![super(this, window_superclass(this)), keyViewSelectionDirection],
+        }
+    }
+}
+
 /// Returns the key press `event` describes, if a native view would receive it.
 ///
 /// # Safety
@@ -1355,10 +1451,10 @@ extern "C" fn window_perform_key_equivalent(
             return Bool::YES;
         }
 
-        let view = native_view_with_keyboard_input(&window_state, this);
+        let holder = native_view_with_keyboard_input(&window_state, this);
         window_state.lock().native_views.routing_key_equivalent = true;
-        let mut performed = match &view {
-            Some(view) => msg_send![&**view, performKeyEquivalent: event],
+        let mut performed = match &holder {
+            Some((view, _)) => msg_send![&**view, performKeyEquivalent: event],
             None => Bool::NO,
         };
         if !performed.as_bool() {
@@ -1369,6 +1465,10 @@ extern "C" fn window_perform_key_equivalent(
         if performed.as_bool() || delivering_key_down {
             return performed;
         }
+        if holder.is_some_and(|(_, keeps_keys)| keeps_keys) {
+            // AppKit asks the menu bar next.
+            return Bool::NO;
+        }
 
         // No view performed it. For a web view that means the page has already
         // seen the key and left it, since a web view claims every key equivalent
@@ -1378,7 +1478,8 @@ extern "C" fn window_perform_key_equivalent(
     }
 }
 
-/// The attached view that first responder is, or is inside.
+/// The attached view that first responder is, or is inside, and whether it keeps
+/// the keys it doesn't use.
 ///
 /// # Safety
 ///
@@ -1386,16 +1487,17 @@ extern "C" fn window_perform_key_equivalent(
 unsafe fn native_view_with_keyboard_input(
     window_state: &Rc<Mutex<MacWindowState>>,
     window: &AnyObject,
-) -> Option<Retained<NSView>> {
+) -> Option<(Retained<NSView>, bool)> {
     let lock = window_state.try_lock()?;
     // SAFETY: The caller guarantees that `window` is live.
     let first_responder: *mut AnyObject = unsafe { msg_send![window, firstResponder] };
     let id = lock.native_views.containing(first_responder)?;
     let attached = lock.native_views.views.iter().find(|view| view.id == id)?;
-    Some(attached.view.clone())
+    Some((attached.view.clone(), attached.keeps_keys))
 }
 
-/// Gives GPUI a key press that came back up the responder chain unused.
+/// Gives GPUI a key press that came back up the responder chain unused, unless the
+/// view it comes from keeps its keys.
 extern "C" fn window_key_down(this: &AnyObject, _: Sel, event: *mut AnyObject) {
     // SAFETY: `this` is a live GPUI window and `event` a live `NSEvent`.
     unsafe {
@@ -1413,7 +1515,9 @@ extern "C" fn window_key_down(this: &AnyObject, _: Sel, event: *mut AnyObject) {
             .take();
         let already_passed_up =
             passed_up.is_some_and(|passed_up| ptr::eq(Retained::as_ptr(&passed_up), event));
-        if !already_passed_up {
+        let is_kept = native_view_with_keyboard_input(&window_state, this)
+            .is_some_and(|(_, keeps_keys)| keeps_keys);
+        if !already_passed_up && !is_kept {
             pass_key_down_to_gpui(&window_state, key_down);
         }
         // The window's own handling of an unused key press is to beep.

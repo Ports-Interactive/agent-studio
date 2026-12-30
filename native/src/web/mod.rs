@@ -9,23 +9,27 @@
 //! as one of text does. What a page shows is 1.x's own, by its own modules (native/web).
 mod browser;
 #[cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "only Windows has web views yet")
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "Linux has no web views yet")
 )]
 mod files;
 mod journal;
 mod looked;
 mod page;
 mod pool;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", test))]
+mod said;
+#[cfg(any(windows, target_os = "macos"))]
 mod site;
 #[cfg(test)]
 pub(crate) mod tests;
 mod unseen;
 mod view;
+#[cfg(target_os = "macos")]
+mod webkit;
 #[cfg(windows)]
 mod webview2;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod wheel;
 
 use crate::client::Client;
@@ -52,12 +56,23 @@ pub fn init(client: Option<Client>, cx: &mut App) {
         looked::open(data);
     }
     #[cfg(windows)]
-    Pool::init(Rc::new(webview2::WebViews::new(client)), cx);
-    #[cfg(not(windows))]
-    {
+    let browser = webview2::WebViews::new(client);
+    #[cfg(target_os = "macos")]
+    let browser = webkit::WebViews::new(client, cx);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let browser = {
         let _ = client;
-        Pool::init(Rc::new(browser::None), cx);
-    }
+        browser::None
+    };
+    Pool::init(Rc::new(browser), cx);
+}
+
+/// Whether a page of a site can show in the window, in a session of its own that lasts.
+pub fn shows_sites() -> bool {
+    #[cfg(target_os = "macos")]
+    return webkit::keeps_sessions();
+    #[cfg(not(target_os = "macos"))]
+    cfg!(windows)
 }
 
 /// A page that opens from now on finds a view of `window` waiting for it, and the browser with that:

@@ -11,6 +11,7 @@ use crate::{
         browser::{Taken, Told},
         files, journal,
         page::Site,
+        said::{self, Said},
         site,
         wheel::Reach,
     },
@@ -21,7 +22,6 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::Rgba;
 use gpui_platform_windows::{WindowsNativeViewMouse, WindowsNativeViewPlace};
 use http::Response;
-use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -765,15 +765,8 @@ impl Host {
 
     /// Something the app's own page said.
     fn hear(&self, message: &str) {
-        let Ok(said) = serde_json::from_str::<Value>(message) else {
-            return;
-        };
-        let kind = said["type"].as_str().unwrap_or_default();
-        if kind != "ready" && said["turn"] != self.turn.get() {
-            return;
-        }
-        match kind {
-            "ready" => {
+        match said::of(message, self.turn.get()) {
+            Some(Said::Ready) => {
                 self.ready.set(true);
                 let waiting = std::mem::take(&mut *self.waiting.borrow_mut());
                 self.tell(Told::Ready);
@@ -781,17 +774,9 @@ impl Host {
                     self.send(message);
                 }
             }
-            "shown" => self.tell(Told::Shown),
-            "wheel" => {
-                if let Ok(reach) = serde_json::from_value::<Reach>(said) {
-                    self.reach(reach);
-                }
-            }
-            "wheelLeft" => self.tell(Told::WheelLeft {
-                x: said["x"].as_f64().unwrap_or_default() as f32,
-                y: said["y"].as_f64().unwrap_or_default() as f32,
-            }),
-            _ => self.tell(Told::Said(said)),
+            Some(Said::Reach(reach)) => self.reach(reach),
+            Some(Said::Told(told)) => self.tell(told),
+            None => {}
         }
     }
 

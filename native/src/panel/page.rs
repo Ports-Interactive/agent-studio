@@ -14,7 +14,7 @@ use crate::{
     },
     ui::{Set, code_leading, code_lines, scroll_box, spoken},
     viewers,
-    web::web_view,
+    web::{WebView, web_view},
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
@@ -47,6 +47,14 @@ fn larger(chat: &SharedString, at: &At) -> [El; 2] {
             .key("page/large")
             .press(move |_, _, cx| viewers::open_page(&large, &own, cx)),
     ]
+}
+
+/// The room of a page, which that leaves as it opens as large as the window: a view shows in one place at a time, and
+/// would stay in this one, beneath the other.
+fn room(page: WebView, chat: &SharedString, at: &At, stands: Where, cx: &App) -> gpui_kit::Div {
+    let left = stands == Where::Beside && viewers::is_open_large(chat, at, cx);
+    let room = gpui_kit::div().flex_1().min_h(px(0.));
+    room.children((!left).then_some(page))
 }
 
 /// The source of a page, line by line.
@@ -198,7 +206,7 @@ fn made(
     let body = match shows {
         Shows::Preview => {
             let shown = web_view(&page).named(format!("{name} preview")).on(ground);
-            body.put(gpui_kit::div().flex_1().min_h(px(0.)).child(shown))
+            body.put(room(shown, chat, at, stands, cx))
         }
         Shows::Source => body
             .style("background:var(--code-bg)")
@@ -260,7 +268,7 @@ fn published(
     let body = el("div.pv-in")
         .key("page/in")
         .style("flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)")
-        .put(gpui_kit::div().flex_1().min_h(px(0.)).child(shown));
+        .put(room(shown, chat, at, stands, cx));
     el("div.pageview").child(bar).child(body)
 }
 

@@ -1,6 +1,29 @@
 // A 3D model on the stage of 1.x (src/lib/model-viewer.ts): the app holds its controls.
 import { createModelViewer } from '$lib/model-viewer';
 import type { Model, Page, Tell } from './app';
+import { address } from './system';
+
+/** What WebKit says of a pinch: how far apart its fingers are, of as far as they began, and where the pointer is. */
+type Pinch = Event & { scale: number; clientX: number; clientY: number };
+
+/**
+ * Turns the wheel with Ctrl held as two fingers pinch a touchpad, by which every other browser tells of that
+ * (src/lib/wheel-focus.ts) and WebKit does not.
+ */
+export function pinches() {
+  let last = 1;
+  return (event: Event) => {
+    const { type, target, scale, clientX, clientY } = event as Pinch;
+    event.preventDefault();
+    if (type === 'gesturechange') {
+      // The view follows the fingers (src/lib/model-scene.ts).
+      const deltaY = 100 * Math.log(last / scale);
+      const turn = { deltaY, clientX, clientY, ctrlKey: true, bubbles: true, cancelable: true };
+      target?.dispatchEvent(new WheelEvent('wheel', turn));
+    }
+    last = scale;
+  };
+}
 
 export function modelPage(model: Model, tell: Tell): Page {
   const element = document.createElement('div');
@@ -12,7 +35,7 @@ export function modelPage(model: Model, tell: Tell): Page {
   let engaged = !model.chat;
   let bytes: Promise<ArrayBuffer> | undefined;
   const read = async () => {
-    const answer = await fetch(model.url);
+    const answer = await fetch(address(model.url));
     if (!answer.ok) throw new Error((await answer.text()) || 'The model could not be read.');
     return answer.arrayBuffer();
   };
@@ -53,11 +76,14 @@ export function modelPage(model: Model, tell: Tell): Page {
     });
   };
   const soon = () => queueMicrotask(reach);
-  const listens = new AbortController();
-  const { signal } = listens;
-  for (const event of ['focusin', 'focusout', 'pointerenter'])
-    element.addEventListener(event, soon, { signal });
-  for (const event of ['focus', 'blur']) window.addEventListener(event, soon, { signal });
+  // Each is taken away by hand: an older WebKit, which draws no model, knows no signal that does it.
+  const listens: [EventTarget, string[], (event: Event) => void][] = [
+    [element, ['focusin', 'focusout', 'pointerenter'], soon],
+    [element, ['gesturestart', 'gesturechange'], pinches()],
+    [window, ['focus', 'blur'], soon],
+  ];
+  for (const [of, events, hear] of listens)
+    for (const event of events) of.addEventListener(event, hear);
   reach();
   return {
     element,
@@ -81,7 +107,8 @@ export function modelPage(model: Model, tell: Tell): Page {
       }
     },
     close() {
-      listens.abort();
+      for (const [of, events, hear] of listens)
+        for (const event of events) of.removeEventListener(event, hear);
       viewer.destroy();
     },
   };

@@ -4,17 +4,11 @@
 use crate::{
     plays,
     scenes::web::{Chat, VISUAL, VISUALS, shown},
-    whole,
     window::Stage,
 };
-use agent_studio_native::look::{self, HasLook, Mode};
 use anyhow::{Result, ensure};
 use gpui_kit::{App, AsyncApp, Window, point, px};
 use std::{cell::RefCell, rc::Rc, time::Instant};
-use windows_sys::Win32::{
-    Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, VREFRESH},
-    UI::Input::KeyboardAndMouse::VK_ESCAPE,
-};
 
 /// The room of a window that fills a 4K display at 150%.
 const WINDOW: [f32; 2] = [2500., 1340.];
@@ -71,8 +65,22 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
         stage.rest(1000, cx).await;
     }
     stage.close(cx).await;
-    // The app's window over the sample world: all of it drawn anew, then under a dialog, and every color
-    // of it as one theme takes another's place.
+    #[cfg(windows)]
+    the_whole_window(scale, &mut judge, cx).await?;
+    ensure!(slow.is_empty(), "late frames: {}", slow.join(", "));
+    Ok(())
+}
+
+/// The app's window over the sample world: all of it drawn anew, then under a dialog, and every color of it as
+/// one theme takes another's place.
+#[cfg(windows)]
+async fn the_whole_window(
+    scale: f32,
+    judge: &mut impl FnMut(&str, f64, Vec<f64>),
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    use crate::{whole, window::Key};
+    use agent_studio_native::look::{self, HasLook, Mode};
     let stage = whole::open(WINDOW, scale, cx).await?;
     stage.rest(2000, cx).await;
     let took = frames(&stage, cx, |_, window, _| window.refresh()).await?;
@@ -81,7 +89,7 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
     stage.rest(600, cx).await;
     let took = frames(&stage, cx, |_, window, _| window.refresh()).await?;
     judge("a window drawn whole under a dialog", LATE, took);
-    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.key(Key::Escape, &[], cx).await;
     stage.rest(600, cx).await;
     let turn = |at: usize, _: &mut Window, cx: &mut App| {
         if at.is_multiple_of(60) {
@@ -96,12 +104,13 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
     judge("a theme takes another's place", LATE, took);
     cx.update(|cx| look::set("mode", "dark", cx));
     stage.close(cx).await;
-    ensure!(slow.is_empty(), "late frames: {}", slow.join(", "));
     Ok(())
 }
 
 /// How long the display shows each frame, in milliseconds.
+#[cfg(windows)]
 fn refresh() -> f64 {
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, VREFRESH};
     // SAFETY: reads a number of the display's, by a handle let go of here.
     let hertz = unsafe {
         let display = GetDC(std::ptr::null_mut());
@@ -110,6 +119,14 @@ fn refresh() -> f64 {
         hertz
     };
     1000. / f64::from(hertz.max(1))
+}
+
+#[cfg(target_os = "macos")]
+fn refresh() -> f64 {
+    let main = objc2::MainThreadMarker::new().expect("the checks run on the main thread");
+    let screen = objc2_app_kit::NSScreen::mainScreen(main);
+    let hertz = screen.map_or(60, |screen| screen.maximumFramesPerSecond());
+    1000. / hertz.max(1) as f64
 }
 
 /// Takes the chat to where its frame `at` has it, from its beginning to its end or back.

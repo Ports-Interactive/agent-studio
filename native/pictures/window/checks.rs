@@ -3,25 +3,57 @@ use crate::{
     scenes::web::{
         Chat, ROW, SCROLLS, SWATCH, Stack, State, Swatches, VISUAL, VISUALS, colors, shown,
     },
-    window::Stage,
+    window::{Held, Key, Stage, keep_zoom},
 };
 use agent_studio_native::{
+    frame::keys,
     look::{self, HasLook, Mode},
     web::{Content, Phase, Source, WebPage},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use gpui_kit::{App, AsyncApp, Entity, Window, WindowAppearance, point, px};
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
-use windows_sys::Win32::UI::{
-    Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_PLUS, VK_SHIFT, VK_TAB},
-    WindowsAndMessaging::{IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW},
-};
+use std::{path::Path, time::Duration};
+
+/// How far a color of a page may be from the same one beside it: on a Mac a picture has the colors of the display, a
+/// step of which is up to two of sRGB's.
+const ALIKE: u8 = if cfg!(target_os = "macos") { 2 } else { 1 };
+
+/// How far beneath what dims both. On a Mac the system dims a live page, by the colors of the display, and the window
+/// what it draws itself, by those of sRGB: grays come out alike, and of a strong color what is dark a little brighter.
+const DIMMED: u8 = if cfg!(target_os = "macos") { 21 } else { 3 };
+
+/// Every check there is on this system.
+const ALL: &[&str] = &[
+    "frame",
+    #[cfg(windows)]
+    "whole",
+    "colors",
+    "pages",
+    "made",
+    "chat",
+    "opens",
+    #[cfg(windows)]
+    "returns",
+    "files",
+    #[cfg(target_os = "macos")]
+    "strokes",
+    #[cfg(target_os = "macos")]
+    "covered",
+    #[cfg(target_os = "macos")]
+    "films",
+    #[cfg(target_os = "macos")]
+    "fields",
+    #[cfg(target_os = "macos")]
+    "many",
+    #[cfg(target_os = "macos")]
+    "saves",
+    "photo",
+    "pace",
+];
 
 /// Whether the check `name` runs: with none named, all of them do.
 pub fn is_asked(name: &str, named: &[String]) -> bool {
+    assert!(ALL.contains(&name), "{name} is not among the checks");
     named.is_empty() || named.iter().any(|named| named == name)
 }
 
@@ -32,10 +64,14 @@ pub async fn run(
     scale: f32,
     cx: &mut AsyncApp,
 ) -> Result<()> {
+    if let Some(name) = named.iter().find(|name| !ALL.contains(&name.as_str())) {
+        bail!("there is no check {name} here, but {}", ALL.join(", "));
+    }
     let is_asked = |name: &str| is_asked(name, named);
     if is_asked("frame") {
         the_frame_follows_the_look(say, scale, cx).await?;
     }
+    #[cfg(windows)]
     if is_asked("whole") {
         crate::whole::the_window_works(say, folder, scale, cx).await?;
     }
@@ -57,6 +93,7 @@ pub async fn run(
         crate::opens::a_closed_page_comes_back(say, scale, cx).await?;
         crate::opens::one_published_elsewhere_loads_again(say, scale, cx).await?;
     }
+    #[cfg(windows)]
     if is_asked("returns") {
         crate::returns::a_chat_is_at_its_end_on_return(say, scale, cx).await?;
     }
@@ -64,6 +101,8 @@ pub async fn run(
         crate::files::files_work(say, scale, cx).await?;
         crate::plays::videos_play_at_once(say, scale, cx).await?;
     }
+    #[cfg(target_os = "macos")]
+    crate::hands::run(is_asked, say, folder, scale, cx).await?;
     if is_asked("photo") {
         crate::photo::a_photo_shows(say, scale, cx).await?;
     }
@@ -118,7 +157,7 @@ async fn colors_match(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Res
     stage.until("the swatches", cx, is_drawn).await?;
     stage.rest(600, cx).await;
     let off = furthest(&stage, scale, cx).await?;
-    ensure!(off <= 1, "a color is {off} away from the page's");
+    ensure!(off <= ALIKE, "a color is {off} away from the page's");
     say("ok - pages and the window show 576 colors alike");
     cx.update(|cx| {
         let state = shown::<Swatches>(cx).clone();
@@ -130,7 +169,7 @@ async fn colors_match(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Res
     stage.rest(1200, cx).await;
     let off = furthest(&stage, scale, cx).await?;
     ensure!(
-        off <= 3,
+        off <= DIMMED,
         "under a dialog a color is {off} away from the page's"
     );
     say("ok - and so they do under a dialog");
@@ -197,12 +236,12 @@ async fn furthest(stage: &Stage, scale: f32, cx: &AsyncApp) -> Result<u8> {
 /// Where the sample screen has its parts, in the window (../samples/screen.html).
 const RUN: [f32; 2] = [1036., 235.];
 const NAME: [f32; 2] = [907., 235.];
-const LINK: [f32; 2] = [879., 277.];
-const BARE: [f32; 2] = [1100., 300.];
 
 /// The pointer, the keyboard and the wheel reach the pages, and leave them.
 async fn pages_work(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
     let stage = Stage::open("web", [1200., 720.], scale, cx).await?;
+    // With the keys the app gives its window, one of which is Shift and Tab.
+    cx.update(keys::follow);
     let took = stage.shown(cx).await?;
     say(&format!(
         "ok - six pages show within {} ms",
@@ -223,18 +262,7 @@ async fn pages_work(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Resul
 
     stage.point_at(RUN, cx).await;
     stage.until("the hover", cx, heard("hovered")).await?;
-    for (at, name, cursor) in [
-        (LINK, "hand", IDC_HAND),
-        (NAME, "text", IDC_IBEAM),
-        (BARE, "arrow", IDC_ARROW),
-    ] {
-        // SAFETY: the system's own cursors.
-        let expected = unsafe { LoadCursorW(std::ptr::null_mut(), cursor) };
-        let began = Instant::now();
-        while stage.cursor_at(at, cx).await != expected {
-            ensure!(began.elapsed() < Duration::from_secs(5), "no {name} cursor");
-        }
-    }
+    names_its_cursor(&stage, cx).await?;
     say("ok - a page answers the pointer and names its cursor");
 
     stage.click_at(RUN, cx).await;
@@ -249,41 +277,57 @@ async fn pages_work(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Resul
     stage.click_at(NAME, cx).await;
     stage.until("the field", cx, heard("focus name")).await?;
     stage.write("abc", cx).await;
-    stage.until("the text", cx, heard("typed abc")).await?;
+    let typed = stage.until("the text", cx, heard("typed abc")).await;
+    typed.map_err(|error| {
+        let all = cx.update(|cx| shown::<State>(cx).read(cx).heard.join(", "));
+        error.context(format!("the page heard {all}"))
+    })?;
     say("ok - clicks and typing reach it, and the window knows it has the keyboard");
 
     forget(cx);
-    stage.key(VK_TAB, &[], cx).await;
+    stage.key(Key::Tab, &[], cx).await;
     stage
         .until("Tab to the button", cx, heard("focus run"))
         .await?;
-    stage.key(VK_TAB, &[], cx).await;
+    stage.key(Key::Tab, &[], cx).await;
     stage
         .until("Tab to the link", cx, heard("focus link"))
         .await?;
-    stage.key(VK_TAB, &[], cx).await;
+    stage.key(Key::Tab, &[], cx).await;
     stage
         .until("Tab past the last", cx, in_page("model"))
         .await?;
     forget(cx);
-    stage.key(VK_TAB, &[VK_SHIFT], cx).await;
+    stage.key(Key::Tab, &[Held::Shift], cx).await;
     stage.until("Shift+Tab back", cx, in_page("screen")).await?;
     stage
         .until("its last element", cx, heard("focus link"))
         .await?;
-    say("ok - Tab goes through a page and on, and Shift+Tab back into it");
+    forget(cx);
+    stage.key(Key::Tab, &[Held::Shift], cx).await;
+    stage
+        .until("Shift+Tab to the button", cx, heard("focus run"))
+        .await?;
+    say("ok - Tab goes through a page and on, and Shift+Tab back into it and through it");
 
     let zoom = |cx: &App| look::settings(cx).zoom;
     let before = cx.update(|cx| zoom(cx));
-    stage.key(VK_OEM_PLUS, &[VK_CONTROL], cx).await;
+    stage.key(Key::Plus, &[Held::Main], cx).await;
     stage
         .until("the zoom", cx, move |_, cx| zoom(cx) > before)
         .await?;
-    ensure!(
-        !stage.update(cx, |window, cx| heard("key Ctrl+=")(window, cx))?,
-        "the page heard a key of the window's"
-    );
-    cx.update(|cx| look::step_zoom(None, cx));
+    // It names Ctrl alone, which a Mac's key has not.
+    for key in ["key Ctrl+=", "key ="] {
+        ensure!(
+            !stage.update(cx, |window, cx| heard(key)(window, cx))?,
+            "the page heard a key of the window's"
+        );
+    }
+    cx.update(|cx| {
+        look::step_zoom(None, cx);
+        keep_zoom(scale, cx);
+    });
+    stage.rest(300, cx).await;
     say("ok - the window's own keys work while a page has the keyboard");
 
     stage.wheel([594., 174.], 2);
@@ -298,6 +342,48 @@ async fn pages_work(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Resul
         .await?;
     say("ok - the wheel scrolls an artifact, which says where it was left");
     stage.close(cx).await;
+    Ok(())
+}
+
+/// Where the sample screen has its link, and nothing.
+const LINK: [f32; 2] = [879., 277.];
+const BARE: [f32; 2] = [1100., 300.];
+
+/// The cursor is what the page wants it to be.
+#[cfg(target_os = "macos")]
+async fn names_its_cursor(stage: &Stage, cx: &AsyncApp) -> Result<()> {
+    use objc2::sel;
+    for (at, name, cursor) in [
+        (LINK, "hand", sel!(pointingHandCursor)),
+        (NAME, "text", sel!(IBeamCursor)),
+        (BARE, "arrow", sel!(arrowCursor)),
+    ] {
+        let began = std::time::Instant::now();
+        while !stage.is_cursor(at, cursor, cx).await {
+            ensure!(began.elapsed() < Duration::from_secs(5), "no {name} cursor");
+        }
+    }
+    Ok(())
+}
+
+/// The cursor is what the page wants it to be.
+#[cfg(windows)]
+async fn names_its_cursor(stage: &Stage, cx: &AsyncApp) -> Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW,
+    };
+    for (at, name, cursor) in [
+        (LINK, "hand", IDC_HAND),
+        (NAME, "text", IDC_IBEAM),
+        (BARE, "arrow", IDC_ARROW),
+    ] {
+        // SAFETY: the system's own cursors.
+        let expected = unsafe { LoadCursorW(std::ptr::null_mut(), cursor) };
+        let began = std::time::Instant::now();
+        while stage.cursor_at(at, cx).await != expected {
+            ensure!(began.elapsed() < Duration::from_secs(5), "no {name} cursor");
+        }
+    }
     Ok(())
 }
 

@@ -87,6 +87,42 @@ fn words(name: Option<&OsStr>) -> String {
     name.unwrap_or_default().to_string_lossy().into_owned()
 }
 
+/// A file of a page's that the browser writes, which gets its name once it is whole.
+#[cfg(target_os = "macos")]
+pub struct Coming {
+    at: TempPath,
+    folder: PathBuf,
+    name: String,
+}
+
+#[cfg(target_os = "macos")]
+impl Coming {
+    /// One that goes to Downloads as `name`.
+    pub fn new(name: &str, cx: &App) -> io::Result<Self> {
+        let at = format!("{HIDDEN}{}", uuid::Uuid::new_v4());
+        Ok(Self {
+            at: TempPath::try_from_path(std::env::temp_dir().join(at))?,
+            folder: downloads(cx),
+            name: own_name(name).to_owned(),
+        })
+    }
+
+    /// Where it is written, which is nothing yet.
+    pub fn at(&self) -> &Path {
+        &self.at
+    }
+
+    /// It is whole, or never will be: what there is of it goes then.
+    pub fn ends(self, how: Result<(), String>, cx: &mut App) {
+        let saved = cx.background_spawn(async move {
+            let Self { at, folder, name } = self;
+            how?;
+            beside(at, &folder, &name).map_err(|error| error.to_string())
+        });
+        tell(saved, cx);
+    }
+}
+
 /// A new file in `folder` that `write` makes, whole and without a name.
 fn whole(
     folder: &Path,

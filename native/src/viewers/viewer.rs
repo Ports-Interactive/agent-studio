@@ -26,11 +26,11 @@ use crate::{
     panel::{PageWhere, page_view},
     panels::SidePanels,
     ui::{self, Standing},
-    web,
+    web::{self, PageEvent},
 };
 use gpui_kit::{
-    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, Render, SharedString, Size,
+    App, AppContext as _, Context, ElementId, Entity, EntityId, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, Render, SharedString, Size,
     StatefulInteractiveElement as _, Styled, Subscription, Window, div, px, size,
 };
 use std::rc::Rc;
@@ -606,6 +606,8 @@ impl Around {
 struct PageLarge {
     chat: SharedString,
     at: Shows,
+    /// Hears Escape from the page, which has the keyboard.
+    hears: Option<(EntityId, Subscription)>,
 }
 
 const PAGE: &str = "page-viewer";
@@ -614,6 +616,7 @@ pub fn open_page(chat: &SharedString, at: &Shows, cx: &mut App) {
     let own = PageLarge {
         chat: chat.clone(),
         at: at.clone(),
+        hears: None,
     };
     let place: Place = cx.model().nav.read(cx).place().clone();
     let view = cx.new(|cx: &mut Context<PageLarge>| {
@@ -632,22 +635,37 @@ pub fn open_page(chat: &SharedString, at: &Shows, cx: &mut App) {
     nav.update(cx, |nav, cx| nav.open(PAGE, view, cx));
 }
 
+/// Whether `at` of `chat` is open as large as the window now.
+pub fn is_open_large(chat: &str, at: &Shows, cx: &App) -> bool {
+    cx.model().nav.read(cx).over().any(|(_, view)| {
+        let page = view.clone().downcast::<PageLarge>().ok();
+        page.is_some_and(|page| page.read(cx).chat == *chat && page.read(cx).at.id == at.id)
+    })
+}
+
 /// Whether `at` of `chat` is read as large as the window, or in a tab of its own.
 pub fn is_read_large(chat: &str, at: &Shows, cx: &App) -> bool {
     let is_it = |of: &SharedString, id: &SharedString| of == chat && *id == at.id;
-    let nav = cx.model().nav.read(cx);
-    let large = nav.over().any(|(_, view)| {
-        let page = view.clone().downcast::<PageLarge>().ok();
-        page.is_some_and(|page| is_it(&page.read(cx).chat, &page.read(cx).at.id))
-    });
     let has_tab = |place: &Place| matches!(place, Place::Result { chat, id } if is_it(chat, id));
-    large || nav.tabs().iter().any(|tab| has_tab(&tab.place))
+    let tabs = cx.model().nav.read(cx).tabs().iter();
+    is_open_large(chat, at, cx) || tabs.map(|tab| &tab.place).any(has_tab)
 }
 
 impl Render for PageLarge {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sides = SidePanels::of(cx);
         let viewer = sides.update(cx, |sides, cx| sides.viewer(&self.chat, &self.at, cx));
+        let page = viewer.as_ref().and_then(|viewer| viewer.page(cx));
+        if self.hears.as_ref().map(|(id, _)| *id) != page.as_ref().map(Entity::entity_id) {
+            self.hears = page.map(|page| {
+                let hears = cx.subscribe(&page, |_, _, event: &PageEvent, cx| {
+                    if event.is_escape() {
+                        crate::kit::shut_dialog(PAGE, cx);
+                    }
+                });
+                (page.entity_id(), hears)
+            });
+        }
         let name = viewer.map_or("Page".into(), |viewer| viewer.title(cx));
         let page = page_view(&self.chat, &self.at, PageWhere::Large, window, cx);
         let page = page.unwrap_or_else(|| el("p.none").child("It is gone."));

@@ -13,6 +13,7 @@ use super::{
 use crate::{
     frame::{At, Fit},
     model::{Came, Chat, HasModel, PublishedArtifact, Reading, Told, Workspace},
+    web::{self, WebPage},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
 use std::collections::{HashMap, HashSet};
@@ -35,6 +36,15 @@ impl Viewer {
             Self::Page(own) => own.read(cx).page.title.clone(),
             Self::File(own) => own.read(cx).title.clone(),
             Self::Agent(own) => own.read(cx).name(cx),
+        }
+    }
+
+    /// The page it shows, where it is one.
+    pub fn page(&self, cx: &App) -> Option<Entity<WebPage>> {
+        match self {
+            Self::Artifact(own) => Some(own.read(cx).page.clone()),
+            Self::Page(own) => Some(own.read(cx).web.clone()),
+            Self::File(_) | Self::Agent(_) => None,
         }
     }
 }
@@ -123,7 +133,7 @@ impl SidePanels {
                 held: HashMap::new(),
                 on_screen: model.nav.read(cx).chat().cloned(),
                 slim: false,
-                shows_sites: cfg!(windows),
+                shows_sites: web::shows_sites(),
                 in_browser: HashSet::new(),
             }
         });

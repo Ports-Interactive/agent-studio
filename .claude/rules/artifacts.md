@@ -25,7 +25,7 @@ paths:
 
 - It runs in a sandbox with an opaque origin and never in the app's own document. It gives the app no commands: only where its reader scrolled, checked by frame and token.
 - `PAGE_CSP` is the same in the app and for browsers (`csp.test.ts`): scripts from three hosts, fonts from Google, nothing else. Only the path in a call of the chat's own agent is ever read for one, once, and it is not kept.
-- A claude.ai page has a WebView2 of its own outside Tauri, with a profile for each account, so that nothing it loads reaches the app.
+- A claude.ai page has a WebView2 of its own outside Tauri, with a profile for each account, so that nothing it loads reaches the app. On a Mac 2.0 shows it by WebKit, with a store for each account, from macOS 14 on; before that, and in 1.x there, it opens in the browser.
 
 **When one opens by itself** (the owner's words).
 

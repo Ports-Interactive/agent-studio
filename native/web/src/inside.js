@@ -1,12 +1,15 @@
-// Runs inside a visual's, an artifact's or a screen's own frame, before its page (WebView2 puts it
+// Runs inside a visual's, an artifact's or a screen's own frame, before its page (the web view puts it
 // there), and tells the page around it two things: when the frame has drawn what it shows, and what
 // the wheel would do where the pointer is, so that a turn goes on to the chat once the frame cannot
 // scroll further, as it does between a page and its frame in a browser.
 (() => {
-  if (location.host !== 'studio-artifact.localhost') return;
+  // The second is its address on a Mac (system.ts).
+  const own =
+    location.host === 'studio-artifact.localhost' || location.protocol === 'studio-artifact:';
+  if (!own) return;
   // What may keep a turn for itself, as a map that zooms does.
   const hears = new WeakSet();
-  const add = EventTarget.prototype.addEventListener;
+  const { addEventListener: add, removeEventListener: drop } = EventTarget.prototype;
   const say = (message) => parent.postMessage(message, '*');
   // The frame's page writes what it shows into its own document, which draws nothing before.
   let written = false;
@@ -53,6 +56,61 @@
     }
     return all;
   }
+  // What the browser closes with Escape by itself, by names an older one does not know.
+  const knows = (name) => CSS.supports(`selector(${name})`);
+  const modal = knows(':modal') ? ':modal' : 'dialog[open]';
+  const popovers = knows(':popover-open') ? [':popover-open'] : [];
+  const closes = [modal, ...popovers.map((name) => `${name}:not([popover="manual" i])`)].join();
+  // How an element stands that none of its attributes says, and which those are.
+  const states = [':checked', modal, ...popovers].join();
+  const stands = 'input, textarea, option, dialog, [popover]';
+  /** What `root` holds, and every shadow in it that a script can reach. */
+  const within = (root) => [
+    root,
+    ...[...root.querySelectorAll('*')].flatMap((node) =>
+      node.shadowRoot ? within(node.shadowRoot) : [],
+    ),
+  ];
+  /** Whether the page is as it was before the Escape that its listeners hear now. */
+  let stays;
+  /**
+   * Whether an Escape is the page's is seen by what comes of it, since most that close something with it say so to
+   * nobody: the page is as it was once each of its listeners has heard it, or it is not.
+   */
+  function hearsFirst(event) {
+    stays = undefined;
+    if (event.key !== 'Escape' || event.isComposing) return;
+    const has = within(document).some((root) => root.querySelector(closes));
+    if (document.fullscreenElement || has) return;
+    // By what is there and not by which elements those are: a page may draw all of itself anew with every key.
+    const looks = () =>
+      within(document).flatMap((root) => [
+        root.documentElement?.outerHTML ?? root.innerHTML,
+        [...root.querySelectorAll('*')].indexOf(root.activeElement),
+        ...[...root.querySelectorAll(stands)].map(
+          (node) => `${node.matches(states)} ${node.value}`,
+        ),
+      ]);
+    const before = looks();
+    stays = () => {
+      const now = looks();
+      return now.length === before.length && now.every((part, at) => part === before[at]);
+    };
+    // Behind all that listen by now.
+    drop.call(window, 'keydown', hearsLast);
+    add.call(window, 'keydown', hearsLast);
+    // One that ends on its way is let go of all the same, with what the page was.
+    setTimeout(() => (stays = undefined));
+  }
+  function hearsLast(event) {
+    if (!stays || event.defaultPrevented || !stays()) return;
+    const [field] = event.composedPath();
+    const text = field.value;
+    // The browser empties a search field with it, after everybody else.
+    setTimeout(() => {
+      if (field.value === text) say({ type: 'studio-escape' });
+    });
+  }
   let under = null;
   let said = '';
   let asked = false;
@@ -81,6 +139,7 @@
     add.call(window, 'pointerover', over, quietly);
     add.call(window, 'scroll', soon, quietly);
     add.call(window, 'resize', soon, quietly);
+    add.call(window, 'keydown', hearsFirst, true);
     // After every listener of the page: what none of them kept, and nothing here scrolls with,
     // goes back.
     add.call(

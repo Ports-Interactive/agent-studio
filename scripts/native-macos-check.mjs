@@ -4,6 +4,7 @@
 //
 //   node scripts/native-macos-check.mjs [check | clippy] [arguments …]
 //
+// With `--features checks` among the arguments the checks in real windows are looked at too.
 // It needs a clang, on PATH or named by CC_aarch64_apple_darwin, and Rust's macOS target:
 //   rustup target add aarch64-apple-darwin --toolchain <that of native/rust-toolchain.toml>
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -105,6 +106,7 @@ mkdirSync(work, { recursive: true });
 const include = headers();
 const patches = { gpui_platform_apple: apple(), 'mac-notification-sys': notifications() };
 const [command = 'check', ...more] = process.argv.slice(2);
+const checks = more.some((argument) => /\bchecks\b/.test(argument));
 // The crates put in the place of others are in no lock file that is kept.
 const lock = join(native, 'Cargo.lock');
 const kept = readFileSync(lock);
@@ -114,6 +116,7 @@ try {
     'cargo',
     [
       ...[command, '--lib', '--bin', 'agent-studio', '--target', target],
+      ...(checks ? ['--bin', 'native-checks'] : []),
       ...Object.entries(patches).flatMap(([name, path]) => [
         '--config',
         `patch.crates-io.${name}.path="${path.replaceAll('\\', '/')}"`,

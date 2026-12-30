@@ -1,6 +1,9 @@
 //! A screen and a visual made with the kit (src/lib/kit) wear the window's look, and take on another as
 //! they stand: neither opens again, and what is drawn in lines goes in steps once the window does.
-use crate::{scenes::web::samples, window::Stage};
+use crate::{
+    scenes::web::samples,
+    window::{Stage, keep_zoom},
+};
 use agent_studio_native::{
     look::{self, HasLook},
     web::{Content, Named, PageEvent, Phase, Source, WebPage, web_view},
@@ -100,7 +103,13 @@ pub async fn a_page_follows_the_look(
     ensure!(first[0] == "#c4e88c", "its accent is {}", first[0]);
     let line = |drawn: &Value| drawn[1].as_str().unwrap_or_default().to_owned();
     ensure!(line(&first).contains('L'), "it draws {}", line(&first));
-    cx.update(|cx| look::wear(&json!({ "game": 1, "dark": { "theme": "midnight" } }), cx));
+    let wears = |look: Value, cx: &mut AsyncApp| {
+        cx.update(|cx| {
+            look::wear(&look, cx);
+            keep_zoom(scale, cx);
+        });
+    };
+    wears(json!({ "game": 1, "dark": { "theme": "midnight" } }), cx);
     stage.rest(1200, cx).await;
     let then = last("drawn").pop().unwrap_or_default();
     ensure!(then[0] == "#7cc4ff", "then its accent is {}", then[0]);
@@ -116,7 +125,7 @@ pub async fn a_page_follows_the_look(
         stage.picture(size, cx).await?.save(file)?;
     }
     say("ok - pages made with the kit take on another look as they stand");
-    cx.update(|cx| look::wear(&json!({}), cx));
+    wears(json!({}), cx);
     stage.close(cx).await;
     Ok(())
 }

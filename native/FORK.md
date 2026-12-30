@@ -80,9 +80,16 @@ new GPUI stays a rebase.
 | `App::tell_as_news` | What is told to change by itself, as every chat but the one that shows, waits its turn while something moves in the window: of the kept views that nothing else has out of date each frame draws as many as a quarter of it has room for, one at least, and the last of them after a quarter of a second, or after 24 frames where those take longer; one within another begins to wait as that is drawn. All at once took several frames, in which what scrolled stood still (`window/turns.rs`) | All |
 | Assistive technology is told at rest | While its user scrolls nobody is told of a frame, and views slide: what they told moves with them. A quarter of a second after that rests, and every two seconds where it does not, what was drawn meanwhile is drawn again for its nodes, a little with each frame, and the tree goes out whole. Where another thing shows from then on (`App::tell_at_once`) all of that is in the frame that shows it, and a view that only `stands` holds it back. The tree goes out once the frame shows, which may be drawn a second time before that. What assistive technology asks for is done where that is by now, and only while the same is there still, by its role and its name. On Windows a window that one program asked once goes on telling for as long as it is there, for which every row in sight was drawn again with each frame of the wheel. The last tree says where each node lies, for the tests | All |
 | `Window::holds_image` | Says whether the graphics hold a picture already, so that one with many tiles that comes back into sight is drawn whole at once, and not coarse until its tiles were asked for one after another | All |
-
 | A variable font's weights on a Mac | CoreText lists the file of a variable font as one of a single weight, in which all of it was drawn. Each weight is drawn as it is asked for now, with what it takes to be drawn for a size (`opsz`) as the font's features name it | macOS |
 | `App::on_quit_requested` | The system asks before it ends the app, from the Dock's menu or as its user logs out, and waits until the app has called `quit`. The handlers of `on_app_quit` have 200 ms, in which nothing else of the app runs | macOS |
+| The wheel a native view leaves | One that hands a turn of the wheel to whatever holds it, as a page that cannot scroll that way, has the window's own content hear it | macOS |
+| `NativeView::enter` | Tab goes on to the first element of a page, and Shift+Tab to its last: a web view goes by which way its window says the keyboard moves. Focused any other way it has it where it had it last | macOS |
+| `NativeView::keep_keys`, `own_keys` | A key that a page has no use for does nothing in the window, where a letter would be written in the message box. Those it names are its own ahead of the window's, as one that writes a letter in it | macOS; its own keys on all |
+| Views move with their frame | A frame that moves, shows or hides a native view is presented with the transaction that does so. The page was a frame or two ahead of what is drawn around it | macOS |
+| What stands for a view is sized with it | A web view has something in its place while a part of its page fills the screen, and comes back as large as that is | macOS |
+| Colors of sRGB on a Mac | What the window draws has the colors a page beside it has, and no longer those of the display, in which they are stronger | macOS, iOS |
+| A native view can go on unseen | One that nothing paints can be shown by the app with no opacity, as a page that gets ready: the system stops one that is hidden. It lies beneath all others until it is painted | macOS |
+| Undo of its own | Each native view has an undo manager: by the window's, which all in it share, Undo took back in one page what was written in another since | macOS |
 
 The two changes "from GPUI after 0.3.0" are GPUI's own, taken ahead of its next release: they fall
 away in a rebase onto it.
@@ -107,7 +114,7 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 `test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
-Last run on 2026-12-29, on Windows, over all of the changes: 614 tests of the first line and 69 of the
+Last run on 2026-12-30, on Windows, over all of the changes: 615 tests of the first line and 69 of the
 second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. On a Mac the Apple crates take their place, in the same checkout, with `font-kit`:
 
 ```bash
@@ -116,7 +123,8 @@ cargo +1.100.1 test -p gpui -p gpui_platform_macos -p gpui_platform_apple --lib 
   -- --skip test_clipboard
 ```
 
-Last run there on 2026-12-29, on macOS 26.6.2, over all of the changes: 646 pass. Their shaders also run as
+Last run there on 2026-12-29, on macOS 26.6.2, over all of the changes: 647 pass. The keys a view names itself (`own_keys`)
+were touched once more after that, and ran on Windows. Their shaders also run as
 C++ beside the other renderers' pictures, all but the last change to them (a sprite's own pixels). iOS was
 not compiled.
 

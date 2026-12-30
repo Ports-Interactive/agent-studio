@@ -1,6 +1,7 @@
 // A video in the browser's own player, as VideoView.svelte shows it, or a sound the app holds the
 // controls of (AudioView.svelte), which this only plays.
 import type { Media, Page, Tell } from './app';
+import { address, isWebKit } from './system';
 
 /** Why it cannot play (src/lib/audio-player.svelte.ts). */
 function failure(error: MediaError | null): string | undefined {
@@ -62,7 +63,7 @@ export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
   const media = document.createElement(kind);
   const wake = waker();
   // A sound that knows only its length has all of its player to make at the press.
-  media.preload = kind === 'audio' ? 'auto' : 'metadata';
+  media.preload = kind === 'audio' || isWebKit() ? 'auto' : 'metadata';
   media.setAttribute('aria-label', name);
   if (media instanceof HTMLVideoElement) {
     media.playsInline = true;
@@ -72,17 +73,27 @@ export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
       media.addEventListener(event, () => (media.controls = true), { once: true });
     // A press on the picture plays or pauses at once. The browser's own waits 300 ms for a second
     // one, which goes to the full screen as ever. What its controls take never comes here, and a
-    // finger brings those up first.
+    // finger brings those up first. WebKit's own does so at once: with both, one press played and
+    // paused it.
     media.addEventListener('click', (event) => {
       if (event instanceof PointerEvent && event.pointerType === 'touch') return;
+      if (isWebKit() && media.controls) return;
       event.preventDefault();
       if (media.paused) void media.play().catch(() => say());
       else media.pause();
     });
     media.addEventListener('dblclick', (event) => {
       event.preventDefault();
+      // Before Safari 16.4 WebKit has the full screen by names of its own.
+      const old = media as HTMLVideoElement & {
+        webkitDisplayingFullscreen?: boolean;
+        webkitEnterFullscreen?(): void;
+        webkitExitFullscreen?(): void;
+      };
       if (document.fullscreenElement) void document.exitFullscreen();
-      else void media.requestFullscreen().catch(() => {});
+      else if (old.webkitDisplayingFullscreen) old.webkitExitFullscreen?.();
+      else if (media.requestFullscreen) void media.requestFullscreen().catch(() => {});
+      else old.webkitEnterFullscreen?.();
     });
     media.addEventListener('pointerenter', wake);
   }
@@ -116,7 +127,7 @@ export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
     ...['play', 'pause', 'ended', 'volumechange'],
   ])
     media.addEventListener(event, say);
-  media.src = url;
+  media.src = address(url);
   const element = document.createElement('div');
   element.className = kind;
   element.append(media);

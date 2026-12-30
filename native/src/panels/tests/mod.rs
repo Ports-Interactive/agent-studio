@@ -452,6 +452,36 @@ fn one_read_large_stays_and_the_next_waits_behind_it(cx: &mut TestAppContext) {
     window.shows("Clock");
 }
 
+/// Escape that a page had no use for closes what it fills, and nothing where it stands beside the chat.
+#[gpui_kit::test]
+fn one_read_large_goes_back_as_escape_is_pressed_in_it(cx: &mut TestAppContext) {
+    let mut window = open(json!([]), cx);
+    let run = window.ask("first");
+    let shows = vec![publish(NOTES, 1, "Notes"), show_("counter", 1, "Counter")];
+    window.says(&run, shows);
+    window.browsing.load(window.cx);
+    let escape = |window: &mut Desk, page: &str| {
+        let page = window.browsing.of(page);
+        page.say(Told::Said(json!({ "type": "escape" })), window.cx);
+    };
+    let counter = page_of("counter", 1);
+    escape(&mut window, &counter);
+    window.shows("Counter");
+    window.click("page/large");
+    assert!(window.is_shown("page-viewer"));
+    escape(&mut window, &counter);
+    assert!(!window.is_shown("page-viewer"));
+    window.shows("Counter");
+    // Another that its chat has shows in its place, and one on claude.ai does it as well.
+    let (message, id) = (message_of(&mut window), NOTES.into());
+    window.opens(Beside::Page { message, id });
+    window.browsing.load(window.cx);
+    window.click("page/large");
+    assert!(window.is_shown("page-viewer"));
+    escape(&mut window, &address(NOTES));
+    assert!(!window.is_shown("page-viewer"));
+}
+
 /// Without room beside the page nothing lies over what the reader does: it waits until they look.
 #[gpui_kit::test]
 fn a_window_without_room_is_left_alone(cx: &mut TestAppContext) {

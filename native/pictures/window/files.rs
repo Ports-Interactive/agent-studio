@@ -6,7 +6,7 @@ use crate::{
         viewers::Played,
         web::{RUN, TOOL},
     },
-    window::Stage,
+    window::{Key, Stage},
 };
 use agent_studio_native::{model::HasModel, viewers};
 use anyhow::{Context as _, Result, ensure};
@@ -14,7 +14,6 @@ use base64::Engine as _;
 use gpui_kit::AsyncApp;
 use image::RgbaImage;
 use serde_json::json;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 
 pub const WINDOW: [f32; 2] = [1200., 860.];
 /// What the model shows in its card, within the line around a card its reader works with.
@@ -119,7 +118,7 @@ async fn it_goes_to_the_viewer_as_it_is(
     // From within its page, which has the keyboard then.
     stage.click_at(middle, cx).await;
     stage.rest(300, cx).await;
-    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.key(Key::Escape, &[], cx).await;
     stage.rest(700, cx).await;
     ensure!(!is_open(cx), "Escape in its page does not close the viewer");
     let after = part(stage, scale, CARD, cx).await?;

@@ -59,8 +59,8 @@ impl Taker {
     }
 }
 
-/// Lets the next turn of a test, or of a picture, begin a movement of its own.
-#[cfg(any(test, feature = "pictures"))]
+/// Lets the next turn begin a movement of its own, as two fingers that were put down on a touchpad anew do, or
+/// another test.
 pub fn forget_movement() {
     MOVEMENT.set(None);
 }

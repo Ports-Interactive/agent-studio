@@ -287,11 +287,22 @@ fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
 /// keyboard: `ñ` begins with that and an N on many, and brackets are on its digits on others. There it is the
 /// field's, whatever else it is for.
 fn writes(key: &Keystroke, window: &Window) -> bool {
+    writes_a_letter(key) && ui::typing(window)
+}
+
+/// Whether `key` writes a letter with Option, as most do on a Mac, wherever one writes.
+pub fn writes_a_letter(key: &Keystroke) -> bool {
     let held = key.modifiers;
     // A line break is no letter, which Enter comes with there.
     let writes = |own: &String| own.chars().any(|letter| !letter.is_control());
     let written = key.key_char.as_ref().is_some_and(writes);
-    on_mac() && held.alt && !held.platform && !held.control && written && ui::typing(window)
+    on_mac() && held.alt && !held.platform && !held.control && written
+}
+
+/// Whether `key` does something only where a message is written, as Plan does: a page that has the keyboard has it
+/// for itself, and goes back with Shift and Tab as any does.
+pub fn is_for_a_message(key: &Keystroke, cx: &App) -> bool {
+    said(key).is_some_and(|said| said == kept(Plan, cx))
 }
 
 /// Does what the key is for, or leaves it to whatever else hears it.

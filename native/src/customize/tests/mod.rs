@@ -548,6 +548,39 @@ fn a_key_that_two_things_had_is_the_ones_that_keeps_it(cx: &mut TestAppContext) 
     assert_ne!(staged.chat("second").unwrap()["archived"], true);
 }
 
+/// Plan is done where a message is written alone: a page that has the keyboard has its key for itself, whichever it
+/// has, and no other key of the window's.
+#[gpui_kit::test]
+fn a_page_has_the_key_of_plan_for_itself(cx: &mut TestAppContext) {
+    use crate::frame::keys::is_for_a_message;
+    use gpui_kit::{Keystroke, OperatingSystem};
+    let cx = window(cx);
+    let system = match cfg!(target_os = "macos") {
+        true => OperatingSystem::Mac,
+        false => OperatingSystem::Windows,
+    };
+    let own = |cx: &mut VisualTestContext| {
+        // Ctrl, and ⌘ on a Mac.
+        let all = [
+            "shift-tab",
+            "tab",
+            "secondary-j",
+            "secondary-k",
+            "secondary-w",
+        ];
+        let all = all.map(|key| Keystroke::parse_with_os(key, system).unwrap());
+        cx.update(|_, cx| all.map(|key| is_for_a_message(&key, cx)))
+    };
+    assert_eq!(own(cx), [true, false, false, false, false]);
+    cx.update(|_, cx| {
+        look::change(cx, |own| {
+            own.keys = [("plan".into(), "Ctrl J".into())].into();
+        });
+    });
+    settle(cx);
+    assert_eq!(own(cx), [false, false, true, false, false]);
+}
+
 #[gpui_kit::test]
 fn a_look_is_worn_kept_and_forgotten(cx: &mut TestAppContext) {
     let cx = window(cx);

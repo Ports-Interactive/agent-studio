@@ -2,7 +2,7 @@
 //! and their pool do not depend on it.
 use super::Source;
 use futures::channel::mpsc::UnboundedSender;
-use gpui_kit::{App, NativeView, Pixels, Point, Rgba, Window};
+use gpui_kit::{App, Keystroke, NativeView, Pixels, Point, Rgba, Window};
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -75,8 +75,15 @@ pub trait Live {
     fn enter(&self, back: bool);
     /// Takes the keyboard, which it was given before it was there to take it.
     fn take_keyboard(&self) {}
+    /// Whether `key` writes something in its page now, which it has then whatever else the key is for.
+    fn writes(&self, _key: &Keystroke) -> bool {
+        false
+    }
     /// Goes to its site's page again, as a browser's Reload does.
     fn load_again(&self) {}
+    /// Takes back what was written in it last, or with `again` writes it once more, where the page leaves the
+    /// keys for that to the window.
+    fn undo(&self, _again: bool) {}
 }
 
 pub trait Browser {
@@ -95,10 +102,10 @@ pub trait Browser {
 }
 
 /// A system whose web views the window cannot show yet.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub struct None;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 impl Browser for None {
     fn open(&self, _: Opening, _: &mut Window, _: &mut App) -> anyhow::Result<Rc<dyn Live>> {
         anyhow::bail!("This computer shows no web content in Agent Studio yet.")

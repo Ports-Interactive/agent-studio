@@ -4,8 +4,8 @@ Holds since December 2026.
 
 **What was decided.** 2.0 draws its desktop window with GPUI, in Rust, over the core 1.x stands on. The Viewer on the phone stays the Svelte page it
 is, and the relay stays as it was. Web content stays web: artifacts, screens, visuals, claude.ai pages, 3D models, video and sound show in web views
-beneath the window's own drawing, so that menus cover them and the chat clips them: WebView2's on Windows, and none yet on a Mac and on Linux
-([plan.md](../plan.md)).
+beneath the window's own drawing, so that menus cover them and the chat clips them: WebView2's on Windows, WebKit's on a Mac since 29
+December 2026, and none yet on Linux ([plan.md](../plan.md)).
 
 **Why.** The window was a page in WebView2, and everything it did went through one thread that has 4 ms for a frame on the owner's display. The
 owner's rule for the change: a rewrite is welcome, a worse app is not. So each part was drawn beside 1.x's own and compared until it looked, moved and

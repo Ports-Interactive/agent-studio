@@ -18,8 +18,7 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
   would stay where it is for good.
 - **The relay's key has to be kept on a Mac and on Linux.** It is saved on Windows alone (`src-tauri/core/src/relay/credentials.rs`), so the app
   forgets its relay each time it closes there, and no phone reaches that computer until the key is entered again.
-- **Web content on a Mac and on Linux.** GPUI has no views for it on Linux: until it has, web content opens there in windows of its own, or Linux
-  stays on 1.x.
+- **Web content on Linux.** GPUI has no views for it there: until it has, web content opens in windows of its own, or Linux stays on 1.x.
 - **The owner has worked in it for a while,** and every check passes on the commit that goes out. 1.x stays there to download, and can read the chats.
 - **A person offers GPUI's makers what the fork changed,** if anybody does: they want to talk with one before any code (`native/FORK.md`).
 
@@ -39,15 +38,14 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
   with a chat or a program at work in it, is taken.
 - **An agent writes to a chat at rest that it did not start** in 2.0 (picked on 29 December 2026): what needs something of that chat has it go on
   (1E). A note that needs nothing is not sent at all, and the agent hears that.
-- **Web content on a Mac** in 2.0, by WebKit's views (yes on 29 December 2026). No other keys there for Option with a letter, and the Dock's number
-  stays as it is.
 
 ## In the design of 2.0, and not built
 
 - **Of a workflow's settings:** the exit codes that count as done, a worktree for each step, limits of money and of time, "Reached when" and "Asks
   you" of a goal, "On the phone too", and a Wait step that waits for a usage limit. The core has none of them yet.
 - **How far** a working chat or a running check is: nothing tells it to the window.
-- **Files dropped on a web page,** as an artifact or a screen, do not reach it. A screen reader finds nothing inside one.
+- **Files dropped on a web page,** as an artifact or a screen, do not reach it, and nothing can be dragged within one. A screen reader finds nothing
+  inside one.
 
 ## Waits for the owner's pick
 
@@ -236,7 +234,11 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - `tests/screens.spec.ts`: a click that misses once in 300, in WebKit.
 - `a_command_past_its_time_is_stopped_with_what_it_printed` (`screens/run.rs`) gives PowerShell two seconds to start, which it does not keep beside
   hundreds of tests. Count from its first output.
-- `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card.
+- `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card. On a full computer a
+  page takes seconds to come at all, and the check says so ("its page was not there"): run it with nothing else at work.
+- `scripts/native-web-smoke.mjs pages` on Windows: none of the letters typed into a page's field came, twice in some 130 runs, both on a full
+  computer. The field had the keyboard. A page kept busy for half a second, and the call that gives the page the keyboard held back for up to 300 ms,
+  lost none. The check says since then what the page heard.
 - `scripts/native-window-smoke.mjs` stops at a menu that assistive technology is not told of, on a full computer.
 - Unit tests that start programs, and those that read the whole source, as `performance-guards.test.ts` (1 s alone, 5 to 8 s beside builds), run past
   their five seconds on a full computer: `--testTimeout=60000` tells that from a fault.
@@ -258,7 +260,8 @@ Rare, mostly older than the change whose review found them, and here so that the
 - **Worktrees:** one reached by hand through its real path is not known to be in use; two devices that act on one within the same moment.
 - **Artifacts and panels in 2.0:** a reply of another computer does not say which publish asked to be opened, nor their order; the panel over a narrow
   page and the one beside a wide one are closed each for itself; where all chats share one panel, a file opened beside one chat keeps another's
-  artifact away.
+  artifact away; on Windows Escape does not close a page of claude.ai that fills the window once the keyboard is in it, since WebView2 does not say
+  what a page had no use for.
 - **The sidebar of 2.0:** within the 180 ms in which rows slide a press may miss its row; a line whose chat goes during a drag is blank.
 - **The chat of 2.0:** text shown as it grows can be chosen from the line before for a frame or two; under 200 pixels of width a time leaves its
   step's heading; whoever goes to another chat before their message shows is followed there slowly; a grouped label with a part in red can wrap with
@@ -273,7 +276,9 @@ Rare, mostly older than the change whose review found them, and here so that the
   and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
 - **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys sorted
   in the app and as they came in the page.
-- **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own.
+- **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own; what the pointer lit in a page stays lit beneath a
+  menu that a key opened, until the pointer moves; Escape that closes a dialog of claude.ai's own closes with it the page that fills the window, since
+  WebKit hands that key back as one nobody used; a development build ends on macOS 11 as it opens its first page.
 - The core's own tests do not build on Linux (`wsl.rs`). Emphasis in Geist shows upright in 1.x and on the phone, which load the font without its
   italics.
 - A chat's context (`context_history`): a record whose earlier lines were changed by hand is not read again until the app starts; two scripts of Codex
@@ -288,7 +293,7 @@ What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing
 
 - **A Mac:** 2.0 ran there first on 29 December 2026, on one MacBook with macOS 26. Never tried on it: alerts, a real reply from the check's own
   login, a real touchpad, Split View, sleep, 2.0 installed over 1.x, an Intel Mac, an older macOS, chats of Claude and Codex that measure and build
-  side by side.
+  side by side, a sign-in on claude.ai and a file saved from there.
 - **2.0 on Linux;** on Windows a touchpad, a touch screen, a real screen reader, a second taskbar.
 - **A real iPhone** with most of what reaches the phone since December: WebKit on Windows stood for it. A phone's sign-in on a real server with a
   second person's workspace.
@@ -355,3 +360,6 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   account; a reply that nothing runs is ended after two looks 20 seconds apart.
 - **The server:** it is published as a lone program outside `latest.json`, and a first one that does not stay up is stopped.
 - **Previews built for the owner** alert nobody either, until that is turned on in them.
+- **Web content on a Mac:** two fingers that pinch zoom a 3D model, as on Windows; a page's menu is WebKit's without what means nothing here, such as
+  Reload; what a claude.ai page saves goes to Downloads, and a line says so; before macOS 14 that page opens in the browser.
+- **Escape in a page that fills the window** closes it, on every system, unless something came of the key in the page itself.

@@ -1,9 +1,10 @@
-// What the page and the app tell each other (native/src/web/host.rs).
+// What the page and the app tell each other (native/src/web/said.rs).
 import type { KitLook, OwnLook } from '$lib/kit';
 import type { PageScroll } from '$lib/page-scroll';
 import type { ScreenCall } from '$lib/screens';
 import type { ThemeMode } from '$lib/themes';
 import type { CameraView, Lighting, ModelFormat, ModelViewImage } from '$lib/model-scene';
+import { tell as tellApp } from './system';
 
 /**
  * The device's appearance as it is kept (`agent-studio.appearance`), whether it is dark, the color the
@@ -114,7 +115,7 @@ export type ToApp =
   | { type: 'camera'; camera: CameraView }
   /** Where a model that goes out of sight is: its camera, and how far its animation ran. */
   | { type: 'left'; camera: CameraView; time: number }
-  /** Escape was pressed, and nothing the page shows used it. */
+  /** Escape was pressed, and nothing the page shows used it: whatever it fills closes. */
   | { type: 'escape' }
   | { type: 'views'; views?: ModelViewImage[]; error?: string }
   | {
@@ -128,22 +129,12 @@ export type ToApp =
       error?: string;
     };
 
-declare global {
-  interface Window {
-    chrome?: {
-      webview?: {
-        postMessage(message: unknown): void;
-        addEventListener(type: 'message', hear: (event: { data: unknown }) => void): void;
-      };
-    };
-  }
-}
 /** Tells the app of the page of `turn`: what the one before it still says is left unheard. */
 export type Tell = (message: ToApp) => void;
 export const teller =
   (turn: number): Tell =>
   (message) =>
-    window.chrome?.webview?.postMessage({ ...message, turn });
+    tellApp({ ...message, turn });
 
 /** What this page shows: its element, and what it does with the app's messages. */
 export type Page = {

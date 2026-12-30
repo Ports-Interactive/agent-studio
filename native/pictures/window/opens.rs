@@ -1,7 +1,12 @@
 //! A page its reader closed comes back beside the chat as the reply changes it or makes another
 //! (src/panels/reports.rs): alive, as it is now, and beside somebody who writes on, though it asks for the
 //! keyboard as it loads. And one on claude.ai loads again where it shows as another chat publishes it.
-use crate::{files::WINDOW, scenes::Staging, shot::Shot, window::Stage};
+use crate::{
+    files::WINDOW,
+    scenes::Staging,
+    shot::Shot,
+    window::{Key, Stage},
+};
 use agent_studio_native::{composer, panels};
 use anyhow::{Result, ensure};
 use gpui_kit::AsyncApp;
@@ -73,15 +78,26 @@ impl Paint {
         }
     }
 
-    /// The page `id` at `version`, whose field wants the keyboard.
-    fn page(self, id: &str, version: u64) -> Value {
-        let color = match self {
+    fn color(self) -> &'static str {
+        match self {
             Self::Purple => "rgb(190,40,200)",
             Self::Green => "rgb(40,190,90)",
+        }
+    }
+
+    /// The page `id` at `version`, whose field wants the keyboard, and which a press covers with a box of the other
+    /// color, that its own script closes with Escape and says so to nobody, as most do.
+    fn page(self, id: &str, version: u64) -> Value {
+        let (color, other) = match self {
+            Self::Purple => (self.color(), Self::Green.color()),
+            Self::Green => (self.color(), Self::Purple.color()),
         };
         let source = format!(
             "<!doctype html><title>Paint</title><style>html{{background:{color}}}</style>\
-             <input autofocus><script>document.querySelector('input').focus()</script>"
+             <input autofocus><div id=box hidden style='position:fixed;inset:0;background:{other}'></div>\
+             <script>document.querySelector('input').focus();\
+             addEventListener('click', () => {{ box.hidden = false; }});\
+             addEventListener('keydown', ({{ key }}) => {{ if (key === 'Escape') box.hidden = true; }});</script>"
         );
         json!({ "kind": "artifact", "artifact": { "id": id, "revision": version, "title": id,
             "language": "html", "source": source } })
@@ -148,6 +164,51 @@ pub async fn one_published_elsewhere_loads_again(
     Ok(())
 }
 
+/// The purple page beside the chat goes to the whole window, and back by Escape: with the keyboard still beside the
+/// page, and once somebody pressed in it, where the first closes what the page itself has open.
+async fn as_large_as_the_window(stage: &Stage, scale: f32, cx: &mut AsyncApp) -> Result<()> {
+    // Over the chat, where it lies only then.
+    let middle = [WINDOW[0] / 3., WINDOW[1] / 2.];
+    let at = middle.map(|at| (at * scale) as u32);
+    let size = WINDOW.map(|length| (length * scale).round() as u32);
+    // Waits until `paint` is there, or the chat again.
+    let comes = async |paint: Option<Paint>, what: &str, cx: &AsyncApp| -> Result<()> {
+        let began = Instant::now();
+        loop {
+            let picture = stage.picture(size, cx).await?;
+            let there = picture.get_pixel(at[0], at[1]);
+            let is_in = |paint: Paint| paint.is_in(there);
+            let paints = [Paint::Purple, Paint::Green];
+            if paint.map_or(!paints.into_iter().any(is_in), is_in) {
+                return Ok(());
+            }
+            ensure!(began.elapsed() < COMES, "{what}");
+            stage.rest(50, cx).await;
+        }
+    };
+    for is_pressed in [false, true] {
+        stage.click("page/large", cx).await?;
+        comes(Some(Paint::Purple), "the page never came large", cx).await?;
+        let mut what = "Escape leaves the page large";
+        if is_pressed {
+            stage.rest(300, cx).await;
+            stage.click_at(middle, cx).await;
+            comes(Some(Paint::Green), "a press in the page opens nothing", cx).await?;
+            ensure!(!stage.has_keyboard(), "a press gives the page no keyboard");
+            stage.key(Key::Escape, &[], cx).await;
+            what = "Escape leaves what the page has open, or closes the page with it";
+            comes(Some(Paint::Purple), what, cx).await?;
+            stage.rest(300, cx).await;
+            comes(Some(Paint::Purple), what, cx).await?;
+            what = "Escape leaves the page large with the keyboard in it";
+        }
+        stage.key(Key::Escape, &[], cx).await;
+        comes(None, what, cx).await?;
+        shows(stage, scale, Paint::Purple, cx).await?;
+    }
+    Ok(())
+}
+
 pub async fn a_closed_page_comes_back(
     say: &impl Fn(&str),
     scale: f32,
@@ -162,6 +223,11 @@ pub async fn a_closed_page_comes_back(
     let staged = cx.update(|cx| cx.global::<Staging>().0.clone());
     staged.says(RUN, vec![Paint::Purple.page("walls", 1)]);
     shows(&stage, scale, Paint::Purple, cx).await?;
+    as_large_as_the_window(&stage, scale, cx).await?;
+    say(
+        "ok - a page opens as large as the window, and Escape has it in its place beside the chat again, wherever \
+         the keyboard is",
+    );
     let mut written = String::new();
     for (paint, id, version) in [
         (Paint::Green, "walls", 2),

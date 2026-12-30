@@ -305,7 +305,7 @@ async fn the_tabs_take_the_wheel(
         stage.click(end, cx).await?;
         stage.rest(300, cx).await;
         ensure!(stage.has("menu", cx).await?, "{end} lists nothing");
-        stage.key(VK_ESCAPE, &[], cx).await;
+        stage.code(VK_ESCAPE, &[], cx).await;
         stage.rest(200, cx).await;
         ensure!(!stage.has("menu", cx).await?, "the list of {end} stays");
     }
@@ -502,12 +502,12 @@ async fn what_opens_gives_the_keyboard_back(
     let text = |cx: &mut AsyncApp| cx.update(|cx| composer::text(cx));
     stage.click("more", cx).await?;
     ensure!(stage.has("menu", cx).await?, "no menu opens");
-    stage.key(VK_DOWN, &[], cx).await;
-    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.code(VK_DOWN, &[], cx).await;
+    stage.code(VK_ESCAPE, &[], cx).await;
     stage.rest(300, cx).await;
     ensure!(!stage.has("menu", cx).await?, "Escape leaves the menu open");
     stage.click("message", cx).await?;
-    stage.key(u16::from(b'K'), &[VK_CONTROL], cx).await;
+    stage.code(u16::from(b'K'), &[VK_CONTROL], cx).await;
     stage.rest(300, cx).await;
     ensure!(stage.has("palette", cx).await?, "Ctrl+K opens nothing");
     stage.write("tide", cx).await;
@@ -515,7 +515,7 @@ async fn what_opens_gives_the_keyboard_back(
         text(cx) == "Wind é 風!",
         "the message took what was meant for the field"
     );
-    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.code(VK_ESCAPE, &[], cx).await;
     stage.rest(300, cx).await;
     ensure!(
         !stage.has("palette", cx).await?,
@@ -623,12 +623,12 @@ async fn a_page_stands_beneath_what_opens(
 ) -> Result<()> {
     let (page, took) = open_page(stage, cx).await?;
     let before = page_pictured(stage, scale, cx).await?;
-    stage.key(u16::from(b'K'), &[VK_CONTROL], cx).await;
+    stage.code(u16::from(b'K'), &[VK_CONTROL], cx).await;
     stage.rest(900, cx).await;
     let over = page_pictured(stage, scale, cx).await?;
     let changed = differ(&before, &over, 8);
     ensure!(changed > 2_000, "only {changed} pixels of it changed");
-    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.code(VK_ESCAPE, &[], cx).await;
     stage.rest(1500, cx).await;
     let after = page_pictured(stage, scale, cx).await?;
     for (name, picture) in [("before", &before), ("over", &over), ("after", &after)] {

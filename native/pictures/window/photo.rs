@@ -6,7 +6,7 @@ use crate::{
         viewers::{CHAT, Shows},
         web::RUN,
     },
-    window::Stage,
+    window::{Key, Stage},
 };
 use agent_studio_core::tool_output;
 use agent_studio_native::viewers::{
@@ -40,8 +40,8 @@ const HIGH: u32 = 4000;
 const TOOL: &str = "photo";
 /// In how many frames the graphics take the tiles of a whole window.
 const FRAMES: usize = 5;
-/// The key that shows a picture at its own pixels: 1.
-const OWN_SIZE: u16 = 0x31;
+/// The key that shows a picture at its own pixels.
+const OWN_SIZE: Key = Key::One;
 /// How long the window's thread may leave something waiting on a computer that also does other work.
 const MAY_WAIT: Duration = Duration::from_millis(50);
 
@@ -161,7 +161,9 @@ pub async fn a_photo_shows(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -
     let mut longest = waited;
 
     cx.update(|cx| viewers::open_file(&CHAT.into(), &TOOL.into(), &TOOL.into(), 0, cx));
-    let (large, waited) = watched(shows(&stage, 1, cx), &here).await;
+    // Or a quarter, where all of it takes fewer pixels than that has, as in the smaller windows on a Mac.
+    let half = if scale < 1.45 { 2 } else { 1 };
+    let (large, waited) = watched(shows(&stage, half, cx), &here).await;
     let large = large?;
     longest = longest.max(waited);
     let even = contrast(&stage, scale, cx).await?;

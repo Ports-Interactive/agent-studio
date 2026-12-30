@@ -2,6 +2,7 @@
 // content, as 1.x's window shows it and with the same modules, and tells the app what it needs to
 // place it. A visual, an artifact or a screen runs in the same sandboxed frame as in 1.x, apart
 // from this page and from the app.
+import './older.js';
 import theme from '../../../src/lib/theme.css?raw';
 import './host.css';
 import './own';
@@ -10,6 +11,7 @@ import { teller, type FromApp, type Look, type Page, type Shown } from './app';
 import { artifactFrame, screenFrame, visualFrame } from './frame';
 import { mediaPage } from './media';
 import { modelPage } from './model';
+import { listen } from './system';
 import { viewsPage } from './views';
 
 // The app's tokens, without its fonts: this page writes no text of its own.
@@ -74,7 +76,9 @@ function hear(message: FromApp) {
 
 // The window closes what lies over it with Escape, whichever of the two has the keyboard.
 window.addEventListener('keydown', ({ key, defaultPrevented }) => {
-  if (key === 'Escape' && !defaultPrevented) teller(turn)({ type: 'escape' });
+  // The full screen of a video goes with it.
+  if (key === 'Escape' && !defaultPrevented && !document.fullscreenElement)
+    teller(turn)({ type: 'escape' });
 });
-window.chrome?.webview?.addEventListener('message', ({ data }) => hear(data as FromApp));
+listen(hear);
 teller(0)({ type: 'ready' });

@@ -161,10 +161,17 @@ pub enum PageEvent {
     /// A call of a screen's, answered with `WebPage::answer`.
     Screen(Value),
     /// How a model's or a player's page stands, where the reader moved a model's camera, or that
-    /// Escape was pressed in either.
+    /// Escape was pressed in any (`is_escape`).
     Status(Value),
     /// A turn of the wheel the page left, in the window's pixels.
     WheelLeft { x: Pixels, y: Pixels },
+}
+
+impl PageEvent {
+    /// Whether Escape was pressed in the page, which had no use for it.
+    pub fn is_escape(&self) -> bool {
+        matches!(self, Self::Status(said) if said["type"] == "escape")
+    }
 }
 
 /// How a page stands.
@@ -607,10 +614,9 @@ impl WebPage {
         }
         self.take_still(window, cx, |page, _, _| {
             if !page.on_screen
-                && !page.playing
                 && let Some(live) = &page.live
             {
-                live.show(false);
+                live.show(page.playing);
             }
         });
     }
@@ -651,6 +657,11 @@ impl WebPage {
                 view.reserve_action::<keys::Pressed>();
                 view.reserve_action::<FindNext>();
                 view.reserve_action::<FindPrevious>();
+                let writes = Rc::downgrade(&live);
+                view.own_keys(move |key, cx| {
+                    let writes = writes.upgrade().is_some_and(|live| live.writes(key));
+                    writes || keys::is_for_a_message(key, cx)
+                });
                 self.view = Some(view);
                 self.live = Some(live);
                 self.window = Some(window.window_handle());
@@ -1006,9 +1017,17 @@ impl WebPage {
 
     /// Tab came to it: the keyboard goes on to its first element, or its last.
     pub(super) fn enter(&self, window: &mut Window, cx: &mut App) {
+        if let (Some(live), Some(view)) = (&self.live, &self.view) {
+            let back = window.modifiers().shift;
+            view.enter(back, window, cx);
+            live.enter(back);
+        }
+    }
+
+    /// Takes back what was written in it last, or with `again` writes it once more.
+    pub(super) fn undo(&self, again: bool) {
         if let Some(live) = &self.live {
-            self.focus(window, cx);
-            live.enter(window.modifiers().shift);
+            live.undo(again);
         }
     }
 }

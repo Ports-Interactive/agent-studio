@@ -10,8 +10,9 @@ import { usesKit } from '$lib/kit';
 import { visualizationPreview } from '$lib/visualization-preview';
 import { visualizationThemes } from '$lib/visualizations';
 import type { Artifact, Page, Reach, Screen, Shown, Tell, Visual } from './app';
+import { address } from './system';
 
-const origin = 'http://studio-artifact.localhost/';
+const origin = address('http://studio-artifact.localhost/');
 
 /** How long a frame that says nothing of what it draws waits to be shown, in milliseconds. */
 const SILENT = 1000;
@@ -47,6 +48,7 @@ function sandbox(
   const hear = ({ source, data }: MessageEvent) => {
     if (source !== frame.contentWindow || typeof data !== 'object' || !data) return;
     if (data.type === 'studio-drawn') shown();
+    else if (data.type === 'studio-escape') tell({ type: 'escape' });
     else if (data.type === 'studio-wheel') {
       const { up, down, left, right, keeps } = data as Reach;
       tell({ type: 'wheel', up: !!up, down: !!down, left: !!left, right: !!right, keeps: !!keeps });

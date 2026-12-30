@@ -18,6 +18,7 @@ open it in-app like happens on claude code app? Right now it's opening in the ch
   nothing that it loads reaches the app.
 - **One session for all accounts.** A page is private to the account that published it, so another account would only be told that there is none.
 
-**What follows.** The user signs in once more for each account. The browser is Windows' own, so on other systems such a page opens in the user's
-browser. Claude Code offers these tools to other programs only by a switch that it documents nowhere, and has changed them once already, from built-in
-ones to those of a server: when cards stop coming, look there first.
+**What follows.** The user signs in once more for each account. The browser is Windows' own. On a Mac 2.0 has WebKit's views do it, with a store for
+each account, which macOS has since 14; everywhere else such a page opens in the user's browser. Claude Code offers these tools to other programs only
+by a switch that it documents nowhere, and has changed them once already, from built-in ones to those of a server: when cards stop coming, look there
+first.

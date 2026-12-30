@@ -10,7 +10,11 @@ use crate::{
 use agent_studio_markup::clipped;
 use gpui_kit::{
     App, Corners, Entity, Hsla, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, Styled, Window, canvas, div, prelude::*, px,
+    RenderOnce, Role, SharedString, Styled, Window,
+    base::input::{Redo, Undo},
+    canvas, div,
+    prelude::*,
+    px,
 };
 
 #[derive(IntoElement)]
@@ -81,12 +85,16 @@ impl RenderOnce for WebView {
         let cut = view.clone();
         let (shown, pressed) = (self.page.clone(), self.page.clone());
         let waits = self.page.clone();
+        let (back, again) = (self.page.clone(), self.page.clone());
         div()
             .id(("web-page", self.page.entity_id()))
             .when_some(self.name, |this, name| {
                 this.role(Role::Iframe).aria_label(name)
             })
             .track_focus(&entry)
+            // A Mac's menu bar asks for them.
+            .on_action(move |_: &Undo, _, cx| back.read(cx).undo(false))
+            .on_action(move |_: &Redo, _, cx| again.read(cx).undo(true))
             .relative()
             .w_full()
             .map(|this| match sizes_itself {

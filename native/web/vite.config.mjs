@@ -15,7 +15,8 @@ export default defineConfig({
   build: {
     outDir: here('dist'),
     emptyOutDir: true,
-    target: 'chrome120',
+    // WebView2 on Windows, and on a Mac the WebKit of its system, of macOS 11 at the oldest (src/older.js).
+    target: process.platform === 'darwin' ? 'safari14' : 'chrome120',
     // The 3D library is one file, loaded only by a view that shows a model.
     chunkSizeWarningLimit: 2_000,
   },

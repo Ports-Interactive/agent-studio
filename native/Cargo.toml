@@ -40,7 +40,7 @@ required-features = ["pictures"]
 [features]
 # Draws scenes to pictures and drives the window from a script, for native/pictures.
 pictures = ["gpui-kit/test-support", "gpui_platform_windows/test-support"]
-checks = ["windows-sys/Win32_UI_Input_Ime"]
+checks = ["windows-sys/Win32_UI_Input_Ime", "objc2-foundation/NSURLAuthenticationChallenge", "objc2-foundation/NSURLCredential", "objc2-foundation/NSURLProtectionSpace", "objc2-foundation/NSURLSession"]
 # What the window costs over real chats, by GPUI's own account of its frames.
 speed = ["checks", "gpui-kit/profiler"]
 
@@ -125,10 +125,15 @@ webview2-com = "0.39"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = { version = "0.24", default-features = false }
-# The count on the Dock's icon.
+# The count on the Dock's icon, the menu bar, and web content: WebKit's views (src/web/webkit) and the system's
+# panels over them.
+block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSScreen", "NSTextField", "NSTrackingArea", "NSUserInterfaceItemIdentification", "NSView", "NSWindow", "block2", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID", "NSUndoManager", "NSValue", "block2", "objc2-core-foundation"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKContentWorld", "WKDownload", "WKDownloadDelegate", "WKFoundation", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKOpenPanelParameters", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKSnapshotConfiguration", "WKUIDelegate", "WKURLSchemeHandler", "WKURLSchemeTask", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures", "block2", "objc2-app-kit", "objc2-core-foundation"] }
 flate2 = "1"
 tar = "0.4"
 

@@ -2,11 +2,12 @@
 // 1.x's window draws them (hostModelViews in src/lib/transport.ts), in a page nobody sees.
 import { renderModelViews } from '$lib/model-scene';
 import type { Page, Tell, Views } from './app';
+import { address } from './system';
 
 export function viewsPage({ format, url, count, side }: Views, tell: Tell): Page {
   let wanted = true;
   const draw = async () => {
-    const answer = await fetch(url);
+    const answer = await fetch(address(url));
     if (!answer.ok) throw new Error((await answer.text()) || 'The model could not be read.');
     const bytes = await answer.arrayBuffer();
     return renderModelViews(bytes, format, { count, width: side, height: side });

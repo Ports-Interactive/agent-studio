@@ -38,8 +38,8 @@ one it holds in all three.
 
 ## Pages on claude.ai
 
-- **On Windows** they open inside the window. On a Mac, on Linux and on **the phone** they open in the browser, which the panel on Windows offers as
-  well.
+- **On Windows,** and in **2.0** on a Mac with macOS 14 or later, they open inside the window. Elsewhere, and on **the phone**, they open in the
+  browser, which the panel offers as well.
 - They show in the account that published them, whose name stands above. You sign in once for each account, with Google, Apple or your email, and stay
   signed in on this computer. By email the link opens in your browser and shows a code there, which you type into the panel. Nothing such a page loads
   reaches the app.

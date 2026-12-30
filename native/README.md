@@ -29,7 +29,7 @@ Such a build neither alerts nor chimes until that is turned on in it ([notificat
 | `src/kit/` | What a screen draws with: the design's elements, menus, dialogs, fields and icons |
 | `src/ui/`, `motion.rs`, `wheel.rs` | What stands beneath the kit: the press, focus, scrolling, fields, spelling and kept parts |
 | `src/text/` | Markdown, code in color, links, and what of any text is chosen and copied |
-| `src/web/`, `web/` | Web content: the pages, their pool, WebView2, and the page the views hold |
+| `src/web/`, `web/` | Web content: the pages, their pool, the system's web views (`webview2/`, `webkit/`), and the page those hold |
 | `src/client.rs` | The window as one of the interfaces of the app's API |
 | `pictures/` | The proof beside the design's page (`mock/`), and the checks in real windows (`window/`) |
 | `vendor/`, `gpui-fork.json` | The GPUI fork ([FORK.md](FORK.md)) |
@@ -87,8 +87,8 @@ them behind its letters; one without any is drawn as ever.
 ## Web content
 
 `WebPage` is one piece of it, `web_view` shows it under the name it is `named` for the keyboard, and
-the pool (`src/web/pool.rs`) keeps few of them live. WebView2 draws beneath the window, so the chat
-clips a page and menus lie over it; out of sight its last picture stands for it, and under a dialog it goes on, dimmed.
+the pool (`src/web/pool.rs`) keeps few of them live. The system's web views, WebView2 on Windows and WebKit
+on a Mac, draw beneath the window, so the chat clips a page and menus lie over it; out of sight its last picture stands for it, and under a dialog it goes on, dimmed.
 
 - WebView2's calls wait for the browser, a page's creation for 100 ms and more, so the views have a
   thread of their own (`webview2/thread.rs`). The window's thread only asks.
@@ -110,6 +110,34 @@ clips a page and menus lie over it; out of sight its last picture stands for it,
 - The page in every view (`web/`) builds 1.x's sandboxed frames with 1.x's modules from `src/lib`.
   Build it again after a change to either: `node scripts/native-web.mjs`.
 
+On a Mac (`src/web/webkit/`):
+
+- WebKit takes calls on the window's thread alone, and keeps that waiting for nothing: a page runs in a process
+  of its own. The first view holds the thread for 100 to 200 ms, so the one that waits for the next page is made
+  while nobody is at the keyboard or the pointer (`is_still`). A later one holds it for 1 to 10, since all share
+  one pool of processes (`WebViews::common`).
+- GPUI hides a view that no frame paints, and WebKit then stops its page. One that is to go on, as a page that
+  gets ready or a video that plays, lies in a corner of the window with no opacity (`Front::show`).
+- WebKit has an app answer for schemes of its own alone, so each address of the app is one there:
+  `studio-file://localhost/` is `http://studio-file.localhost/` (`serves.rs`, `web/src/system.ts`). It asks for
+  a WebM once and by no range, and has to be given all of it.
+- Two fingers over a touchpad make one stroke, which stays with the page it began over, or with what holds that
+  (`wheel.rs`, `Stroke`). The system gives each part to whatever is under the pointer by then, so those of a page's
+  stroke are led back to it (`follow_strokes`), and a page that comes under another stroke leaves it. What goes on
+  after the fingers left is all of one view, which stays in the window until that ends.
+- WebKit follows the pointer by areas of the system's, which know nothing of what lies on top. `sieve.rs` stands
+  in their place, and tells a page beneath a menu once that the pointer left.
+- A key that a page has no use for does nothing in the window either (`NativeView::keep_keys`), but for the
+  window's own. With Option it writes a letter where the page is written in, and is the window's anywhere else.
+- Undo goes by what was written in the page that has the keyboard: each view has an undo manager of its own (the
+  fork), which forgets what was written there as another page takes the view.
+- What a page of claude.ai saves goes to the temporary folder first and gets its name in Downloads once it is whole
+  (`saves.rs`, `viewers/saving.rs`). It goes on when that page is closed.
+- A page of claude.ai has the session of its account in a store of WebKit's own, which macOS has since 14. Before
+  that one opens in the browser. An older Mac has an older WebKit too: the page is built for that, and brings what
+  WebKit had not yet (`web/src/older.js`), all but what a 3D model is drawn by (WebGL 2, of macOS 12). None older
+  than macOS 26 was tried.
+
 ## Checks
 
 ```bash
@@ -124,7 +152,8 @@ cargo test --manifest-path src-tauri/Cargo.toml -p agent-studio-core --features 
 REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]   # frames, thread, memory
 node scripts/native-speed.mjs --pages <workspace, or an app's data> [part …] # the pages, and swaps
 REAL_CHATS=<copy of the app's data> node scripts/native-start.mjs            # the app's start
-node scripts/native-web-smoke.mjs [check …]       # frame whole returns colors pages made chat opens files photo pace
+node scripts/native-web-smoke.mjs [check …]       # frame whole returns colors pages made chat opens files photo pace, on a Mac too strokes covered films fields many saves
+npx playwright test tests/native-escape.spec.ts   # what Escape does inside a page's frame, in Edge and in WebKit
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
@@ -183,7 +212,8 @@ scrolled back to, it wants a press to count that came before the video did, and 
 one that is there. `photo` tells how long a photo of 24 megapixels takes to show, and holds the
 window's thread to leaving nothing waiting meanwhile. `pace` holds the window to the display: at 240 Hz
 at most 1 frame of 100 late while text scrolls, a dialog blurs a 4K window or a theme changes, and 2
-while visuals or videos come and go. Reserve the computer for it.
+while visuals or videos come and go. Reserve the computer for it. `opens` has a page open as large as the
+window, close and come back, and one on a claude.ai it plays itself.
 
 **macOS.** It runs on a Mac since 2026-12-29 (a MacBook Air M1 with macOS 26.6.2). The Command Line Tools are enough to build it, since its
 shaders are compiled as it starts. Where an Xcode is installed whose license nobody has accepted, set
@@ -193,20 +223,23 @@ shaders are compiled as it starts. Where an Xcode is installed whose license nob
   them (`src/frame/mac_buttons.rs`): beside them, or beneath where that leaves too little.
 - The menu bar (`src/menu_bar.rs`) shows the keys as Customize has them, and is there while no window is.
 - Option writes a letter with most keys. In a field that is the field's, whatever else the key is for
-  (`src/frame/keys.rs`).
+  (`src/frame/keys.rs`). The owner wants no other keys there, and the Dock's number to count read chats as well.
 - A window goes by its number, and only the window's thread may ask it how it is (`src/window/handle.rs`).
 - The Dock's Quit and the end of a session go through `quit_for_the_system` (`src/window/mod.rs`), for which
   the system waits until all is saved and nothing of the app's runs.
-- Web content has no views yet. An artifact, a visual, a video, a sound, a model and a page on claude.ai say so.
+- Web content shows in WebKit's views (Web content, above).
 
 Tests on any computer see the window as on a Mac by `frame::AS_ON_A_MAC`. From Windows the crate and the
-fork are type-checked with a clang and stand-in headers (`scripts/native-macos-check.mjs`). On a Mac
+fork are type-checked with a clang and stand-in headers (`scripts/native-macos-check.mjs`, with
+`--features checks` the checks in real windows too). On a Mac
 `scripts/native-window-smoke.mjs` and `scripts/native-composer-smoke.mjs` run as here, by
 `scripts/mac-desktop.mjs` in place of `hidden-desktop.mjs`: a small library in the app's own process
 (`mac-desktop.m`) presses, types, drags and scrolls as the system does, and reads and pictures the window. It
 asks its user for no permission, but the window shows on the screen, and nobody should use it meanwhile.
 `mac-desktop.mjs` also quits an app as the Dock does (`terminate`), opens a packed one as the Finder does,
-and tells how many frames the display showed.
+and tells how many frames the display showed. `scripts/native-web-smoke.mjs` runs there as well, but for `whole` and
+`returns`: its windows show on the screen too, smaller than life for the scenes to fit it (`--scale`), and the samples
+come from a computer with Edge (`NATIVE_SAMPLES`). `pictures/window/hands.rs` has what only a Mac does.
 
 **On the owner's MacBook, from their PC.** It is a computer of Agent Studio, so a chat started there (`chat_start`) builds and looks for you.
 It reads messages only between its replies: give it a whole round at a time. macOS lets it open no connection to the PC, so run a small HTTP

@@ -13,10 +13,12 @@ use std::{
     },
 };
 
-/// Where the page that holds the others is.
+/// Where the page that holds the others is. On a Mac each of these addresses is a scheme of its own,
+/// `studio-app://localhost/` (webkit/serves.rs).
 pub const HOST: &str = "http://studio-app.localhost/";
 /// The addresses answered here. Everything else is the network's, which only an artifact's page
 /// may reach, and only the hosts its policy names.
+#[cfg(any(windows, test))]
 pub const ADDRESSES: [&str; 4] = [
     HOST,
     "http://studio-artifact.localhost/",
@@ -24,7 +26,7 @@ pub const ADDRESSES: [&str; 4] = [
     "http://studio-image.localhost/",
 ];
 /// The page that holds the others runs its own script alone, and shows only what the app serves.
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://studio-file.localhost http://studio-image.localhost; font-src 'self' data:; media-src 'self' blob: http://studio-file.localhost; connect-src 'self' data: blob:; frame-src http://studio-artifact.localhost; object-src 'none'; base-uri 'none'; form-action 'none'";
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: studio-file: http://studio-file.localhost studio-image: http://studio-image.localhost; font-src 'self' data:; media-src 'self' blob: studio-file: http://studio-file.localhost; connect-src 'self' data: blob:; frame-src studio-artifact: http://studio-artifact.localhost; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 /// The files of native/web/dist, by their paths there (build.rs).
 static PAGE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/web.rs"));
@@ -239,7 +241,8 @@ mod tests {
         let (code, kind, policy) = status(HOST);
         assert_eq!((code, kind.as_str()), (200, "text/html; charset=utf-8"));
         assert!(policy.contains("script-src 'self';") && !policy.contains("https:"));
-        assert!(policy.contains("frame-src http://studio-artifact.localhost;"));
+        let frames = "frame-src studio-artifact: http://studio-artifact.localhost;";
+        assert!(policy.contains(frames));
         let script = PAGE.iter().find(|(name, _)| name.ends_with(".js")).unwrap();
         let (code, kind, _) = status(&format!("{HOST}{}", script.0));
         assert_eq!(

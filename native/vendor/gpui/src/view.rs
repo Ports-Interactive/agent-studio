@@ -1,9 +1,11 @@
+use crate::element_scale::ElementScale;
 use crate::window::a11y::ViewNodes;
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, PaintIndex, ParentElement, Pixels, PrepaintStateIndex, Render, RenderOnce, Slide,
-    Style, StyleRefinement, Styled, TakenOver, TextStyle, WeakEntity, div, size,
+    LayoutId, PaintIndex, ParentElement, Pixels, Point, PrepaintStateIndex, Render, RenderOnce,
+    ScaledPixels, Slide, Style, StyleRefinement, Styled, TakenOver, TextStyle, WeakEntity, div,
+    size,
 };
 use crate::{Empty, Window};
 use anyhow::Result;
@@ -310,8 +312,12 @@ pub struct ViewElement<V: View> {
     but_for: SmallVec<[EntityId; 2]>,
     /// It stays as it was drawn, whatever it is rendered from.
     stands: bool,
+    /// The same, since its number tells of all of that.
+    stays: bool,
     /// It is moved as it was drawn where it comes to lie elsewhere, while it is no higher than this.
     slides: Option<Pixels>,
+    /// It is drawn whole, to be seen as it was drawn at another size.
+    stretches: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -346,7 +352,9 @@ impl<V: View> ViewElement<V> {
             keeps: None,
             but_for: SmallVec::new(),
             stands: false,
+            stays: false,
             slides: None,
+            stretches: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -394,6 +402,15 @@ impl<V: View> ViewElement<V> {
         self
     }
 
+    /// Where it `stays`, leaves a view of [`Entity::cached_while`] as it was drawn, as [`Self::stands`] does, for as
+    /// long as its number is the same: that tells of everything it shows, so nothing is to take its place, and
+    /// assistive technology is told of it as of any other. One that slides is not drawn anew where it came to rest
+    /// either, so nothing in it may go by where it is, as what answers the pointer does.
+    pub fn stays(mut self, stays: bool) -> Self {
+        self.stays = stays;
+        self
+    }
+
     /// Moves a view of [`Entity::kept`] as it was drawn where nothing but its place changed, as in
     /// a page that scrolls, rather than render it at each. It is rendered whole for that, out of
     /// sight too: one that makes only what is in sight of it must not slide. What it noted of its
@@ -407,6 +424,15 @@ impl<V: View> ViewElement<V> {
     /// longer to render whole than what is in sight of it does each time.
     pub fn slides_up_to(mut self, most: Pixels) -> Self {
         self.slides = Some(most);
+        self
+    }
+
+    /// Draws the view whole, out of sight too, so that it can be seen from elsewhere and at another size
+    /// ([`Window::with_scale_between`]) as it was drawn, for as long as nothing else of it changes. Its letters are
+    /// stretched then, as a browser has them while something is on its way: give it another number once it is to be
+    /// read at that size.
+    pub fn stretches(mut self) -> Self {
+        self.stretches = true;
         self
     }
 
@@ -456,6 +482,10 @@ struct ViewElementState {
     shown: Option<u64>,
     /// It was drawn whole, to be moved so.
     whole: bool,
+    /// What it was painted at the size of.
+    scale: Option<ElementScale>,
+    /// As far as what it painted shows, which is told of what is seen at another size as it paints alone.
+    shown_in: Bounds<ScaledPixels>,
     /// It moved since it was drawn, or has more room than it had, or less, and how it did in this frame, for its paint.
     slid: bool,
     slide: Option<Slide>,
@@ -699,7 +729,7 @@ impl<V: View> Element for ViewElement<V> {
                 entity_id,
                 global_id,
                 (self.keeps.as_ref(), &self.but_for),
-                (self.stands, self.slides),
+                (self.stands, self.stays, self.slides, self.stretches),
                 bounds,
                 element,
                 window,
@@ -908,7 +938,7 @@ fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
     (keeps, but_for): (Option<&Keeps>, &[EntityId]),
-    (stands, slides): (bool, Option<Pixels>),
+    (stands, stays, slides, stretches): (bool, bool, Option<Pixels>, bool),
     bounds: Bounds<Pixels>,
     layout: &mut ViewLayout,
     window: &mut Window,
@@ -938,15 +968,21 @@ fn prepaint_view(
         // One within another that slides moves with it.
         let slides = slides.is_some_and(|most| bounds.size.height <= most);
         let slides = slides && !window.is_sliding();
+        let whole = slides || stretches && !window.is_sliding();
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
                 let missed = element_state.as_ref().is_some_and(|state| state.missed);
+                let stays = stays
+                    && element_state.as_ref().is_some_and(|state| {
+                        state.of == of && state.can_stand(window) && state.is_told(window)
+                    });
                 let mut same = layout.same.take();
                 // One whose height its contents say was asked for that already, and had its turn or not.
                 let asked = laid_out.is_some() || same.is_some() || layout.waits || width.is_some();
                 let is_late = element_state.as_ref().is_some_and(|state| {
                     state.of == of
+                        && !stays
                         && !state.is_current(entity_id, but_for, window)
                         && state.is_late(entity_id, but_for, window, cx)
                 });
@@ -992,6 +1028,7 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.width == width
                     && (stands && element_state.can_stand(window)
+                        || stays
                         || waits
                         || same.is_some()
                         || element_state.of == of
@@ -1036,7 +1073,8 @@ fn prepaint_view(
                     element_state.cache_key.content_mask = content_mask;
                     element_state.clip = clip;
                     // One that is to stay as it was drawn is not drawn anew for that, nor what is in it.
-                    if (element_state.slid || element_state.recut) && !stands {
+                    let goes_by_place = !stands && !stays;
+                    if (element_state.slid || element_state.recut) && goes_by_place {
                         let noted = (element_state.slid, element_state.is_in_sight());
                         window.note_slid(entity_id, slide.is_some(), noted);
                     }
@@ -1061,7 +1099,8 @@ fn prepaint_view(
                         let around = (&laid_out, &prepainted);
                         let told = (before.as_ref(), told);
                         within.taken_over(frame, around, told, (slide.as_ref(), is_recut));
-                        if (within.slid || within.recut) && within.frame == frame && !stands {
+                        let moved = within.slid || within.recut;
+                        if moved && within.frame == frame && goes_by_place {
                             slid.push((within.entity, (within.slid, within.is_in_sight())));
                         }
                     });
@@ -1087,7 +1126,7 @@ fn prepaint_view(
                 let mut shown = layout.shown;
                 let mut height = layout.height;
                 let (element, mut accessed_entities) = window.with_changes(changed, |window| {
-                    window.sliding(slides, bounds, |window| {
+                    window.sliding(whole, bounds, |window| {
                         cx.detect_accessed_entities(|cx| match laid_out {
                             Some(mut element) => {
                                 element.prepaint_at(bounds.origin, window, cx);
@@ -1157,7 +1196,9 @@ fn prepaint_view(
                         cut: false,
                         waits: None,
                         shown,
-                        whole: slides,
+                        whole,
+                        scale: None,
+                        shown_in: Bounds::default(),
                         slid: false,
                         slide: None,
                         recut: false,
@@ -1211,8 +1252,12 @@ fn paint_view(
 
                     let paint_start = window.paint_index();
                     let opacity = window.element_opacity();
-                    let is_cut = window.content_mask() != element_state.cache_key.content_mask;
+                    let scale = window.element_scale();
+                    // What is scaled is clipped as that shows it, of which its own mask says nothing.
+                    let mask = window.content_mask();
+                    let is_cut = scale.is_none() && mask != element_state.cache_key.content_mask;
                     let clip = window.slide_clip;
+                    let shown_in = window.shown_in();
 
                     // Prepaint can only predict the opacity paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
@@ -1232,24 +1277,50 @@ fn paint_view(
                         let paint_range = element_state.paint_range.clone();
                         let mut slide = element_state.slide.take();
                         let shown = slide.as_ref().map(|slide| slide.clip);
-                        if clip.is_some() && shown.or(element_state.painted_clip) != clip {
+                        let painted = element_state.painted_clip;
+                        let was = element_state.scale;
+                        let by = slide.as_ref().map(|slide| slide.scene.by);
+                        let by = by.unwrap_or_default();
+                        let mut stretched = None;
+                        // Where it is seen now what was seen of it before.
+                        let mut to = ElementScale::moves(by);
+                        let is_scaled = was.is_some() || scale.is_some();
+                        if is_scaled {
+                            // Within what is scaled it is moved by as much as that shows of it, and has
+                            // the room that has as it paints.
+                            slide = None;
+                            let change = ElementScale::change(was, by, scale);
+                            let has_other_room = element_state.shown_in != shown_in;
+                            stretched = change.or(has_other_room.then_some(ElementScale::SAME));
+                            to = change.unwrap_or(ElementScale::SAME);
+                        } else if clip.is_some() && shown.or(painted) != clip {
                             slide = Some(window.shows_within_clip(slide));
                         }
-                        window.reuse_paint(paint_range.clone(), slide.as_ref(), is_cut);
+                        let room = slide.as_ref().map(|slide| (slide.clip, slide.scene.clip));
+                        let room = room.or(stretched.map(|_| (clip.unwrap_or(mask), shown_in)));
+                        window.reuse_paint(paint_range.clone(), slide.as_ref(), stretched, is_cut);
                         let repainted = TakenOver {
                             from: paint_range,
                             to: paint_start.clone(),
                         };
                         let frame = window.frame_number;
+                        let goes = by != Point::default() || to != ElementScale::SAME;
                         window.change_repainted(
                             &repainted.from,
                             |within: &mut ViewElementState| {
                                 if within.frame == frame && within.painted + 1 == frame {
                                     within.paint_range = repainted.moves(&within.paint_range);
                                     within.painted = frame;
+                                    // What it is seen by at another size went along, and it is seen
+                                    // elsewhere than it lies where what it is in is.
+                                    if is_scaled && goes && within.scale.is_none() {
+                                        within.scale = Some(ElementScale::SAME);
+                                    }
+                                    within.scale = within.scale.map(|own| own.went(by, to));
                                     within.cut |= is_cut;
-                                    if let Some(slide) = &slide {
-                                        within.painted_clip = Some(slide.clip);
+                                    if let Some((clip, shown_in)) = room {
+                                        within.painted_clip = Some(clip);
+                                        within.shown_in = shown_in;
                                     }
                                 }
                             },
@@ -1259,6 +1330,8 @@ fn paint_view(
                         }
                     }
 
+                    element_state.scale = scale;
+                    element_state.shown_in = shown_in;
                     let paint_end = window.paint_index();
                     element_state.paint_range = paint_start..paint_end;
                     element_state.painted = window.frame_number;
@@ -1284,4 +1357,101 @@ fn paint_component(
     window.with_id(ElementId::Name(name.into()), |window| {
         element.as_mut().unwrap().paint(window, cx);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, StyleRefinement,
+        Styled as _, TestAppContext, Window, div, px,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    /// What stays by its number is drawn again for another number alone, whatever it read changed and however the
+    /// window is refreshed, and leaves nothing that assistive technology has yet to be told.
+    #[crate::test]
+    fn what_stays_goes_by_its_number_alone(cx: &mut TestAppContext) {
+        struct Part(Entity<u32>, Rc<Cell<usize>>);
+
+        impl Render for Part {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.1.set(self.1.get() + 1);
+                div().size_full().child(self.0.read(cx).to_string())
+            }
+        }
+
+        struct Page {
+            part: Entity<Part>,
+            of: u64,
+            stays: bool,
+            top: f32,
+        }
+
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = StyleRefinement::default().w(px(100.)).h(px(20.));
+                let part = self
+                    .part
+                    .clone()
+                    .cached_while(style, self.of)
+                    .stays(self.stays)
+                    .slides();
+                div().size_full().pt(px(self.top)).child(part)
+            }
+        }
+
+        let (reads, drawn) = (cx.new(|_| 0), Rc::<Cell<usize>>::default());
+        let (page, cx) = cx.add_window_view(|_, cx| Page {
+            part: cx.new(|_| Part(reads.clone(), drawn.clone())),
+            of: 1,
+            stays: true,
+            top: 0.,
+        });
+        for is_told in [false, true] {
+            if is_told {
+                cx.simulate_accessibility_activation();
+                cx.run_until_parked();
+            }
+            // One that told nobody yet is drawn once for that.
+            let before = drawn.get();
+            for _ in 0..3 {
+                reads.update(cx, |count, cx| {
+                    *count += 1;
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+            assert_eq!(drawn.get(), before, "told: {is_told}");
+            assert!(!cx.update(|window, _| window.has_yet_to_tell()));
+            page.update(cx, |page, cx| {
+                page.of += 1;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(drawn.get(), before + 1, "it has another number");
+        }
+        // Moved it is as it was drawn, and nothing waits for it to be drawn anew once it rests.
+        let before = drawn.get();
+        for top in [4., 8.] {
+            page.update(cx, |page, cx| {
+                page.top = top;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        for _ in 0..8 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        assert_eq!(drawn.get(), before);
+        assert!(!cx.update(|window, _| window.waits_for_rest()));
+        // Without that it is drawn as anything else it reads changes.
+        page.update(cx, |page, _| page.stays = false);
+        let before = drawn.get();
+        reads.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(drawn.get(), before + 1);
+    }
 }

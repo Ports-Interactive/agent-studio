@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AtlasTextureId, AtlasTile, BackdropBlur, Background, Bounds, ContentMask, Corners, Edges,
     GroupOpacity, HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians,
-    ScaledPixels, Size, TimedTransformation, bounds_tree::BoundsTree, element_scale::ElementScale,
+    ScaledPixels, Size, TimedTransformation, Transformation,
+    bounds_tree::BoundsTree,
+    element_scale::ElementScale,
     group_opacity::assign_slots,
+    letter_light::{LightAt, SceneLight},
 };
 use smallvec::SmallVec;
 use std::{
@@ -72,6 +75,10 @@ pub struct Scene {
     groups: usize,
     open_groups: Vec<usize>,
     animations: Vec<SpriteAnimation>,
+    /// What letters are colored by where they stand in it (`Window::with_letter_light`).
+    lights: Vec<SceneLight>,
+    /// The one of them that letters inserted now stand in.
+    pub(crate) light: SpriteAnimationId,
     /// Scales what is inserted while it is set (`Window::with_scale`).
     pub(crate) element_scale: Option<ElementScale>,
     /// Set while the last frame's primitives, which were scaled then, are inserted again.
@@ -102,6 +109,8 @@ impl Scene {
         self.groups = 0;
         self.open_groups.clear();
         self.animations.clear();
+        self.lights.clear();
+        self.light = SpriteAnimationId::NONE;
         self.element_scale = None;
         self.replaying = false;
         self.clip = None;
@@ -121,9 +130,51 @@ impl Scene {
     ) {
         sprite.animation = SpriteAnimationId(self.animations.len() as u32);
         animation.base_color = sprite.color;
+        if !self.replaying {
+            animation.around = self.element_scale;
+        }
         if self.try_insert_primitive(sprite.into()) {
             self.animations.push(animation);
         }
+    }
+
+    /// Adds a light for letters to stand in, and answers how they name it.
+    pub(crate) fn insert_light(&mut self, light: SceneLight) -> SpriteAnimationId {
+        self.lights.push(light);
+        SpriteAnimationId::of_light(self.lights.len() - 1)
+    }
+
+    /// The light that a letter at `bounds` stands in as it is inserted now, and the color it has there
+    /// until [`Self::advance_animations`] gives it that of the moment.
+    pub(crate) fn lit(&self, bounds: &Bounds<ScaledPixels>) -> (SpriteAnimationId, Option<Hsla>) {
+        let own = self.light.light().and_then(|light| self.lights.get(light));
+        let color = own.map(|light| light.color(bounds, light.at(Duration::ZERO)));
+        (self.light, color)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn lights(&self) -> &[SceneLight] {
+        &self.lights
+    }
+
+    /// Each letter that stands in a light, with the color it has.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn letters_in_light(&self) -> Vec<(Bounds<ScaledPixels>, Hsla)> {
+        let subpixel = self.subpixel_sprites.iter();
+        let subpixel = subpixel.map(|sprite| (sprite.animation, sprite.shown(), sprite.color));
+        let gray = self.monochrome_sprites.iter();
+        let gray = gray.map(|sprite| (sprite.animation, sprite.shown(), sprite.color));
+        let all = subpixel.chain(gray);
+        let mut lit: Vec<_> = all
+            .filter(|(id, ..)| id.light().is_some())
+            .map(|(_, bounds, color)| (bounds, color))
+            .collect();
+        lit.sort_by(|(one, _), (other, _)| {
+            let place = |own: &Bounds<ScaledPixels>| (own.origin.y.0.round(), own.origin.x.0);
+            let (one, other) = (place(one), place(other));
+            one.0.total_cmp(&other.0).then(one.1.total_cmp(&other.1))
+        });
+        lit
     }
 
     #[cfg(feature = "profiler")]
@@ -137,15 +188,19 @@ impl Scene {
     pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
         // One whose sprite is clipped away has none of the scene's.
         let shown = self.animations.iter();
-        shown
+        let marks = shown
             .filter(|animation| animation.sprite_index != usize::MAX)
             .map(|animation| {
                 animation
                     .transformation
                     .min_frame_interval()
                     .unwrap_or_default()
-            })
-            .min()
+            });
+        let lights = self
+            .lights
+            .iter()
+            .filter_map(SceneLight::min_frame_interval);
+        marks.chain(lights).min()
     }
 
     /// What of the scene its animations move in, which can then be presented again and again
@@ -188,7 +243,9 @@ impl Scene {
         let further = reached
             .iter()
             .map(|bounds| whole_pixels(*bounds).intersect(&window));
-        let all = reaches.iter().copied().chain(further);
+        let lit = self.lit_places().into_iter();
+        let lit = lit.map(|bounds| whole_pixels(bounds).intersect(&window));
+        let all = reaches.iter().copied().chain(further).chain(lit);
         let bounds = apart(all.filter(|bounds| !bounds.is_empty()).collect());
         let area = |bounds: &Bounds<ScaledPixels>| bounds.size.width.0 * bounds.size.height.0;
         if bounds.iter().map(area).sum::<f32>() > area(&window) / 4. {
@@ -206,7 +263,11 @@ impl Scene {
         if alone.any(|(bounds, mask)| touches(bounds.intersect(&mask))) {
             return None;
         }
-        let mut scene = Scene::default();
+        // Letters go on naming their light by its place among all of them.
+        let mut scene = Scene {
+            lights: self.lights.clone(),
+            ..Scene::default()
+        };
         /// Each of these within each of the bounds it touches, which clip it there.
         macro_rules! within {
             ($kind:ident, $mask:ident $(. $rest:ident)*) => {
@@ -224,8 +285,15 @@ impl Scene {
         within!(quads, content_mask);
         within!(paths, paint.content_mask);
         within!(underlines, content_mask);
-        within!(subpixel_sprites, content_mask);
         within!(polychrome_sprites, content_mask);
+        for sprite in &self.subpixel_sprites {
+            let clipped = sprite.shown().intersect(&sprite.content_mask.bounds);
+            for bounds in bounds.iter().filter(|own| own.intersects(&clipped)) {
+                let mut part = *sprite;
+                part.content_mask.bounds = sprite.content_mask.bounds.intersect(bounds);
+                scene.subpixel_sprites.push(part);
+            }
+        }
         let mut masks = Vec::new();
         for sprite in &self.monochrome_sprites {
             let number = sprite.animation.0 as usize;
@@ -233,8 +301,7 @@ impl Scene {
             // One that turns or moves is wherever its poses are, not where it was laid out.
             let clipped = match animation {
                 Some(_) => reaches[number],
-                None => transformed(sprite.bounds, &sprite.transformation)
-                    .intersect(&sprite.content_mask.bounds),
+                None => sprite.shown().intersect(&sprite.content_mask.bounds),
             };
             // One that was found beyond that may be anywhere.
             let anywhere = animation.is_some() && !reached.is_empty();
@@ -271,9 +338,64 @@ impl Scene {
             };
             let (bounds, epoch) = (animation.bounds, animation.epoch);
             let pose = animation.transformation.at(elapsed, epoch, bounds.size);
-            sprite.transformation = pose.into_matrix(bounds.center(), animation.scale_factor);
+            sprite.transformation = animation.matrix(pose);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
         }
+        self.change_lights(elapsed);
+    }
+
+    /// Gives the letters in a light that changes the color they have there at `elapsed`.
+    fn change_lights(&mut self, elapsed: Duration) {
+        if !self.lights.iter().any(SceneLight::changes) {
+            return;
+        }
+        let now = self.lights.iter().map(|light| light.at(elapsed));
+        let now: SmallVec<[LightAt; 16]> = now.collect();
+        let lights = &self.lights;
+        let color = |id: SpriteAnimationId, bounds: &Bounds<ScaledPixels>| {
+            let at = id.light()?;
+            let light = lights.get(at).filter(|light| light.changes())?;
+            Some(light.color(bounds, now[at]))
+        };
+        for sprite in &mut self.subpixel_sprites {
+            if let Some(color) = color(sprite.animation, &sprite.shown()) {
+                sprite.color = color;
+            }
+        }
+        for sprite in &mut self.monochrome_sprites {
+            if sprite.animation.light().is_some()
+                && let Some(color) = color(sprite.animation, &sprite.shown())
+            {
+                sprite.color = color;
+            }
+        }
+    }
+
+    /// Where the letters are of each light that changes, all of one together.
+    fn lit_places(&self) -> Vec<Bounds<ScaledPixels>> {
+        let mut places: Vec<Option<Bounds<ScaledPixels>>> = vec![None; self.lights.len()];
+        let mut add = |id: SpriteAnimationId, shown: Bounds<ScaledPixels>| {
+            let Some(at) = id.light().filter(|at| self.lights[*at].changes()) else {
+                return;
+            };
+            if !shown.is_empty() {
+                let known = &mut places[at];
+                *known = Some(known.map_or(shown, |known| known.union(&shown)));
+            }
+        };
+        for sprite in &self.subpixel_sprites {
+            add(
+                sprite.animation,
+                sprite.shown().intersect(&sprite.content_mask.bounds),
+            );
+        }
+        for sprite in &self.monochrome_sprites {
+            add(
+                sprite.animation,
+                sprite.shown().intersect(&sprite.content_mask.bounds),
+            );
+        }
+        places.into_iter().flatten().collect()
     }
 
     /// Where each sprite that moves was laid out, and how much of its color showed as it was moved
@@ -481,22 +603,21 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
-        self.replay_moved(range, prev_scene, None, None);
+        self.replay_seen(range, prev_scene, Seen::AsItWas, None);
     }
 
-    /// As `replay`, with what was painted while there was a `clip` moved so far, by whole pixels of
-    /// the display, to show within another. What a `cut` leaves out of it is gone from there on, as if
-    /// it had been painted within that.
-    pub(crate) fn replay_moved(
+    /// As `replay`, with what was painted while there was a `clip` moved or stretched, to show within another.
+    /// What a `cut` leaves out of it is gone from there on, as if it had been painted within that.
+    pub(crate) fn replay_seen(
         &mut self,
         range: Range<usize>,
         prev_scene: &Scene,
-        moved: Option<SceneMove>,
+        seen: Seen,
         cut: Option<Bounds<ScaledPixels>>,
     ) {
         let replaying = std::mem::replace(&mut self.replaying, true);
         let clip = self.clip;
-        self.replay_operations(range, prev_scene, moved, cut);
+        self.replay_operations(range, prev_scene, seen, cut);
         self.clip = clip;
         self.replaying = replaying;
     }
@@ -505,17 +626,49 @@ impl Scene {
         &mut self,
         range: Range<usize>,
         prev_scene: &Scene,
-        moved: Option<SceneMove>,
+        seen: Seen,
         cut: Option<Bounds<ScaledPixels>>,
     ) {
+        // The lights of the scene it comes from, with what they are called here.
+        let mut lights: SmallVec<[(usize, SpriteAnimationId); 8]> = SmallVec::new();
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive, clip) => {
-                    self.clip = moved.map_or(*clip, |moved| Some(moved.clip));
-                    let primitive = match moved {
-                        Some(moved) => primitive.clone().moved(moved.by),
-                        None => primitive.clone(),
+                    self.clip = match seen {
+                        Seen::AsItWas => *clip,
+                        Seen::Moved(moved) => Some(moved.clip),
+                        // What was painted within what clips it has nothing to show beyond that.
+                        Seen::Stretched(_, within) => clip.map(|_| within),
                     };
+                    let mut primitive = match seen {
+                        Seen::AsItWas => primitive.clone(),
+                        Seen::Moved(moved) => primitive.clone().moved(moved.by),
+                        Seen::Stretched(to, _) => primitive.clone().stretched(&to),
+                    };
+                    let named = match &mut primitive {
+                        Primitive::SubpixelSprite(sprite) => Some(&mut sprite.animation),
+                        Primitive::MonochromeSprite(sprite) => Some(&mut sprite.animation),
+                        _ => None,
+                    };
+                    if let Some(id) = named
+                        && let Some(at) = id.light()
+                        && let Some(light) = prev_scene.lights.get(at)
+                    {
+                        // Letters of one light come one after another.
+                        let known = lights.iter().rev().find(|(known, _)| *known == at);
+                        *id = known.map(|(_, id)| *id).unwrap_or_else(|| {
+                            let mut light = light.clone();
+                            light.shows = false;
+                            match seen {
+                                Seen::AsItWas => {}
+                                Seen::Moved(moved) => light.from += moved.by.x,
+                                Seen::Stretched(to, _) => light.stretch(&to),
+                            }
+                            let own = self.insert_light(light);
+                            lights.push((at, own));
+                            own
+                        });
+                    }
                     let primitive = primitive.clipped_to(cut);
                     // Animation ids index the scene they were inserted into.
                     if let Primitive::MonochromeSprite(sprite) = &primitive
@@ -524,9 +677,19 @@ impl Scene {
                     {
                         let mut animation = *animation;
                         animation.sprite_index = usize::MAX;
-                        if let Some(moved) = moved {
-                            let scale = animation.scale_factor;
-                            animation.bounds.origin += moved.by.map(|by| Pixels(by.0 / scale));
+                        match seen {
+                            Seen::AsItWas => {}
+                            Seen::Moved(moved) => {
+                                let scale = animation.scale_factor;
+                                animation.bounds.origin += moved.by.map(|by| Pixels(by.0 / scale));
+                                animation.around =
+                                    animation.around.map(|around| around.moved(moved.by));
+                            }
+                            Seen::Stretched(to, _) => {
+                                let around = animation.around;
+                                animation.around =
+                                    Some(around.map_or(to, |around| around.then(to)));
+                            }
                         }
                         self.insert_animated_sprite(*sprite, animation);
                     } else {
@@ -568,6 +731,15 @@ impl Scene {
             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                 if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
                     animation.sprite_index = index;
+                }
+            }
+        }
+        if self.lights.iter().any(SceneLight::changes) {
+            let subpixel = self.subpixel_sprites.iter().map(|sprite| sprite.animation);
+            let gray = self.monochrome_sprites.iter();
+            for id in subpixel.chain(gray.map(|sprite| sprite.animation)) {
+                if let Some(at) = id.light() {
+                    self.lights[at].shows = true;
                 }
             }
         }
@@ -750,6 +922,15 @@ pub(crate) enum PaintOperation {
     EndLayer,
 }
 
+/// How what was painted shows in another frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Seen {
+    AsItWas,
+    Moved(SceneMove),
+    /// Larger or smaller and elsewhere, by what it is changed by, and within what it shows.
+    Stretched(ElementScale, Bounds<ScaledPixels>),
+}
+
 /// How what a view painted is moved, and where it shows now.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SceneMove {
@@ -886,6 +1067,15 @@ impl Primitive {
         };
         bounds.origin += by;
         self
+    }
+
+    /// The same as another scale shows it. Letters and shapes keep the pixels they were drawn in, which are drawn
+    /// larger or smaller: they are drawn at that size once what they are of is painted again.
+    fn stretched(self, to: &ElementScale) -> Self {
+        match self {
+            Primitive::Path(path) => Primitive::Path(path.stretched(to)),
+            primitive => to.apply(primitive),
+        }
     }
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
@@ -1454,12 +1644,21 @@ pub struct MonochromeSprite {
 ///
 /// A single `u32` so it fits the sprite's existing padding and leaves the
 /// instance layout unchanged on every backend. Renderers only tell text by it,
-/// which is never animated, from icons.
+/// which is never animated, from icons: what names a light that letters stand
+/// in is text as well (`letter_light.rs`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct SpriteAnimationId(u32);
 
 impl SpriteAnimationId {
+    pub(crate) fn numbered(number: u32) -> Self {
+        Self(number)
+    }
+
+    pub(crate) fn number(self) -> u32 {
+        self.0
+    }
+
     /// No animation, as text has none.
     pub const NONE: Self = Self(u32::MAX);
     /// No animation, for an icon: its coverage is drawn as it is, without the
@@ -1484,6 +1683,8 @@ pub(crate) struct SpriteAnimation {
     epoch: Instant,
     base_color: Hsla,
     sprite_index: usize,
+    /// How what it is painted in is scaled.
+    around: Option<ElementScale>,
 }
 
 /// What of a scene its animations move in (`Scene::moving_part`).
@@ -1578,8 +1779,13 @@ impl SpriteAnimation {
         let pose = self
             .transformation
             .at(elapsed, self.epoch, self.bounds.size);
-        let matrix = pose.into_matrix(self.bounds.center(), self.scale_factor);
-        transformed(sprite.bounds, &matrix)
+        transformed(sprite.bounds, &self.matrix(pose))
+    }
+
+    /// The sprite's own matrix at `pose`, in what it is painted in.
+    fn matrix(&self, pose: Transformation) -> TransformationMatrix {
+        let own = pose.into_matrix(self.bounds.center(), self.scale_factor);
+        self.around.map_or(own, |around| around.matrix(own))
     }
 
     pub(crate) fn new(
@@ -1595,7 +1801,15 @@ impl SpriteAnimation {
             epoch,
             base_color: Hsla::default(),
             sprite_index: usize::MAX,
+            around: None,
         }
+    }
+}
+
+impl MonochromeSprite {
+    /// Where it shows, which is elsewhere than it was laid out where it turns, moves or is seen at another scale.
+    fn shown(&self) -> Bounds<ScaledPixels> {
+        self.transformation.transform_bounds(self.bounds)
     }
 }
 
@@ -1610,12 +1824,20 @@ impl From<MonochromeSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct SubpixelSprite {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    /// The light its letter stands in, or none. It aligns the rest to 8 bytes.
+    pub animation: SpriteAnimationId,
     pub tile: AtlasTile,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+}
+
+impl SubpixelSprite {
+    /// Where it shows, which another scale can have elsewhere than it was laid out.
+    fn shown(&self) -> Bounds<ScaledPixels> {
+        self.transformation.transform_bounds(self.bounds)
+    }
 }
 
 impl From<SubpixelSprite> for Primitive {
@@ -1735,8 +1957,9 @@ pub struct PaintedPath {
     order: DrawOrder,
     bounds: Bounds<ScaledPixels>,
     tiles: Rc<PathTiles>,
-    /// How far from where its tiles are it lies.
+    /// How far from where its tiles are it lies, once it is so many times as large.
     moved: Point<ScaledPixels>,
+    times: f32,
     paint: PathPaint,
 }
 
@@ -1764,8 +1987,19 @@ impl PaintedPath {
             bounds: tiles.painted_bounds(),
             tiles: Rc::new(tiles),
             moved: Point::default(),
+            times: 1.,
             paint,
         }
+    }
+
+    /// The same as another scale shows it, by the tiles it has.
+    fn stretched(mut self, to: &ElementScale) -> Self {
+        self.moved = to.point(self.moved);
+        self.times *= to.scale;
+        self.bounds = to.bounds(self.bounds);
+        self.paint.bounds = to.bounds(self.paint.bounds);
+        self.paint.content_mask = to.mask(self.paint.content_mask);
+        self
     }
 
     pub fn tile_count(&self) -> usize {
@@ -1781,22 +2015,25 @@ impl PaintedPath {
         let paint_index = paints.len() as u32;
         let curve_start = curves.len() as u32;
         paints.push(self.paint);
-        let by = self.moved.map(|by| by.0);
+        let (times, by) = (self.times, self.moved.map(|by| by.0));
+        let at = |place: Point<f32>| place.map(|own| own * times) + by;
         let own = self.tiles.curves().iter();
-        // The others are the curve's shape, wherever that is.
         curves.extend(own.map(|curve| PathCurve {
-            p0: curve.p0 + by,
-            p1: curve.p1 + by,
+            p0: at(curve.p0),
+            p1: at(curve.p1),
+            // These are the curve's shape, wherever that is.
+            a: curve.a.map(|own| own * times),
+            b: curve.b.map(|own| own * times),
             ..*curve
         }));
         tiles.extend(self.tiles.tiles().iter().map(|tile| PathTile {
             paint: paint_index,
             curve_start: curve_start + tile.curve_start,
-            top_left: tile.top_left + by,
-            bottom_right: tile.bottom_right + by,
-            reference: tile.reference + by,
-            curves_top_left: tile.curves_top_left + by,
-            curves_bottom_right: tile.curves_bottom_right + by,
+            top_left: at(tile.top_left),
+            bottom_right: at(tile.bottom_right),
+            reference: at(tile.reference),
+            curves_top_left: at(tile.curves_top_left),
+            curves_bottom_right: at(tile.curves_bottom_right),
             ..*tile
         }));
     }
@@ -1868,6 +2105,59 @@ mod tests {
             .to(Transformation::scale(size(3., 3.)));
         let lies = bounds.map(|side| crate::px(side.0));
         (sprite, SpriteAnimation::new(moves, lies, 1., Instant::now()))
+    }
+
+    /// A mark that moves in what is scaled stays where that shows it, also as it is drawn as it was.
+    #[test]
+    fn a_mark_moves_within_the_scale_it_is_in() {
+        let at = |x: f32, y: f32| point(ScaledPixels(x), ScaledPixels(y));
+        let half = ElementScale::around(at(20., 0.), 0.5);
+        assert_eq!(half.moved(at(8., 2.)).point(at(48., 42.)), at(38., 22.));
+        let mut scene = Scene::default();
+        let (sprite, animation) = pulse(at(40., 40.));
+        scene.element_scale = Some(half);
+        scene.insert_animated_sprite(sprite, animation);
+        scene.element_scale = None;
+        scene.finish();
+        // Half of its second on it is twice as large, around its middle, which shows at 32.5, 22.5.
+        let lies = |scene: &mut Scene| {
+            scene.advance_animations(Duration::from_millis(500));
+            let sprite = scene.monochrome_sprites[0];
+            transformed(sprite.bounds, &sprite.transformation)
+        };
+        let due = |left: f32, top: f32| {
+            let side = ScaledPixels(10.);
+            Bounds::new(at(left, top), size(side, side))
+        };
+        let near = |one: Bounds<ScaledPixels>, other: Bounds<ScaledPixels>| {
+            let corner = one.origin - other.origin;
+            let far = (one.size.width - other.size.width).0.abs();
+            corner.x.0.abs() < 0.01 && corner.y.0.abs() < 0.01 && far < 0.01
+        };
+        assert!(near(lies(&mut scene), due(27.5, 17.5)));
+        let whole = 0..scene.paint_operations.len();
+        let clip = Bounds::new(
+            Point::default(),
+            size(ScaledPixels(100.), ScaledPixels(100.)),
+        );
+        let mut next = Scene::default();
+        let by = at(3., 4.);
+        next.replay_seen(whole, &scene, Seen::Moved(SceneMove { by, clip }), None);
+        next.finish();
+        assert!(near(lies(&mut next), due(30.5, 21.5)));
+        // Seen at another size as it was drawn, it goes on where that shows it.
+        let twice = ElementScale::around(at(10., 10.), 2.);
+        let mut seen = Scene::default();
+        seen.replay_seen(
+            0..scene.paint_operations.len(),
+            &scene,
+            Seen::Stretched(twice, clip),
+            None,
+        );
+        seen.finish();
+        let shown = lies(&mut seen);
+        let larger = Bounds::new(at(45., 25.), size(ScaledPixels(20.), ScaledPixels(20.)));
+        assert!(near(shown, larger), "{shown:?}");
     }
 
     #[test]

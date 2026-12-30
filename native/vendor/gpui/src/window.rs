@@ -2,6 +2,7 @@
 use crate::DebugFrameOverlayMode;
 #[cfg(any(feature = "inspector", debug_assertions))]
 use crate::Inspector;
+use crate::element_scale::ElementScale;
 #[cfg(feature = "profiler")]
 use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
@@ -14,18 +15,19 @@ use crate::{
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseDownEvent, MouseEvent, MouseMoveEvent,
-    MouseUpEvent, MovingPart, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
-    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SceneMove,
-    SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
-    SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseDownEvent, MouseEvent,
+    MouseMoveEvent, MouseUpEvent, MovingPart, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
+    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, SceneMove, Seen, Shadow,
+    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
+    SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabStopMap, Task,
+    TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
+    TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
+    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
+    prelude::*, px, rems, size, transparent_black,
 };
 use crate::{ExternalImages, ExternalOffer, ExternalText};
 
@@ -387,7 +389,7 @@ const BEYOND: Pixels = px(65536.);
 pub(crate) struct Slide {
     pub(crate) by: Point<Pixels>,
     pub(crate) clip: ContentMask<Pixels>,
-    scene: SceneMove,
+    pub(crate) scene: SceneMove,
 }
 
 /// Whether a window draw is currently in progress on this thread.
@@ -1771,7 +1773,7 @@ pub struct Window {
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
     /// When the one clock began that all that moves goes by, the app's own.
-    animation_epoch: Instant,
+    pub(crate) animation_epoch: Instant,
     /// What of the rendered scene its animations move in, once that was looked for, if that can be
     /// drawn alone.
     moving_part: Option<Option<MovingPart>>,
@@ -3746,7 +3748,10 @@ impl Window {
         let whole = self
             .platform_window
             .render_to_image(&self.rendered_frame.scene)?;
-        let differ = alone.pixels().zip(whole.pixels()).filter(|(a, b)| a != b);
+        // A blend is rounded to the next step of a color, up or down.
+        let differs = |one: &u8, other: &u8| one.abs_diff(*other) > 1;
+        let differ = alone.pixels().zip(whole.pixels());
+        let differ = differ.filter(|(a, b)| a.0.iter().zip(&b.0).any(|(a, b)| differs(a, b)));
         Ok(Some(differ.count()))
     }
 
@@ -3959,8 +3964,12 @@ impl Window {
     /// GPUI's own elements. It should only be called while an element paints.
     #[cfg(any(test, feature = "test-support"))]
     pub fn note_drawn_text(&mut self, text: impl Into<String>, bounds: Bounds<Pixels>) {
-        let clip = self.slide_clip.as_ref().map(|clip| clip.bounds);
-        let masks = [Some(self.content_mask().bounds), clip];
+        // Where it shows, which is not where it was laid out in what is scaled.
+        let scale = self.next_frame.scene.element_scale;
+        let shown = |bounds| scale.map_or(bounds, |scale| scale.shows(bounds, self.scale_factor()));
+        let clip = self.slide_clip.as_ref().map(|clip| shown(clip.bounds));
+        let (bounds, mask) = (shown(bounds), shown(self.content_mask().bounds));
+        let masks = [Some(mask), clip];
         self.next_frame.drawn_texts.push(DrawnText {
             text: text.into(),
             bounds,
@@ -5274,7 +5283,7 @@ impl Window {
                 });
                 deferred_draw.accessed_entities.extend(accessed_entities);
             } else {
-                self.reuse_paint(deferred_draw.paint_range.clone(), None, false);
+                self.reuse_paint(deferred_draw.paint_range.clone(), None, None, false);
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
@@ -5313,18 +5322,41 @@ impl Window {
             return draw(self);
         }
         let clip = self.content_mask();
-        let scene_clip = self.snapped_content_mask().bounds;
+        let scene_clip = self.scene_clip();
         let own = ContentMask {
             bounds: bounds.dilate(BEYOND),
         };
         let masks = mem::replace(&mut self.content_mask_stack, vec![own]);
+        let scale = self.next_frame.scene.element_scale;
+        self.next_frame.scene.element_scale = scale.map(ElementScale::whole);
         self.slide_clip = Some(clip);
         self.next_frame.scene.clip = Some(scene_clip);
         let drawn = draw(self);
         self.next_frame.scene.clip = None;
         self.slide_clip = None;
+        self.next_frame.scene.element_scale = scale;
         self.content_mask_stack = masks;
         drawn
+    }
+
+    /// Where what is painted now shows, in pixels of the display: what clips it, as large and where what it is in is
+    /// seen.
+    fn scene_clip(&self) -> Bounds<ScaledPixels> {
+        let own = self.snapped_content_mask();
+        let scale = self.next_frame.scene.element_scale;
+        scale.map_or(own.bounds, |scale| scale.mask(own).bounds)
+    }
+
+    /// As far as what is painted now shows, in pixels of the display: within one that is drawn whole as far as that
+    /// does.
+    pub(crate) fn shown_in(&self) -> Bounds<ScaledPixels> {
+        let clip = self.next_frame.scene.clip;
+        clip.unwrap_or_else(|| self.scene_clip())
+    }
+
+    /// What what is painted now is scaled by, if anything.
+    pub(crate) fn element_scale(&self) -> Option<ElementScale> {
+        self.next_frame.scene.element_scale
     }
 
     /// Whether what is drawn now is of a view that slides, within which none does by itself.
@@ -5398,6 +5430,12 @@ impl Window {
             self.slid_in_sight.push(view);
             self.wait_for_rest();
         }
+    }
+
+    /// Whether something that slid is to be drawn anew once all of it rests.
+    #[cfg(test)]
+    pub(crate) fn waits_for_rest(&self) -> bool {
+        self.slid_waits
     }
 
     fn wait_for_rest(&mut self) {
@@ -5587,14 +5625,17 @@ impl Window {
         }
     }
 
-    /// Takes over what was painted within `range` of the frame before, moved where it slid. Where it
+    /// Takes over what was painted within `range` of the frame before, moved where it slid, or changed to
+    /// what it is `stretched` by where what it is in is seen at another size or from elsewhere. Where it
     /// is `cut` it comes out as if it was painted within the content mask of now.
     pub(crate) fn reuse_paint(
         &mut self,
         range: Range<PaintIndex>,
         slide: Option<&Slide>,
+        stretched: Option<ElementScale>,
         is_cut: bool,
     ) {
+        let within = self.shown_in();
         let cut = is_cut.then(|| (self.content_mask(), self.snapped_content_mask().bounds));
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
@@ -5611,7 +5652,13 @@ impl Window {
             [range.start.drawn_texts_index..range.end.drawn_texts_index]
         {
             let mut text = text.clone();
-            if let Some(slide) = slide {
+            if let Some(to) = stretched {
+                let scale_factor = self.scale_factor;
+                text.bounds = to.shows(text.bounds, scale_factor);
+                let [own, clip] = &mut text.masks;
+                *own = own.map(|own| to.shows(own, scale_factor));
+                *clip = clip.map(|_| within.map(|side| px(side.0 / scale_factor)));
+            } else if let Some(slide) = slide {
                 text.bounds.origin += slide.by;
                 if let [Some(own), clip] = &mut text.masks {
                     own.origin += slide.by;
@@ -5654,10 +5701,15 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay_moved(
+        let seen = match (stretched, slide) {
+            (Some(to), _) => Seen::Stretched(to, within),
+            (None, Some(slide)) => Seen::Moved(slide.scene),
+            (None, None) => Seen::AsItWas,
+        };
+        self.next_frame.scene.replay_seen(
             range.start.scene_index..range.end.scene_index,
             &self.rendered_frame.scene,
-            slide.map(|slide| slide.scene),
+            seen,
             cut.map(|(_, cut)| cut),
         );
         self.next_frame.painted_images.extend_from_slice(
@@ -5777,7 +5829,9 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Paints each thing `f` paints as faint as `opacity` has it, by itself. Where none of them lies over another
+    /// this comes to what [`Self::with_group_opacity`] does, which has the frame drawn in parts.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -6627,25 +6681,28 @@ impl Window {
             if let Some(scale) = scale {
                 content_mask = scale.mask(content_mask);
             }
+            // In a light it has the color of its place there.
+            let (light, lit) = self.next_frame.scene.lit(&bounds);
+            let color = lit.unwrap_or_else(|| color.opacity(element_opacity));
 
             self.without_scale(|window| {
                 if subpixel_rendering {
                     window.next_frame.scene.insert_primitive(SubpixelSprite {
                         order: 0,
-                        pad: 0,
+                        animation: light,
                         bounds,
                         content_mask,
-                        color: color.opacity(element_opacity),
+                        color,
                         tile,
                         transformation: TransformationMatrix::unit(),
                     });
                 } else {
                     window.next_frame.scene.insert_primitive(MonochromeSprite {
                         order: 0,
-                        animation: SpriteAnimationId::NONE,
+                        animation: light,
                         bounds,
                         content_mask,
-                        color: color.opacity(element_opacity),
+                        color,
                         tile,
                         transformation: TransformationMatrix::unit(),
                     });
@@ -6811,6 +6868,50 @@ impl Window {
             });
             Ok(Some((params.size, draw(params.size, room))))
         })
+    }
+
+    /// As [`Self::paint_mask`], for one of so many `dots` that is spread over `bounds`: what is so even
+    /// that this does not show, as a light that fades is, takes one small mask however large it is drawn.
+    pub fn paint_spread_mask(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        key: SharedString,
+        dots: Size<DevicePixels>,
+        moves: Option<crate::TimedTransformation>,
+        color: Hsla,
+        draw: &mut dyn FnMut() -> Vec<u8>,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+        let params = RenderSvgParams {
+            path: key,
+            size: dots,
+            room: None,
+        };
+        let known = self
+            .sprite_atlas
+            .get_or_insert_with(params.into(), &mut || Ok(Some((dots, Cow::Owned(draw())))))?;
+        let Some(tile) = known else {
+            return Ok(());
+        };
+        let sprite = MonochromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::STILL_ICON,
+            bounds: self.snap_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            color: color.opacity(self.element_opacity()),
+            tile,
+            transformation: TransformationMatrix::unit(),
+        };
+        let (scale_factor, epoch) = (self.scale_factor(), self.animation_epoch);
+        let scene = &mut self.next_frame.scene;
+        match moves {
+            Some(moves) => {
+                let moves = SpriteAnimation::new(moves, bounds, scale_factor, epoch);
+                scene.insert_animated_sprite(sprite, moves);
+            }
+            None => scene.insert_primitive(sprite),
+        }
+        Ok(())
     }
 
     #[allow(clippy::type_complexity)]

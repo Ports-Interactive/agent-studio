@@ -156,14 +156,52 @@ fn it_lists_the_workflows_it_started_with_their_chats(cx: &mut TestAppContext) {
     );
 }
 
+/// `reply` with these sub-agents.
+fn with(mut reply: Value, provider: &str, agents: Value) -> Value {
+    reply["blocks"] = json!([{ "type": "activity", "text": "Agents", "tool": {
+        "id": format!("{provider}:agents"), "revision": 1, "category": "agent",
+        "name": "Agents", "status": "complete", "agents": agents } }]);
+    reply
+}
+
+/// The chat these replies are of.
+fn of(messages: Value) -> Chat {
+    let saved: Saved = serde_json::from_value(chat("mine", messages, None)).unwrap();
+    let mut chat = Chat::default();
+    chat.take(saved.into(), |_| false);
+    chat
+}
+
+/// The page of a sub-agent stands beside its row, and says Thinking once its call ended: the row does
+/// not have that call run on.
+#[test]
+fn a_call_of_a_sub_agent_that_ended_is_told_as_done() {
+    let chat = |reply_is: &str, call_is: &str| {
+        let agents = json!([{ "id": "tests", "name": "Test", "status": "running" }]);
+        let mut reply = with(reply(10, reply_is), "claude", agents);
+        let calls = reply["blocks"].as_array_mut().unwrap();
+        calls.push(json!({ "type": "activity", "text": "Command", "tool": {
+            "id": "claude:call", "parentId": "tests", "revision": 1, "category": "tool",
+            "name": "Bash", "operation": "command", "commandRun": true,
+            "command": "cargo test", "status": call_is } }));
+        of(json!([reply]))
+    };
+    let row = |call_is: &str| sub_agents(&chat("running", call_is))[0].says.to_string();
+    assert_eq!(row("running"), "Running cargo test");
+    assert_eq!(row("complete"), "Ran cargo test");
+    assert_eq!(row("error"), "Command cargo test");
+    // One of a reply that ended works on where a reply that runs took that one over.
+    let does = |call_is: &str| {
+        let chat = chat("complete", call_is);
+        let (_, agent) = agents_of(&chat.messages[0]).next().unwrap();
+        work::agent_does(&chat.messages[0], agent).unwrap()
+    };
+    assert_eq!(does("running"), "Running cargo test");
+    assert_eq!(does("complete"), "Ran cargo test");
+}
+
 #[test]
 fn it_lists_the_sub_agents_of_all_its_replies() {
-    let with = |mut reply: Value, provider: &str, agents: Value| {
-        reply["blocks"] = json!([{ "type": "activity", "text": "Agents", "tool": {
-            "id": format!("{provider}:agents"), "revision": 1, "category": "agent",
-            "name": "Agents", "status": "complete", "agents": agents } }]);
-        reply
-    };
     let mut first = with(
         reply(1, "complete"),
         "claude",
@@ -180,12 +218,6 @@ fn it_lists_the_sub_agents_of_all_its_replies() {
             { "id": "stopped", "name": "Stopped", "status": "cancelled" },
         ]),
     );
-    let of = |messages: Value| {
-        let saved: Saved = serde_json::from_value(chat("mine", messages, None)).unwrap();
-        let mut chat = Chat::default();
-        chat.take(saved.into(), |_| false);
-        chat
-    };
     let mut agents = sub_agents(&of(json!([first, later])));
     agents.sort_by(newest);
     let stands: Vec<(bool, String, String)> = agents
@@ -193,9 +225,9 @@ fn it_lists_the_sub_agents_of_all_its_replies() {
         .map(|one| (one.on, one.what.key().to_string(), one.says.to_string()))
         .collect();
     let own = |on: bool, key: &str, says: &str| (on, format!("crew/agent:{key}"), says.to_owned());
-    assert_eq!(stands[0], own(true, "reply-10:runs", "Working"));
+    assert_eq!(stands[0], own(true, "runs", "Working"));
     // The first line of what it found, without its marks.
-    assert_eq!(stands[2], own(false, "reply-1:reads", "Two harbours"));
+    assert_eq!(stands[2], own(false, "reads", "Two harbours"));
     assert_eq!(agents[2].at, Some(at(4)));
     let (mark, model, account) = agents[2].uses.clone().unwrap();
     assert_eq!(

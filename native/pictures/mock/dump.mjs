@@ -15,6 +15,11 @@ import * as prints from './prints.mjs';
 /** Shows a chat of what replies show of each kind. */
 const kind = (id) => `(${kinds})();openChat("${id}",{focus:false})`;
 
+/** Shows the page of a sub-agent, by the name its chat's agent gave it. */
+const helper = (name) => `openAgent(chatOf('tide').crew.find((h) => h.name === ${JSON.stringify(name)}).id)`;
+/** Opens the menu behind `button`, once it is there. */
+const opens = (button) => `setTimeout(()=>mount.querySelector(${JSON.stringify(button)}).click(),150)`;
+
 /** More chats in tabs of their own than have room above the page. */
 const MANY = 'for(const id of ["week","map","forecast","icon","offline","last","export","readings","radio","photos"]){openChat(id,{tab:true,focus:false});drawNow()}openChat("forecast",{focus:false})';
 
@@ -87,7 +92,16 @@ export const PLACES = {
   'tile-time': 'showTab("work",{kind:"time"})',
   'tile-context': 'showTab("work",{kind:"context"})',
   'tile-limits': 'showTab("work",{kind:"limits"})',
-  agent: 'showTab("work",{kind:"agent",id:chatOf().crew.find((h)=>h.name==="Gaps in the wind").id})',
+  agent: helper('Gaps in the wind'),
+  agentmenu: `${helper('Gaps in the wind')};${opens('.main > .head [aria-label="More"]')}`,
+  crewmenu: `${helper('Gaps in the wind')};${opens('.whose-steps .quiet')}`,
+  agenttold: `${helper('Gaps in the wind')};chatOf().log[0].parts.splice(2,0,mine("Only from May on."));chatOf().told.push({id:"t",text:"Leave out the hours before sunrise.",images:[]});draw()`,
+  agentover: helper('Heights against the table'),
+  agentwith: `${helper('Heights against the table')};chatOf().passing.push({id:"t",text:"Does that hold at spring tide?"});draw()`,
+  agenttyped: `${helper('Heights against the table')};chatOf().typed="Does that hold at spring tide?";draw()`,
+  agenttabs: `${helper('Gaps in the wind')};S.tabs[0].used=true;for(const id of ["forecast","review","icon","offline","last","export"]){openChat(id,{tab:true,focus:false});drawNow()}`,
+  agentpassed: '{const c=chatOf("tide"),h=c.crew.find((x)=>x.name==="Heights against the table");put(c,mine("Does that hold at spring tide?",{by:`About ${h.name}`,icon:"bot"}));put(c,{k:"mail",id:"l",way:"out",with:h.id,text:"Compare at spring tide too"});draw()}',
+  subchat: 'openChat("review",{focus:false})',
   crew: 'S.shown["crew"+chatOf().id]=true;draw()',
   page: 'showTab("results",{kind:"result",id:"notes"})',
   source: 'showTab("results",{kind:"result",id:"notes",view:"source"})',

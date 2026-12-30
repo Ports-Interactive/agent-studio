@@ -916,6 +916,41 @@ describe('real HTTP relay', () => {
     await f.call('PUT', `jobs/${job.id}`, { status: 'complete', events: [], result: made }, f.target);
     expect((await f.call('GET', `jobs/${job.id}`)).body.result).toEqual(made);
   });
+  it('takes what is written to a sub-agent to the computer that says it takes that', async () => {
+    const f = await fixture();
+    const peers = await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, subAgents: true, connections: [], running: [] },
+      f.target,
+    );
+    expect(
+      peers.body.find((p: { environmentId: string }) => p.environmentId === f.target).subAgents,
+    ).toBe(true);
+    const chat = { conversationId: crypto.randomUUID(), connectionId: crypto.randomUUID() };
+    const told = { id: crypto.randomUUID(), text: 'Look at the ebb too' };
+    const job = (method: string, args: object) => ({
+      id: crypto.randomUUID(),
+      source: f.source,
+      target: f.target,
+      method,
+      args: { ...chat, agent: 'a1', ...args },
+    });
+    const back = { runId: crypto.randomUUID(), id: told.id };
+    for (const refused of [
+      job('tellAgent', { words: { ...told, text: ' ' } }),
+      job('tellAgent', { words: { ...told, id: 'every-message' } }),
+      job('tellAgent', { words: told, agent: '' }),
+      job('tellAgent', { words: { ...told, path: '/etc' } }),
+      job('untellAgent', { id: told.id }),
+      job('untellAgent', { ...back, text: 'Other words' }),
+    ])
+      expect((await f.call('POST', 'jobs', refused)).status).toBe(400);
+    const asked = [job('tellAgent', { words: told }), job('untellAgent', back)];
+    for (const own of asked) expect((await f.call('POST', 'jobs', own)).status).toBe(200);
+    const taken = (await f.call('GET', 'jobs', undefined, f.target)).body;
+    expect(taken.map((own: { args: object }) => own.args)).toEqual(asked.map((own) => own.args));
+  });
   it("routes questions about a chat's pull requests, files and memories, and refuses what is none", async () => {
     const f = await fixture();
     await f.call(

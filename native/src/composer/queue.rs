@@ -8,7 +8,7 @@ use super::{drafts::saved::Content, images::Attached};
 use crate::{
     format::{self, Millis},
     model::{
-        Mention, Message, SkillReference, new_id,
+        About, Mention, Message, SkillReference, new_id,
         settings::{QueuedMessage, Settings},
     },
 };
@@ -28,6 +28,8 @@ pub struct Waiting {
     pub mentions: Vec<Mention>,
     /// The account the mentions were chosen for.
     pub connection: Option<SharedString>,
+    /// The sub-agent it is about, on whose page it was written.
+    pub about: Option<About>,
     /// The installation of the device that queues it.
     pub from: SharedString,
 }
@@ -66,6 +68,9 @@ pub fn add(list: &mut Vec<Value>, message: Waiting, now: Millis) {
         if let Some(connection) = message.connection {
             queued["mentionConnectionId"] = json!(connection);
         }
+    }
+    if let Some(about) = message.about {
+        queued["about"] = json!(about);
     }
     list.push(queued);
     // The order every device keeps them in.
@@ -133,6 +138,8 @@ pub struct Returning {
     pub mentions: Vec<Mention>,
     /// The account the mentions were chosen for.
     pub connection: Option<SharedString>,
+    /// The sub-agent a queued one is about.
+    pub about: Option<About>,
 }
 
 impl Returning {
@@ -142,6 +149,7 @@ impl Returning {
             images: message.images.iter().filter_map(Attached::again).collect(),
             mentions: message.mentions.clone(),
             connection: message.mention_connection_id.clone(),
+            about: message.about.clone(),
         }
     }
 
@@ -166,6 +174,7 @@ impl Returning {
             images: message.images.iter().filter_map(Attached::again).collect(),
             mentions: message.mentions.clone(),
             connection: settings.and_then(|settings| settings.connection_id.clone()),
+            about: None,
         }
     }
 }

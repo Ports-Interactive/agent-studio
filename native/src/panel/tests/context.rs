@@ -1529,6 +1529,21 @@ fn the_line_it_compacts_at_is_dragged(cx: &mut TestAppContext) {
     assert!(size(&mut desk).is_some());
     desk.drags("context/limit", [0., 30.]);
     assert_eq!(size(&mut desk), None);
+    // Beside the page of a sub-agent it is its chat's all the same.
+    desk.goes(Place::Agent {
+        chat: "first".into(),
+        id: "anyone".into(),
+    });
+    desk.drags("context/limit", [0., -42.]);
+    desk.goes_to("first");
+    assert_eq!(size(&mut desk), Some(600_000));
+    // One that a workflow's run started is compacted where that says.
+    assert!(desk.is_shown("compact-now") && desk.is_shown("compact/automatic"));
+    desk.is_of_a_run("first");
+    for act in ["context/limit", "compact-now", "compact/automatic"] {
+        assert!(!desk.is_shown(act), "{act}");
+    }
+    desk.is_seen("Compacts at 567K");
 }
 
 /// Prints how long a frame of it takes over a real chat: `REAL_CHAT` names its saved file, and `REAL_HISTORY` what

@@ -147,12 +147,12 @@ const Alerts = () => html`<div class="alerts" role="status">${S.alerts.map((a) =
 const sideGrip = () => html`<${Grip} of="sidebar" at=${() => (own.side.kind === 'rail' ? 52 : own.side.width)} low=${52} high=${() => Math.min(560, S.w * 0.5)} first=${DEFAULT.side.width} flip=${own.side.at === 'right'} put=${(v) => drift((c) => { if (v < 150) c.side.kind = 'rail'; else { c.side.kind = 'list'; c.side.width = Math.max(200, Math.round(v)); } })} />`;
 /** Pulled far enough to the side it closes, and opens again on the way back. */
 function panelGrip() {
-  const p = panelOf(chatOf()), shut = (low) => (v) => { const out = v < low; if (p.open === out) { p.open = !out; draw(); } return out; };
+  const p = panelOf(), shut = (low) => (v) => { const out = v < low; if (p.open === out) { p.open = !out; draw(); } return out; };
   return own.panel.at === 'bottom' ? html`<${Grip} of=${hasMade() ? 'artifact' : 'side panel'} side="y" flip at=${() => sizeIn(own).high} low=${120} high=${() => S.h * 0.75} first=${DEFAULT.panel.high} shut=${shut(100)} put=${(v) => drift((o) => { sizeIn(o).high = v; })} />` : html`<${RightGrip} shut=${shut(190)} />`;
 }
 const widened = new WeakMap(), withRight = (v, w, h) => { const had = widened.get(v); if (had?.w === w && had.h === h) return had.v; const out = { ...v, '--panel-w': w + 'px', '--panel-h': h + 'px' }; widened.set(v, { w, h, v: out }); return out; };
 function App() {
-  const phone = S.w < 640, slim = S.w < 900, View = PAGES[S.page] || Chat, v = withRight(varsOf(cfg), rightWide(), sizeIn(cfg).high), c = chatOf();
+  const phone = S.w < 640, slim = S.w < 900, View = PAGES[S.page] || Chat, v = withRight(varsOf(cfg), rightWide(), sizeIn(cfg).high), c = chatOf(S.chat);
   const panel = S.page === 'chat' && c && !c.runs && (slim ? S.sheet : panelOf(c).open && rightFits()), side = phone ? !S.deep : S.drawer || cfg.side.kind !== 'hidden';
   // Customize leaves the window as it is. Only with the picker on does a press choose a part instead of doing what it does.
   const taken = (e) => S.picking && !e.target.closest('.studio') && (e.preventDefault(), e.stopPropagation(), true), pressed = (e) => { if (taken(e)) { const el = e.target.closest('[data-part]'); if (el) choosePart(el.dataset.part); } };

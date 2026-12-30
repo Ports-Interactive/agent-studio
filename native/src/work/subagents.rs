@@ -1,9 +1,9 @@
-//! The sub-agents of a reply (src/lib/subagents.ts): what each runs on, does now and came to, those
-//! a running reply waits for that replies it took over started, and what a sub-agent said and did
-//! as a conversation of its own.
+//! The sub-agents of a reply (src/lib/subagents.ts): what each runs on, does now and came to, and those
+//! a running reply waits for that replies it took over started. What a sub-agent said and did as a
+//! conversation of its own is in within.rs.
 use super::{
     outcome::is_background,
-    timeline::{Calls, Entry, Group, NESTED, Timeline, tool_at},
+    timeline::{Timeline, tool_at},
 };
 use crate::model::{ActivityStatus, Agent, Message, Status, Tool};
 use agent_studio_core::sends::places;
@@ -89,7 +89,9 @@ pub fn is_interrupted(agent: &Agent) -> bool {
 /// the sub-agent's own last message.
 pub fn result(agent: &Agent) -> Option<String> {
     let result = agent.result.as_ref()?.trim();
-    if result.is_empty() {
+    // Claude Code tells of one that was stopped by its name alone.
+    let named = agent.status == ActivityStatus::Cancelled && result == agent.name.trim();
+    if result.is_empty() || named {
         return None;
     }
     if result.starts_with("<persisted-output>") || result.starts_with("<truncated-output>") {
@@ -148,83 +150,6 @@ pub fn nested(holder: &Tool, agent: &Agent) -> Option<Tool> {
         agents,
         ..holder.clone()
     })
-}
-
-/// What a sub-agent said and did, in groups as a reply's work is (`subagentTimeline`): its messages
-/// among its own calls in the order they came, then the sub-agents it started. Messages saved
-/// before their place was recorded follow the calls. Once it finished, the closing messages that
-/// its result repeats are left to the result. `calls` are its own, by their blocks, and `named`
-/// says what each is called.
-pub fn conversation(
-    found: Found,
-    calls: &[usize],
-    named: impl Fn(usize) -> SharedString,
-    result: Option<&str>,
-) -> Vec<Group> {
-    let Found { holder, agent } = found;
-    let place = |after: Option<u64>| {
-        let after = after.map_or(calls.len(), |after| after as usize);
-        after.min(calls.len())
-    };
-    let messages = agent.messages.as_deref().unwrap_or_default();
-    let mut said: Vec<(usize, usize)> = messages
-        .iter()
-        .enumerate()
-        .filter(|(_, message)| !message.text.trim().is_empty())
-        .map(|(at, message)| (place(message.after), at))
-        .collect();
-    said.sort_unstable();
-    let result = result.map(str::trim).filter(|result| !result.is_empty());
-    let repeated = |(after, at): &(usize, usize)| {
-        let text = messages[*at].text.trim();
-        *after >= calls.len() && result.is_some_and(|result| result.contains(text))
-    };
-    while said.last().is_some_and(repeated) {
-        said.pop();
-    }
-    let mut groups: Vec<Group> = Vec::new();
-    let say = |groups: &mut Vec<Group>, at: usize| {
-        let key = format!("progress:message:{}", messages[at].id).into();
-        let (entry, stamp) = (Entry::Said(at), messages[at].text.len() as u64);
-        groups.push(Group { key, entry, stamp });
-    };
-    let call = |groups: &mut Vec<Group>, at: usize| {
-        if let Some(Group {
-            entry: Entry::Calls(group),
-            ..
-        }) = groups.last_mut()
-        {
-            group.all.push(at);
-            group.shown.push(at);
-            return;
-        }
-        let key = match at {
-            NESTED => "tools:nested".into(),
-            at => format!("tools:{}", named(at)).into(),
-        };
-        let entry = Entry::Calls(Calls {
-            all: vec![at],
-            shown: vec![at],
-        });
-        groups.push(Group {
-            key,
-            entry,
-            stamp: 0,
-        });
-    };
-    let mut said = said.into_iter().peekable();
-    for (index, at) in calls.iter().enumerate() {
-        while let Some((_, message)) = said.next_if(|(after, _)| *after <= index) {
-            say(&mut groups, message);
-        }
-        call(&mut groups, *at);
-    }
-    said.for_each(|(_, message)| say(&mut groups, message));
-    let mut agents = holder.agents.iter();
-    if agents.any(|other| other.parent_id.as_ref() == Some(&agent.id)) {
-        call(&mut groups, NESTED);
-    }
-    groups
 }
 
 /// A sub-agent at work, as the footer of the reply that waits for it lists it.
@@ -287,17 +212,18 @@ pub fn taken_over<'a>(messages: &'a [Message], id: &str) -> Vec<&'a Message> {
     chain
 }
 
-/// Whether a later reply that runs took the reply `id` over: its sub-agents and its background
-/// work go on for that one.
+/// The replies a later one that runs took over: their sub-agents and their background work go on for
+/// that one.
+pub fn carried(messages: &[Message]) -> HashSet<SharedString> {
+    let takes = |own: &&Message| own.is_reply() && own.is_running() && own.took_over.is_some();
+    let runs = messages.iter().filter(takes);
+    let carried = runs.flat_map(|reply| taken_over(messages, &reply.id));
+    carried.map(|earlier| earlier.id.clone()).collect()
+}
+
+/// Whether the reply `id` is one of those.
 pub fn is_carried(messages: &[Message], id: &str) -> bool {
-    let takes = |reply: &&Message| reply.is_reply() && reply.is_running();
-    let mut runs = messages.iter().rev().filter(takes);
-    runs.any(|reply| {
-        reply.took_over.is_some()
-            && taken_over(messages, &reply.id)
-                .iter()
-                .any(|earlier| earlier.id == id)
-    })
+    carried(messages).contains(id)
 }
 
 #[cfg(test)]
@@ -444,110 +370,6 @@ mod tests {
             ..second
         };
         assert!(ids(&[first, lagging, third], "third").is_empty());
-    }
-
-    /// What each group of a conversation shows: calls by their blocks, a message by its text.
-    fn shape(
-        agent: &Agent,
-        others: &[Agent],
-        calls: &[usize],
-        result: Option<&str>,
-    ) -> Vec<String> {
-        let mut agents = vec![agent.clone()];
-        agents.extend(others.iter().cloned());
-        let holder = holder(&agents);
-        let found = Found {
-            holder: &holder,
-            agent,
-        };
-        let named = |at: usize| at.to_string().into();
-        let groups = conversation(found, calls, named, result);
-        let named = groups.iter().map(|group| match &group.entry {
-            Entry::Calls(calls) => calls
-                .shown
-                .iter()
-                .map(|at| {
-                    if *at == NESTED {
-                        "nested".into()
-                    } else {
-                        at.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(","),
-            Entry::Said(at) => agent.messages.as_ref().unwrap()[*at].text.to_string(),
-            other => panic!("a sub-agent has no {other:?}"),
-        });
-        named.collect()
-    }
-
-    #[test]
-    fn messages_stand_among_the_calls_they_came_between() {
-        let messages = vec![
-            said("m1", "Looking at the files", Some(0)),
-            said("m2", "Found the entry point", Some(2)),
-            said("empty", "  ", Some(2)),
-            said("m3", "Checking one more", Some(3)),
-        ];
-        let reader = Agent {
-            messages: Some(messages),
-            ..agent(json!({}))
-        };
-        assert_eq!(
-            shape(&reader, &[], &[4, 6, 7], None),
-            [
-                "Looking at the files",
-                "4,6",
-                "Found the entry point",
-                "7",
-                "Checking one more"
-            ]
-        );
-        // A place past the calls that are here ends the conversation.
-        assert_eq!(
-            shape(&reader, &[], &[4], None),
-            [
-                "Looking at the files",
-                "4",
-                "Found the entry point",
-                "Checking one more"
-            ]
-        );
-        // Saved before their places were, they follow the calls.
-        let older = Agent {
-            messages: Some(vec![said("m1", "First", None), said("m2", "Second", None)]),
-            ..reader.clone()
-        };
-        assert_eq!(
-            shape(&older, &[], &[1, 2], None),
-            ["1,2", "First", "Second"]
-        );
-        let checker = agent(json!({ "id": "checker", "parentId": "reader" }));
-        let with = shape(&reader, std::slice::from_ref(&checker), &[4], None);
-        assert_eq!(with.last().unwrap(), "nested");
-        // What it started joins the calls before it.
-        assert_eq!(
-            shape(&agent(json!({})), &[checker], &[4], None),
-            ["4,nested"]
-        );
-    }
-
-    #[test]
-    fn closing_messages_are_left_to_the_result_that_repeats_them() {
-        let reader = Agent {
-            status: ActivityStatus::Complete,
-            messages: Some(vec![
-                said("m1", "Summary", Some(0)),
-                said("m2", "Part one", Some(1)),
-                said("m3", "Part two", Some(1)),
-            ]),
-            ..agent(json!({}))
-        };
-        let shape = |result| shape(&reader, &[], &[1], Some(result));
-        assert_eq!(shape("  Part one\n\nPart two  "), ["Summary", "1"]);
-        // What came before the last call stays, even where the result quotes it.
-        assert_eq!(shape("Summary"), ["Summary", "1", "Part one", "Part two"]);
-        assert_eq!(shape("Part two"), ["Summary", "1", "Part one"]);
     }
 
     #[test]

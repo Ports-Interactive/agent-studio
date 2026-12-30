@@ -80,6 +80,11 @@ function saved() {
   }
 }
 const last = (chat) => chat?.messages.at(-1);
+/** Whether the last reply of the chat `at` is over, which nothing tells while a save is under way. */
+const isOver = (at) => {
+  const reply = last(saved()[at]);
+  return reply && reply.status !== 'running';
+};
 const said = (message) =>
   message.blocks
     .filter((block) => block.type === 'markdown')
@@ -95,10 +100,12 @@ const ping = (at) => `\`ping -n ${PINGS} 127.0.0.${at}\``;
 const works = (word) =>
   `Run these three shell commands one after the other, each in a call of its own, in the foreground: ${ping(1)}, ${ping(2)} and ${ping(3)}. ` +
   `Then answer with exactly the word ${word}.`;
+// It is run with Bash, for PowerShell takes a path in quotes for a text. And it asks about PowerShell, since
+// the user's own rules may tell of this computer too, and of what helps there.
 const hangs = (word) =>
-  `Run the shell command \`"${powershell.replaceAll('\\', '/')}" -NoProfile -Command Get-Date\` once, in the foreground, with a timeout of 600000 milliseconds. ` +
+  `Run the shell command \`"${powershell.replaceAll('\\', '/')}" -NoProfile -Command Get-Date\` once with the Bash tool, in the foreground, with a timeout of 600000 milliseconds. ` +
   `If it was stopped or failed, do not run it or anything else again. Then answer with the word ${word}, ` +
-  'and after it with what you were told would help this computer, in a few words, or with NOTHING if nobody told you.';
+  'and after it with what you were told would have PowerShell start again, in a few words, or with NOTHING if nobody told you.';
 
 const { desktop, start, close } = stage(home, {
   PATH: [join(process.env.SystemRoot, 'System32'), process.env.SystemRoot, dirname(claude)].join(
@@ -151,12 +158,12 @@ try {
   pass('a chat whose app was ended stays in the list, and says at its end what stopped');
 
   await window.click('Button', 'Continue');
-  await until('It goes on', () => saved()[first].messages.length === 4, 30_000);
+  await until('It goes on', () => saved()[first]?.messages.length === 4, 30_000);
   const [, , after] = saved()[first].messages;
   assert.deepEqual(after.afterStop, { by: 'app' });
   assert.match(said(after), /Agent Studio stopped at .* and has started again since/);
   await shows('That it went on', /Went on after Agent Studio started again/);
-  await until('The answer', () => last(saved()[first]).status !== 'running', 180_000);
+  await until('The answer', () => isOver(first), 180_000);
   assert.equal(last(saved()[first]).status, 'complete');
   assert.match(said(last(saved()[first])), /Marimba/);
   await picture('went-on');
@@ -174,7 +181,7 @@ try {
   pass(`a command that waits for PowerShell is told of after ${found} seconds`);
 
   await window.click('Button', 'Stop the command');
-  await until('The end of its reply', () => last(saved()[waits]).status !== 'running', 90_000);
+  await until('The end of its reply', () => isOver(waits), 90_000);
   assert.equal(last(saved()[waits]).status, 'complete');
   const heard = said(last(saved()[waits]));
   console.log(`note - it answered: ${heard.replace(/\s+/g, ' ').slice(0, 300)}`);
@@ -223,7 +230,7 @@ try {
   await until('It goes on', () => saved()[saves].messages.length === 4, 30_000);
   // It hears the truth: a dry run restarts nothing.
   assert.match(said(saved()[saves].messages[2]), /did not come: it stayed on/);
-  await until('The answer', () => last(saved()[saves]).status !== 'running', 180_000);
+  await until('The answer', () => isOver(saves), 180_000);
   assert.match(said(last(saved()[saves])), /Balafon/);
   await picture('after');
   pass('after it that chat goes on from where it saved');

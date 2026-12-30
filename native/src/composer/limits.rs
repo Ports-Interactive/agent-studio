@@ -16,7 +16,7 @@ use gpui_kit::{App, Context};
 
 /// Leads to the limits: beside the chat the window shows, or on their page.
 pub(super) fn open(cx: &mut App) {
-    match cx.model().nav.read(cx).chat().is_some() {
+    match cx.model().nav.read(cx).of_chat().is_some() {
         true => frame::show_in_panel(Tab::Work, Some(At::new("limits")), cx),
         false => frame::go_usage("limits", cx),
     }
@@ -38,7 +38,8 @@ impl Composer {
         if matches!(how, Limits::Off | Limits::Ring) {
             return None;
         }
-        let standing = self.standing.as_ref()?;
+        // Those of the account are its chat's to tell.
+        let standing = self.standing.as_ref().filter(|own| own.talk.is_none())?;
         let settings = standing.settings.clone();
         let limits = usage::limits_of(&settings, own.fable == Fable::Always, cx);
         let all: Vec<Share> = self.context.clone().into_iter().chain(limits).collect();

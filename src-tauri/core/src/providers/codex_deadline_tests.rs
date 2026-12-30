@@ -8,6 +8,8 @@ use std::process::Stdio;
 const FIXTURE: &str = r#"
 $ErrorActionPreference = 'Stop'
 $persistent = Join-Path (Split-Path $PSCommandPath) 'persistent'
+# For a test that may read the file at any moment: Add-Content, where one does, fails or keeps it out.
+function Logs($file, $line) { [IO.File]::AppendAllText($file, $line + "`n") }
 function Item($method, $item) { [Console]::WriteLine('{"method":"' + $method + '","params":{"threadId":"fixture","turnId":"turn1","item":' + $item + '}}') }
 while ($null -ne ($line = [Console]::ReadLine())) {
     $request = $line | ConvertFrom-Json
@@ -75,7 +77,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         }
         'turn/start' {
             $efforts = Join-Path (Split-Path $PSCommandPath) 'efforts'
-            Add-Content -LiteralPath $efforts -Value ([string]$request.params.effort + '|' + [string]$request.params.collaborationMode.settings.reasoning_effort)
+            Logs $efforts ([string]$request.params.effort + '|' + [string]$request.params.collaborationMode.settings.reasoning_effort)
             $env:STUDIO_TEST_TURNS = [string]([int]$env:STUDIO_TEST_TURNS + 1)
             [Console]::WriteLine('{"id":' + $id + ',"result":{"turn":{"id":"turn' + $env:STUDIO_TEST_TURNS + '"}}}')
             $limit = Join-Path (Split-Path $PSCommandPath) 'limit'
@@ -153,11 +155,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             if (Test-Path -LiteralPath $persistent) {
                 $text = $request.params.input[0].text
                 if ($text -like '*"answer":"Refuse"*' -or $text -like '*Refuse this*') {
-                    Add-Content -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'refused') -Value 'refused'
+                    Logs (Join-Path (Split-Path $PSCommandPath) 'refused') 'refused'
                     [Console]::WriteLine('{"id":' + $id + ',"error":{"code":-32600,"message":"The turn takes no input now"}}')
                     continue
                 }
-                Add-Content -LiteralPath $persistent -Value ($text | ConvertTo-Json -Compress)
+                Logs $persistent ($text | ConvertTo-Json -Compress)
                 [Console]::WriteLine('{"id":' + $id + ',"result":{"turnId":"turn1"}}')
                 # Any message ends a rest at once. The first starts another, the second ends the turn.
                 $rests = @(Get-Content -LiteralPath $persistent).Count
@@ -167,7 +169,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 continue
             }
             $refuses = Join-Path (Split-Path $PSCommandPath) 'refuses'
-            if (Test-Path -LiteralPath $refuses) { Add-Content -LiteralPath $refuses -Value 'refused' }
+            if (Test-Path -LiteralPath $refuses) { Logs $refuses 'refused' }
             if ($request.params.input[0].text -eq 'Reject this' -or (Test-Path -LiteralPath $refuses)) {
                 [Console]::WriteLine('{"id":' + $id + ',"error":{"code":-32600,"message":"No active turn"}}')
             } else {

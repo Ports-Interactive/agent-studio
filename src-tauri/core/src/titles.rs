@@ -74,6 +74,7 @@ pub(crate) fn background_request(
         take_over: None,
         goal: None,
         review: None,
+        about: None,
         agent: Agent {
             fast_mode: None,
             fallback_model: None,

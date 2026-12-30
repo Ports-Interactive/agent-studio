@@ -591,7 +591,7 @@ fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAp
         model.nav.read_with(shown.cx, |nav, _| nav.place().clone())
     }
     assert_eq!(place(&mut shown), Place::Chat(id(212).into()));
-    click("of-chat", shown.cx);
+    click("whose/back", shown.cx);
     assert_eq!(place(&mut shown), Place::Chat(id(211).into()));
 }
 

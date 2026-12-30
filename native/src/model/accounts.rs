@@ -101,6 +101,9 @@ pub struct Presence {
     pub queues: bool,
     #[serde(default)]
     pub repositories: bool,
+    /// It takes what is written to a sub-agent of the chats it runs.
+    #[serde(default)]
+    pub sub_agents: bool,
     /// The chats of its own whose Monitors keep them at work.
     #[serde(default)]
     pub monitoring: Vec<SharedString>,

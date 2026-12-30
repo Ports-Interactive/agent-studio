@@ -8,7 +8,7 @@ use super::{
     tree::{Around, Leaf, around, leaf},
 };
 use crate::{
-    chat::Piece,
+    chat::{Piece, answer::artifacts},
     kit::{El, el, icon, many, nums, time, tokens},
     look::{
         HasLook,
@@ -31,7 +31,7 @@ use agent_studio_core::{
     restart::NOTICE,
 };
 use gpui_kit::{App, SharedString, Window};
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 /// How an entry is shown.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq)]
@@ -87,7 +87,7 @@ fn prints_on(lane: &Lane, what: &What, cx: &App) -> bool {
         return false;
     };
     let runs = lane.outcome(message, &last, cx) == Outcome::Running
-        && !outcome::waits(&last, lane.standing(message, cx));
+        && !outcome::waits(&last, message.status);
     last.command.is_some() && runs && lane.is_open(&opened(&first), cx)
 }
 
@@ -123,7 +123,7 @@ fn draw(
         What::Said(at) => {
             let text = said_text(lane, *at, cx);
             let words = markdown(lane.key(format_args!("said/{at}")), text);
-            let words = words.artifacts(artifacts(lane, cx));
+            let words = words.artifacts(artifacts(&lane.of, cx));
             let words = words.on_failure(work::failing);
             section.child(el("span")).child(el("div.prose").put(words))
         }
@@ -156,29 +156,12 @@ fn draw(
     }
 }
 
-/// What the agent said at the block `at`, or the sub-agent whose work it is.
+/// What the agent said at the block `at`.
 fn said_text(lane: &Lane, at: usize, cx: &App) -> SharedString {
-    let Some(message) = lane.message(cx) else {
-        return SharedString::default();
-    };
-    match &lane.agent {
-        Some(agent) => {
-            let found = work::subagents::find(message, agent);
-            let said = found.and_then(|found| found.agent.messages.as_ref()?.get(at));
-            said.map(|said| said.text.clone()).unwrap_or_default()
-        }
-        None => words(message, at),
-    }
-}
-
-/// How the pages in what an agent says show: a sub-agent's keep their code.
-fn artifacts(lane: &Lane, cx: &App) -> Artifacts {
-    let runs = lane.message(cx).is_some_and(|message| message.is_running());
-    match (&lane.agent, runs) {
-        (Some(_), _) => Artifacts::Code,
-        (None, true) => Artifacts::Writing,
-        (None, false) => Artifacts::Cards,
-    }
+    let message = lane.message(cx);
+    message
+        .map(|message| words(message, at))
+        .unwrap_or_default()
 }
 
 /// What a thought is open under, by its block.
@@ -356,11 +339,11 @@ fn steps(
         told.iter().map(|own| &own.tool),
     );
     let all: Vec<&Tool> = all.collect();
-    let started: usize = all.iter().map(|tool| tool.agents.len()).sum();
-    let head = match last.sort == Sort::Agents && started > 0 && !bad {
-        // Each says what it does below, and opens beside the chat.
-        true => el("p.en-sum").child(format!("Started {}", many(started, "agent", "agents"))),
-        false => {
+    let agents = began(lane, &all, cx).filter(|_| last.sort == Sort::Agents && !bad);
+    let head = match agents {
+        // Each says what it does below, and has a page of its own.
+        Some((verb, agents)) => el("p.en-sum").child(format!("{verb} {agents}")),
+        None => {
             let Some(message) = lane.message(cx) else {
                 return section;
             };
@@ -490,6 +473,32 @@ fn thought_row(lane: &Rc<Lane>, at: usize, cx: &App) -> El {
     el("li.call").child(button).children(words)
 }
 
+/// What calls did with the sub-agents they hold: one that a reply before this had already was woken again.
+fn began(lane: &Lane, all: &[&Tool], cx: &App) -> Option<(&'static str, String)> {
+    let agents: Vec<&str> = all
+        .iter()
+        .flat_map(|tool| tool.agents.iter().map(|agent| agent.id.as_ref()))
+        .collect();
+    if agents.is_empty() {
+        return None;
+    }
+    let messages = lane.of.chat.read(cx).messages.iter();
+    let before = messages.take_while(|own| own.id != lane.of.message);
+    let holders = before.flat_map(|own| own.tools().filter(|tool| !tool.agents.is_empty()));
+    let known = holders.flat_map(|tool| tool.agents.iter().map(|agent| agent.id.as_ref()));
+    let known: HashSet<&str> = known.collect();
+    let woken = agents.iter().filter(|id| known.contains(*id)).count();
+    let started = agents.len() - woken;
+    Some(match (started, woken) {
+        (0, _) => ("Woke", many(woken, "agent", "agents")),
+        (_, 0) => ("Started", many(started, "agent", "agents")),
+        _ => (
+            "Started",
+            format!("{}, woke {woken}", many(started, "agent", "agents")),
+        ),
+    })
+}
+
 /// A call of an open group.
 fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
     let name = opened(&told.tool);
@@ -500,19 +509,19 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
         Some(step::counts(edit.files.iter()))
     });
     let took = told.tool.own_elapsed().unwrap_or(0) as f64 / 1000.;
-    let helps = Some(told.tool.agents.len()).filter(|count| *count > 0);
+    let helps = began(lane, &[&told.tool], cx);
     let failed = told
         .score
         .as_ref()
         .map(|score| score.failed)
         .filter(|failed| *failed > 0);
-    let verb = match told.sort {
-        Sort::Agents if helps.is_some() => "Started".into(),
-        Sort::Test if told.score.is_some() => "Tested".into(),
+    let verb = match (told.sort, &helps) {
+        (Sort::Agents, Some((verb, _))) => (*verb).into(),
+        (Sort::Test, _) if told.score.is_some() => "Tested".into(),
         _ => told.verb(),
     };
     let what = match helps {
-        Some(count) => Some(many(count, "agent", "agents").into()),
+        Some((_, agents)) => Some(agents.into()),
         None => told.what(),
     };
     let bad = match failed {
@@ -551,7 +560,7 @@ fn said(lane: &Rc<Lane>, what: &What, cx: &mut App) -> Vec<Said> {
     };
     let calls = match what {
         What::Said(at) => {
-            let (text, artifacts) = (said_text(lane, *at, cx), artifacts(lane, cx));
+            let (text, artifacts) = (said_text(lane, *at, cx), artifacts(&lane.of, cx));
             return vec![Said::markdown(&text, artifacts, cx)];
         }
         What::Thought(at) => {

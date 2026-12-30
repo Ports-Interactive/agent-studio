@@ -40,7 +40,8 @@ const KIND = {
 };
 
 const CHATS = [];
-const chatOf = (id = S.chat) => CHATS.find((c) => c.id === id);
+/** A chat, or a sub-agent of one (subs.js). */
+const chatOf = (id = S.sub || S.chat) => CHATS.find((c) => c.id === id) || agentChat(id);
 const chats = () => CHATS.filter((c) => c.in === 'chats');
 const lit = (k) => chats().filter((c) => c.state === k && !c.under);
 const replyOf = (c) => c.log.findLast((x) => x.k === 'reply');
@@ -57,7 +58,7 @@ function alertOf(c, title, text, always) {
 }
 let sound;
 function chime() { try { sound ||= new AudioContext(); [[660, 0], [880, 0.13]].forEach(([f, at]) => { const o = sound.createOscillator(), g = sound.createGain(), t = sound.currentTime + at; o.frequency.value = f; o.type = 'sine'; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.09, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7); o.connect(g).connect(sound.destination); o.start(t); o.stop(t + 0.75); }); } catch {} }
-const watched = (c) => S.page === 'chat' && S.chat === c.id && S.deep && S.visible;
+const watched = (c) => S.page === 'chat' && (S.sub || S.chat) === c.id && S.deep && S.visible;
 
 // ---------- a chat ----------
 /** A chat with everything the window asks of it. */
@@ -255,5 +256,5 @@ const lastLine = (c) => c.last || replyOf(c)?.parts.findLast?.((p) => p.k === 's
 const stepAt = (c) => { const s = c.steps; if (!s) return null; const i = s.findIndex((x) => x[1] === 'now'); return [i < 0 ? s.length : i + 1, s.length, s[i]?.[0] || '']; };
 /** A page that was just made opens beside its own chat, also once the reader closed the panel, unless they look at something there or turned that off. */
 function opensBy(c, id) { if (muted || !cfg.do.pages || RESULTS[id].kind !== 'page') return; const p = panelOf(c); if (p.open && p.at && !p.at.itself) return; Object.assign(p, { open: true, tab: 'results', at: { kind: 'result', id, itself: true } }); }
-/** What stands beside a chat: each chat keeps its own, or all share one. */
-const panelOf = (c = chatOf()) => (S.panels[cfg.do.panel === 'each' ? c.id : 'all'] ||= { open: cfg.panel.open, tab: cfg.tabs[0] || 'work', at: null });
+/** What stands beside a chat, and beside its sub-agents: each chat keeps its own, or all share one. */
+const panelOf = (c = chatOf(S.chat)) => (S.panels[cfg.do.panel === 'each' ? c.id : 'all'] ||= { open: cfg.panel.open, tab: cfg.tabs[0] || 'work', at: null });

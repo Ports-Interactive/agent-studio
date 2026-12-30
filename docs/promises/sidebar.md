@@ -13,7 +13,8 @@ and **the phone** say where a line holds; without one it holds in all three. The
   does not, and a question, a failure or an answer nobody saw stands out until it was opened or answered.
 - Which chats were read is each window's own memory: the marks on another device stay, and it is never saved. Only the phone's alerts go by what was
   read elsewhere ([notifications.md](notifications.md)).
-- Under a chat lies what works for it. **2.0** and **the phone:** only what works now, not what is done.
+- Under a chat lies what works for it. **2.0** and **the phone:** only what works now, not what is done. In **2.0** a small robot on the print says
+  that a row is a sub-agent, and a speech bubble that it is a chat which an agent started.
 - A chat that is listed outside its folder shows which that is. **2.0** says it in words where there is room.
 
 ## Where a chat stands

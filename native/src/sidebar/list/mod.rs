@@ -135,6 +135,8 @@ impl List {
             ..
         } = cx.model().clone();
         let (known, watch) = (lists(cx), watch(cx));
+        // The sub-agent that shows on its page has a row there too.
+        draws_with(&crate::chat::on_page(cx), cx);
         draws_with(&known, cx);
         draws_with(&watch, cx);
         draws_with(&workspace, cx);
@@ -265,6 +267,7 @@ impl List {
         match of {
             Of::Chat(id) => chat_key(id),
             Of::Started(id) => format!("started:{id}").into(),
+            Of::Agent { line, .. } => line.clone(),
             Of::Draft(id) => format!("draft:{id}").into(),
         }
     }

@@ -49,7 +49,6 @@ fn name(message: &Message, entry: &Entry) -> String {
         Entry::Calls(calls) => calls.all.iter().map(id).collect::<Vec<_>>().join(","),
         Entry::Compaction(at) => format!("compaction {}", message.compactions[*at].id),
         Entry::Comment(at) | Entry::Note(at) | Entry::Reasoning(at) => id(at),
-        Entry::Said(_) => unreachable!("only a sub-agent's conversation has one"),
         Entry::Shown(stand) => format!("shown {stand}"),
     }
 }

@@ -1,23 +1,32 @@
 //! Steering: what is written while a reply runs, sent to that reply rather than after it
 //! (`steer` in src/routes/+page.svelte).
 use super::{images::Attached, send::Post, standing::Running};
-use crate::model::{HasModel, new_id};
+use crate::model::{About, HasModel, new_id};
 use gpui_kit::{App, SharedString, Task};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// A message sent to a running reply whose answer was lost goes again as the one it was.
 struct Attempt {
-    run: SharedString,
     key: String,
     id: SharedString,
 }
+
+/// By the run of the reply and the sub-agent it is about, or none for the reply itself. A chat and its fork have
+/// their sub-agents by the same names.
+type To = (SharedString, SharedString);
 
 #[derive(Default)]
 pub struct Steers {
     /// What is on its way to each reply, by its run.
     going: HashMap<SharedString, SharedString>,
-    attempt: Option<Attempt>,
+    /// What went last without an answer.
+    attempts: HashMap<To, Attempt>,
+}
+
+fn to(run: &str, about: Option<&About>) -> To {
+    let who = about.map(|about| about.id.clone()).unwrap_or_default();
+    (run.to_owned().into(), who)
 }
 
 /// What a message says to a running reply: a skill as Codex names one, and an image alone by its
@@ -59,14 +68,15 @@ impl Steers {
         let ids = post.images.iter().map(|image: &Attached| &*image.id);
         let key: Vec<&str> = std::iter::once(text.as_str()).chain(ids).collect();
         let key = key.join("\n");
-        let known = self.attempt.as_ref();
-        let known = known.filter(|known| known.run == run && known.key == key);
+        let to = to(&run, post.about.as_ref());
+        let known = self.attempts.get(&to);
+        let known = known.filter(|known| known.key == key);
         let id = known.map_or_else(new_id, |known| known.id.clone());
-        self.attempt = Some(Attempt {
-            run: run.clone(),
+        let attempt = Attempt {
             key,
             id: id.clone(),
-        });
+        };
+        self.attempts.insert(to, attempt);
         self.going
             .insert(run.clone(), post.text.trim().to_owned().into());
         let mut input = json!({ "id": id, "text": text });
@@ -79,6 +89,9 @@ impl Steers {
                 input[name] = list;
             }
         }
+        if let Some(about) = &post.about {
+            input["about"] = json!(about);
+        }
         let model = cx.model();
         let host = model.workspace.read(cx);
         let host = host.host_of(running.connection.as_deref());
@@ -89,11 +102,11 @@ impl Steers {
         cx.spawn(async move |_| steered.await.map(drop))
     }
 
-    /// The reply of `run` answered. One that took it is asked nothing again.
-    pub fn answered(&mut self, run: &str, took: bool) {
+    /// The reply of `run` answered to what is `about` somebody. One that took it is asked nothing again.
+    pub fn answered(&mut self, run: &str, about: Option<&About>, took: bool) {
         self.going.remove(run);
         if took {
-            self.attempt = None;
+            self.attempts.remove(&to(run, about));
         }
     }
 }

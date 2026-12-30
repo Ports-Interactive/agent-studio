@@ -157,6 +157,7 @@ pub(crate) fn template(request: &RunRequest) -> RunRequest {
     let mut template = request.clone();
     template.native_session = None;
     template.compact = false;
+    template.about = None;
     template.stopped = None;
     template.take_over = None;
     template.last_reply = None;

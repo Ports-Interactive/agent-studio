@@ -1,6 +1,6 @@
 //! Run-owned human input. Only native acknowledgment records successful delivery.
-use super::{images::ChatImage, SkillReference};
-use crate::{mentions::Mention, protocol::RunEvent, runner::EventSink};
+use super::{about::About, images::ChatImage, SkillReference};
+use crate::{mentions::Mention, protocol::RunEvent, reply_record::refinements, runner::EventSink};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -15,16 +15,18 @@ pub struct Input {
     pub text: String,
 }
 /// What a message to a running reply carries besides its text, as one that starts a reply does.
-/// Codex alone takes any of it into a turn under way (`Session::carries`). It never joins the
-/// receipt, whose shape earlier releases validate strictly: the images go beside it, and the text
-/// keeps what names the rest.
+/// Codex alone takes any of it into a turn under way (`Session::carries`), but whom it is `about`
+/// is told every agent in words. It never joins the receipt, whose shape earlier releases validate
+/// strictly: the images and the sub-agent go beside it, and the text keeps what names the rest.
 #[derive(Clone, Default)]
 pub struct Carried {
     pub images: Vec<ChatImage>,
     pub skills: Vec<SkillReference>,
     pub mentions: Vec<Mention>,
+    pub about: Option<About>,
 }
 impl Carried {
+    /// Whether any agent takes it into a turn under way.
     fn is_empty(&self) -> bool {
         self.images.is_empty() && self.skills.is_empty() && self.mentions.is_empty()
     }
@@ -34,6 +36,7 @@ impl Carried {
         self.images
             .iter()
             .all(|image| image.data.is_none() && image.validate().is_ok())
+            && self.about.as_ref().is_none_or(About::valid)
             && self.skills.iter().all(SkillReference::valid)
             && self.mentions.iter().all(|mention| {
                 crate::mentions::valid(mention) && crate::mentions::has_token(text, &mention.token)
@@ -52,6 +55,8 @@ pub struct Message {
     skills: Vec<SkillReference>,
     #[serde(default)]
     mentions: Vec<Mention>,
+    #[serde(default)]
+    about: Option<About>,
 }
 impl Message {
     /// Its text and what it carries, checked as the window sent them.
@@ -60,6 +65,7 @@ impl Message {
             images: self.images,
             skills: self.skills,
             mentions: self.mentions,
+            about: self.about,
         };
         if !carried.valid(&self.text) {
             return Err(
@@ -94,6 +100,15 @@ pub struct Delivery {
     pub input: Input,
     pub carried: Carried,
     ack: oneshot::Sender<Result<(), String>>,
+}
+impl Delivery {
+    /// Its text as the agent whose CLI is that of `provider` reads it.
+    pub fn said(&self, provider: &str) -> String {
+        match &self.carried.about {
+            Some(about) => about.told(&self.input.text, provider),
+            None => self.input.text.clone(),
+        }
+    }
 }
 pub struct Session {
     hub: Hub,
@@ -139,9 +154,8 @@ impl Hub {
         carried: Carried,
     ) -> Result<(), String> {
         if uuid::Uuid::parse_str(&input.id).is_err()
-            || input.text.trim().is_empty()
-            || input.text.contains('\0')
-            || input.text.trim_start().starts_with('/')
+            || !refinements::written(&input.text)
+            || refinements::is_command(&input.text)
         {
             return Err("Steering requires plain text. Queue commands, skills, and images for the next reply.".into());
         }
@@ -210,6 +224,7 @@ impl Session {
                 {
                     run.entries[index].1 = Some(result.clone());
                     if result.is_ok() {
+                        let about = delivery.carried.about;
                         let _ = self.channel.send(RunEvent::Steering {
                             steering: Receipt {
                                 id: delivery.input.id,
@@ -228,6 +243,7 @@ impl Session {
                                     ..image
                                 })
                                 .collect(),
+                            about,
                         });
                     }
                 }
@@ -304,6 +320,48 @@ mod tests {
         assert!(hub.send("run", Some("account"), value).await.is_err());
     }
     #[tokio::test]
+    async fn one_about_a_sub_agent_is_told_so() {
+        let hub = Hub::default();
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let sink = EventSink::new(move |e| tx.send(e).map_err(|e| e.to_string()));
+        let mut session = hub.open("run", None, sink);
+        session.ready(true);
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::new_v4(), "text": "Look at the ebb",
+            "about": {"id": "claude:launch", "name": "Read the tides", "agentId": "a1"},
+        }))
+        .unwrap();
+        let (input, carried) = message.split().unwrap();
+        let sender = hub.clone();
+        // An agent that takes no images as it works takes this.
+        let sent = tokio::spawn(async move { sender.deliver("run", None, input, carried).await });
+        let delivery = session.rx.recv().await.unwrap();
+        let said = delivery.said("claude");
+        assert!(said.contains("(agent a1)") && said.ends_with("Look at the ebb"));
+        session.delivered(delivery, Ok(()));
+        sent.await.unwrap().unwrap();
+        let event = serde_json::to_value(events.recv().await.unwrap()).unwrap();
+        assert_eq!(event["steering"]["text"], "Look at the ebb");
+        assert_eq!(event["about"]["name"], "Read the tides");
+        // No receipt begins with a slash, for which earlier releases refuse the chat: such words wait for
+        // the reply's end, though what says whom they are for would stand ahead of them.
+        let slash = Input {
+            id: uuid::Uuid::new_v4().to_string(),
+            text: "/look at the ebb".into(),
+        };
+        let about = serde_json::json!({"id": "claude:launch", "name": "Read the tides"});
+        let about = Carried {
+            about: Some(serde_json::from_value(about).unwrap()),
+            ..Carried::default()
+        };
+        let refused = hub.deliver("run", None, slash, about);
+        let refused = tokio::time::timeout(std::time::Duration::from_secs(5), refused).await;
+        assert!(refused.expect("it is refused at once").is_err());
+        let nobody = serde_json::json!({"id": uuid::Uuid::new_v4(), "text": "Go", "about": {"id": "", "name": "S"}});
+        let nobody: Message = serde_json::from_value(nobody).unwrap();
+        assert!(nobody.split().is_err());
+    }
+    #[tokio::test]
     async fn rejection_and_process_loss_are_not_success_and_bad_input_is_rejected() {
         let hub = Hub::default();
         let mut session = hub.open(
@@ -312,7 +370,8 @@ mod tests {
             EventSink::new(|_| panic!("No receipt without acknowledgment")),
         );
         session.ready(true);
-        for text in ["", " ", "/command", "a\0b"] {
+        // A mark nobody sees, as some programs copy one along, hides no slash from the saved chat's check.
+        for text in ["", " ", "\u{feff}", "/command", "\u{feff}/command", "a\0b"] {
             assert!(hub
                 .send(
                     "run",

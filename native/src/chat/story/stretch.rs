@@ -247,9 +247,6 @@ fn sent(lane: &Lane, stand: usize, cx: &mut App) -> Vec<Node> {
 
 /// What the agent said at the block `at`, where that places something.
 fn placing(lane: &Lane, item: &Item, at: usize, cx: &mut App) -> Option<Vec<Node>> {
-    if lane.agent.is_some() {
-        return None;
-    }
     let markers = {
         let work = lane.work.borrow();
         work.timeline.places.of_comment(at)?.to_vec()

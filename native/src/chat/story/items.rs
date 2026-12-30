@@ -206,7 +206,7 @@ pub fn items(message: &Message, part: &Part, shows: Shows, thoughts: Thoughts) -
                 continue;
             }
             Entry::Reasoning(at) => (What::Thought(*at), group.stamp),
-            Entry::Comment(at) | Entry::Said(at) => (What::Said(*at), group.stamp),
+            Entry::Comment(at) => (What::Said(*at), group.stamp),
             Entry::Note(at) => (What::Note(*at), group.stamp),
             Entry::Shown(stand) => (What::Sent(*stand), group.stamp),
             Entry::Compaction(at) => {

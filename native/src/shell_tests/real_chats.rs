@@ -9,10 +9,12 @@ use crate::{
     model::{HasModel, Model, Place, Reading},
     shell::Shell,
     ui, web,
+    work::within,
 };
 use agent_studio_core::{App as Core, device_settings, manage_states};
 use gpui_kit::{
-    AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, base::Root, px, size,
+    AppContext as _, Entity, SharedString, TestAppContext, VisualTestContext, base::Root, bounds,
+    point, px, size,
 };
 use std::{
     path::PathBuf,
@@ -156,6 +158,55 @@ fn every_chat_opens(cx: &mut TestAppContext) {
         );
         assert!(most <= slowest, "a {what} frame takes over {slowest} ms");
     }
+}
+
+/// Every sub-agent of the copy opens on its page, and how long the window takes for that.
+#[gpui_kit::test]
+#[ignore = "opens every sub-agent of a copy of the user's chats, which REAL_CHATS names"]
+fn every_sub_agent_opens(cx: &mut TestAppContext) {
+    let (_, chats, cx) = over_real_chats(cx);
+    let model = cx.update(|_, cx| cx.model().clone());
+    let (mut count, mut first, mut again) = (0, Vec::new(), Vec::new());
+    let mut slowest = (0., String::new());
+    for chat in chats {
+        let held = model
+            .workspace
+            .update(cx, |workspace, cx| workspace.hold(&chat, cx));
+        let held = held.expect("the workspace has it");
+        until(cx, |cx| {
+            held.read_with(cx, |chat, _| chat.reading != Reading::Reading)
+        });
+        let agents = held.read_with(cx, |chat, _| within::all(chat));
+        for agent in agents {
+            count += 1;
+            let place = Place::Agent {
+                chat: chat.clone(),
+                id: agent.id.clone(),
+            };
+            model.nav.update(cx, |nav, cx| nav.go(place, cx));
+            first.push(frame(cx));
+            cx.run_until_parked();
+            let drawn = frame(cx);
+            again.push(drawn);
+            if drawn > slowest.0 {
+                slowest = (drawn, format!("{chat} {}", agent.id));
+            }
+            let texts = cx.update(|window, _| window.drawn_texts());
+            let says = |text: &str| texts.iter().any(|(own, _)| own.contains(text));
+            let named = format!("{chat} {}", agent.id);
+            assert!(says("Sub-agent"), "{named} does not say what it is");
+            assert!(!says("no longer in its chat"), "{named} is gone");
+            // The page shows something of it: what it said, did or came to, or that it works.
+            let page = bounds(point(px(290.), px(135.)), size(px(600.), px(560.)));
+            let shows = texts.iter().filter(|(_, at)| page.contains(&at.center()));
+            assert!(shows.count() > 0, "{named} shows nothing");
+        }
+    }
+    let (first, again) = (of(first), of(again));
+    println!("{count} sub-agents, middle / slowest twentieth / slowest:");
+    println!("  first frame          {}", told(first));
+    println!("  frame with its work  {}", told(again));
+    println!("  slowest              {}", slowest.1);
 }
 
 /// Looks for a word most messages have in the longest chats, and says how long the window's thread was

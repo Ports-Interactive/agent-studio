@@ -302,6 +302,7 @@ impl Exchange {
             },
             at: None,
             images: vec![],
+            about: None,
         });
     }
 }

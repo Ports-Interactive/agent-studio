@@ -13,9 +13,9 @@ use crate::{
     panel::pulls::makes_one,
     panels::{self, Made},
     questions, reservations, stops,
-    work::visual::publishes_artifact,
+    work::{visual::publishes_artifact, within},
 };
-use gpui_kit::App;
+use gpui_kit::{App, SharedString};
 use std::collections::VecDeque;
 
 /// What a call makes that has a card of its own.
@@ -26,7 +26,7 @@ enum Kind {
     Chat,
     /// A run of a workflow.
     Flow,
-    /// What its agent wrote to another chat.
+    /// What its agent wrote to another chat, or to a sub-agent of its own.
     Mail,
     /// A page on claude.ai.
     Page,
@@ -56,6 +56,7 @@ impl Kind {
             "workflow_run" | "dynamic_start" => Self::Flow,
             "chat_message" => Self::Mail,
             "save_screen" => Self::Screen,
+            _ if within::tells_one(tool) => Self::Mail,
             _ if publishes_artifact(tool) => Self::Page,
             _ if makes_one(tool) => Self::Pull,
             _ => return None,
@@ -65,11 +66,6 @@ impl Kind {
     fn asks(self) -> bool {
         matches!(self, Self::Question | Self::Plan)
     }
-
-    /// Whether it is a part of the work, which folds with that.
-    fn folds(self) -> bool {
-        self.asks() || self == Self::Mail
-    }
 }
 
 #[derive(Default)]
@@ -77,10 +73,12 @@ pub struct Cards {
     /// Those no call was met of yet, in their order. One with nothing in it stands at the end, as it
     /// still waits.
     by: Vec<(Kind, VecDeque<Vec<Node>>)>,
+    /// What its agent wrote, each by the call that sent it: one nothing is known of keeps its line.
+    mails: Vec<(SharedString, Node)>,
     end: Vec<Node>,
     /// Its agent still writes a question.
     writes: bool,
-    /// What was asked folds with its work.
+    /// What was asked and written folds with its work.
     folds: bool,
 }
 
@@ -88,6 +86,10 @@ impl Cards {
     /// The cards of the reply `of`, which `runs` or stands as it did then, or whose work `shows` them
     /// where it is over.
     pub fn of(of: &Of, runs: bool, shows: bool, cx: &mut App) -> Self {
+        // What a sub-agent's chat asks, waits for and starts is that chat's to show.
+        if of.within(cx).is_some() {
+            return Self::default();
+        }
         let mut cards = Self {
             folds: !runs && shows,
             ..Self::default()
@@ -114,10 +116,13 @@ impl Cards {
                 let sent = sent.filter(|tool| tool.status == ActivityStatus::Complete);
                 sent.cloned().collect()
             });
-            // One that is not known keeps its line.
-            for own in sent.iter().filter_map(|tool| people::sent(of, tool, cx)) {
-                cards.add(Kind::Mail, vec![placed(own, false).into()]);
-            }
+            cards.mails = sent
+                .iter()
+                .filter_map(|tool| {
+                    let own = people::sent(of, tool, cx).or_else(|| people::told(of, tool, cx))?;
+                    Some((tool.id.clone(), placed(own, false).into()))
+                })
+                .collect();
         }
         let others = questions::others(of, cx);
         cards.writes = others.iter().any(|piece| piece.key.contains("/draft/"));
@@ -187,6 +192,10 @@ impl Cards {
         if !runs && tool.status != ActivityStatus::Complete && !kind.asks() {
             return None;
         }
+        if kind == Kind::Mail {
+            let at = self.mails.iter().position(|(id, _)| *id == tool.id)?;
+            return Some(vec![self.mails.remove(at).1]);
+        }
         let own = self.by.iter_mut().find(|(known, _)| *known == kind);
         let own = own.and_then(|(_, own)| own.pop_front());
         // A question still being written stands at the end.
@@ -199,8 +208,10 @@ impl Cards {
         let left = self
             .by
             .into_iter()
-            .filter(|(kind, _)| !(folds && kind.folds()));
+            .filter(|(kind, _)| !(folds && kind.asks()));
         let left = left.flat_map(|(_, own)| own).flatten();
-        left.chain(self.end).collect()
+        let mails = self.mails.into_iter().filter(|_| !folds);
+        let mails = mails.map(|(_, own)| own);
+        left.chain(mails).chain(self.end).collect()
     }
 }

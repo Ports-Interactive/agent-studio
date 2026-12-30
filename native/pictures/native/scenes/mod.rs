@@ -112,6 +112,14 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
                 workflows::open(id.to_owned(), cx);
                 Place::NewChat
             }
+            // The page of a sub-agent, as `agent:<its chat>/<its id>`.
+            Some(("agent", of)) => {
+                let (chat, id) = of.split_once('/').unwrap_or((of, ""));
+                Place::Agent {
+                    chat: chat.to_owned().into(),
+                    id: id.to_owned().into(),
+                }
+            }
             _ => Place::Chat(place.to_owned().into()),
         },
     };

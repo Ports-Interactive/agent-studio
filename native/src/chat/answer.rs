@@ -58,11 +58,13 @@ impl Shown {
 }
 
 /// How the pages in what a reply says show: while it runs, one it is still writing as the card it
-/// becomes too.
-fn artifacts(message: &Message) -> Artifacts {
-    match message.is_running() {
-        true => Artifacts::Writing,
-        false => Artifacts::Cards,
+/// becomes too. What a sub-agent says is for the agent of its chat, and pages in it keep their code.
+pub fn artifacts(of: &Of, cx: &App) -> Artifacts {
+    let runs = of.read(cx).is_some_and(|message| message.is_running());
+    match (of.within(cx), runs) {
+        (Some(_), _) => Artifacts::Code,
+        (None, true) => Artifacts::Writing,
+        (None, false) => Artifacts::Cards,
     }
 }
 
@@ -73,12 +75,10 @@ const LITTLE: usize = 4 * 1024;
 /// thread first (`text::Passing`): one of 200 KB comes to thousands of pieces.
 pub fn long(of: &Of, cx: &mut App) -> Vec<(SharedString, Artifacts)> {
     let said = of.read(cx).filter(|message| message.is_reply());
-    let Some(artifacts) = said
-        .filter(|message| !is_structured(message))
-        .map(artifacts)
-    else {
+    if said.is_none_or(is_structured) {
         return Vec::new();
-    };
+    }
+    let artifacts = artifacts(of, cx);
     let Some(divided) = divided(of, cx) else {
         return Vec::new();
     };
@@ -101,7 +101,7 @@ fn said(
     let Some(message) = of.read(cx) else {
         return Vec::new();
     };
-    let (all, artifacts) = (all(message), artifacts(message));
+    let (all, artifacts) = (all(message), artifacts(of, cx));
     let takes = |marker: &Marker| all.contains(marker) && shown.takes(marker);
     let segments = text::segments(text, artifacts, takes, cx);
     let mut pieces = Vec::new();
@@ -151,7 +151,7 @@ pub fn commented(
     places: &[Marker],
     cx: &mut App,
 ) -> Vec<Piece> {
-    let artifacts = of.read(cx).map(artifacts).unwrap_or_default();
+    let artifacts = artifacts(of, cx);
     let segments = text::segments(text, artifacts, |marker| places.contains(marker), cx);
     let mut pieces = Vec::new();
     for segment in segments {

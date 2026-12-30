@@ -34,11 +34,58 @@ impl Press<'_> {
 
 pub(crate) type Pressed = Rc<dyn Fn(&Press, &mut Window, &mut App)>;
 
+/// What an element says while the pointer rests on it.
+#[derive(Clone)]
+pub struct Title(Rc<RefCell<SharedString>>);
+
+impl Title {
+    pub fn new(words: SharedString) -> Self {
+        Self(Rc::new(RefCell::new(words)))
+    }
+
+    /// Its words as of the frame being drawn.
+    pub fn words(&self) -> SharedString {
+        self.0.borrow().clone()
+    }
+}
+
+/// The title that shows, or did last, and the element it is of, by its window and its path.
+struct Rests {
+    on: (WindowId, u64),
+    title: Title,
+}
+
+impl Global for Rests {}
+
+/// Has `own`, the element at `path`, say `words` while the pointer rests on it. What shows already
+/// takes them over: a button may do something else by now, as the one that sends does once it stops.
+pub(crate) fn says_at_rest(
+    own: &mut Interactivity,
+    path: u64,
+    words: SharedString,
+    window: &Window,
+    cx: &App,
+) {
+    let on = (window.window_handle().window_id(), path);
+    if let Some(rests) = cx.try_global::<Rests>().filter(|rests| rests.on == on) {
+        rests.title.0.replace(words.clone());
+    }
+    let _ = By(own).tooltip(move |window, cx| {
+        let title = Title::new(words.clone());
+        cx.set_global(Rests {
+            on,
+            title: title.clone(),
+        });
+        let hooks = *cx.global::<Hooks>();
+        (hooks.title)(title, window, cx)
+    });
+}
+
 /// What the app does for the elements it draws.
 #[derive(Clone, Copy)]
 pub struct Hooks {
     /// What shows while the pointer rests on an element with a `title`.
-    pub title: fn(SharedString, &mut Window, &mut App) -> AnyView,
+    pub title: fn(Title, &mut Window, &mut App) -> AnyView,
     /// Something at these bounds took the keyboard, where only so much as the second ones shows. The last
     /// says whether all of it does, though something may lie over that.
     pub into_view: fn(Bounds<Pixels>, Bounds<Pixels>, bool, &mut App),

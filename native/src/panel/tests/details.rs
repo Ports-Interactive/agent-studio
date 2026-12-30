@@ -59,6 +59,47 @@ fn what_is_told_is_the_chats_as_it_is_typed(cx: &mut TestAppContext) {
     desk.is_seen("Answer in one line.");
 }
 
+/// What a workflow told the chat it started stands there to be read, and nothing changes how that goes on.
+#[gpui_kit::test]
+fn what_a_run_told_its_chat_is_read_and_not_changed(cx: &mut TestAppContext) {
+    let mut desk = with(Vec::new(), cx);
+    desk.click("details/told");
+    desk.cx.simulate_input("Answer in one line.");
+    settle(desk.cx);
+    desk.is_of_a_run("first");
+    desk.is_seen("Answer in one line.");
+    desk.click("details/told");
+    desk.cx.simulate_input(" Or two.");
+    settle(desk.cx);
+    let before = settings(&mut desk, "first");
+    assert_eq!(before.instructions, "Answer in one line.");
+    let sees = desk.sees();
+    assert!(
+        !sees.iter().any(|text| text.contains("Or two.")),
+        "{sees:#?}"
+    );
+    assert!(!desk.is_shown("details/more") && !desk.is_shown("details/account"));
+    for text in ["Desktop", FOLDER, "Work"] {
+        desk.is_seen(text);
+    }
+    // Its settings are the run's, wherever they would be changed from.
+    desk.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| {
+            assert!(next.switchable(cx).is_empty());
+            let mut other = next.settings(cx);
+            other.auto_compact_tokens = Some(200_000);
+            next.change(other, None, cx);
+        });
+    });
+    assert_eq!(settings(&mut desk, "first"), before);
+    // One that was told nothing says nothing of that.
+    desk.is_of_a_run("second");
+    desk.goes_to("second");
+    desk.click("tab/Details");
+    assert!(!desk.is_shown("details/told"));
+}
+
 #[gpui_kit::test]
 fn where_it_runs_and_more_of_the_model(cx: &mut TestAppContext) {
     let mut desk = with(Vec::new(), cx);

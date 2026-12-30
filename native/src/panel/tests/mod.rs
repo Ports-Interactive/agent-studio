@@ -209,6 +209,15 @@ impl Desk<'_> {
         self.goes(Place::Chat(chat.to_owned().into()));
     }
 
+    /// The chat `chat` turns out to be one that a workflow's run started.
+    pub fn is_of_a_run(&mut self, chat: &str) {
+        self.cx.update(|_, cx| {
+            let flows = cx.model().flows.clone();
+            flows.update(cx, |flows, cx| flows.own(&chat.to_owned().into(), cx));
+        });
+        settle(self.cx);
+    }
+
     pub fn click(&mut self, name: &str) {
         click(name, self.cx);
     }
@@ -236,11 +245,6 @@ impl Desk<'_> {
     pub fn arranges(&mut self, change: impl FnOnce(&mut Arranged)) {
         self.cx.update(|_, cx| crate::look::change(cx, change));
         settle(self.cx);
-    }
-
-    /// Whether assistive technology is told something that is `text`, or ends with it.
-    pub fn reads(&mut self, text: &str) -> bool {
-        reads(self.cx).iter().any(|line| line.ends_with(text))
     }
 
     #[track_caller]

@@ -12,8 +12,8 @@ mod strip;
 use self::moves::{Held, Laid, Stays};
 use super::{Fit, mac_buttons, window_keys};
 use crate::{
-    composer, customize, frame,
-    kit::{self, Child, El, el, ib, icon, item, menu_here, print, standing},
+    chat, composer, customize, frame,
+    kit::{self, Child, El, Sign, el, ib, icon, item, menu_here, print, signed, standing},
     look::{
         self, HasLook,
         arranged::{Row, SideKind},
@@ -58,9 +58,12 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
             };
             let account = cx.own().row.account;
             let used = sidebar::used(&row, &row, cx);
-            let mark = match sidebar::is_comparison(id, cx) {
-                true => icon("columns-3", 15.),
-                false => print(&used.mark, 16., used.account.filter(|_| account)),
+            let account = used.account.filter(|_| account);
+            let works_for = chat::works_for(place, cx);
+            let mark = match works_for {
+                _ if sidebar::is_comparison(id, cx) => icon("columns-3", 15.),
+                Some((_, own)) => signed(&used.mark, 16., account, own.sign()),
+                None => print(&used.mark, 16., account),
             };
             let light = sidebar::light_of(id, cx);
             Shows {
@@ -68,6 +71,25 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
                 name: row.title.clone(),
                 end: light.draw().map(Into::into),
                 light: Some(light),
+            }
+        }
+        Place::Agent { chat, id } => {
+            let face = chat::face(chat, id, cx);
+            // It works with the account of its chat.
+            let row = cx.model().workspace.read(cx).row(chat).cloned();
+            let account = row.filter(|_| cx.own().row.account);
+            let account = account.and_then(|row| sidebar::used(&row, &row, cx).account);
+            let light = face.works.then(Light::works);
+            Shows {
+                mark: match &face.mark {
+                    Some(mark) => signed(mark, 16., account, Sign::Agent).into(),
+                    None => icon(Sign::Agent.icon(), 15.).into(),
+                },
+                name: face.name,
+                end: light
+                    .as_ref()
+                    .and_then(|light| light.draw().map(Into::into)),
+                light,
             }
         }
         Place::Workflow(id) => {
@@ -104,10 +126,10 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
 
 /// Goes to a place that is open, and has the keyboard in the message of its chat.
 fn open(place: Place, window: &Window, cx: &mut App) {
-    let is_chat = place.is_chat();
+    let writes = place.has_box();
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav, cx| nav.go(place, cx));
-    if is_chat && look::acts(cx).opened && !Fit::of(window).phone() {
+    if writes && look::acts(cx).opened && !Fit::of(window).phone() {
         composer::focus(cx);
     }
 }

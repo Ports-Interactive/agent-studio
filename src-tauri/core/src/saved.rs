@@ -128,6 +128,10 @@ pub fn conversation(root: &Path, id: &str) -> Option<Conversation> {
     }
     serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()
 }
+/// The text of a saved conversation, or `None` without one that can be read.
+pub fn text(root: &Path, id: &str) -> Option<String> {
+    WORKSPACE.find(root, id).ok()?
+}
 /// What `T` has of the saved conversation of this id, or `None` without one that can be read.
 pub fn read<T: DeserializeOwned>(root: &Path, id: &str) -> Option<T> {
     if !WORKSPACE.is_whole(root) {

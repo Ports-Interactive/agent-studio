@@ -11,11 +11,11 @@ use super::{
     step::{Told, flips, opened},
 };
 use crate::{
+    chat::open_agent,
     format,
     kit::{Child, El, Press, el, many, print, sideways, time},
     look::{HasLook, arranged::Pace},
     model::{ActivityStatus, Agent, HasModel, Message, Tool},
-    panels::{self, Beside},
     text::{Said, links},
     ui::{Code, Lines as _, code_lines},
     work::{
@@ -479,12 +479,9 @@ fn crew(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
     let rows = tool.agents.iter().map(|agent| {
         let mark = glance::mark(lane, message, agent, cx);
         let (of, id) = (lane.of.clone(), agent.id.clone());
-        let press = move |_: &Press, _: &mut Window, cx: &mut App| {
-            let what = Beside::Subagent {
-                message: of.message.clone(),
-                agent: id.clone(),
-            };
-            panels::open(&of.chat_id, what, cx);
+        let press = move |press: &Press, _: &mut Window, cx: &mut App| {
+            let apart = press.event.modifiers().secondary(cx);
+            open_agent(&of.chat_id, &id, apart, cx);
         };
         el("li").key(agent.id.clone()).child(
             el("button")

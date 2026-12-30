@@ -10,6 +10,7 @@ use super::{
 use crate::{
     cut_off, light,
     providers::{
+        about::About,
         questions::{self, Answer},
         take_over::Target,
         RunRequest,
@@ -101,6 +102,9 @@ pub fn queued_message(queued: &Value, at: &str) -> Value {
             }
         }
     }
+    if let Some(about) = queued.get("about").filter(|about| about.is_object()) {
+        message.insert("about".into(), about.clone());
+    }
     Value::Object(message)
 }
 
@@ -120,6 +124,25 @@ fn is_asked(message: &RawValue) -> bool {
     let fields = light::fields(message.get());
     let role = fields.and_then(|fields| parsed(light::field(&fields, "role")));
     role.is_some_and(|role| role == "user")
+}
+
+/// The sub-agent a message is about, which its user wrote on that one's page. One that is about somebody nobody can
+/// tell never goes as if it were for the chat's own agent.
+fn about(message: &RawValue) -> Result<Option<About>, String> {
+    #[derive(serde::Deserialize)]
+    struct Asked<'a> {
+        #[serde(borrow, default)]
+        about: Option<&'a RawValue>,
+    }
+    let asked = serde_json::from_str::<Asked>(message.get());
+    let Some(about) = asked.ok().and_then(|asked| asked.about) else {
+        return Ok(None);
+    };
+    let about = serde_json::from_str::<About>(about.get()).ok();
+    let about = about.filter(About::valid);
+    about.map(Some).ok_or_else(|| {
+        "This message is about a sub-agent that cannot be told any more. Write it again.".into()
+    })
 }
 
 /// How many messages at a chat's end a send looks at for its own two, which a window that sent them
@@ -187,6 +210,8 @@ pub fn compose(
     let ended = letter.takes_over.as_ref().map(|(reply, _)| reply.as_str());
     let stopped = stopped_before(&messages);
     let earlier = request::earlier(&messages, connection.as_deref(), ended)?;
+    let last = messages.last().filter(|_| !letter.compact);
+    let about = last.map(|last| about(last)).transpose()?.flatten();
     let instructions = text(&settings, "instructions").unwrap_or_default();
 
     let mut reply = Map::new();
@@ -265,6 +290,9 @@ pub fn compose(
         "workflowAssistant": letter.assistant,
         "messages": [],
     });
+    if let Some(about) = &about {
+        written["about"] = json!(about);
+    }
     let mut asked: RunRequest = serde_json::from_value(written.clone())
         .map_err(|error| format!("This chat's settings could not be read: {error}"))?;
     written["messages"] = json!(earlier.messages);
@@ -905,6 +933,52 @@ mod tests {
         assert!(message.get("mentions").is_none() && message.get("held").is_none());
         let made = composed(&chat(&[]), &letter(Some(message)));
         assert_eq!(made.request.messages[0].images[0].name, "a.png");
+        assert!(made.request.about.is_none() && made.written.get("about").is_none());
+    }
+
+    #[test]
+    fn a_message_about_a_sub_agent_names_it_to_the_agent_and_in_the_chat_alone() {
+        let about = json!({"id": "claude:launch", "name": "Read the tides", "agentId": "a1"});
+        let queued = json!({"id": id(8), "conversationId": CHAT, "from": id(9), "at": AT,
+            "text": "Look at the ebb", "about": about});
+        let message = queued_message(&queued, AT);
+        assert_eq!(message["about"], about);
+        let before = [said(1, "Read them"), answered(2, "It read them.")];
+        let made = composed(&chat(&before), &letter(Some(message.clone())));
+        assert_eq!(made.message.as_ref().unwrap()["about"], about);
+        // The history has the words as they were written, by which a session is known.
+        assert_eq!(made.request.messages[2].text, "Look at the ebb");
+        assert_eq!(json!(made.request.about), about);
+        assert_eq!(made.written["about"], about);
+        assert!(made.written["messages"][2].get("about").is_none());
+        // Tried again it is told once more, and no later message is about it.
+        let held = [before.to_vec(), vec![message.clone()]].concat();
+        let again = composed(&chat(&held), &letter(None));
+        assert_eq!(json!(again.request.about), about);
+        let later = composed(&chat(&held), &letter(Some(said(5, "Thanks"))));
+        assert!(later.request.about.is_none());
+        // Nor is a compaction, which would be no command behind that.
+        let compacts = Letter {
+            compact: true,
+            ..letter(None)
+        };
+        let made = composed(&chat(&held), &compacts);
+        assert!(made.request.compact && made.request.about.is_none());
+        // One about somebody nobody can tell goes to nobody, and never to the chat's agent as its own.
+        for about in [
+            json!({"id": "claude:launch", "name": " "}),
+            json!({"name": 1}),
+        ] {
+            let mut lost = message.clone();
+            lost["about"] = about;
+            let made = compose(
+                &chat(&before).to_string(),
+                &index(),
+                &letter(Some(lost)),
+                &unnamed,
+            );
+            assert!(made.is_err());
+        }
     }
 
     #[test]

@@ -87,6 +87,7 @@ fn lay(
         state,
         agents: true,
         runs: true,
+        theirs: &|row| row.agents().to_vec(),
         open,
         kept,
         unread: &|row| row.id.starts_with("unread"),

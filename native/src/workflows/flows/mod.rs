@@ -17,7 +17,7 @@ use super::{
 use crate::{
     client::{Client, Told},
     format::Millis,
-    model::{Device, HasModel as _, Nav, Workspace},
+    model::{Device, HasModel as _, Nav, Place, Workspace},
     sidebar,
 };
 use agent_studio_core::workflows::{
@@ -385,7 +385,6 @@ impl Flows {
     /// Whether the window shows the workflow or the run `id`: its page, its chat or the one about to
     /// begin, or a saved workflow's graph with that run in its place (`workflowOnScreen`, `runShown`).
     pub fn shows(&self, id: &str, cx: &App) -> bool {
-        use crate::model::{HasModel, Place};
         let shown = match self.nav.read(cx).place() {
             Place::Workflow(shown) => Some(shown),
             Place::Chat(chat) => self.shown_in(chat),

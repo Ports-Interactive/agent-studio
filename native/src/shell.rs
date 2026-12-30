@@ -220,7 +220,7 @@ impl Render for Shell {
                 }
             })
             .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
-                if shell.focus.is_focused(window) && cx.model().nav.read(cx).chat().is_some() {
+                if shell.focus.is_focused(window) && cx.model().nav.read(cx).of_chat().is_some() {
                     let chat = shell.shown.read(cx).chat().clone();
                     chat.update(cx, |chat, cx| chat.take_key(&event.keystroke, window, cx));
                 }

@@ -578,7 +578,7 @@ pub fn step(on: bool, cx: &mut App) {
     if all.is_empty() {
         return;
     }
-    let shown = cx.model().nav.read(cx).chat().cloned();
+    let shown = cx.model().nav.read(cx).of_chat().cloned();
     let at = shown.and_then(|shown| all.iter().position(|id| *id == shown));
     let to = match (at, on) {
         (None, true) => 0,

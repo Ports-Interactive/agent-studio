@@ -79,7 +79,7 @@ fn thinking(message: &Message) -> Option<(usize, &SharedString)> {
 /// thinks.
 pub fn told(lane: &Lane, cx: &App) -> Option<usize> {
     let message = lane.message(cx).filter(|message| says(message))?;
-    if lane.agent.is_some() || message.rests().is_some() || message.background_wait.is_some() {
+    if message.rests().is_some() || message.background_wait.is_some() {
         return None;
     }
     running(lane, cx).or_else(|| Some(thinking(message)?.0))
@@ -120,7 +120,11 @@ fn does(of: &Of, lane: &Lane, answers: bool, cx: &mut App) -> Option<Does> {
             ..Does::default()
         });
     }
-    if let Some(held) = reservations::live_label(of, cx) {
+    let held = match of.within(cx) {
+        Some(_) => None,
+        None => reservations::live_label(of, cx),
+    };
+    if let Some(held) = held {
         return Some(Does {
             verb: held.says,
             waits: (held.sign != LiveSign::Runs).then_some("hourglass"),
@@ -245,9 +249,11 @@ fn step(does: &Does, changed: Option<(usize, usize)>, cx: &mut App) -> El {
 
 /// What goes on beside the step it is at: the agents that help it, and its work in the background.
 fn beside(of: &Of, cx: &mut App) -> Option<String> {
+    // The chats a sub-agent's chat started help that one.
+    let alone = of.within(cx).is_some();
     let rows = cx.model().workspace.read(cx).all();
     let chats = rows.started().filter(|row| {
-        let by = row.started_by.as_ref();
+        let by = row.started_by.as_ref().filter(|_| !alone);
         by.is_some_and(|by| by.chat_id == of.chat_id) && row.running().is_some()
     });
     let helps = chats.count() + work::agents(of, cx).len();

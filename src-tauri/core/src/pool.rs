@@ -33,7 +33,9 @@ pub enum Line {
     Err(String),
 }
 
-pub type OutputObserver = Arc<dyn Fn(&str) + Send + Sync>;
+/// Sees each line a process writes before anybody reads it, and answers whether nobody is to: those of the turn in
+/// which Claude Code takes what the app tells its agent (`background_work::notes`).
+pub type OutputObserver = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// What a turn a parked Claude process begins by itself becomes: a reply of its chat
 /// (`peer_replies`). The process's output reader calls it with the process's `serial` and what
@@ -267,8 +269,8 @@ impl Process {
             while let Ok(Some(line)) = lines.next_line().await {
                 // A line that names a file with what a command printed says what that holds.
                 let line = crate::tool_output::whole::noted(line, distribution.as_deref()).await;
-                if let Some(observer) = &observer {
-                    observer(&line);
+                if observer.as_ref().is_some_and(|observer| observer(&line)) {
+                    continue;
                 }
                 if out_idle.load(Ordering::Relaxed) {
                     match crate::providers::parked::answer(&line) {
@@ -875,6 +877,7 @@ pub(crate) mod tests {
             "session".into(),
             Some(Arc::new(move |line| {
                 tx.send(line.to_owned()).unwrap();
+                false
             })),
         )
         .unwrap();
@@ -932,6 +935,7 @@ pub(crate) mod tests {
             "session".into(),
             Some(Arc::new(move |line| {
                 tx.send(line.to_owned()).unwrap();
+                false
             })),
         )
         .unwrap();

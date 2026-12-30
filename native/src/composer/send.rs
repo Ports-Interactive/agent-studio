@@ -12,12 +12,13 @@ use super::{
     images::Attached,
     queue::{self, Returning, Waiting},
     standing::{self, can_send},
+    talk,
 };
 use crate::{
     format, history,
     model::{
-        Chat, ChatSettings, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading,
-        Row, Scratch, Sent, SkillReference, Status, names, naming, new_id, replies::Sends,
+        About, Chat, ChatSettings, HasModel, Letter, Location, Mention, Message, Place, Provider,
+        Reading, Row, Scratch, Sent, SkillReference, Status, names, naming, new_id, replies::Sends,
         settings::Worktree, settings::list_of, user_message,
     },
     sidebar,
@@ -57,6 +58,9 @@ pub struct Post {
     pub review: Option<Value>,
     /// The app goes on by itself, after a usage limit.
     pub after_limit: bool,
+    /// The sub-agent it is about, and the box on that one's page that held it.
+    pub about: Option<About>,
+    pub held_by: Option<Key>,
     /// What its composer held, which it holds again where nothing can keep this.
     pub written: Content,
 }
@@ -69,9 +73,17 @@ impl Post {
         }
     }
 
+    /// Whose draft it was as it was sent in the chat `chat`.
+    fn key(&self, chat: &str) -> Key {
+        self.held_by.clone().unwrap_or_else(|| Key::chat(chat))
+    }
+
     /// The message as its chat keeps it (`userMessage`).
     fn message(&self) -> Value {
         let mut message = user_message(&self.text);
+        if let Some(about) = &self.about {
+            message.insert("about".into(), json!(about));
+        }
         if self.after_limit {
             message.insert("sentBy".into(), "limit".into());
         }
@@ -200,7 +212,7 @@ fn beside(chat: &str, cx: &App) -> Option<Scratch> {
 /// Sends `post`, which the composer of the chat `chat` held. One another reply of the chat holds back,
 /// such as one its CLI began by itself, waits in the queue.
 pub fn post(chat: &SharedString, post: Post, cx: &mut App) {
-    let sending = goes(&Key::chat(chat), &post, beside(chat, cx), cx);
+    let sending = goes(&post.key(chat), &post, beside(chat, cx), cx);
     let sent = deliver(chat, post.letter(), cx);
     let chat = chat.clone();
     cx.spawn(async move |cx| {
@@ -241,7 +253,7 @@ fn this_computer(cx: &App) -> Option<SharedString> {
 /// cannot wait there.
 pub fn queue(chat: &SharedString, post: Post, cx: &mut App) -> Result<(), &'static str> {
     let from = this_computer(cx).ok_or(UNKNOWN)?;
-    let sending = goes(&Key::chat(chat), &post, beside(chat, cx), cx);
+    let sending = goes(&post.key(chat), &post, beside(chat, cx), cx);
     let goes_now = standing::gives_way(chat, cx);
     enqueue(chat, post, from, sending, cx);
     if goes_now {
@@ -265,6 +277,7 @@ fn enqueue(chat: &SharedString, post: Post, from: SharedString, sending: Sending
             skills: post.skills,
             mentions: post.mentions,
             connection,
+            about: post.about,
             from,
         };
         let add = |raw: &mut Map<String, Value>| {
@@ -650,8 +663,11 @@ fn goes_again(
     let attempt = last.as_ref().and_then(|last| whole.message(&last.id));
     let again = attempt.and_then(|attempt| {
         let steered = !attempt.steering.is_empty();
-        // The attempt and its accepted inputs stay as history, and what it already told the user.
-        (steered || !attempt.interim.is_empty()).then_some(match steered {
+        let mut agents = attempt.tools().flat_map(|tool| &tool.agents);
+        let told = agents.any(|agent| !agent.told.is_empty());
+        // The attempt and its accepted inputs stay as history, what it already told the user, and what they
+        // wrote to its sub-agents, which nothing else holds.
+        (steered || told || !attempt.interim.is_empty()).then_some(match steered {
             true => {
                 "Continue the previous request, including my steering. Check existing results \
                  before repeating any work."
@@ -665,6 +681,13 @@ fn goes_again(
     let asked = whole.messages.iter().rev();
     let asked = asked.clone().find(|message| !message.is_reply());
     let answers = asked.map(|message| message.id.clone());
+    // One about a sub-agent is for that one, whatever it begins with, and goes where that is understood.
+    if asked.is_some_and(|message| message.about.is_some())
+        && let Err(why) = talk::reaches(chat, cx)
+    {
+        return Err(why.says());
+    }
+    let asked = asked.filter(|message| message.about.is_none());
     let asked = match whole.settings.provider {
         Provider::Codex => asked.map(Message::text).unwrap_or_default(),
         _ => String::new(),

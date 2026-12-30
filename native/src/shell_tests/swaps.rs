@@ -6,7 +6,6 @@
 use super::{go, open, workspace};
 use crate::{
     model::{HasModel, Place},
-    panels::{self, Beside},
     testing::{place, settle},
     usage::many_files,
     web::tests::Browsing,
@@ -355,8 +354,9 @@ fn what_agents_are_told_shows_as_it_stays(cx: &mut TestAppContext) {
     tour.ends();
 }
 
+/// The page of a sub-agent takes the place of its chat, and gives it back, as another chat would.
 #[gpui_kit::test]
-fn a_panel_opens_as_it_stays(cx: &mut TestAppContext) {
+fn a_sub_agent_shows_as_it_stays(cx: &mut TestAppContext) {
     let full = workspace("full");
     let chats = full["conversations"].as_array().unwrap();
     let agent = chats.iter().find_map(|chat| {
@@ -364,25 +364,23 @@ fn a_panel_opens_as_it_stays(cx: &mut TestAppContext) {
         messages.rev().find_map(|message| {
             let mut blocks = message["blocks"].as_array()?.iter();
             let agent = blocks.find_map(|block| block["tool"]["agents"][0]["id"].as_str())?;
-            let ids = [&chat["id"], &message["id"]].map(|id| id.as_str().unwrap().to_owned());
-            Some((ids, agent.to_owned()))
+            Some((chat["id"].as_str()?.to_owned(), agent.to_owned()))
         })
     });
-    let ([chat, message], agent) = agent.expect("a chat has a sub-agent");
+    let (chat, agent) = agent.expect("a chat has a sub-agent");
     let chat = gpui_kit::SharedString::from(chat);
-    let (_, cx) = open(full, Place::Chat(chat.clone()), cx);
+    let agent = Place::Agent {
+        chat: chat.clone(),
+        id: agent.into(),
+    };
+    let chat = Place::Chat(chat);
+    let (_, cx) = open(full, chat.clone(), cx);
     let mut tour = Tour::new(cx);
-    for _ in 0..2 {
-        let what = Beside::Subagent {
-            message: message.clone().into(),
-            agent: agent.clone().into(),
-        };
-        tour.does("a sub-agent opens", |cx| {
-            cx.update(|_, cx| panels::open(&chat, what, cx));
-        });
-        tour.does("a sub-agent closes", |cx| {
-            cx.update(|_, cx| panels::close(&chat, cx));
-        });
+    tour.goes(&agent);
+    tour.goes(&chat);
+    tour.faults.clear();
+    for place in [&agent, &chat, &Place::Now, &agent, &Place::Settings, &agent] {
+        tour.goes(place);
     }
     tour.ends();
 }

@@ -7,7 +7,6 @@
 //! opened lies outside them (opened.rs). The chat asks for a message's pieces again once
 //! `Message::changes` or `generation` moved.
 pub mod action;
-mod agent;
 pub mod changes;
 pub mod command;
 pub mod compaction;
@@ -30,11 +29,11 @@ pub mod tally;
 mod tests;
 pub mod timeline;
 pub mod visual;
+pub mod within;
 
-pub use agent::agent_part;
 pub use changes::edited;
 pub use doing::{doing_now, doing_since};
-pub use ends::{can_end, end};
+pub use ends::{can_end, end, ends};
 pub use footer::{Parted, agents, asides, edited_by, edited_in};
 pub use kept::{gone_through, let_go, work as worked_out, worked_before};
 pub use links::{failing, open as open_link};
@@ -46,7 +45,7 @@ use crate::{
     chat::Of,
     format::{self, Millis},
     model::{
-        ActivityStatus, Agent, Block, HasModel, Message, Tool, background::RunKind,
+        ActivityStatus, Agent, Block, HasModel, Message, Status, Tool, background::RunKind,
         limits::limit_of,
     },
 };
@@ -81,19 +80,27 @@ pub fn in_sight(of: &Of, at: usize, cx: &mut App) -> bool {
     opened::left(&of.message, &place, "history", cx).unwrap_or(limited)
 }
 
-/// What a call that runs does now, in a few words (`liveAction` in src/lib/activity-groups.ts): its
-/// verb and what it acts on.
+/// What a call that runs does now, in a few words.
 pub fn doing(tool: &Tool) -> SharedString {
-    let does = action::action(tool, outcome::Outcome::Running, &action::Beside::default());
+    worded(tool, outcome::Outcome::Running)
+}
+
+/// What a call does or did, by how it stands (`liveAction` in src/lib/activity-groups.ts): its verb
+/// and what it acts on.
+fn worded(tool: &Tool, outcome: outcome::Outcome) -> SharedString {
+    let does = action::action(tool, outcome, &action::Beside::default());
     let words = [Some(does.verb), does.target].into_iter().flatten();
     let words: Vec<SharedString> = words.filter(|word| !word.is_empty()).collect();
     words.join(" ").into()
 }
 
-/// What the sub-agent `agent` of `message` does now, by its latest call, or by what it said last.
+/// What the sub-agent `agent` of `message`, which works, does now: its latest call, told as done once
+/// that ended, or what it said last.
 pub fn agent_does(message: &Message, agent: &Agent) -> Option<SharedString> {
     let own = |tool: &&Tool| tool.parent_id.as_ref() == Some(&agent.id);
-    let does = message.tools().rev().find(own).map(doing);
+    // Its reply may have ended, and been taken over by the one that runs.
+    let told = |tool: &Tool| worded(tool, outcome::of_tool(tool, Status::Running));
+    let does = message.tools().rev().find(own).map(told);
     does.filter(|does| !does.is_empty()).or_else(|| {
         let mut said = agent.messages.iter().flatten().rev();
         said.find_map(|own| first_line(&own.text))

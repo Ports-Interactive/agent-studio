@@ -124,6 +124,9 @@ pub enum RunEvent {
         /// The images the message carried, as the reply keeps them: references to the image store.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         images: Vec<crate::providers::ChatImage>,
+        /// The sub-agent it is about, where its user wrote it on that one's page.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        about: Option<crate::providers::about::About>,
     },
     AccountUsage {
         #[serde(rename = "accountUsage")]
@@ -734,6 +737,11 @@ impl Decoder {
                 tool: Box::new(tool),
             })
             .collect()
+    }
+    /// The records of this reply's calls and sub-agents, for what changes them beside its CLI's lines
+    /// (`background_work::tells`).
+    pub fn calls(&mut self) -> &mut activity::ToolDecoder {
+        &mut self.tools
     }
     /// Agent Studio's own gate holds the call its hook `request` asks about
     /// (`reservations::tools`): it waits to begin.

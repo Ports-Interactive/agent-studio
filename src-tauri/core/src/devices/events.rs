@@ -181,6 +181,9 @@ pub fn retain(events: &mut Vec<Value>, event: &Value) {
             if !list(event, "images").is_empty() {
                 kept["images"] = event["images"].clone();
             }
+            if truthy(event.get("about")) {
+                kept["about"] = event["about"].clone();
+            }
             events.push(kept);
         }
         "reasoning" => {
@@ -485,6 +488,19 @@ mod tests {
                 json!({"kind": "skillschanged", "revision": 2}),
             ]
         );
+    }
+
+    #[test]
+    fn a_steer_keeps_what_it_carried_and_whom_it_is_about() {
+        let steer = json!({"kind": "steering", "at": "2026-12-28T10:00:00.000Z",
+            "steering": {"id": "d0000000-0000-4000-8000-000000000001", "text": "Look at the ebb",
+                "runId": "a0000000-0000-4000-8000-000000000001", "sequence": 1},
+            "images": [{"id": "b0000000-0000-4000-8000-000000000001", "name": "ebb.png"}],
+            "about": {"id": "claude:launch", "name": "Read the tides", "agentId": "a1"}});
+        let mut events = Vec::new();
+        retain(&mut events, &steer);
+        retain(&mut events, &steer);
+        assert_eq!(events, [steer]);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::{
         stands_in, stirred, within,
     },
     paint,
-    press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
+    press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, says_at_rest, toggled},
     select::{Among, Sign, States},
     touch::{BY_POINTER, Touch, follow, leaves, touch, touches},
 };
@@ -638,7 +638,7 @@ impl El {
             cx,
         );
         self.placed = Some(placed.clone());
-        self.answer(own.as_ref(), focus, usable, window);
+        self.answer(own.as_ref(), focus, usable, window, cx);
         self.touch = own;
         if self.note.is_none() {
             self.note = noted(|| Noted {
@@ -660,8 +660,10 @@ impl El {
         focus: Option<FocusHandle>,
         usable: bool,
         window: &Window,
+        cx: &App,
     ) {
         let given = self.focus.is_some();
+        let path = self.placed.as_ref().map_or(0, |placed| placed.path);
         let placed = self.placed.clone();
         let press = self.press.take();
         let presses = press.is_some() && !self.points;
@@ -719,10 +721,7 @@ impl El {
                 if (called || alone) && listens && says_other(own, &title) {
                     let _ = By(own).aria_description(title.clone());
                 }
-                let _ = By(own).tooltip(move |window, cx| {
-                    let hooks = *cx.global::<Hooks>();
-                    (hooks.title)(title.clone(), window, cx)
-                });
+                says_at_rest(own, path, title, window, cx);
             }
         } else if let Some(says) = self.says.take() {
             is_called(self.interactivity(), says);

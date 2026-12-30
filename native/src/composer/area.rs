@@ -1,6 +1,6 @@
 //! The message box drawn: the lines over it, the box with what it holds, the text, what completes that,
 //! and its row of tools, then under it where a new chat starts and what is left of its account.
-use super::{images::Source, view::Composer};
+use super::{images::Source, standing::Standing, view::Composer};
 use crate::{
     comparisons, customize,
     frame::{
@@ -90,8 +90,9 @@ impl Composer {
     /// Has the next message plan first, or no longer.
     pub(super) fn plan(&mut self, plans: bool, cx: &mut Context<Self>) {
         let standing = self.standing.as_ref();
-        // How a reply goes is settled as it begins.
-        if standing.is_none_or(|it| it.running.is_some() || it.begins_flow()) {
+        // How a reply goes is settled as it begins, and that of a sub-agent by its chat's agent.
+        let settled = |it: &Standing| it.running.is_some() || it.begins_flow() || it.talk.is_some();
+        if standing.is_none_or(settled) {
             return;
         }
         self.change(|settings| settings.plan_mode = Some(plans), cx);
@@ -142,7 +143,7 @@ impl Composer {
     fn back_tab(&mut self, _: &OutdentInline, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let own = cx.own().keys.get(Does::Plan.id()).cloned();
-        if own.is_some_and(|own| own != Does::Plan.first()) {
+        if self.talk().is_some() || own.is_some_and(|own| own != Does::Plan.first()) {
             return window.focus_prev(cx);
         }
         let plans = self.standing.as_ref().is_some_and(|it| it.settings.plans());
@@ -165,7 +166,7 @@ impl Composer {
         true
     }
 
-    fn step(&mut self, on: bool, cx: &mut Context<Self>) {
+    fn step(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let assist = self.assist.read(cx);
         let offered = assist.offered.clone();
         if let Some(listed) = assist.listed() {
@@ -173,11 +174,18 @@ impl Composer {
             offered.step(on, listed.options.len(), cx);
             return cx.notify();
         }
-        // The message queued last comes back to be changed.
-        let last = self
-            .standing
-            .as_ref()
-            .and_then(|standing| standing.queue.last().cloned());
+        // The message queued last comes back to be changed, as does what a sub-agent has yet to read.
+        if let Some(talk) = self.talk() {
+            let last = talk.known.unread.last().cloned();
+            if let Some(last) = last.filter(|_| !on && self.content.is_empty()) {
+                cx.stop_propagation();
+                self.takes_back(last, window, cx);
+            }
+            return;
+        }
+        // One about a sub-agent is written on in that one's box.
+        let mut queue = self.standing.iter().flat_map(|standing| &standing.queue);
+        let last = queue.rfind(|queued| queued.about.is_none()).cloned();
         if !on
             && self.content.is_empty()
             && let Some(last) = last
@@ -233,8 +241,8 @@ impl Composer {
             .capture_action(cx.listener(Self::enter))
             .capture_action(cx.listener(Self::tab))
             .capture_action(cx.listener(Self::back_tab))
-            .capture_action(cx.listener(|it, _: &MoveUp, _, cx| it.step(false, cx)))
-            .capture_action(cx.listener(|it, _: &MoveDown, _, cx| it.step(true, cx)))
+            .capture_action(cx.listener(|it, _: &MoveUp, window, cx| it.step(false, window, cx)))
+            .capture_action(cx.listener(|it, _: &MoveDown, window, cx| it.step(true, window, cx)))
             .capture_action(cx.listener(Self::escape))
             .capture_action(cx.listener(Self::paste))
             .capture_key_down(cx.listener(Self::key))
@@ -246,6 +254,14 @@ impl Composer {
         let Some(standing) = &self.standing else {
             return "Message";
         };
+        if let Some(talk) = &standing.talk {
+            return match (talk.hears, talk.known.works) {
+                _ if !talk.read => "Message",
+                (true, _) => "Message this sub-agent",
+                (false, true) => "Message it through its chat",
+                (false, false) => "Wake it up through its chat",
+            };
+        }
         let chat = standing.chat.as_ref();
         let row = chat.and_then(|chat| cx.model().workspace.read(cx).row(chat));
         let blocked = self.blocked(cx).map(|waiting| waiting.is_plan());
@@ -359,7 +375,7 @@ impl Render for Composer {
         counts_on_the_model(cx);
         if let Some(item) = self.takes_back.take() {
             cx.defer_in(window, move |composer, window, cx| {
-                composer.take_back(vec![item], window, cx);
+                composer.take_back(vec![item], true, window, cx);
             });
         }
         let still = self.is_leaving(cx);

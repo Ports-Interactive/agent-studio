@@ -35,18 +35,56 @@ $reported = ',"origin":{"kind":"task-notification","producer":"session-task","ru
 $compactHooks = @()
 # A /compact just completed, after which the host asks what the context holds now.
 $compacted = $false
+# What a sub-agent in the background reports once the CLI has taken what its host adds.
+$reports = $false
+function Init {
+    [Console]::WriteLine('{"type":"system","subtype":"init","capabilities":["msg_lifecycle_v1"],"session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+}
+# What its host wrote, for a test that may read it at any moment: Add-Content, where one does, fails or keeps it out.
+function Logs($line) { [IO.File]::AppendAllText($settingsLog, $line + "`n") }
+function Waits($file) {
+    $path = Join-Path (Split-Path $PSCommandPath) $file
+    while (-not (Test-Path -LiteralPath $path)) { Start-Sleep -Milliseconds 10 }
+}
+# What a call or the end of a sub-agent, or of its agent's own, asks the host.
+function Asked($id, $kind, $of) {
+    $callback = @($hooks.$kind)[0].hookCallbackIds[0]
+    [Console]::WriteLine('{"type":"control_request","request_id":"' + $id + '","request":{"subtype":"hook_callback","callback_id":"' + $callback + '","input":{' + $of + '"hook_event_name":"' + $kind + '","tool_name":"Bash"}}}')
+    Logs ([Console]::ReadLine())
+}
+function Stands($id, $state) { [Console]::WriteLine('{"type":"command_lifecycle","command_uuid":"' + $id + '","state":"' + $state + '"}') }
+function Replays($id) { [Console]::WriteLine('{"type":"user","uuid":"' + $id + '","parent_tool_use_id":null,"isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"Replayed"}]}}') }
+# The turn in which the CLI takes what its host adds, as Claude Code 2.1.358 has it, once this file is there: all of
+# it in one, each but the last ahead of that.
+function Takes($ids) {
+    Waits 'takes'
+    foreach ($id in $ids) {
+        if ($id -ne @($ids)[-1]) { Replays $id }
+        Stands $id 'started'
+    }
+    Init
+    Replays @($ids)[-1]
+    [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}')
+    foreach ($id in $ids) { Stands $id 'completed' }
+}
+function Ends { [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"reader","tool_use_id":"read","status":"completed","summary":"Read a half."}') }
+function Reports {
+    Init
+    [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"report","content":[{"type":"text","text":"It read a half, as you asked it."}]}}')
+    [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"It read a half, as you asked it.","usage":{"input_tokens":5,"output_tokens":1},"origin":{"kind":"task-notification"}}')
+}
 function CompactHook {
     $n = 0
     foreach ($id in $script:compactHooks) {
         [Console]::WriteLine('{"type":"control_request","request_id":"compact-hook-' + $n + '","request":{"subtype":"hook_callback","callback_id":"' + $id + '","input":{"hook_event_name":"SessionStart","source":"compact","session_id":"' + $env:STUDIO_TEST_SESSION + '"},"tool_use_id":null}}')
         $n += 1
     }
-    foreach ($id in $script:compactHooks) { Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine()) }
+    foreach ($id in $script:compactHooks) { Logs ([Console]::ReadLine()) }
 }
 while ($null -ne ($line = [Console]::ReadLine())) {
     $value = $line | ConvertFrom-Json
     $settingsLog = Join-Path (Split-Path $PSCommandPath) 'settings.jsonl'
-    Add-Content -LiteralPath $settingsLog -Value $line
+    Logs $line
     if ($value.type -eq 'control_request' -and $value.request.subtype -in @('set_model', 'set_max_thinking_tokens')) {
         # Unrelated, stale and child responses must not release the next prompt.
         [Console]::WriteLine('{"type":"control_response","response":{"subtype":"error","request_id":"foreign","error":"PRIVATE"}}')
@@ -56,7 +94,18 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         if ($mode -eq 'exit') { exit 1 }
         if ($mode -eq 'hang') { continue }
         $status = if ($mode -eq 'reject' -or ($mode -eq 'partial' -and $value.request.subtype -eq 'set_max_thinking_tokens')) { 'error' } else { 'success' }
-        [Console]::WriteLine('{"type":"control_response","response":{"subtype":"' + $status + '","request_id":"' + $value.request_id + '","error":"PRIVATE"}}')
+        $applied = '{"type":"control_response","response":{"subtype":"' + $status + '","request_id":"' + $value.request_id + '","error":"PRIVATE"}}'
+        $hookFile = Join-Path (Split-Path $PSCommandPath) 'settings-hook'
+        if (Test-Path -LiteralPath $hookFile) {
+            # A sub-agent at work for the reply before is done with a call just then or before that, or about to end.
+            $asks = '{"type":"control_request","request_id":"meanwhile","request":{"subtype":"hook_callback","callback_id":"studio-pc-messages","input":{"agent_id":"reader","hook_event_name":"' + (Get-Content -LiteralPath $hookFile) + '"}}}'
+            $just = Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'settings-just-then')
+            [Console]::WriteLine($(if ($just) { $asks + "`n" + $applied } else { $asks }))
+            Logs ([Console]::ReadLine())
+            if ($just) { continue }
+            Start-Sleep -Milliseconds 300
+        }
+        [Console]::WriteLine($applied)
         continue
     }
     if ($value.type -eq 'control_request' -and $value.request.subtype -eq 'initialize') {
@@ -65,6 +114,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         }
         # The gate the host runs before commands while a chat reserves the computer.
         $gateHooks = @()
+        $hooks = $value.request.hooks
         foreach ($matcher in @($value.request.hooks.PreToolUse)) {
             if ($matcher) { $gateHooks += @($matcher.hookCallbackIds) }
         }
@@ -97,7 +147,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         if ($queued) {
             # The report still queued begins a turn at once, which only another interrupt ends.
             $queued = $false
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             $origin = $reported
             $open = $true
         }
@@ -110,7 +160,14 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             continue
         }
         if ($value.shouldQuery -eq $false) {
-            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}')
+            if (-not $value.uuid) {
+                [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}')
+                continue
+            }
+            Stands $value.uuid 'queued'
+            if ($mode -eq 'Told while it reports') { Ends; Reports }
+            Takes $value.uuid
+            if ($reports) { $reports = $false; Ends; Reports }
             continue
         }
         $turn += 1
@@ -129,7 +186,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             # The agent reports just as a message goes out, which the CLI takes once that turn ended.
             $late = $false
             [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"agent-task","tool_use_id":"agent-call","status":"completed","summary":"Research done"}')
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"plan","content":[{"type":"text","text":"The plan is ready."}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"The plan is ready.","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + ',"origin":{"kind":"task-notification"}}')
         }
@@ -137,18 +194,23 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             # A resumed session whose earlier CLI ended with a command still running reports it
             # stopped and ends that notice's turn before it takes the message.
             [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"old-shell","tool_use_id":"old-call","status":"stopped","summary":"Background shell command didn''t finish before the previous session ended"}')
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
-            if ($mode -eq 'Stale answered') {
+            Init
+            if ($mode -ne 'Stale') {
                 [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"notice","model":"fixture-model","content":[{"type":"text","text":"The old build stopped."}],"usage":{"input_tokens":3,"output_tokens":1}}}')
                 [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"The old build stopped.","usage":{"input_tokens":3,"output_tokens":1}}')
             } else {
                 [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}')
             }
+            if ($mode -eq 'Stale and gone') { exit 1 }
         }
-        [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+        Init
         if ($value.uuid) {
             # Like --replay-user-messages, the CLI replays the human message it takes.
             [Console]::WriteLine('{"type":"user","uuid":"' + $value.uuid + '","parent_tool_use_id":null,"isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"Replayed"}]}}')
+        }
+        if ($mode -eq 'Begins and gone') {
+            [Console]::WriteLine('{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"begins"}}}')
+            exit 1
         }
         if ($mode -eq 'Limit') {
             # The API refuses a request at the account's limit: the CLI answers with a synthetic
@@ -164,7 +226,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             # answers from its own state while the request goes on.
             [Console]::WriteLine('{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg-window","model":"fixture-model","usage":{"input_tokens":30,"cache_read_input_tokens":90000}}}}')
             $question = [Console]::ReadLine()
-            Add-Content -LiteralPath $settingsLog -Value $question
+            Logs $question
             $question = $question | ConvertFrom-Json
             [Console]::WriteLine('{"type":"control_response","response":{"subtype":"success","request_id":"' + $question.request_id + '","response":{"model":"fixture-model","rawMaxTokens":400000,"maxTokens":400000,"autoCompactThreshold":367000,"isAutoCompactEnabled":true,"autocompactSource":"experiment"}}}')
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg-window","model":"fixture-model","content":[{"type":"text","text":"Measured"}],"usage":{"input_tokens":30,"cache_read_input_tokens":90000,"output_tokens":2}}}')
@@ -185,7 +247,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             foreach ($next in @('', 'plan', 'bypassPermissions')) {
                 if ($next) { [Console]::WriteLine('{"type":"system","subtype":"status","permissionMode":"' + $next + '"}') }
                 [Console]::WriteLine('{"type":"control_request","request_id":"ask' + $next + '","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"call","input":{},"decision_reason":"Dangerous rm operation","decision_reason_type":"safetyCheck"}}')
-                Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+                Logs ([Console]::ReadLine())
             }
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Done","usage":{"input_tokens":1,"output_tokens":1}}')
             continue
@@ -195,12 +257,81 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             # whose answer comes once the chat measuring with it releases it.
             foreach ($id in $gateHooks) {
                 [Console]::WriteLine('{"type":"control_request","request_id":"gate-1","request":{"subtype":"hook_callback","callback_id":"' + $id + '","input":{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo build"},"tool_use_id":"call-1"},"tool_use_id":"call-1"}}')
-                Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+                Logs ([Console]::ReadLine())
             }
             [Console]::WriteLine('{"type":"control_request","request_id":"wait-1","request":{"subtype":"mcp_message","server_name":"agent_studio","message":{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"pc_wait","arguments":{}}}}}')
-            Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+            Logs ([Console]::ReadLine())
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"built","model":"fixture-model","content":[{"type":"text","text":"Built after the benchmark."}],"usage":{"input_tokens":1,"output_tokens":1}}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Built after the benchmark.","usage":{"input_tokens":1,"output_tokens":1}}')
+            continue
+        }
+        if ($mode -eq 'Told') {
+            # A sub-agent its agent waits for makes a call, and asks as it is about to end, twice.
+            function Said($id, $text) {
+                [Console]::WriteLine('{"type":"assistant","uuid":"' + $id + '","parent_tool_use_id":"read","message":{"id":"' + $id + '","model":"fixture-model","content":[{"type":"text","text":"' + $text + '"}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+            }
+            $own = '"agent_id":"reader",'
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"starts","model":"fixture-model","content":[{"type":"tool_use","id":"read","name":"Agent","input":{"description":"Reader","prompt":"Read it"}}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+            [Console]::WriteLine('{"type":"system","subtype":"task_started","task_id":"reader","tool_use_id":"read","task_type":"local_agent","description":"Reader","is_backgrounded":false}')
+            [Console]::WriteLine('{"type":"assistant","uuid":"calls","parent_tool_use_id":"read","message":{"id":"calls","model":"fixture-model","content":[{"type":"tool_use","id":"list","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+            Waits 'first'
+            Asked 'after-its-call' 'PostToolUse' $own
+            Said 'said-1' 'Done.'
+            Waits 'second'
+            Asked 'about-to-end' 'SubagentStop' $own
+            Said 'said-2' 'Done again.'
+            Asked 'ends' 'SubagentStop' $own
+            [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"reader","tool_use_id":"read","status":"completed","summary":"Done again."}')
+            Asked 'its-chat' 'PostToolUse' ''
+            [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"read","content":"Done again."}]},"tool_use_result":{"agentId":"reader","content":[{"type":"text","text":"Done again."}]}}')
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"answer","model":"fixture-model","content":[{"type":"text","text":"It read all."}],"usage":{"input_tokens":1,"output_tokens":1}}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"It read all.","usage":{"input_tokens":1,"output_tokens":1}}')
+            continue
+        }
+        if ($mode -like 'Told while*') {
+            # A sub-agent in the background makes a call while its agent only waits for it.
+            Init
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"starts","content":[{"type":"tool_use","id":"read","name":"Agent","input":{"description":"Reader","prompt":"Read it all","run_in_background":true}}]}}')
+            [Console]::WriteLine('{"type":"system","subtype":"task_started","task_id":"reader","tool_use_id":"read","task_type":"local_agent","description":"Reader","is_backgrounded":true}')
+            [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"read","content":"Launched"}]},"tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"reader"}}')
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":"read","message":{"id":"calls","content":[{"type":"tool_use","id":"list","name":"Bash","input":{"command":"ls"}}]}}')
+            $answers = @(
+                '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"waits","content":[{"type":"text","text":"I wait for the reader."}]}}',
+                '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"I wait for the reader.","usage":{"input_tokens":10,"output_tokens":2}}'
+            )
+            if ($mode -like 'Told while it writes*') {
+                # It has read that, and reports, before its agent is done with the answer.
+                $steps = if ($mode -like '*, twice') { 'first', 'second' } else { 'first' }
+                $told = @(foreach ($step in $steps) {
+                    Waits $step
+                    Asked $step 'PostToolUse' '"agent_id":"reader",'
+                    $note = [Console]::ReadLine()
+                    Logs $note
+                    ($note | ConvertFrom-Json).uuid
+                    Stands ($note | ConvertFrom-Json).uuid 'queued'
+                })
+                Ends
+                $answers | ForEach-Object { [Console]::WriteLine($_) }
+                Takes $told
+                Reports
+                continue
+            }
+            if ($mode -eq 'Told while it is stopped') {
+                # Its agent is in a call as that is read. Stop fails the call, and the CLI does nothing from then on.
+                [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"runs","content":[{"type":"tool_use","id":"own","name":"Bash","input":{"command":"ls"}}]}}')
+                Waits 'first'
+                Asked 'first' 'PostToolUse' '"agent_id":"reader",'
+                # That comes with the end of the sub-agent.
+                foreach ($line in 'interrupt', 'stop_task') { [void][Console]::ReadLine() }
+                Asked 'its-end' 'PostToolUseFailure' ''
+                [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"own","content":"Interrupted"}]}}')
+                Start-Sleep -Seconds 60
+                exit 0
+            }
+            $answers | ForEach-Object { [Console]::WriteLine($_) }
+            Waits 'first'
+            Asked 'after-its-call' 'PostToolUse' '"agent_id":"reader",'
+            $reports = $mode -eq 'Told while it waits'
             continue
         }
         if ($mode -eq 'Parked gate') {
@@ -211,10 +342,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             $parked = Join-Path (Split-Path $PSCommandPath) 'parked'
             while (-not (Test-Path -LiteralPath $parked)) { Start-Sleep -Milliseconds 20 }
             [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"tests","status":"completed"}')
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             foreach ($id in $gateHooks) {
                 [Console]::WriteLine('{"type":"control_request","request_id":"parked-gate","request":{"subtype":"hook_callback","callback_id":"' + $id + '","input":{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo build"},"tool_use_id":"call-2"},"tool_use_id":"call-2"}}')
-                Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+                Logs ([Console]::ReadLine())
             }
             # And what only a reply could give: one of Agent Studio's tools, a permission and a
             # form.
@@ -224,7 +355,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 '{"type":"control_request","request_id":"parked-form","request":{"subtype":"elicitation","mcp_server_name":"linear","message":"Pick a team"}}'
             )) {
                 [Console]::WriteLine($asked)
-                Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+                Logs ([Console]::ReadLine())
             }
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Built after the tests.","origin":{"kind":"task-notification"}}')
             continue
@@ -241,7 +372,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 try { $peer = [IO.File]::ReadAllText($parked).Trim() } catch { Start-Sleep -Milliseconds 20 }
             }
             [Console]::WriteLine('{"type":"command_lifecycle","command_uuid":"' + $peer + '","state":"started"}')
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             [Console]::WriteLine('{"type":"system","subtype":"status","status":null}')
             [Console]::WriteLine('{"type":"user","uuid":"' + $peer + '","parent_tool_use_id":null,"isReplay":true,"isSynthetic":true,"origin":{"kind":"peer","from":"uds:x","name":"Builder","body":"The build is done."},"message":{"role":"user","content":"Another Claude session sent a message: The build is done."}}')
             if ($mode -eq 'Parked peer silent') {
@@ -270,7 +401,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"ci","status":"completed","summary":"Background command \"CI\" completed (exit code 0)","parent_tool_use_id":null}')
             [Console]::WriteLine('{"type":"system","subtype":"session_state_changed","state":"running"}')
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             [Console]::WriteLine('{"type":"system","subtype":"status","status":"requesting"}')
             [Console]::WriteLine('{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"report","model":"fixture-model","usage":{"input_tokens":3,"cache_read_input_tokens":900}}}}')
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"uuid":"' + $first + '","message":{"id":"report","model":"fixture-model","content":[{"type":"text","text":"CI passed; the pull request is ready."}],"usage":{"input_tokens":3,"output_tokens":1}}}')
@@ -317,7 +448,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             # The model waits for a workflow run's end.
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"wait","content":[{"type":"tool_use","id":"wait-call","name":"mcp__agent_studio__workflow_status","input":{"id":"r","wait":true}}]}}')
             [Console]::WriteLine('{"type":"control_request","request_id":"wait-request","request":{"subtype":"mcp_message","server_name":"agent_studio","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"workflow_status","arguments":{"id":"r","wait":true}}}}}')
-            Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+            Logs ([Console]::ReadLine())
             [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"wait-call","content":"Answered"}]}}')
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"read","content":[{"type":"text","text":"Read it."}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"Read it.","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
@@ -342,7 +473,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             $agent = $false
             [Console]::WriteLine('{"type":"user","parent_tool_use_id":"agent-call","message":{"content":[{"type":"tool_result","tool_use_id":"child-read","content":"PRIVATE_NOTES"}]}}')
             [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"agent-task","tool_use_id":"agent-call","status":"completed","summary":"Research done"}')
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"plan","content":[{"type":"text","text":"The plan is ready."}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"The plan is ready.","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + ',"origin":{"kind":"task-notification"}}')
             continue
@@ -395,7 +526,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 [Console]::WriteLine('{"type":"system","subtype":"hook_response","hook_id":"hook-1","hook_name":"UserPromptSubmit","hook_event":"UserPromptSubmit","outcome":"success"}')
             }
             # The CLI begins the turn that gives the model the report.
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             if ($mode -eq 'Unread refused') {
                 [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"UserPromptSubmit operation blocked by hook:\nNo reports here."' + $reported + ',"total_cost_usd":' + (Cost 0d) + '}')
                 [Console]::WriteLine($idle)
@@ -423,7 +554,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"await","content":[{"type":"tool_use","id":"await-call","name":"mcp__agent_studio__await_background_tasks","input":{"task_ids":["left","right"]}}]}}')
             [Console]::WriteLine('{"type":"control_request","request_id":"await-request","request":{"subtype":"mcp_message","server_name":"agent_studio","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"await_background_tasks","arguments":{"task_ids":["left","right"]}}}}}')
-            Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+            Logs ([Console]::ReadLine())
             [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"await-call","content":"Registered"}]}}')
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"waiting","content":[{"type":"text","text":"Waiting on both runs"}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"Waiting on both runs","origin":{"kind":"human"},"usage":{"input_tokens":10,"output_tokens":2},"total_cost_usd":' + (Cost 0.001d) + '}')
@@ -434,14 +565,14 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             if ($mode -eq 'Behind monitor') {
                 # A log watch's event, queued before the reports, takes the next turn first.
-                [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+                Init
                 [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"tick","content":[{"type":"text","text":"Still archiving"}]}}')
                 [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Still archiving","origin":{"kind":"task-notification","producer":"session-task"},"usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
             }
             # The reports share one turn: the CLI ends the first one's command with an empty result.
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","origin":{"kind":"task-notification","producer":"session-task","runId":"run-left"},"total_cost_usd":' + (Cost 0d) + '}')
-            [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+            Init
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"report","content":[{"type":"text","text":"Both runs passed"}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Both runs passed","origin":{"kind":"task-notification","producer":"session-task","runId":"run-right"},"usage":{"input_tokens":20,"output_tokens":3},"total_cost_usd":' + (Cost 0.002d) + '}')
             continue
@@ -455,7 +586,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"await","content":[{"type":"tool_use","id":"await-call","name":"mcp__agent_studio__await_background_tasks","input":{"task_ids":["tests"]}}]}}')
             [Console]::WriteLine('{"type":"control_request","request_id":"await-request","request":{"subtype":"mcp_message","server_name":"agent_studio","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"await_background_tasks","arguments":{"task_ids":["tests"]}}}}}')
-            Add-Content -LiteralPath $settingsLog -Value ([Console]::ReadLine())
+            Logs ([Console]::ReadLine())
             [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"await-call","content":"Registered"}]}}')
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"waiting","content":[{"type":"text","text":"Waiting for tests"}]}}')
             if ($mode -in @('Await race', 'Await replay', 'Await lost')) {
@@ -473,7 +604,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             if ($mode -in @('Await', 'Await race')) {
                 # The CLI re-invokes the model with the finished task.
-                [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
+                Init
                 [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"report","content":[{"type":"text","text":"Tests passed"}]}}')
                 [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Tests passed","usage":{"input_tokens":20,"output_tokens":3},"total_cost_usd":' + (Cost 0.002d) + ',"origin":{"kind":"task-notification"}}')
             }
@@ -486,11 +617,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"run","content":[{"type":"tool_use","id":"cmd","name":"Bash","input":{"command":"npm test"}}]}}')
             [IO.File]::AppendAllText($file, "PRIVATE one`n")
             [Console]::WriteLine('{"type":"system","subtype":"task_started","session_id":"' + $env:STUDIO_TEST_SESSION + '","task_id":"b1","tool_use_id":"cmd","task_type":"local_bash","is_backgrounded":false}')
-            foreach ($line in @('two', 'three')) {
-                Start-Sleep -Milliseconds 500
-                [IO.File]::AppendAllText($file, "PRIVATE $line`n")
-            }
-            Start-Sleep -Milliseconds 500
+            Waits 'read-1'
+            [IO.File]::AppendAllText($file, "PRIVATE two`n")
+            Waits 'read-2'
+            [IO.File]::AppendAllText($file, "PRIVATE three`n")
+            Waits 'read-3'
             [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"cmd","content":"PRIVATE"}]},"tool_use_result":{"stdout":"PRIVATE one\nPRIVATE two\nPRIVATE three","stderr":"","interrupted":false}}')
             [IO.File]::Delete($file)
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Done"}')
@@ -589,14 +720,21 @@ async fn a_command_is_read_while_it_runs_and_no_more_once_it_ended() {
     let mut questions = Questions::default()
         .open(&request.run_id, None, channel.clone())
         .unwrap();
-    // Opened before it is known where it prints.
+    // Opened before it is known where it prints. Each line comes once the one before it was read.
     let reads = {
         let (live, run) = (live.clone(), request.run_id.clone());
+        let folder = root.path().to_owned();
         tokio::spawn(async move {
             let mut parts = vec![live.read(&run, "claude:cmd", None).await];
+            let mut came = 0;
             while !parts.last().unwrap().over {
                 let place = parts.last().unwrap().place;
-                parts.push(live.read(&run, "claude:cmd", Some(place)).await);
+                let part = live.read(&run, "claude:cmd", Some(place)).await;
+                if !part.lines.is_empty() {
+                    came += 1;
+                    std::fs::write(folder.join(format!("read-{came}")), "").unwrap();
+                }
+                parts.push(part);
             }
             parts
         })
@@ -618,10 +756,9 @@ async fn a_command_is_read_while_it_runs_and_no_more_once_it_ended() {
     process.kill().await;
     drop(channel);
     assert!(!parts[0].place.known, "nobody knows yet");
-    let printed: String = parts.iter().map(|part| part.lines.as_str()).collect();
-    assert_eq!(printed, "PRIVATE one\nPRIVATE two\nPRIVATE three\n");
-    let came = parts.iter().filter(|part| !part.lines.is_empty()).count();
-    assert!(came >= 3, "each line as it was printed: {parts:?}");
+    let lines = parts.iter().map(|part| part.lines.as_str());
+    let came: Vec<_> = lines.filter(|lines| !lines.is_empty()).collect();
+    assert_eq!(came, ["PRIVATE one\n", "PRIVATE two\n", "PRIVATE three\n"]);
     let mut told = vec![];
     while let Ok(event) = received.try_recv() {
         told.push(event);
@@ -817,6 +954,7 @@ async fn the_gate_refuses_commands_while_another_chat_measures_and_pc_wait_answe
         crate::reservations::tools::GATED
     );
     assert!(init["request"]["hooks"]["SessionStart"].is_array());
+    no_hook_is_asked_for_that_can_lose_a_message(&init["request"]["hooks"]);
     let gate = input
         .iter()
         .find(|line| line["response"]["request_id"] == "gate-1")
@@ -838,6 +976,614 @@ async fn the_gate_refuses_commands_while_another_chat_measures_and_pc_wait_answe
         text.starts_with("The computer is free again after"),
         "{text}"
     );
+}
+
+/// What the user writes to a sub-agent of a running reply reaches it with the answers to its hooks: after
+/// its call, and instead of letting it end. Its record says where it read each, its chat hears of both
+/// as the call that waited for it returns, and what one sends that has ended comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agent_reads_what_its_user_writes_while_its_reply_runs() {
+    use crate::background_work::{tells, Registry, Watch};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = tempfile::tempdir().unwrap();
+    let app = crate::App::headless(&root.path().join("data"));
+    app.manage(Registry::default());
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let request = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Told"}]),
+    );
+    let session = request.native_session.as_ref().unwrap().id().to_string();
+    let watch = Watch::new(&conversation, Box::new(|_| {}));
+    app.state::<Registry>().register(&watch);
+    let mut process = watched(root.path(), &session, &watch);
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let recorded = Arc::new(AtomicBool::new(false));
+    let records = recorded.clone();
+    let channel = EventSink::new(move |event| {
+        if let RunEvent::Tool { tool } = &event {
+            let tool = serde_json::to_value(&**tool).unwrap();
+            let is_told = tool["agents"][0].get("told").is_some();
+            if is_told && !records.load(Ordering::SeqCst) {
+                // Whoever were answered before this was told would be gone meanwhile.
+                std::thread::sleep(Duration::from_millis(200));
+                records.store(true, Ordering::SeqCst);
+            }
+            let _ = tx.send(tool);
+        }
+        Ok(())
+    });
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker,
+        &conversation,
+        &request.run_id,
+    ));
+    let words = |text: &str| {
+        let words = serde_json::json!({"id":uuid::Uuid::new_v4(),"text":text});
+        serde_json::from_value::<tells::Words>(words).unwrap()
+    };
+    let folder = root.path().to_owned();
+    let (writer, chat) = (app.clone(), conversation.clone());
+    let first = tokio::spawn(async move {
+        // The sub-agent is known once its reply decoded it.
+        while tells::tell(&writer, &chat, "read", words("Skip the tests"))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        recorded.load(Ordering::SeqCst)
+    });
+    let user = async {
+        let was_told = first.await.unwrap();
+        assert!(was_told, "its writer hears once its record is told");
+        std::fs::write(folder.join("first"), "").unwrap();
+        let path = folder.join("settings.jsonl");
+        while !std::fs::read_to_string(&path).is_ok_and(|text| text.contains("after-its-call")) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tells::tell(&app, &conversation, "reader", words("And the docs"))
+            .await
+            .unwrap();
+        std::fs::write(folder.join("second"), "").unwrap();
+    };
+    let turn = stream_turn(
+        &mut process,
+        &request,
+        Some(&channel),
+        CancellationToken::new(),
+        Some(&mut questions),
+        false,
+    );
+    let both = async { tokio::join!(turn, user) };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(30), both)
+        .await
+        .expect("the turn must finish");
+    process.kill().await;
+    assert_eq!(result.unwrap().0, "complete");
+    let input = settings_input(root.path());
+    let answer = |id: &str| {
+        let own = input
+            .iter()
+            .find(|line| line["response"]["request_id"] == id);
+        own.unwrap()["response"]["response"].clone()
+    };
+    let context = |id: &str| {
+        let answer = answer(id);
+        let text = answer["hookSpecificOutput"]["additionalContext"].as_str();
+        text.unwrap_or_default().to_owned()
+    };
+    assert!(context("after-its-call").contains("Skip the tests"));
+    let held = answer("about-to-end");
+    assert_eq!(held["decision"], "block");
+    assert!(held["reason"].as_str().unwrap().contains("And the docs"));
+    assert_eq!(answer("ends"), serde_json::json!({}));
+    let heard = context("its-chat");
+    assert!(heard.contains("\"Reader\""), "{heard}");
+    assert!(heard.contains("Skip the tests") && heard.contains("And the docs"));
+    // It worked all the while, so nothing else told it.
+    assert!(!input.iter().any(is_note));
+    let mut told = serde_json::json!([]);
+    while let Ok(tool) = events.try_recv() {
+        if let Some(own) = tool["agents"][0].get("told") {
+            told = own.clone();
+        }
+    }
+    let places: Vec<_> = told
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| (own["after"].clone(), own["said"].clone()))
+        .collect();
+    let (first, second) = ((1.into(), 0.into()), (1.into(), 1.into()));
+    assert_eq!(places, [first, second]);
+    let late = tells::tell(&app, &conversation, "read", words("Too late")).await;
+    assert!(late.is_err());
+}
+
+const READ_A_HALF: &str = "It read a half, as you asked it.";
+
+/// Whether the CLI was handed `line` for its agent, as is, without an id, what goes ahead of a message.
+fn is_note(line: &serde_json::Value) -> bool {
+    line["shouldQuery"] == false && line["uuid"].is_string()
+}
+
+/// Whether `line` is ahead of a message, and tells its agent what was written to a sub-agent of its. It begins with
+/// that, by which an import knows whose words those are.
+fn tells_the_agent(line: &serde_json::Value) -> bool {
+    let from = crate::background_work::tells::FROM_THE_APP;
+    let text = line["message"]["content"][0]["text"].as_str();
+    let tells = text.is_some_and(|text| text.starts_with(from));
+    line["shouldQuery"] == false && line["uuid"].is_null() && tells
+}
+
+/// The chat's agent has heard, whoever reads its CLI by now.
+async fn is_heard(watch: &crate::background_work::Watch) {
+    let hears = async {
+        while !watch.has_told_all() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let hears = tokio::time::timeout(Duration::from_secs(10), hears).await;
+    hears.expect("the CLI took it");
+}
+
+/// The user of a reply with a sub-agent in the background, whose CLI does what a mode of the fixture says.
+#[derive(Clone)]
+struct Teller {
+    folder: std::path::PathBuf,
+    app: crate::App,
+    conversation: String,
+    run_id: String,
+    hub: Questions,
+    watch: Arc<crate::background_work::Watch>,
+    cancel: CancellationToken,
+}
+
+impl Teller {
+    /// Writes `text` to the sub-agent, which is known once its reply decoded it.
+    async fn writes(&self, text: &str) {
+        use crate::background_work::tells;
+        let words = || {
+            let words = serde_json::json!({"id":uuid::Uuid::new_v4(),"text":text});
+            serde_json::from_value::<tells::Words>(words).unwrap()
+        };
+        while tells::tell(&self.app, &self.conversation, "reader", words())
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Has the CLI go on from where it waits for `step`.
+    fn goes(&self, step: &str) {
+        std::fs::write(self.folder.join(step), "").unwrap();
+    }
+
+    /// What the CLI was handed for its agent, in order.
+    fn notes(&self) -> Vec<String> {
+        let input = std::fs::read_to_string(self.folder.join("settings.jsonl"));
+        let input = input.unwrap_or_default();
+        let lines = input.lines();
+        let lines = lines.filter_map(|line| serde_json::from_str(line).ok());
+        let notes = lines.filter(is_note);
+        let notes = notes.inspect(|note| assert!(note["origin"].is_null(), "nobody typed it"));
+        let text = |note: serde_json::Value| note["message"]["content"][0]["text"].clone();
+        notes
+            .map(|note| text(note).as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    async fn has_notes(&self, count: usize) {
+        while self.notes().len() < count {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Asks the sub-agent for half of it, which reads that, and the CLI is handed what its agent is to hear of it.
+    async fn asks_a_half(&self) {
+        self.writes("Read a half").await;
+        self.goes("first");
+        self.has_notes(1).await;
+    }
+}
+
+/// What came of such a reply.
+struct Told {
+    teller: Teller,
+    process: crate::pool::Process,
+    result: (String, String),
+    /// What it showed of itself, in order.
+    shown: Vec<String>,
+    _folder: tempfile::TempDir,
+}
+
+/// The reply to `mode`, and what its user `does` meanwhile.
+async fn told<F: std::future::Future<Output = ()>>(
+    mode: &str,
+    does: impl FnOnce(Teller) -> F,
+) -> Told {
+    let root = tempfile::tempdir().unwrap();
+    let app = crate::App::headless(&root.path().join("data"));
+    app.manage(crate::background_work::Registry::default());
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let messages = serde_json::json!([{"role":"user","text":mode}]);
+    let request = request(root.path(), &conversation, messages);
+    let session = request.native_session.as_ref().unwrap().id().to_string();
+    let watch = crate::background_work::watch(&app, &conversation, &session);
+    let mut process = watched(root.path(), &session, &watch);
+    let broker = crate::reservations::Broker::new(
+        Box::new(|_| {}),
+        Box::new(|_| None),
+        Box::new(Vec::new),
+        None,
+    );
+    let shown = Arc::new(Mutex::new(vec![]));
+    let all = shown.clone();
+    let channel = EventSink::new(move |event| {
+        all.lock().unwrap().extend(match event {
+            RunEvent::BackgroundWait { wait: Some(at) } => Some(format!("waits {at}")),
+            RunEvent::BackgroundWait { wait: None } => Some("goes on".into()),
+            RunEvent::Text { text } => Some(text),
+            _ => None,
+        });
+        Ok(())
+    });
+    let hub = Questions::default();
+    let mut questions = hub.open(&request.run_id, None, channel.clone()).unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        broker,
+        &conversation,
+        &request.run_id,
+    ));
+    let teller = Teller {
+        folder: root.path().into(),
+        app,
+        conversation,
+        run_id: request.run_id.clone(),
+        hub,
+        watch,
+        cancel: CancellationToken::new(),
+    };
+    let turn = stream_turn(
+        &mut process,
+        &request,
+        Some(&channel),
+        teller.cancel.clone(),
+        Some(&mut questions),
+        false,
+    );
+    let both = async { tokio::join!(turn, does(teller.clone())) };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(30), both)
+        .await
+        .expect("the turn must finish");
+    let shown = std::mem::take(&mut *shown.lock().unwrap());
+    Told {
+        result: result.unwrap(),
+        shown,
+        process,
+        teller,
+        _folder: root,
+    }
+}
+
+/// The agent of a chat hears what the user wrote to its sub-agent before that one's report, also where no call of its
+/// brings it: a real one had called what its sub-agent said of the user a mistake (2026-12-29). Nothing of how it
+/// hears shows.
+#[tokio::test]
+async fn an_agent_in_no_call_hears_what_was_written_to_its_sub_agent_ahead_of_the_report() {
+    let (waits, before) = ("I wait for the reader.", vec!["waits 1", "goes on"]);
+    for (mode, stretch) in [
+        ("Told while it waits", before),
+        // It ends before its agent's answer does, whose turn the next one follows at once.
+        ("Told while it writes", vec![]),
+    ] {
+        let takes = |user: Teller| async move {
+            user.asks_a_half().await;
+            user.goes("takes");
+        };
+        let mut own = told(mode, takes).await;
+        assert_eq!(
+            own.result,
+            ("complete".into(), READ_A_HALF.into()),
+            "{mode}"
+        );
+        let from = crate::background_work::tells::FROM_THE_APP;
+        let notes = own.teller.notes();
+        assert_eq!(notes.len(), 1, "{mode}: it hears once");
+        assert!(notes[0].starts_with(from), "{}", notes[0]);
+        assert!(notes[0].contains("\"Reader\"") && notes[0].contains("Read a half"));
+        assert!(own.teller.watch.has_told_all(), "{mode}");
+        // What it says starts again as the report's turn begins, and not before.
+        let mut all = vec![waits, "", READ_A_HALF];
+        if let [begins, ends] = stretch[..] {
+            all.insert(0, begins);
+            all.insert(2, ends);
+        }
+        assert_eq!(own.shown, all, "{mode}");
+        assert!(own.process.healthy && own.process.alive(), "{mode}");
+        own.process.kill().await;
+    }
+}
+
+/// What is written to it while its agent has yet to take that goes the same way, and nothing of either shows.
+#[tokio::test]
+async fn its_agent_is_told_of_more_before_it_took_the_first() {
+    let twice = |user: Teller| async move {
+        user.asks_a_half().await;
+        user.writes("And its title").await;
+        user.goes("second");
+        user.has_notes(2).await;
+        user.goes("takes");
+    };
+    let mut own = told("Told while it writes, twice", twice).await;
+    assert_eq!(own.result, ("complete".into(), READ_A_HALF.into()));
+    assert_eq!(own.shown, ["I wait for the reader.", "", READ_A_HALF]);
+    let notes = own.teller.notes();
+    for (note, words) in notes.iter().zip([[true, false], [false, true]]) {
+        assert_eq!(
+            ["Read a half", "And its title"].map(|own| note.contains(own)),
+            words
+        );
+    }
+    assert!(notes.len() == 2 && own.teller.watch.has_told_all());
+    own.process.kill().await;
+}
+
+/// Stop ends the reply of a CLI that does nothing any more, also where its agent has yet to hear something. That goes
+/// ahead of the chat's next message, whichever process has its session then.
+#[tokio::test]
+async fn a_cli_that_is_being_stopped_is_told_nothing_of_its_sub_agents() {
+    let stops = |user: Teller| async move {
+        // More than is taken off one's hands unread.
+        user.writes(&"Read a half. ".repeat(300_000)).await;
+        user.goes("first");
+        while user.watch.has_told_all() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        user.cancel.cancel();
+    };
+    let own = told("Told while it is stopped", stops).await;
+    assert_eq!(own.result.0, "cancelled");
+    assert!(own.teller.notes().is_empty() && !own.process.healthy);
+    let input = settings_input(&own.teller.folder);
+    let mut answers = input.iter().map(|line| &line["response"]);
+    let answer = answers.find(|own| own["request_id"] == "its-end");
+    assert_eq!(answer.unwrap()["response"], serde_json::json!({}));
+    let Teller {
+        app,
+        conversation,
+        folder,
+        ..
+    } = &own.teller;
+    let messages = serde_json::json!([{"role":"user","text":"Told while it is stopped"},
+        {"role":"assistant","text":"Stopped"},{"role":"user","text":"/compact"}]);
+    let mut next = request(folder, conversation, messages);
+    next.compact = true;
+    let session = next.native_session.as_ref().unwrap().id().to_string();
+    let watch = crate::background_work::watch(app, conversation, &session);
+    let mut process = watched(folder, &session, &watch);
+    let never = CancellationToken::new();
+    let (result, _) = turn(&mut process, &next, never, false, false).await;
+    process.kill().await;
+    let compacted = ("complete".into(), "Context compacted.".into());
+    assert_eq!(result.unwrap(), compacted);
+    assert!(watch.has_told_all());
+    let input = settings_input(folder);
+    let mut messages = input.iter().filter(|line| line["type"] == "user").rev();
+    assert!(!tells_the_agent(messages.next().unwrap()));
+    assert!(tells_the_agent(messages.next().unwrap()));
+}
+
+/// The CLI may take that once the reply is over, which it neither keeps nor is told of again.
+#[tokio::test]
+async fn what_its_agent_is_told_is_heard_whoever_reads_the_cli_by_then() {
+    let asks = |user: Teller| async move { user.asks_a_half().await };
+    let mut own = told("Told while it reports", asks).await;
+    assert_eq!(own.result, ("complete".into(), READ_A_HALF.into()));
+    assert!(own.process.healthy && own.process.alive());
+    assert!(!own.teller.watch.has_told_all());
+    own.process.park();
+    own.teller.goes("takes");
+    is_heard(&own.teller.watch).await;
+    own.process.kill().await;
+}
+
+/// Nor does it end what goes on by then, as a compaction, which ends with a turn as empty.
+#[tokio::test]
+async fn a_compaction_waits_out_what_its_agent_is_still_being_told() {
+    let asks = |user: Teller| async move { user.asks_a_half().await };
+    let mut own = told("Told while it reports", asks).await;
+    let messages = serde_json::json!([{"role":"user","text":"Told while it reports"},
+        {"role":"assistant","text":READ_A_HALF},{"role":"user","text":"/compact"}]);
+    let mut next = request(&own.teller.folder, &own.teller.conversation, messages);
+    next.compact = true;
+    let compacts = turn(
+        &mut own.process,
+        &next,
+        CancellationToken::new(),
+        true,
+        false,
+    );
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        own.teller.goes("takes");
+    };
+    let ((result, _), ()) = tokio::join!(compacts, late);
+    assert_eq!(
+        result.unwrap(),
+        ("complete".into(), "Context compacted.".into())
+    );
+    is_heard(&own.teller.watch).await;
+    own.process.kill().await;
+}
+
+/// The next message takes over at once, with what its agent was told before it.
+#[tokio::test]
+async fn a_message_takes_over_from_a_reply_whose_agent_is_being_told() {
+    let offers = Arc::new(Mutex::new(None));
+    let offered = offers.clone();
+    let takes_over = |user: Teller| async move {
+        user.asks_a_half().await;
+        let next = uuid::Uuid::new_v4().to_string();
+        let sink = EventSink::new(|_| Ok(()));
+        let next = user.hub.open(&next, None, sink).unwrap();
+        let target = crate::providers::take_over::Target {
+            run_id: user.run_id,
+            wait: 1,
+        };
+        let offer = next.take_over.request(&target, "fixture".into()).unwrap();
+        *offered.lock().unwrap() = Some((next, offer));
+    };
+    let mut own = told("Told while it goes on", takes_over).await;
+    assert_eq!(own.result.1, "I wait for the reader.");
+    assert!(own.process.hand_off.is_some() && own.process.carried.is_some());
+    own.teller.goes("takes");
+    is_heard(&own.teller.watch).await;
+    own.process.kill().await;
+}
+
+/// A sub-agent the reply before left at work goes on, and may end, while the settings of the next one are being
+/// applied: it reads what waits for it then as well, and its agent knows of that before it is asked anything more.
+#[tokio::test]
+async fn a_sub_agent_at_work_between_two_replies_reads_what_waits_for_it() {
+    let own = between_two_replies("SubagentStop", [true, true], "Second").await;
+    assert!(own.result == Ok("complete".into()) && own.watch.has_told_all() && own.received);
+    assert_eq!(own.answer["decision"], "block");
+    let reason = own.answer["reason"].as_str().unwrap();
+    assert!(reason.contains("Skip the tests"));
+    for just_then in [true, false] {
+        let own = between_two_replies("PostToolUse", [false, just_then], "First").await;
+        assert!(own.result == Ok("complete".into()) && own.watch.has_told_all());
+        let adds = &own.answer["hookSpecificOutput"];
+        assert_eq!(adds["hookEventName"], "PostToolUse");
+        let adds = adds["additionalContext"].as_str().unwrap();
+        assert!(adds.contains("Skip the tests"));
+    }
+}
+
+/// What went ahead of a message is heard as that is answered, whatever comes of it, and not as something from before is.
+#[tokio::test]
+async fn an_agent_has_read_what_went_ahead_of_a_message_as_it_answers_that() {
+    for (message, is_read) in [("Stale and gone", false), ("Begins and gone", true)] {
+        let own = between_two_replies("PostToolUse", [true, true], message).await;
+        assert!(own.result.is_err(), "{message}");
+        assert_eq!(own.watch.has_told_all(), is_read, "{message}");
+        assert!(!own.received, "{message}: the next reply says it again");
+    }
+}
+
+/// What came of a sub-agent that reads what waits for it between two replies.
+struct Between {
+    /// How the next reply ended.
+    result: Result<String, String>,
+    watch: Arc<crate::background_work::Watch>,
+    /// What its hook was answered with.
+    answer: serde_json::Value,
+    /// Whether the session is known to have the message.
+    received: bool,
+}
+
+/// It asks the hook `event` then, as the settings of the reply to `message` stand `just_then`, or a while before. A chat
+/// that `goes_on` brings nothing of its history.
+async fn between_two_replies(
+    event: &str,
+    [goes_on, just_then]: [bool; 2],
+    message: &str,
+) -> Between {
+    use crate::background_work::{tells, Event, Registry, Watch};
+    use crate::protocol::{activity::ToolDecoder, workflow::WorkflowDecoder};
+    let root = tempfile::tempdir().unwrap();
+    let app = crate::App::headless(&root.path().join("data"));
+    app.manage(Registry::default());
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let asks = |messages| request(root.path(), &conversation, messages);
+    let begins = if goes_on { "First" } else { message };
+    let mut asked = asks(serde_json::json!([{"role":"user","text":begins}]));
+    let session = asked.native_session.as_ref().unwrap().id().to_string();
+    let told = Arc::new(std::sync::Mutex::new(vec![]));
+    let sink = told.clone();
+    let watch = Watch::new(
+        &conversation,
+        Box::new(move |event| {
+            if let Event::Tool(own) = event {
+                let record = serde_json::to_value(&own.tool).unwrap();
+                sink.lock().unwrap().push((own.run_id, record));
+            }
+        }),
+    );
+    app.state::<Registry>().register(&watch);
+    let mut process = watched(root.path(), &session, &watch);
+    if goes_on {
+        let never = CancellationToken::new();
+        let (first, _) = turn(&mut process, &asked, never, false, false).await;
+        assert_eq!(first.unwrap(), ("complete".into(), "Turn 1".into()));
+        process.turns += 1;
+        drop(asked);
+        asked = asks(serde_json::json!([{"role":"user","text":"First"},
+            {"role":"assistant","text":"Turn 1"},{"role":"user","text":message}]));
+    }
+    asked.agent.max_thinking_tokens = Some(1024);
+    let was = std::fs::read_to_string(root.path().join("settings.jsonl")).unwrap_or_default();
+    let mut earlier = ToolDecoder::default();
+    for line in [
+        serde_json::json!({"type":"system","subtype":"init","capabilities":["msg_lifecycle_v1"]}),
+        serde_json::json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
+            {"type":"tool_use","id":"read","name":"Agent","input":{"description":"Reader","prompt":"Read it"}}]}}),
+        serde_json::json!({"type":"system","subtype":"task_started","task_id":"reader","tool_use_id":"read",
+            "task_type":"local_agent","description":"Reader","is_backgrounded":true}),
+    ] {
+        watch.observe(&line.to_string());
+        earlier.decode("claude", &line);
+    }
+    watch.adopt("earlier", (earlier, WorkflowDecoder::default()), None, None);
+    watch.follow(&asked.run_id);
+    let words = serde_json::json!({"id":uuid::Uuid::new_v4(),"text":"Skip the tests"});
+    let words = serde_json::from_value::<tells::Words>(words).unwrap();
+    let (taken, ()) = tokio::join!(tells::tell(&app, &conversation, "reader", words), async {
+        let ask = watch.told().await;
+        watch.does(ask, &mut ToolDecoder::default()).answers();
+    });
+    taken.unwrap();
+    std::fs::write(root.path().join("settings-hook"), event).unwrap();
+    if just_then {
+        std::fs::write(root.path().join("settings-just-then"), "").unwrap();
+    }
+    std::fs::write(root.path().join("takes"), "").unwrap();
+    let never = CancellationToken::new();
+    let (result, _) = turn(&mut process, &asked, never, goes_on, false).await;
+    process.kill().await;
+    let input = settings_input(root.path()).split_off(was.lines().count());
+    let messages = input.iter().filter(|line| line["type"] == "user");
+    let tells: Vec<_> = messages.map(tells_the_agent).collect();
+    assert_eq!(tells, [true, false], "{event}");
+    let mut answers = input.iter().map(|line| &line["response"]);
+    let answer = answers.find(|own| own["request_id"] == "meanwhile");
+    let answer = answer.unwrap()["response"].clone();
+    let told = told.lock().unwrap();
+    let (run, record) = told.last().unwrap();
+    assert_eq!(run, "earlier");
+    assert_eq!(record["agents"][0]["told"][0]["after"], 0);
+    let bound = root.path().join("native-sessions");
+    let bound = std::fs::read(bound.join(format!("{conversation}.json"))).unwrap();
+    let bound: serde_json::Value = serde_json::from_slice(&bound).unwrap();
+    Between {
+        result: result.map(|(status, _)| status),
+        watch,
+        answer,
+        received: bound["received"] == true,
+    }
 }
 
 #[tokio::test]
@@ -893,9 +1639,7 @@ async fn a_turn_a_parked_process_starts_by_itself_is_answered_as_a_reply_would()
         std::fs::read_to_string(root.path().join("settings.jsonl"))
             .unwrap_or_default()
             .lines()
-            .filter_map(|line| {
-                serde_json::from_str::<serde_json::Value>(line.trim_start_matches('\u{feff}')).ok()
-            })
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find(|line| line["response"]["request_id"] == id)
     };
     let form = tokio::time::timeout(Duration::from_secs(20), async {
@@ -2427,6 +3171,28 @@ fn fixture(
     hang: bool,
     silent_interrupt: bool,
 ) -> crate::pool::Process {
+    seen(root, session, hang, silent_interrupt, None)
+}
+
+/// The same, each of whose lines `watch` sees before anybody reads it, as in the app.
+fn watched(
+    root: &std::path::Path,
+    session: &str,
+    watch: &Arc<crate::background_work::Watch>,
+) -> crate::pool::Process {
+    let sees = crate::background_work::observer(None, Some(watch.clone()));
+    let mut own = seen(root, session, false, false, sees);
+    own.background = Some(watch.clone());
+    own
+}
+
+fn seen(
+    root: &std::path::Path,
+    session: &str,
+    hang: bool,
+    silent_interrupt: bool,
+    sees: Option<crate::pool::OutputObserver>,
+) -> crate::pool::Process {
     let script = root.join("claude.ps1");
     std::fs::write(&script, FIXTURE).unwrap();
     let exe = crate::providers::Executable {
@@ -2446,7 +3212,7 @@ fn fixture(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let child = command.spawn().unwrap();
-    crate::pool::Process::new(exe, child, "fixture".into(), session.into()).unwrap()
+    crate::pool::Process::new_observed(exe, child, "fixture".into(), session.into(), sees).unwrap()
 }
 
 fn request(root: &std::path::Path, conversation: &str, messages: serde_json::Value) -> RunRequest {
@@ -2456,21 +3222,20 @@ fn request(root: &std::path::Path, conversation: &str, messages: serde_json::Val
     request
 }
 
-/// The fixture appends each line it reads with Add-Content, which lets nobody read the file
-/// while it writes, so a read that meets it (a sharing violation) reads again.
+/// Claude Code throws away the message a turn begins with, another chat's or the report of background work,
+/// where the hook of that turn's beginning is not answered within its time ("UserPromptSubmit operation blocked
+/// by hook"). One that begins milliseconds after the last asks for it as its process goes back to the chat, when
+/// nobody hears: one in four of two messages sent at once was lost so (2.1.358, 2026-12-29).
+fn no_hook_is_asked_for_that_can_lose_a_message(hooks: &serde_json::Value) {
+    assert!(hooks["PostToolUse"].is_array());
+    assert!(hooks.get("UserPromptSubmit").is_none(), "{hooks}");
+}
+
+/// What the CLI was handed.
 fn settings_input(root: &std::path::Path) -> Vec<serde_json::Value> {
-    let path = root.join("settings.jsonl");
-    let text = loop {
-        match std::fs::read_to_string(&path) {
-            Err(error) if error.raw_os_error() == Some(32) => {
-                std::thread::sleep(Duration::from_millis(1))
-            }
-            read => break read.unwrap(),
-        }
-    };
-    text.lines()
-        .map(|line| serde_json::from_str(line.trim_start_matches('\u{feff}')).unwrap())
-        .collect()
+    let text = std::fs::read_to_string(root.join("settings.jsonl")).unwrap();
+    let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
+    lines.collect()
 }
 
 #[tokio::test]

@@ -9,6 +9,7 @@ import {
 } from './domain';
 import { emptyShared, sharedWorkspace, mergeShared } from './sync';
 import {
+  aboutSchema,
   mergeSteeringPlaces,
   placedSteering,
   steeringMessageSchema,
@@ -178,6 +179,31 @@ it('keeps the images a steer carried with the reply, apart from its receipt', ()
     expect(chat.messages[0].images).toEqual([shot, other]);
     expect(chat.messages[0].blocks).toHaveLength(2);
   }
+});
+
+it('keeps the sub-agent a steer is about with its place, apart from its receipt', () => {
+  const about = { id: 'claude:launch', name: 'Read the tides', agentId: 'a1' };
+  const message = { id: first, text: 'Look at the ebb', about };
+  expect(steeringMessageSchema.parse(message)).toEqual(message);
+  // Its receipt could not hold a slash, for which earlier releases refuse the whole chat.
+  expect(steeringMessageSchema.safeParse({ ...message, text: '/look' }).success).toBe(false);
+  expect(aboutSchema.safeParse({ ...about, name: '' }).success).toBe(false);
+  const m = reply();
+  const event: RunEvent = { ...steered(m, first, 1), about };
+  applyRunEvent(m, event);
+  applyRunEvent(m, steered(m, second, 2));
+  expect(Object.keys(m.steering![0]).sort()).toEqual(['id', 'runId', 'sequence', 'text']);
+  expect(placedSteering(m.steering, m.steeringPlaces).map((steer) => steer.about)).toEqual([
+    about,
+    undefined,
+  ]);
+  const job: RunEvent[] = [];
+  retainRunEvent(job, event);
+  expect(job[0].about).toEqual(about);
+  // A copy from before, or from a relay that drops it, does not take it away.
+  const held = m.steeringPlaces!.map(({ about: _about, ...place }) => place);
+  expect(mergeSteeringPlaces(held, m.steeringPlaces)).toEqual(m.steeringPlaces);
+  expect(mergeSteeringPlaces(m.steeringPlaces, held)).toEqual(m.steeringPlaces);
 });
 
 it('records where a steer arrived among the reply’s work, and when its computer confirmed it', () => {

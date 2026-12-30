@@ -73,6 +73,8 @@ pub(crate) fn asked_as(name: &str) -> Option<&'static str> {
         "undo_files" => "undoFiles",
         "release_conversation" => "release",
         "stop_background_work" => "stopWork",
+        "tell_sub_agent" => "tellAgent",
+        "take_back_told" => "untellAgent",
         "sign_in" => "signIn",
         "sign_in_code" => "signInCode",
         _ => return None,

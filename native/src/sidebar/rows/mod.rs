@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     format,
-    kit::{El, el, ib, print, time},
+    kit::{El, Sign, el, ib, print, signed, time},
     look::HasLook,
     model::{HasModel, Message, Row},
     stops,
@@ -135,6 +135,11 @@ pub(super) fn of_account(
 /// The print of what a chat uses, framed in its account's color where that shows.
 fn print_of(used: &Used, size: f32, framed: bool) -> El {
     print(&used.mark, size, used.account.filter(|_| framed))
+}
+
+/// The same with the sign of what works for another chat.
+fn signed_of(used: &Used, size: f32, framed: bool, sign: Sign) -> El {
+    signed(&used.mark, size, used.account.filter(|_| framed), sign)
 }
 
 /// Has the look go by how the chat of a row or a peg stands: what works by itself steps back, and what is its

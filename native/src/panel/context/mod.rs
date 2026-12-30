@@ -251,6 +251,7 @@ fn leads(of: &Of, reply: &SharedString, piece: &Piece, kind: usize, cx: &mut App
 /// What the tab is drawn from.
 struct Looks {
     of: Of,
+    is_users: bool,
     ids: Vec<SharedString>,
     lit: usize,
     held: Held,
@@ -315,7 +316,8 @@ impl Looks {
 
     /// Whether its reader can move the line: while a reply runs its agent has the size it began with.
     fn moves(&self) -> bool {
-        self.fill.as_ref().is_some_and(|fill| !fill.runs) && !self.before
+        let rests = self.fill.as_ref().is_some_and(|fill| !fill.runs);
+        rests && self.is_users && !self.before
     }
 }
 
@@ -354,6 +356,7 @@ fn looks(of: &Of, at: Option<&At>, cx: &mut App) -> Option<Looks> {
     let mut looks = Looks {
         before,
         of: of.clone(),
+        is_users: of.is_users(cx),
         ids,
         lit,
         held,
@@ -888,7 +891,9 @@ fn reads(of: &Of, cx: &mut App) -> Vec<Child> {
 /// What stands below all of it: compacting it now, and how long its cache is kept.
 pub fn foot(of: &Of, cx: &mut App) -> Option<El> {
     let fill = Shown::now(cx)?.fill(cx);
-    if is_before(of, cx) || !fill.compacts {
+    let is_users = of.is_users(cx);
+    let says_any = is_users || fill.idle.is_some() || fill.cache.is_some();
+    if is_before(of, cx) || !fill.compacts || !says_any {
         return None;
     }
     let (side, id) = (of.side.clone(), of.id.clone());
@@ -913,7 +918,7 @@ pub fn foot(of: &Of, cx: &mut App) -> Option<El> {
         });
     let limit = fill
         .limit
-        .filter(|limit| limit.at != limit.own && !fill.runs);
+        .filter(|limit| is_users && limit.at != limit.own && !fill.runs);
     let again = limit.map(|_| {
         el("button.quiet")
             .key("compact/automatic")
@@ -934,7 +939,7 @@ pub fn foot(of: &Of, cx: &mut App) -> Option<El> {
     Some(
         el("div.ct-foot")
             .key("context/foot")
-            .child(now)
+            .children(is_users.then_some(now))
             .children(again)
             .child(el("span.gap"))
             .children(idle)

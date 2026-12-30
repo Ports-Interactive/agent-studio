@@ -182,7 +182,7 @@ fn a_draft_that_is_saved_says_nothing_of_another_that_is_not(cx: &mut TestAppCon
     // Its picture could not be kept, while the save that followed went.
     let ends = |kept: Result<(), String>, key: &Key, cx: &mut TestAppContext| {
         let named = vec![(key.clone(), 1)];
-        drafts.update(cx, |drafts, cx| drafts.kept(kept, named, cx));
+        drafts.update(cx, |drafts, cx| drafts.kept(0, kept, named, cx));
     };
     ends(Err("The disk is full.".into()), &one, cx);
     ends(Ok(()), &two, cx);
@@ -195,7 +195,7 @@ fn a_draft_that_is_saved_says_nothing_of_another_that_is_not(cx: &mut TestAppCon
     // What was written later in the same draft failed, which the picture kept since says nothing of.
     let ends = |kept: Result<(), String>, at: Millis, cx: &mut TestAppContext| {
         let named = vec![(one.clone(), at)];
-        drafts.update(cx, |drafts, cx| drafts.kept(kept, named, cx));
+        drafts.update(cx, |drafts, cx| drafts.kept(0, kept, named, cx));
     };
     ends(Err("The disk is full.".into()), 20, cx);
     ends(Ok(()), 10, cx);

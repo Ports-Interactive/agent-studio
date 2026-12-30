@@ -2,7 +2,7 @@
 paths:
   - "src/lib/{subagents,side-panels}.ts"
   - "src/lib/components/{SubagentPanel,RunningSubagents,PanelResize}.svelte"
-  - "native/src/panel/{mod,page,agent,crew,file}.rs"
+  - "native/src/panel/{mod,page,crew,file}.rs"
   - "native/src/panel/crew/**"
   - "native/src/panels/**"
 ---
@@ -20,7 +20,8 @@ paths:
 
 **Sub-agents.**
 
-- Its panel shows its task, then its messages among its own calls in their order, and its result, all of it whole.
+- Its panel, in 2.0 a page in its chat's place (`sub-agent-pages.md`), shows its task, then its messages among its own calls in their order, and its result, all of it whole.
+- 2.0's panel stands beside whatever page has no workflow's graph around it, which `workflows::made_at` tells, and not whose chat it is. Of a chat that a workflow's run started it offers nothing that changes that (`Of::is_users`).
 - Its model and effort are what its CLI reported, never the chat's settings. Claude Code tells the effort only to the hooks of its calls.
 - Its messages, reasoning, plan and usage stay out of the parent's answer. A late sign never brings one that ended back to life.
 - One that is resumed goes on in its own row, also by a later reply, under the call that started it. Claude Code names it by `agent_id`.

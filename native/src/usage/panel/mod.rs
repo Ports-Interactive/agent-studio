@@ -60,7 +60,7 @@ impl Shown {
         let now = state::now(cx);
         let usage = state::state(cx);
         let settings = model.next.read(cx).settings(cx);
-        let id = model.nav.read(cx).chat().cloned();
+        let id = model.nav.read(cx).of_chat().cloned();
         let chat = id.as_ref().and_then(|id| model.workspace.read(cx).held(id));
         let models = model.accounts.update(cx, |accounts, cx| {
             accounts.models(settings.provider, settings.connection_id.as_ref(), cx)

@@ -52,6 +52,8 @@ pub struct MessageList {
     focus: FocusHandle,
     chat: Entity<Chat>,
     id: SharedString,
+    /// The chat it is, or whose sub-agent's it is.
+    owner: SharedString,
     handle: Handle,
     lies: Lies,
     /// Where its reader was, until the chat is read.
@@ -107,7 +109,10 @@ fn guess(message: &Message) -> f64 {
 
 impl MessageList {
     pub fn new(chat: Entity<Chat>, lies: Lies, cx: &mut Context<Self>) -> Self {
-        let id = chat.read(cx).id.clone();
+        let (id, owner) = {
+            let chat = chat.read(cx);
+            (chat.id.clone(), chat.owner().clone())
+        };
         let recalls = Recalls::of(cx);
         // The chat before keeps its place, and this one takes over once it is read.
         let (begins, seen) = recalls.update(cx, |recalls, _| {
@@ -179,6 +184,7 @@ impl MessageList {
             focus,
             chat,
             id,
+            owner,
             handle,
             lies,
             begins,
@@ -386,10 +392,15 @@ impl MessageList {
         self.seen = Some(seen);
     }
 
-    /// Its first reply that ended since its reader saw it last, if they did.
+    /// Its first reply that ended since its reader saw it last, if they did. What a sub-agent reported is what
+    /// one opens it for: seen for the first time, one that is over shows that.
     fn ended_since(&self, cx: &App) -> Option<SharedString> {
-        let seen = self.seen.as_ref()?;
         let messages = &self.chat.read(cx).messages;
+        if self.seen.is_none() && self.chat.read(cx).within.is_some() {
+            let last = messages.last().filter(|own| has_ended(own))?;
+            return Some(last.id.clone());
+        }
+        let seen = self.seen.as_ref()?;
         let at = |id: &Option<SharedString>| {
             let id = id.as_ref()?;
             messages.iter().rposition(|own| own.id == *id)
@@ -409,7 +420,7 @@ impl MessageList {
         let messages = &self.chat.read(cx).messages;
         Some(Of {
             chat: self.chat.clone(),
-            chat_id: self.id.clone(),
+            chat_id: self.owner.clone(),
             message: messages.get(at)?.id.clone(),
             last: at + 1 == messages.len(),
             read_only: false,
@@ -459,7 +470,7 @@ impl MessageList {
         let message = self.chat.read(cx).messages.last()?;
         message.is_reply().then(|| Of {
             chat: self.chat.clone(),
-            chat_id: self.id.clone(),
+            chat_id: self.owner.clone(),
             message: message.id.clone(),
             last: true,
             read_only: false,
@@ -485,7 +496,7 @@ impl MessageList {
         };
         let of = Of {
             chat: self.chat.clone(),
-            chat_id: self.id.clone(),
+            chat_id: self.owner.clone(),
             message: match self.chat.read(cx).messages.get(at) {
                 Some(message) if message.is_running() => message.id.clone(),
                 _ => return,
@@ -568,7 +579,7 @@ impl MessageList {
         };
         let list = cx.entity();
         let again = move |_: &Press, _: &mut Window, cx: &mut App| {
-            let id = list.read(cx).id.clone();
+            let id = list.read(cx).owner.clone();
             let workspace = cx.model().workspace.clone();
             workspace.update(cx, |workspace, _| workspace.read_again(&id));
         };
@@ -693,12 +704,14 @@ impl Render for MessageList {
             return self.waits(error, cx).into_any_element();
         }
         let live = chat.running().is_some();
+        // A sub-agent's messages are its chat's to go on from, to try again and to take back.
+        let within = chat.within.is_some();
         self.look_ahead(window, cx);
         self.count_news(cx);
         let finder = self.finder.as_ref().map(|(finder, _)| finder.clone());
         let shown = Shown {
             today: Some(self.today),
-            read_only: workflows::read_only(&self.id, cx),
+            read_only: within || workflows::read_only(&self.id, cx),
             finder,
             ..shown(&self.chat, cx)
         };
@@ -738,15 +751,18 @@ pub fn beside(chat: &Entity<Chat>, cx: &mut App) -> Rc<dyn Messages> {
 
 /// The messages of `chat` as they can be read, with nothing to do with them.
 pub fn shown(chat: &Entity<Chat>, cx: &mut App) -> Shown {
-    let id = chat.read(cx).id.clone();
+    let (id, owner) = {
+        let chat = chat.read(cx);
+        (chat.id.clone(), chat.owner().clone())
+    };
     Shown {
         chat: chat.clone(),
+        owner,
         today: None,
         read_only: true,
         started: sidebar::started(&id, cx),
         recalled: Recalls::of(cx).read(cx).changes(&id),
         finder: None,
-        id,
     }
 }
 
@@ -759,7 +775,8 @@ pub fn follow<T: 'static>(cx: &mut Context<T>) -> Subscription {
 /// The chat, as its column asks for its pieces.
 pub struct Shown {
     chat: Entity<Chat>,
-    id: SharedString,
+    /// The chat it is, or whose sub-agent's it is.
+    owner: SharedString,
     /// The day its days are named from, where they divide it.
     today: Option<Millis>,
     read_only: bool,
@@ -777,7 +794,7 @@ impl Shown {
         let messages = &self.chat.read(cx).messages;
         Some(Of {
             chat: self.chat.clone(),
-            chat_id: self.id.clone(),
+            chat_id: self.owner.clone(),
             message: messages.get(at)?.id.clone(),
             last: at + 1 == messages.len(),
             read_only: self.read_only,

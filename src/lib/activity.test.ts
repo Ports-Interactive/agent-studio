@@ -166,6 +166,50 @@ describe('structured tool activity', () => {
       expect(agent?.result).toHaveLength(50_000);
     }
   });
+  it('keeps what its user wrote to a sub-agent, and its images with the reply’s own', () => {
+    const image = (id: string) => ({
+      id: `${id.repeat(8)}-${id.repeat(4)}-4${id.repeat(3)}-8${id.repeat(3)}-${id.repeat(12)}`,
+      name: 'shot.png',
+      mediaType: 'image/png' as const,
+      hash: id.repeat(64),
+      bytes: 3,
+    });
+    const told = (revision: number, more: object = {}): RunEvent => ({
+      kind: 'tool',
+      tool: {
+        ...tool('claude:agents', revision),
+        category: 'agent',
+        agents: [
+          {
+            id: 'reader',
+            name: 'Reader',
+            status: 'running',
+            told: [
+              { id: 'one', text: 'Look at this', at: '2026-12-28T10:00:00.000Z', images: [image('a')], ...more },
+              ...(revision > 1 ? [{ id: 'two', text: 'And this', images: [image('b'), image('a')] }] : []),
+            ],
+          },
+        ],
+      },
+    });
+    const m = message();
+    applyRunEvent(m, told(1));
+    expect(m.images).toEqual([image('a')]);
+    const kept = m.images;
+    applyRunEvent(m, told(2, { after: 3, said: 1 }));
+    expect(m.images).toEqual([image('a'), image('b')]);
+    // Another state of the same leaves the list as it is, which many hold.
+    const images = m.images;
+    applyRunEvent(m, told(3, { after: 3, said: 1 }));
+    expect(m.images).toBe(images);
+    expect(kept).toEqual([image('a')]);
+    const [block] = m.blocks;
+    const agent = block.type === 'activity' ? block.tool?.agents[0] : undefined;
+    expect(agent?.told?.map((it) => [it.id, it.after, it.said])).toEqual([
+      ['one', 3, 1],
+      ['two', undefined, undefined],
+    ]);
+  });
   it('retains bounded tool progress through revisions, relay, restore and export, never prompts', () => {
     const m = message();
     const events: RunEvent[] = [];

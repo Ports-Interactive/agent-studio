@@ -29,7 +29,7 @@ fn shows(cx: &mut VisualTestContext) -> bool {
 
 /// Goes through the window with Tab, and tells each control it comes to until it comes back to the
 /// first. What says nothing of itself is told as nothing, and what is out of sight as that.
-fn walk(cx: &mut VisualTestContext) -> Vec<Option<String>> {
+pub(super) fn walk(cx: &mut VisualTestContext) -> Vec<Option<String>> {
     let mut way = Vec::new();
     let mut seen = BTreeSet::new();
     for _ in 0..600 {

@@ -244,6 +244,11 @@ pub fn steering_places(left: Option<&Value>, right: Option<&Value>) -> Value {
             .filter(|v| !v.is_null())
             .or_else(|| get(next, "images"))
             .cloned();
+        let about = held
+            .and_then(|h| h.get("about"))
+            .filter(|v| !v.is_null())
+            .or_else(|| get(next, "about"))
+            .cloned();
         let mut place = Map::new();
         place.insert("id".into(), next.get("id").cloned().unwrap_or(Value::Null));
         place.insert("after".into(), after);
@@ -252,6 +257,9 @@ pub fn steering_places(left: Option<&Value>, right: Option<&Value>) -> Value {
         }
         if let Some(images) = images {
             place.insert("images".into(), images);
+        }
+        if let Some(about) = about {
+            place.insert("about".into(), about);
         }
         if !places.contains_key(&key) {
             order.push(key.clone());
@@ -625,6 +633,12 @@ mod tests {
             steering_places(Some(&left), Some(&right)),
             json!([{"id": "a", "after": 1}, {"id": "b", "after": 3, "at": "1", "images": ["x"]}])
         );
+        // Whom it is about stays, though a copy from before lacks that.
+        let about = json!([{"id": "a", "after": 1, "about": {"id": "s", "name": "S"}}]);
+        for (one, other) in [(&about, &left), (&left, &about)] {
+            let both = steering_places(Some(one), Some(other));
+            assert_eq!(both[0], about[0]);
+        }
     }
 
     #[test]

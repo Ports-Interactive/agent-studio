@@ -28,12 +28,39 @@ pub enum Place {
         chat: SharedString,
         id: SharedString,
     },
+    /// A sub-agent of the chat, by its id among those of that chat's replies.
+    Agent {
+        chat: SharedString,
+        id: SharedString,
+    },
 }
 
 impl Place {
     /// Whether it shows a chat, saved or new, rather than a page.
     pub fn is_chat(&self) -> bool {
         matches!(self, Self::NewChat | Self::Chat(_))
+    }
+
+    /// Whether it has a message box: a chat has one, and a sub-agent, whose page reads as one.
+    pub fn has_box(&self) -> bool {
+        self.is_chat() || matches!(self, Self::Agent { .. })
+    }
+
+    /// The chat it shows, or whose sub-agent it shows.
+    pub fn of_chat(&self) -> Option<&SharedString> {
+        match self {
+            Self::Chat(id) => Some(id),
+            Self::Agent { chat, .. } => Some(chat),
+            _ => None,
+        }
+    }
+
+    /// Where its page leads back to by itself, whatever showed before it: a sub-agent's to its chat.
+    fn leads(&self) -> Option<Self> {
+        match self {
+            Self::Agent { chat, .. } => Some(Self::Chat(chat.clone())),
+            _ => None,
+        }
     }
 
     /// What this device keeps of it.
@@ -50,6 +77,9 @@ impl Place {
             }
             Self::Result { chat, id } => {
                 json!({"page": "result", "id": id.as_ref(), "of": chat.as_ref()})
+            }
+            Self::Agent { chat, id } => {
+                json!({"page": "agent", "id": id.as_ref(), "of": chat.as_ref()})
             }
         }
     }
@@ -69,6 +99,10 @@ impl Place {
                 id: text("id")?,
             },
             "result" => Self::Result {
+                chat: text("of")?,
+                id: text("id")?,
+            },
+            "agent" => Self::Agent {
                 chat: text("of")?,
                 id: text("id")?,
             },
@@ -94,10 +128,10 @@ impl Tab {
     fn new(id: u64, place: Place) -> Self {
         Self {
             id,
+            behind: place.leads(),
             place,
             kept: false,
             used: false,
-            behind: None,
         }
     }
 
@@ -214,7 +248,7 @@ impl Nav {
         if self.tabs[at].place != *place {
             let mut tab = Tab::new(id, place.clone());
             std::mem::swap(&mut tab, &mut self.tabs[at]);
-            if !place.is_chat() {
+            if !place.is_chat() && self.tabs[at].behind.is_none() {
                 let chat = Some(tab.place).filter(Place::is_chat);
                 self.tabs[at].behind = chat.or(tab.behind);
             }
@@ -390,12 +424,9 @@ impl Nav {
         &self.on_screen
     }
 
-    /// The chat that can be seen, until the place the window went to can.
+    /// The chat that can be seen, or whose sub-agent can, until the place the window went to can.
     pub fn chat_on_screen(&self) -> Option<&SharedString> {
-        match &self.on_screen {
-            Place::Chat(id) => Some(id),
-            _ => None,
-        }
+        self.on_screen.of_chat()
     }
 
     /// The place the window last went to can be seen.
@@ -417,6 +448,11 @@ impl Nav {
             Place::Chat(id) => Some(id),
             _ => None,
         }
+    }
+
+    /// The chat the window shows, or whose sub-agent it shows.
+    pub fn of_chat(&self) -> Option<&SharedString> {
+        self.place.of_chat()
     }
 
     /// The chat shown, saved or new, or the one the page shown leads back to.
@@ -450,8 +486,11 @@ impl Nav {
             }
             return;
         }
-        if self.place.is_chat() {
-            self.back = self.place.clone();
+        match place.leads() {
+            Some(chat) => self.back = chat,
+            None if self.place.is_chat() => self.back = self.place.clone(),
+            // What a sub-agent's page led back to is where one went to it from.
+            None => {}
         }
         self.place = place;
         self.went += 1;
@@ -526,8 +565,10 @@ impl Nav {
         }
     }
 
-    /// `gone` is there no more, as a deleted chat: `by` is shown wherever it would be.
+    /// `gone` is there no more, as a deleted chat, whose sub-agents go with it: `by` is shown wherever it
+    /// would be.
     pub fn replace(&mut self, gone: &Place, by: Place, cx: &mut Context<Self>) {
+        let is_gone = |place: &Place| place == gone || place.leads().as_ref() == Some(gone);
         if self.back == *gone {
             self.back = by.clone();
         }
@@ -536,15 +577,15 @@ impl Nav {
                 tab.behind = Some(by.clone());
             }
         }
-        self.forget(|place| place == gone, cx);
-        if self.place == *gone {
+        self.forget(is_gone, cx);
+        if is_gone(&self.place) {
             // It is looked into, whatever was done in the one that is gone and whoever kept that.
             if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.tab) {
                 (tab.kept, tab.used) = (false, false);
             }
             self.show_in_tab(&by, How::default(), look::acts(cx).row);
             // Its tab goes where the other is open in one of its own.
-            self.tabs.retain(|tab| tab.place != *gone);
+            self.tabs.retain(|tab| !is_gone(&tab.place));
             self.place = by;
             cx.notify();
         }

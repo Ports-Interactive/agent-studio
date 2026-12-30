@@ -12,10 +12,10 @@ impl ToolDecoder {
         let Some(id) = identifier(&v["hook_id"]) else {
             return true;
         };
-        // Agent Studio's own command gate and message delivery (`reservations::tools`), which
-        // answer every command, call and sub-agent's end, are no hooks of the user's: Claude Code
-        // names an SDK callback `<event>:Callback`. A message a call delivers shows as a record of
-        // its own.
+        // Agent Studio's own command gate and message delivery (`reservations::tools`), and what
+        // the user writes to a sub-agent (`background_work::tells`), which answer every command,
+        // call, message and sub-agent's end, are no hooks of the user's: Claude Code names an SDK
+        // callback `<event>:Callback`. A message a call delivers shows as a record of its own.
         if matches!(
             identifier(&v["hook_name"]),
             Some(
@@ -174,6 +174,75 @@ impl ToolDecoder {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Of all that runs in a reply only what its own agent waits for in a call asks a hook as it ends.
+    #[test]
+    fn an_agent_is_in_a_call_while_one_of_its_own_runs() {
+        let calls = |id: &str, by: Value, name: &str| {
+            json!({"type":"assistant","parent_tool_use_id":by,"message":{"content":[
+                {"type":"tool_use","id":id,"name":name,"input":{"command":"ls","prompt":"Look"}}]}})
+        };
+        let ends = |id: &str| {
+            json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+                {"type":"tool_result","tool_use_id":id,"content":"Done"}]}})
+        };
+        let begins = |id: &str, background: bool| {
+            json!({"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":id,
+                "task_type":"local_agent","is_backgrounded":background})
+        };
+        let mut d = ToolDecoder::default();
+        let mut does = |line: Value| {
+            d.decode("claude", &line);
+            d.is_in_a_call()
+        };
+        assert!(!does(json!({"type":"system","subtype":"hook_started",
+            "hook_id":"one","hook_event":"Stop","hook_name":"Stop"})));
+        assert!(does(calls("c1", Value::Null, "Bash")));
+        assert!(!does(ends("c1")));
+        // One it waits for, which is over before its call returns.
+        does(calls("s1", Value::Null, "Agent"));
+        assert!(does(begins("s1", false)));
+        assert!(does(
+            json!({"type":"system","subtype":"task_notification","task_id":"a1",
+            "tool_use_id":"s1","status":"completed"})
+        ));
+        assert!(!does(ends("s1")));
+        // One in the background does as it will, and so do the agents of a workflow of Claude's.
+        does(calls("s2", Value::Null, "Agent"));
+        does(begins("s2", true));
+        assert!(!does(
+            json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+            {"type":"tool_result","tool_use_id":"s2","content":"Launched"}]},
+            "tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"a1"}})
+        ));
+        assert!(!does(calls("c2", json!("s2"), "Bash")));
+        does(calls("w1", Value::Null, "Workflow"));
+        does(
+            json!({"type":"system","subtype":"task_started","task_id":"w","tool_use_id":"w1",
+            "task_type":"local_workflow","is_backgrounded":true}),
+        );
+        does(ends("w1"));
+        assert!(!does(
+            json!({"type":"system","subtype":"task_progress","task_id":"w","tool_use_id":"w1",
+            "workflow_progress":[{"type":"workflow_agent","index":1,"agentId":"r1","label":"Reader",
+                "state":"start"}]})
+        ));
+        // One that is written in vain is no call once the next message begins, nor any once the turn is over.
+        let writes =
+            |event: Value| json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
+        does(writes(
+            json!({"type":"message_start","message":{"id":"m1"}}),
+        ));
+        assert!(does(writes(json!({"type":"content_block_start","index":0,
+            "content_block":{"type":"tool_use","id":"c3","name":"Read","input":{}}}))));
+        assert!(!does(writes(
+            json!({"type":"message_start","message":{"id":"m2"}})
+        )));
+        assert!(does(calls("c4", Value::Null, "Read")));
+        assert!(!does(
+            json!({"type":"result","subtype":"success","parent_tool_use_id":null})
+        ));
+    }
 
     #[test]
     fn claude_hooks_revise_one_entry_accept_response_only_and_keep_output_private() {

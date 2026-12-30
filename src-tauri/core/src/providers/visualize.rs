@@ -291,6 +291,10 @@ impl ClaudeInputLifetime {
             ..Self::default()
         }
     }
+    /// The message brings something ahead of it that its agent does not answer.
+    pub fn brings_context(&mut self) {
+        self.context_pending = true;
+    }
     pub fn is_context_result(&self, value: &Value) -> bool {
         self.context_pending && empty_result(value)
     }
@@ -316,6 +320,8 @@ impl ClaudeInputLifetime {
     pub fn track(&mut self, value: &Value) {
         self.awaited.observe(value);
         if value["type"] == "system" {
+            // What was ahead of a compaction is taken by then, alone or with something else.
+            self.context_pending &= value["subtype"] != "compact_boundary";
             if let Some(id) = value["task_id"].as_str() {
                 match value["subtype"].as_str().unwrap_or_default() {
                     "task_started" if super::background::delegated(value) => {
@@ -486,6 +492,11 @@ mod tests {
         assert!(!life.is_context_result(&ack));
         assert!(!life.ended(&json!({"type":"result","parent_tool_use_id":"child","structured_output":{"wrong":true}})));
         assert!(life.ended(&json!({"type":"result","structured_output":{}})));
+        // The CLI took it in one turn with something else, whose end nobody was told of.
+        let mut life = ClaudeInputLifetime::with_context(false);
+        life.brings_context();
+        assert!(!life.ended(&json!({"type":"system","subtype":"compact_boundary"})));
+        assert!(!life.is_context_result(&ack) && life.ended(&ack));
         let mut life = ClaudeInputLifetime::with_context(true);
         let mut result = ack;
         result["structured_output"] = json!({});

@@ -274,10 +274,20 @@ export function nestedSubagents(holder: ToolActivity, agent: Subagent): ToolActi
 }
 
 /**
+ * Whether the chat's user wrote to a sub-agent of the reply on that one's page. The reply alone holds
+ * those words, so it stays as it is tried again, as one that was steered does.
+ */
+export const toldSubagents = (reply: Pick<Message, 'blocks'>) =>
+  reply.blocks.some(
+    (block) =>
+      block.type === 'activity' && !!block.tool?.agents.some((agent) => agent.told?.length),
+  );
+
+/**
  * A sub-agent's conversation as activity blocks: its messages among its own calls in the order
- * they came, then the sub-agents it started. Messages saved before their place was recorded
- * follow the calls. Once it has finished, the closing messages that its result repeats are
- * left to the result.
+ * they came, with what the chat's user wrote to it where it read that, then the sub-agents it
+ * started. Messages saved before their place was recorded follow the calls. Once it has finished,
+ * the closing messages that its result repeats are left to the result.
  */
 export function subagentTimeline(
   agent: Subagent,
@@ -302,20 +312,34 @@ export function subagentTimeline(
   )
     end--;
   const blocks: ActivitySource[] = [];
+  const comment = (id: string, text: string) =>
+    blocks.push({ type: 'activity', text, progress: { id, revision: 0 } });
+  const told = [...(agent.told ?? [])];
   let next = 0;
-  const say = () => {
-    const { message } = ordered[next++];
-    blocks.push({
-      type: 'activity',
-      text: message.text,
-      progress: { id: `message:${message.id}`, revision: 0 },
-    });
+  // What its user wrote comes after the messages it had said by then, before call `index`.
+  const hear = (index: number) => {
+    while (told.length) {
+      const { id, text, after, said = 0 } = told[0];
+      const saysMore = next < end && next < said && ordered[next].at <= index;
+      if (after === undefined || after > index || saysMore) return;
+      comment(`told:${id}`, `**You:** ${text}`);
+      told.shift();
+    }
+  };
+  const say = (index: number) => {
+    hear(index);
+    while (next < end && ordered[next].at <= index) {
+      const { message } = ordered[next++];
+      comment(`message:${message.id}`, message.text);
+      hear(index);
+    }
   };
   for (const [index, call] of calls.entries()) {
-    while (next < end && ordered[next].at <= index) say();
+    say(index);
     blocks.push({ type: 'activity', text: call.name, tool: call });
   }
-  while (next < end) say();
+  say(calls.length);
+  for (const { id, text } of told) comment(`told:${id}`, `**You, not read yet:** ${text}`);
   if (options.nested)
     blocks.push({ type: 'activity', text: options.nested.name, tool: options.nested });
   return blocks;

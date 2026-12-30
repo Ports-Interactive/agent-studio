@@ -74,6 +74,16 @@ view](../../.claude/rules/chat-view.md). What an agent shows on purpose is in [f
 - Each has a conversation of its own beside the chat: what it was asked, what it wrote and did, what it came to, with the model and the reasoning
   level its CLI names. It can be read while it works, afterwards, and on every device.
 - What a sub-agent writes never gets into the answer.
+- **2.0:** it opens in the place of its chat and reads like a chat: what it was asked, its work, and its report as the answer, with how it ended. A
+  line under the head says that it is a sub-agent, and of which chat, and leads back there. A chat that an agent started has the same line in another
+  color. From it one goes to all else that works for that chat now, and to what is over.
+  ([Why](../decisions/a-sub-agent-opens-like-a-chat.md))
+- **2.0: what you write on its page reaches the sub-agent itself** while it works in Claude Code, once the step it is at is done, with your pictures.
+  It stops nothing. The agent that started it hears of it too, so that it does not take the change for a mistake, unless the app ends before that.
+- One that is over, and any of Codex's, gets it through the agent of its chat, and the message box says so. Your words stand in the chat as a message
+  about that sub-agent.
+- **Nothing you write there is lost.** Until it was read it waits over the message box, where one press takes it back into that, and what a sub-agent
+  ended without reading stays there. On another computer both need a release that knows of this, and the page says where one does not.
 
 **Claude Code's own workflows**
 

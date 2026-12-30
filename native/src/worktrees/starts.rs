@@ -357,7 +357,7 @@ impl Starts {
     pub fn preparing(cx: &App) -> Option<Preparing> {
         let starts = Self::known(cx)?;
         let model = cx.model();
-        if model.nav.read(cx).chat().is_some() {
+        if model.nav.read(cx).of_chat().is_some() {
             return None;
         }
         let scratch = model.next.read(cx).scratch()?;

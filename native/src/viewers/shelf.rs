@@ -211,9 +211,9 @@ pub fn all<T: 'static>(cx: &App) -> Vec<Entity<T>> {
 /// last frame stands until then, with the pages in it.
 fn follow(cx: &mut App) {
     let nav = cx.model().nav.clone();
-    let mut last = nav.read(cx).chat().cloned();
+    let mut last = nav.read(cx).of_chat().cloned();
     cx.observe(&nav, move |nav, cx| {
-        let now = nav.read(cx).chat().cloned();
+        let now = nav.read(cx).of_chat().cloned();
         if now != last {
             last = now;
             cx.global_mut::<Shelf>().drawn.clear();
@@ -229,7 +229,7 @@ fn follow(cx: &mut App) {
                     // It goes on to another by now, and what shows meanwhile stays.
                     return;
                 }
-                let now = shown.chat().cloned();
+                let now = shown.of_chat().cloned();
                 let shelf = cx.global::<Shelf>();
                 let (kinds, drawn) = (shelf.kinds.clone(), shelf.drawn.clone());
                 let stays = |chat: &str| {

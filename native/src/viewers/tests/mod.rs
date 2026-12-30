@@ -23,7 +23,7 @@ const CHAT: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER: &str = "00000000-0000-4000-8000-000000000002";
 
 /// A picture of one color, as the app answers it.
-fn picture(width: u32, height: u32) -> Value {
+pub fn picture(width: u32, height: u32) -> Value {
     let mut file = std::io::Cursor::new(Vec::new());
     ::image::RgbImage::from_pixel(width, height, ::image::Rgb([40, 90, 160]))
         .write_to(&mut file, ::image::ImageFormat::Png)

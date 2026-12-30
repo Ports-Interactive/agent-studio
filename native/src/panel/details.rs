@@ -166,7 +166,7 @@ impl Shows {
     ) {
         let chat = self.written.as_ref().map(|own| own.chat.clone());
         cx.defer(move |cx| {
-            let shown = cx.model().nav.read(cx).chat().cloned();
+            let shown = cx.model().nav.read(cx).of_chat().cloned();
             if shown == chat {
                 change(cx, change_to);
             }
@@ -311,11 +311,11 @@ fn place(of: &Of, cx: &mut App) -> El {
     if let Some(account) = connection.as_deref().and_then(|id| fleet.account_of(id)) {
         let color = account_color(workspace.settings().account_color(&account.id), &look);
         let dot = el("i.dot").style(format!("background:{}", css(color)));
-        let own = el("button.link")
-            .key("details/account")
-            .child(dot)
-            .child(format!(" {}", account.name))
-            .press(accounts);
+        let own = match of.is_users(cx) {
+            true => el("button.link").key("details/account").press(accounts),
+            false => el("span"),
+        };
+        let own = own.child(dot).child(format!(" {}", account.name));
         rows.push(row("Account", own));
     }
     let up = chat
@@ -371,6 +371,10 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
 pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let own = settings(cx);
     let told = written(of, window, cx).told.clone();
+    let is_users = of.is_users(cx);
+    if told.read(cx).presentation().is_readonly() == is_users {
+        told.update(cx, |told, cx| told.set_readonly(!is_users, cx));
+    }
     let shows = &of.side.read(cx).details;
     let open = shows.more;
     let side = of.side.clone();
@@ -384,14 +388,17 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
         )
         .child("More of the model")
         .press(move |_, _, cx| Side::change(&side, cx, |side| side.details.more = !open));
-    let mut all: Vec<Child> = vec![
-        el("h4").child("Instructions for this chat").into(),
-        area(&told, "Instructions for this chat", 3)
-            .key("details/told")
-            .into(),
-        line.into(),
-    ];
-    if open {
+    let mut all: Vec<Child> = Vec::new();
+    // What a workflow told the chat it started stands there to be read.
+    if is_users || !own.instructions.is_empty() {
+        let name = "Instructions for this chat";
+        all.push(el("h4").child(name).into());
+        all.push(area(&told, name, 3).key("details/told").into());
+    }
+    if is_users {
+        all.push(line.into());
+    }
+    if is_users && open {
         all.extend(more(of, &own, window, cx));
     }
     all.push(el("h4").child("Where it runs").into());

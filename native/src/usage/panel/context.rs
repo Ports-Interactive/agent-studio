@@ -76,10 +76,12 @@ fn idle_tokens(chat: &Chat, settings: &Settings, cx: &App) -> Option<u64> {
         .flat_map(|comparison| &comparison.runs);
     let compared = runs.any(|run| run.conversation_id == chat.id);
     let here = workspace.runs_here(chat.settings.connection_id.as_deref());
-    // One that did its work for the chat that started it is seldom gone on with.
+    // One that did its work for the chat that started it is seldom gone on with, and a workflow says itself when
+    // one of its own does.
     let row = workspace.row(&chat.id);
     let for_starter = row.is_some_and(|row| started::works_for_starter(row, None));
-    (here && !compared && !for_starter).then_some(tokens)
+    let driven = crate::workflows::owns(&chat.id, cx);
+    (here && !compared && !for_starter && !driven).then_some(tokens)
 }
 
 /// Has the chat compact by itself at the size `tokens`, or where its agent does.

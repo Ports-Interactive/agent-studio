@@ -211,9 +211,9 @@ fn put_away(id: &SharedString, cx: &mut App) -> Option<Moved> {
         give_way(&Place::Chat(open), next, cx);
     }
     // The tabs of those that did not show go too.
-    let gone: Vec<Place> = moved.into_iter().map(Place::Chat).collect();
+    let gone = |place: &Place| place.of_chat().is_some_and(|chat| moved.contains(chat));
     let nav = model.nav.clone();
-    nav.update(cx, |nav, cx| nav.forget(|place| gone.contains(place), cx));
+    nav.update(cx, |nav, cx| nav.forget(gone, cx));
     before.ways[1] = nav.read(cx).ways_back();
     Some(before)
 }

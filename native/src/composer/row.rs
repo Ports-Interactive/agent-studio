@@ -13,6 +13,8 @@ use crate::{
 use gpui_kit::{Context, Window};
 
 /// The tools of a bar by the names the look keeps them by, each with what it is called and its icon.
+/// Those of them that are for a sub-agent as well, which takes words and pictures alone.
+const FOR_ONE: [&str; 3] = ["plus", "attach", "templates"];
 const PIECES: [(&str, &str, &str); 7] = [
     ("plus", "Add", "plus"),
     ("mode", "Plan first", "list-checks"),
@@ -37,12 +39,10 @@ impl Composer {
     }
 
     pub(super) fn row(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
-        let pieces = cx.own().tools.clone();
-        let tools = pieces
-            .iter()
-            .map(|piece| (piece.clone(), self.piece(piece, cx)))
-            .collect();
-        let bar = customize::bar(Bar::Tools, tools, cx);
+        if let Some(talk) = self.talk() {
+            return self.talk_row(talk, cx);
+        }
+        let bar = self.bar(cx);
         let begins = self
             .standing
             .as_ref()
@@ -59,9 +59,22 @@ impl Composer {
             .child(self.send_button(cx))
     }
 
+    /// The tools its reader has there.
+    pub(super) fn bar(&self, cx: &mut Context<Self>) -> El {
+        let pieces = cx.own().tools.clone();
+        let tools = pieces
+            .iter()
+            .map(|piece| (piece.clone(), self.piece(piece, cx)))
+            .collect();
+        customize::bar(Bar::Tools, tools, cx)
+    }
+
     /// One of the tools, none where there is nothing for it to do.
     fn piece(&self, piece: &str, cx: &mut Context<Self>) -> Option<El> {
         let (own, name, glyph) = *PIECES.iter().find(|own| own.0 == piece)?;
+        if self.talk().is_some() && !FOR_ONE.contains(&own) {
+            return None;
+        }
         let ready = self.standing.is_some() && !self.is_leaving(cx);
         let settings = self.standing.as_ref().map(|standing| &standing.settings);
         let title = match own {
@@ -166,6 +179,13 @@ impl Composer {
     /// What the button that sends says, and whether it answers: it stops the reply while there is
     /// nothing to send.
     pub(super) fn sending(&self, cx: &gpui_kit::App) -> (&'static str, &'static str, bool) {
+        if self.talk().is_some() {
+            return match self.stops_reply() {
+                true if self.is_ending() => ("Stop", "Stops…", false),
+                true => ("Stop", "Stop", self.stops.answers),
+                false => ("Send", "Send", self.has_content() && self.can_tell(cx)),
+            };
+        }
         let running = self.standing.as_ref().and_then(|it| it.running.as_ref());
         let Some(running) = running else {
             let waits = self.submitting || self.is_starting() || self.awaits_agent();
@@ -198,9 +218,12 @@ impl Composer {
         }
     }
 
-    fn send_button(&self, cx: &mut Context<Self>) -> El {
+    pub(super) fn send_button(&self, cx: &mut Context<Self>) -> El {
         let running = self.standing.as_ref().and_then(|it| it.running.as_ref());
-        let stopping = running.is_some_and(|running| running.stopping);
+        let stopping = match self.talk() {
+            Some(_) => self.is_ending(),
+            None => running.is_some_and(|running| running.stopping),
+        };
         let stops = self.stops_reply();
         let (name, title, usable) = self.sending(cx);
         // It looks as it will while the second half of a double click may still come.

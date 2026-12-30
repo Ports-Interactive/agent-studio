@@ -3547,6 +3547,8 @@ async function relayTail(generation: number): Promise<Presence[] | null> {
             queues: true,
             // It answers about its folders' git repositories.
             repositories: true,
+            // It takes what is written to a sub-agent of its chats.
+            subAgents: true,
             ...(monitoring.length ? { monitoring } : {}),
             ...(start ? { start } : {}),
           }
@@ -3695,6 +3697,8 @@ async function localCall(
     memories: 'manage_memories',
     contextFiles: 'manage_context_files',
     stopWork: 'stop_background_work',
+    tellAgent: 'tell_sub_agent',
+    untellAgent: 'take_back_told',
     goOn: 'go_on_after_stop',
   };
   return invoke(commands[method], args);

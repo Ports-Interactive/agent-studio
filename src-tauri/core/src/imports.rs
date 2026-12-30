@@ -1869,6 +1869,7 @@ mod tests {
             },
             at: None,
             images: vec![],
+            about: None,
         };
         // As a converter leaves them: among the reply's records, here between two states of
         // one message and before the answer.

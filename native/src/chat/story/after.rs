@@ -82,9 +82,44 @@ pub fn retries(of: &Of, cx: &App) -> bool {
         .is_some_and(|message| retried(of, message, busy, cx))
 }
 
+/// The line under what a sub-agent came to: how it ended where it did not finish, how long it took and
+/// how many calls it made. The rest that can be done with a reply is done with that of its chat.
+fn of_sub_agent(of: &Of, message: &Message, cx: &App) -> Leaf {
+    let ended = of.chat.read(cx).ended.get(&of.message).copied();
+    let taken = message.duration_ms.map(|_| told_time(took(message, 0)));
+    let calls = message.tools().filter(|tool| {
+        // The one that stands for those it started is none it made.
+        tool.parent_id.is_none() && tool.agents.is_empty()
+    });
+    let calls = Some(calls.count()).filter(|count| *count > 0);
+    let calls = calls.map(|count| many(count, "call", "calls"));
+    let text = answer(message).into_owned();
+    let (own, version) = (of.clone(), made_of((message.changes, ended)));
+    let draw = move |line: El, _: &mut Window, cx: &mut App| {
+        let text = text.clone();
+        let copies = (!text.is_empty()).then(|| {
+            ib("copy", "Copy")
+                .key(own.key("after/copy"))
+                .press(move |_, _, cx| copy(text.clone(), cx))
+        });
+        let said = [taken.clone(), calls.clone()].into_iter().flatten();
+        line.children(ended.map(|ended| el("span.stopped").child(ended)))
+            .child(el("span.took").children(said.map(|own| el("span").child(own))))
+            .child(
+                el("span.hovered")
+                    .class_if(is_pointed(&own.message, cx), "on")
+                    .children(copies),
+            )
+    };
+    leaf(of.key("after"), version, || el("div.after"), draw).shows_more(of.message.clone())
+}
+
 /// The line under the reply, once it ended.
 pub fn after(of: &Of, cx: &mut App) -> Option<Leaf> {
     let message = of.read(cx).filter(|message| !message.is_running())?;
+    if of.within(cx).is_some() {
+        return Some(of_sub_agent(of, message, cx));
+    }
     let version = made_of((message.changes, Offers::of(of, message, cx)));
     let own = of.clone();
     let line = leaf(
@@ -122,6 +157,9 @@ fn opened(of: &Of, known: &Known) -> (El, String) {
 
 /// The line below that, for a reply that used a skill or wrote a memory.
 pub fn knew(of: &Of, cx: &mut App) -> Option<Leaf> {
+    if of.within(cx).is_some() {
+        return None;
+    }
     let message = of.read(cx).filter(|message| !message.is_running())?;
     let version = message.changes;
     if !known::of_reply(of, cx).is_named() {

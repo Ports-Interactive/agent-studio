@@ -6,6 +6,7 @@ use super::{
     images::{Attached, Images, Small},
     queue, send,
     standing::{self, Hint},
+    talk::Behind,
     view::Composer,
 };
 use crate::{
@@ -35,7 +36,18 @@ impl Composer {
             return Vec::new();
         };
         let mut strips = Vec::new();
-        if let Some(chat) = standing.chat.clone().filter(|_| standing.rewound) {
+        if let Some(talk) = &standing.talk {
+            if let Err(why @ Behind::Older(_)) = &talk.reaches {
+                strips.push(strip("behind", "laptop", why.says()).class("is-held"));
+                return strips;
+            }
+            // Nothing of its chat keeps words from a sub-agent at work.
+            if talk.hears {
+                return strips;
+            }
+        }
+        let rewound = standing.rewound && standing.talk.is_none();
+        if let Some(chat) = standing.chat.clone().filter(|_| rewound) {
             let undo = el("button.quiet")
                 .key("undo-rewind")
                 .disabled(standing.running.is_some())
@@ -77,7 +89,7 @@ impl Composer {
 
     /// A Codex chat's goal, as Codex's own app shows it there.
     pub(super) fn goal(&self, cx: &mut Context<Self>) -> Option<El> {
-        let goal = self.goal.clone()?;
+        let goal = self.goal.clone().filter(|_| self.talk().is_none())?;
         let id = self.standing.as_ref()?.chat.clone()?;
         let idle = standing::can_send(&id, cx);
         let act = |key: &'static str, name: &'static str, action: &'static str| {
@@ -112,6 +124,9 @@ impl Composer {
     /// The messages that wait for the chat's reply, the oldest first.
     pub(super) fn waiting(&self, cx: &mut Context<Self>) -> Option<El> {
         let standing = self.standing.as_ref()?;
+        if let Some(talk) = &standing.talk {
+            return self.talk_waits(talk, cx);
+        }
         if standing.queue.is_empty() {
             return None;
         }
@@ -150,22 +165,30 @@ impl Composer {
                     composer.steer_queued(item.clone(), window, cx);
                 }))
         });
+        // Whom it is about, where that is one of the chat's sub-agents.
+        let about = item
+            .about
+            .as_ref()
+            .map(|about| format!("About {}", about.name));
+        let sign = about.clone().map(|about| icon("bot", 14.).title(about));
+        let about = about.map(|about| format!(" ({about})")).unwrap_or_default();
         let back = item.clone();
         let back = ib_of("x", 13., "Back into the box")
             .key(key("/back"))
             .disabled(taking)
             .press(self.presses(cx, move |composer, window, cx| {
-                composer.take_back(vec![back.clone()], window, cx);
+                composer.take_back(vec![back.clone()], true, window, cx);
             }));
         el("li")
             .key(key(""))
             .role("listitem")
-            .says(format!("{says}: {}", item.text))
+            .says(format!("{says}{about}: {}", item.text))
             .child(
                 el("small")
                     .class_if(item.held == Some(true), "unsent")
                     .child(says),
             )
+            .children(sign)
             .child(
                 el("span")
                     .title(item.text.clone())
@@ -177,7 +200,8 @@ impl Composer {
 
     /// How the next message goes, each a press away from going otherwise.
     pub(super) fn chips(&self, cx: &mut Context<Self>) -> Option<El> {
-        let plans = self.standing.as_ref()?.settings.plans();
+        let standing = self.standing.as_ref()?;
+        let plans = standing.settings.plans() && standing.talk.is_none();
         let plan = plans.then(|| {
             el("button.chip")
                 .key("chip/plan")

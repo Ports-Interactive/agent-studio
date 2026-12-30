@@ -6,12 +6,13 @@ use super::{
         Drafts,
         saved::{Content, Key},
     },
+    images::Attached,
     mentions,
     queue::{Returning, returned},
 };
 use crate::model::{HasModel, Message};
 use gpui_kit::{App, Global, SharedString};
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 /// What a rewind put in a chat's composer, and what it replaced there.
 #[derive(Clone, Debug)]
@@ -64,6 +65,65 @@ pub fn ahead(chat: &str, draft: Content, message: Returning, cx: &App) -> Conten
     let scope = mentions::scope(&settings, location, Some(chat), "");
     let connection = settings.connection_id.as_ref();
     returned(draft, message, connection, scope.into())
+}
+
+/// The places of `text` in `draft` where it stands as what came back into that does (`returned`): a paragraph by
+/// itself. None for no text.
+fn places(draft: &str, text: &str) -> Vec<Range<usize>> {
+    let (text, blank) = (text.trim(), [' ', '\t']);
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let found = draft.match_indices(text).map(|(at, _)| at..at + text.len());
+    let alone = |at: &Range<usize>| {
+        let before = draft[..at.start].trim_end_matches(blank);
+        let after = draft[at.end..].trim_start_matches(blank);
+        let begins = before.trim().is_empty() || before.ends_with("\n\n");
+        begins && (after.trim().is_empty() || after.starts_with("\n\n"))
+    };
+    found.filter(alone).collect()
+}
+
+/// How often `text` stands in `draft` so.
+pub fn stands(draft: &str, text: &str) -> usize {
+    places(draft, text).len()
+}
+
+/// `draft` without the first of `text` that stands in it, and without the images called `ids`.
+pub fn without(draft: Content, text: &str, ids: &[SharedString]) -> Content {
+    let rest = match places(&draft.text, text).into_iter().next() {
+        None => draft.text.to_string(),
+        Some(at) => {
+            let around = [
+                draft.text[..at.start].trim_end(),
+                draft.text[at.end..].trim_start(),
+            ];
+            let left: Vec<&str> = around.into_iter().filter(|own| !own.is_empty()).collect();
+            left.join("\n\n")
+        }
+    };
+    let is_other = |own: &Attached| !ids.contains(&own.id);
+    let content = Content {
+        images: draft.images.into_iter().filter(is_other).collect(),
+        text: rest.into(),
+        ..draft
+    };
+    content.kept()
+}
+
+/// `message` whole, with what `draft` still has of it, as it came back into that before or was sent from it, and
+/// `draft` without that. Its images are `named` so there, and stay so.
+pub fn whole(
+    draft: Content,
+    mut message: Returning,
+    named: &[SharedString],
+) -> (Content, Returning) {
+    for (image, name) in message.images.iter_mut().zip(named) {
+        if let Some(there) = draft.images.iter().find(|own| own.id == *name) {
+            *image = there.clone();
+        }
+    }
+    (without(draft, &message.text, named), message)
 }
 
 /// Puts the user's message `message`, which a rewind took out of `chat` with the reply it got, back

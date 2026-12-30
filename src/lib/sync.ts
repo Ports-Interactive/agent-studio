@@ -985,6 +985,13 @@ export type Presence = {
    */
   repositories?: true;
   /**
+   * The computer's app takes what a user writes to a sub-agent of the chats it runs, and tells the
+   * agent of a chat which one a message is about (`providers/about.rs`). Older apps and relays
+   * leave it out: nothing is written to a sub-agent there, which its chat's agent would take for
+   * its own.
+   */
+  subAgents?: true;
+  /**
    * The chats this computer's Monitors keep at work, which have not finished though their replies
    * ended (src/lib/monitored-chats.ts). Left out when there are none, and by older apps and relays.
    */
@@ -1037,6 +1044,8 @@ export type RelayJob = {
     | 'repository'
     | 'pulls'
     | 'stopWork'
+    | 'tellAgent'
+    | 'untellAgent'
     | 'goOn'
     | 'project'
     | 'memories'

@@ -33,13 +33,16 @@ impl Letter {
 impl ToolActivity {
     /// Takes in what a SendMessage call was `answered` with. One whose message went to another session is
     /// a message to a chat: its record, with the session the call names, is given back. The record of any
-    /// other says that it went to an agent of the session's own, for a name can be either's.
+    /// other says that it went to an agent of the session's own, for a name can be either's, and which one
+    /// that is, for several may have one name.
     pub(super) fn went(&mut self, answered: Option<&Value>) -> Option<(String, String)> {
         let letter = self.letter.take();
         let answered = answered.filter(|own| self.name == TO_AGENT && own["success"] == true)?;
         if peers::message_id(answered).is_none() {
             let to = self.facts.iter_mut().find(|own| own.label == "Recipient")?;
             to.label = "Sub-agent".into();
+            let resumed = field(answered, "resumedAgentId");
+            self.to_agent = resumed.or_else(|| field(&answered["pin"], "id"));
             return None;
         }
         let letter = letter?;
@@ -126,6 +129,7 @@ mod tests {
         ];
         assert_eq!(facts(&sent), says);
         assert!(serde_json::to_value(&sent).unwrap().get("letter").is_none());
+        assert_eq!(sent.to_agent, None);
         // Whoever knows whose session that is is asked once, and says so.
         let asked = |record: &str, to: &str| [(record.to_string(), to.to_string())];
         assert_eq!(d.take_letters(), asked("claude:by-name", "reader-probe-d1"));
@@ -152,18 +156,16 @@ mod tests {
     fn what_an_agent_writes_to_its_own_stays_out_and_what_nobody_took_failed() {
         let input = |to: &str, kind: &str| json!({"to":to,"summary":"Go on","message":"PRIVATE_BODY","type":"message","recipient":to,"recipient_kind":kind});
         // Its own sub-agents' messages have no id, by their id as by their name, which can look like that
-        // of a session.
-        for (to, kind, answer) in [
-            (
-                "a4ab9ea1aa0b68462",
-                "agent",
-                json!({"success":true,"message":"Message queued for delivery to a4ab9ea1aa0b68462","pin":{"id":"a4ab9ea1aa0b68462"}}),
-            ),
-            (
-                "models-3d",
-                "name",
-                json!({"success":true,"message":"Resuming agent a23112e","resumedAgentId":"a23112e72e2c46d1b"}),
-            ),
+        // of a session. The answer has theirs in any case.
+        let (one, other) = ("a4ab9ea1aa0b68462", "a23112e72e2c46d1b");
+        let queued =
+            json!({"success":true,"message":"Message queued for delivery","pin":{"id":one}});
+        let resumed =
+            json!({"success":true,"message":"Resuming agent a23112e","resumedAgentId":other});
+        for (to, kind, answer, id) in [
+            (one, "agent", queued.clone(), one),
+            ("models-3d", "name", queued, one),
+            ("models-3d", "name", resumed, other),
         ] {
             let mut d = ToolDecoder::default();
             let told = send(&mut d, "own", input(to, kind), answer);
@@ -173,6 +175,7 @@ mod tests {
                 facts(&told),
                 [("Sub-agent", to), ("Message type", "message")]
             );
+            assert_eq!(told.to_agent.as_deref(), Some(id));
             assert_eq!(d.take_letters(), []);
         }
         let nobody = json!({"success":false,"message":"No agent named 'nobody-here-zz' is reachable.","display":"Not sent"});
@@ -180,6 +183,7 @@ mod tests {
         let lost = send(&mut d, "lost", input("nobody-here-zz", "name"), nobody);
         assert_eq!(stands(&lost), (TO_AGENT, "error"));
         assert_eq!(facts(&lost)[0], ("Recipient", "nobody-here-zz"));
+        assert_eq!(lost.to_agent, None);
         assert_eq!(d.take_letters(), []);
     }
 

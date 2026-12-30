@@ -538,6 +538,9 @@ pub struct QueuedMessage {
     pub mentions: Vec<Mention>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention_connection_id: Option<SharedString>,
+    /// The sub-agent it is about, on whose page it was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<super::About>,
     pub from: SharedString,
     pub at: SharedString,
     #[serde(default, skip_serializing_if = "Option::is_none")]

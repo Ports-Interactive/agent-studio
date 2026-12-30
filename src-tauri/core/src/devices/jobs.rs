@@ -9,6 +9,7 @@
 //! it asked, and a window follows it, so it ends here whatever becomes of the device or the relay.
 use super::{checks, events, presence, Devices, Work, SOURCES};
 use crate::{
+    background_work::tells,
     context_files, folders, live_output, live_usage, mcp, memories, native_instructions, panics,
     plugins,
     protocol::RunEvent,
@@ -752,6 +753,31 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
             let stop: Stop = read(args)?;
             let work = crate::background_work::stop(app, &stop.conversation_id, &stop.id);
             written(work.await?)
+        }
+        "tellAgent" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Told {
+                conversation_id: String,
+                agent: String,
+                words: tells::Words,
+            }
+            let told: Told = read(args)?;
+            written(tells::tell(app, &told.conversation_id, &told.agent, told.words).await?)
+        }
+        "untellAgent" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Back {
+                conversation_id: String,
+                run_id: String,
+                agent: String,
+                id: String,
+            }
+            let own: Back = read(args)?;
+            let back =
+                tells::take_back(app, &own.conversation_id, &own.run_id, &own.agent, &own.id);
+            written(back.await?)
         }
         // Chats a stop cut off go on from there, as an interface here has them.
         "goOn" => {

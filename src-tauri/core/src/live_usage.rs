@@ -285,7 +285,7 @@ pub fn observer(app: &crate::App, provider: &str) -> Option<crate::pool::OutputO
     }
     let app = app.clone();
     let provider = provider.to_owned();
-    Some(std::sync::Arc::new(move |line| {
+    let sees = move |line: &str| {
         if !(line.contains("rate_limit_event")
             || line.contains("account/rateLimits/updated")
             || line.contains("account/updated"))
@@ -309,6 +309,10 @@ pub fn observer(app: &crate::App, provider: &str) -> Option<crate::pool::OutputO
             }
             let _ = app.emit("studio-account-update", update);
         }
+    };
+    Some(std::sync::Arc::new(move |line: &str| {
+        sees(line);
+        false
     }))
 }
 

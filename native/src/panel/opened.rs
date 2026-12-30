@@ -13,7 +13,7 @@ use crate::{
     frame::{self, At, Fit},
     kit::{Child, El, copy, el, ib, ib_of, icon, scrolled_by, sliding_but_for, tokens},
     look::arranged::Tab,
-    model::{Chat, HasModel, Provider},
+    model::{Chat, HasModel, Place, Provider},
     panels,
     text::{markdown, selectable},
     ui::made_of,
@@ -614,7 +614,12 @@ pub fn large(chat: &Entity<Chat>, window: &mut Window, cx: &mut App) -> Option<E
         }
     };
     let (back, close, escapes) = (steps(false), steps(true), steps(false));
-    let says = if led { "Back" } else { "Back to the chat" };
+    let beside = matches!(cx.model().nav.read(cx).place(), Place::Agent { .. });
+    let says = match beside {
+        _ if led => "Back",
+        true => "Back to the sub-agent",
+        false => "Back to the chat",
+    };
     let title = vec![
         ib("arrow-left", says)
             .key("opened/back")

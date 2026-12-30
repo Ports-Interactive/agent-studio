@@ -386,7 +386,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         all.push(el("p.none").child("Some changes were not recorded.").into());
     }
     let stands = files.standing().chain(memories.standing()).next();
-    if stands.is_some() {
+    if stands.is_some() && of.is_users(cx) {
         let runs = of.runs(cx);
         let id = of.id.clone();
         let undo = el("button.soft")

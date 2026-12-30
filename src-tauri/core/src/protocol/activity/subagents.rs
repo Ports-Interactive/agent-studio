@@ -1,6 +1,6 @@
 //! Child-authored text is activity kept whole, never parent answer/reasoning/usage.
 use super::*;
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 /// How often a child's streamed text is sent on while it grows: every update carries the
 /// sub-agents' whole record, which grows with everything they have written.
@@ -14,6 +14,54 @@ pub(super) struct AgentMessage {
     /// How many of the child's own calls were recorded before this message began, which
     /// places it among them in the child's conversation.
     after: usize,
+}
+
+/// What the chat's user wrote to a sub-agent on its page while it worked, which that one reads at its
+/// next step (`background_work::tells`).
+#[derive(Clone, Debug, Serialize)]
+pub struct Told {
+    pub id: String,
+    pub text: String,
+    /// When it was written, by this computer's clock (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// References to the image store, which the reply keeps too (`reply_record::apply`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<crate::providers::ChatImage>,
+    /// How many of its own calls, and of its messages, were there as it read this. None while it waits,
+    /// and for good where the sub-agent ended first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    said: Option<usize>,
+}
+
+impl Told {
+    pub fn new(id: String, text: String, images: Vec<crate::providers::ChatImage>) -> Self {
+        Self {
+            id,
+            text,
+            at: crate::protocol::moment(None),
+            images,
+            after: None,
+            said: None,
+        }
+    }
+}
+
+/// A sub-agent as what its user writes to it goes by.
+pub struct SubAgent {
+    pub name: String,
+    /// The task of the sub-agent that started it, or none where the chat's own agent did.
+    pub by: Option<String>,
+    pub runs: bool,
+}
+
+impl PartialEq for Told {
+    /// Its text and its images never change.
+    fn eq(&self, other: &Self) -> bool {
+        (&self.id, self.after, self.said) == (&other.id, other.after, other.said)
+    }
 }
 
 fn identity(value: &Value) -> Option<&str> {
@@ -151,6 +199,94 @@ impl ToolDecoder {
         self.publish_group(group, out);
     }
 
+    /// The record a sub-agent of this reply has, by the id of its task: the last of those that has it, for older
+    /// CLIs went on with one under another call.
+    fn agent_of(&self, group: &ToolActivity, task: &str) -> Option<String> {
+        let named = |a: &&AgentActivity| a.agent_id.as_deref() == Some(task);
+        let own = group.agents.iter().rfind(named).map(|a| a.id.clone());
+        let started = || {
+            let id = self.tasks.get(task)?;
+            group.agents.iter().any(|a| &a.id == id).then(|| id.clone())
+        };
+        own.or_else(started)
+    }
+
+    /// Changes what the user wrote to the sub-agent whose record `of` finds, where this reply holds that one.
+    fn told(
+        &mut self,
+        of: impl FnOnce(&Self, &ToolActivity) -> Option<String>,
+        change: impl FnOnce(&mut AgentActivity, usize),
+    ) -> Vec<ToolActivity> {
+        let mut group = self.group("claude");
+        let Some(id) = of(self, &group) else {
+            return vec![];
+        };
+        let calls = self.child_calls(&id);
+        if let Some(agent) = group.agents.iter_mut().find(|a| a.id == id) {
+            change(agent, calls);
+        }
+        let mut out = vec![];
+        self.publish_group(group, &mut out);
+        out
+    }
+
+    /// The sub-agent of the task `task`, where this reply holds its record.
+    pub fn sub_agent(&self, task: &str) -> Option<SubAgent> {
+        let group = self.tools.iter().find(|t| t.id == "claude:agents")?;
+        let id = self.agent_of(group, task)?;
+        let agent = group.agents.iter().find(|a| a.id == id)?;
+        // The one that started it is known by its call as this one is.
+        let by = agent.parent_id.as_ref().map(|call| {
+            let mut started = self.tasks.iter().filter(|(_, own)| *own == call);
+            let named = group.agents.iter().find(|a| &a.id == call);
+            let named = named.and_then(|a| a.agent_id.clone());
+            named.or_else(|| started.next().map(|(task, _)| task.clone()))
+        });
+        Some(SubAgent {
+            name: agent.name.clone(),
+            by: by.flatten(),
+            runs: agent.status == "running",
+        })
+    }
+
+    /// Whether the sub-agent the user wrote `id` to has read that, or none where no record here has such words.
+    pub fn has_read(&self, id: &str) -> Option<bool> {
+        let group = self.tools.iter().find(|t| t.id == "claude:agents")?;
+        let mut told = group.agents.iter().flat_map(|agent| &agent.told);
+        Some(told.find(|told| told.id == id)?.after.is_some())
+    }
+
+    /// The chat's user wrote `told` to a sub-agent, which is to read it at its next step.
+    pub fn tells(&mut self, task: &str, told: Told) -> Vec<ToolActivity> {
+        let of = |own: &Self, group: &ToolActivity| own.agent_of(group, task);
+        self.told(of, |agent, _| agent.told.push(told))
+    }
+
+    /// They took back what a sub-agent has not read, which the words' own id finds: one that went on under another
+    /// call has two records.
+    pub fn takes_back(&mut self, id: &str) -> Vec<ToolActivity> {
+        let is_it = |own: &Told| own.id == id && own.after.is_none();
+        let has = |agent: &&AgentActivity| agent.told.iter().any(is_it);
+        let of = |_: &Self, group: &ToolActivity| Some(group.agents.iter().find(has)?.id.clone());
+        self.told(of, |agent, _| agent.told.retain(|own| !is_it(own)))
+    }
+
+    /// A sub-agent reads what the user wrote now, after all it called and said until then.
+    pub fn reads(&mut self, ids: &HashSet<&str>) -> Vec<ToolActivity> {
+        let mut group = self.group("claude");
+        let is_read = |own: &Told| ids.contains(&*own.id);
+        let has = |agent: &&mut AgentActivity| agent.told.iter().any(is_read);
+        for agent in group.agents.iter_mut().filter(has) {
+            let (calls, said) = (self.child_calls(&agent.id), agent.messages.len());
+            for told in agent.told.iter_mut().filter(|own| is_read(own)) {
+                (told.after, told.said) = (Some(calls), Some(said));
+            }
+        }
+        let mut out = vec![];
+        self.publish_group(group, &mut out);
+        out
+    }
+
     /// What a hook of this app's, answered for a call of a sub-agent, tells of it: the
     /// reasoning effort its turn runs at, which Claude Code reports nowhere else, and its model.
     /// Each call it makes runs the hooks (`reservations::tools::hooks`), which name it by the
@@ -170,12 +306,7 @@ impl ToolDecoder {
             return vec![];
         }
         let mut group = self.group("claude");
-        let id = group
-            .agents
-            .iter()
-            .find(|a| a.agent_id.as_deref() == Some(task))
-            .map(|a| a.id.clone())
-            .or_else(|| self.tasks.get(task).cloned());
+        let id = self.agent_of(&group, task);
         let Some(agent) = id.and_then(|id| group.agents.iter_mut().find(|a| a.id == id)) else {
             return vec![];
         };
@@ -286,7 +417,8 @@ impl ToolDecoder {
                     agent.reasoning = Some(effort);
                 }
                 // Interactions can come from siblings; only creation establishes ancestry.
-                if agent.parent_id.is_none() {
+                let creates = kind == "started" || thread == root;
+                if agent.parent_id.is_none() && creates {
                     agent.parent_id = Some(thread.into());
                 }
                 match kind {
@@ -300,6 +432,9 @@ impl ToolDecoder {
                 }
             }
             self.publish_group(group, out);
+            if kind == "interacted" {
+                self.codex_letter((thread != root).then_some(thread), item, id, out);
+            }
             return true;
         }
         if thread == root {
@@ -377,6 +512,33 @@ impl ToolDecoder {
             return true;
         }
         false
+    }
+
+    /// The record of what an agent of Codex's wrote to the sub-agent `to`, as that of Claude Code's SendMessage has it:
+    /// whom it went to, as Codex names it, and none of the words. `by` is the sub-agent that wrote it, or none for
+    /// the chat's own agent.
+    fn codex_letter(
+        &mut self,
+        by: Option<&str>,
+        item: &Value,
+        to: &str,
+        out: &mut Vec<ToolActivity>,
+    ) {
+        let Some(id) = identity(&item["id"]) else {
+            return;
+        };
+        let id = format!("codex:message:{id}");
+        let mut letter = self
+            .existing(&id)
+            .unwrap_or_else(|| fresh(id, "tool", letters::TO_AGENT));
+        letter.operation = Some("sendMessage".into());
+        letter.status = "complete".into();
+        letter.parent_id = by.map(Into::into);
+        letter.to_agent = Some(to.into());
+        letter.facts.clear();
+        let named = field(item, "agentPath").unwrap_or_else(|| to.into());
+        fact(&mut letter, "Sub-agent", named);
+        self.publish(letter, out);
     }
 
     pub(super) fn claude_team_tool(
@@ -613,6 +775,56 @@ mod tests {
         assert_eq!(
             d.group("codex").agents[1].parent_id.as_deref(),
             Some("child")
+        );
+        // What one writes to another is a record of its own, of whom it went to and by whom.
+        let writes = |by: &str, id: &str, kind: &str| {
+            json!({"method":"item/started","params":{"threadId":by,"item":{
+            "id":id,"type":"subAgentActivity","kind":kind,"agentThreadId":"grandchild","agentPath":"/root/reader/checker"}}})
+        };
+        for (by, id, of) in [("root", "asks", None), ("child", "asks-too", Some("child"))] {
+            let told = d.codex_server(&writes(by, id, "interacted"), "root");
+            let letter = told.last().unwrap();
+            let named = letter.facts.iter().map(|f| (&*f.label, &*f.value));
+            assert_eq!(
+                named.collect::<Vec<_>>(),
+                [("Sub-agent", "/root/reader/checker")]
+            );
+            let stands = (letter.operation.as_deref(), &*letter.status);
+            assert_eq!(stands, (Some("sendMessage"), "complete"));
+            assert_eq!(letter.parent_id.as_deref(), of);
+            assert_eq!(letter.to_agent.as_deref(), Some("grandchild"));
+            let mut again = writes(by, id, "interacted");
+            again["method"] = json!("item/completed");
+            assert!(d.codex_server(&again, "root").is_empty());
+        }
+        let ended = d.codex_server(&writes("root", "ends", "completed"), "root");
+        assert!(ended.iter().all(|own| own.operation.is_none()));
+    }
+
+    /// One that a reply before started is heard of here as somebody writes to it. A sibling that does so did not
+    /// start it, and the chat's own agent has it in any case.
+    #[test]
+    fn whoever_writes_to_a_codex_sub_agent_is_not_the_one_that_started_it() {
+        let mut d = ToolDecoder::default();
+        let mut tells = |by: &str, id: &str, kind: &str, of: &str| {
+            let item = json!({"id":id,"type":"subAgentActivity","kind":kind,"agentThreadId":of,
+                "agentPath":format!("/root/{of}")});
+            let line = json!({"method":"item/started","params":{"threadId":by,"item":item}});
+            d.codex_server(&line, "root");
+            let agents = d.group("codex").agents;
+            let own = agents.into_iter().find(|own| own.id == of);
+            own.unwrap().parent_id
+        };
+        let woken = tells("root", "wakes", "interacted", "sibling");
+        assert_eq!(woken.as_deref(), Some("root"));
+        assert_eq!(tells("sibling", "asks", "interacted", "reader"), None);
+        assert_eq!(
+            tells("root", "asks-too", "interacted", "reader").as_deref(),
+            Some("root")
+        );
+        assert_eq!(
+            tells("sibling", "starts", "started", "checker").as_deref(),
+            Some("sibling")
         );
     }
 

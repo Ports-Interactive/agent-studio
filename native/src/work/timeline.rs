@@ -43,8 +43,6 @@ pub enum Entry {
     Reasoning(usize),
     /// Where the reply's context was compacted: its place in `Message::compactions`.
     Compaction(usize),
-    /// Something a sub-agent said, by its place among its messages.
-    Said(usize),
     /// What the calls above sent the user, below them: its place in `Places::stands`.
     Shown(usize),
 }
@@ -61,9 +59,6 @@ pub fn comment(block: &Block) -> Option<SharedString> {
     };
     Some(comment_name(&activity.progress.as_ref()?.id).into())
 }
-
-/// The call that stands for the sub-agents a sub-agent started, among those of its conversation.
-pub const NESTED: usize = usize::MAX;
 
 /// The call that the block at `at` is.
 pub fn tool_at(message: &Message, at: usize) -> Option<&Tool> {

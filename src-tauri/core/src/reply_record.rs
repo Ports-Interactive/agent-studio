@@ -20,6 +20,7 @@
 //! which never holds more than the app's, takes nothing from the record (`settle`).
 pub mod apply;
 pub(crate) mod refinements;
+pub use refinements::is_command;
 
 #[cfg(test)]
 mod differential_tests;
@@ -70,6 +71,8 @@ pub struct Records {
     late: Mutex<HashMap<String, Arc<Record>>>,
     /// Every reply this app recorded, by chat: a window's copy of one is merged with the app's.
     recorded: Mutex<HashMap<String, HashSet<String>>>,
+    /// One is taken back at a time, each from what the one before left (`takes_back`).
+    taking: tokio::sync::Mutex<()>,
 }
 
 /// One reply's record.
@@ -583,6 +586,16 @@ impl Record {
     /// Saves the message into its chat, if it changed and the chat holds it. Returns whether the storage
     /// took what there was.
     pub(crate) async fn save(self: &Arc<Self>) -> bool {
+        self.saves().await.is_some()
+    }
+
+    /// The same for whoever has to know that the chat has all of it: one that was taken back, or whose chat was
+    /// deleted, is kept nowhere.
+    pub(crate) async fn is_kept(self: &Arc<Self>) -> bool {
+        self.saves().await == Some(true)
+    }
+
+    async fn saves(self: &Arc<Self>) -> Option<bool> {
         let _one = self.saving.lock().await;
         let record = self.clone();
         let started = Instant::now();
@@ -590,9 +603,13 @@ impl Record {
             .await
             .unwrap_or_else(|_| Err("A reply's save stopped".into()));
         let ms = started.elapsed().as_millis() as u64;
-        let took = written.is_ok();
+        // Whether the chat has it now, where the storage took it.
+        let has = written
+            .as_ref()
+            .ok()
+            .map(|own| !matches!(own, Written::Nowhere));
         match written {
-            Ok(Some(saved)) => {
+            Ok(Written::Saved(saved)) => {
                 {
                     let mut state = lock(&self.state);
                     state.saved_at = Some(Instant::now());
@@ -607,7 +624,7 @@ impl Record {
                     publish_now(&self.app);
                 }
             }
-            Ok(None) => {}
+            Ok(Written::Same | Written::Nowhere) => {}
             Err(error) => {
                 let first = !std::mem::replace(&mut lock(&self.state).failed, true);
                 if first {
@@ -618,12 +635,11 @@ impl Record {
         if let Some(records) = self.app.try_state::<Records>() {
             records.settled(self);
         }
-        took
+        has
     }
 
-    /// Writes the message into its chat under the storage lock: what it wrote, or `None` when
-    /// nothing changed or the chat holds no such reply.
-    fn write(&self) -> Result<Option<Saved>, String> {
+    /// Writes the message into its chat under the storage lock.
+    fn write(&self) -> Result<Written, String> {
         #[cfg(test)]
         if tests::Full::is(&self.app) {
             return Err("There is not enough space on the disk.".into());
@@ -686,17 +702,17 @@ impl Record {
             // Its file has all there was, by a save before or a window's that brought it along. What the
             // reply came to since is still to be saved.
             if there {
-                return Ok(None);
+                return Ok(Written::Same);
             }
             // Its user took the reply back since, or deleted the chat: nothing is left to save.
             if over {
                 let mut state = lock(&self.state);
                 (state.dirty, state.queued) = (Applied::Nothing, false);
-                return Ok(None);
+                return Ok(Written::Nowhere);
             }
         }
         match written {
-            Ok(Some(bytes)) => Ok(Some(Saved {
+            Ok(Some(bytes)) => Ok(Written::Saved(Saved {
                 bytes,
                 told: taken == Applied::Told,
             })),
@@ -706,7 +722,7 @@ impl Record {
                     let mut state = lock(&self.state);
                     state.dirty = state.dirty.max(taken);
                 }
-                other.map(|_| None)
+                other.map(|_| Written::Nowhere)
             }
         }
     }
@@ -787,6 +803,15 @@ impl Record {
 struct Saved {
     bytes: u64,
     told: bool,
+}
+
+/// What a save came to.
+enum Written {
+    Saved(Saved),
+    /// The chat has all of it already.
+    Same,
+    /// The chat holds no such reply.
+    Nowhere,
 }
 
 /// The time as JavaScript's `toISOString` writes it.
@@ -1063,6 +1088,81 @@ pub async fn add_turn(app: &App, chat: &str, run: &str, begun: &crate::peer_repl
             sync.mark(&chat);
         }
     }
+}
+
+/// Saves what the replies of the chat `chat` recorded until now: the one that runs, and those whose work goes
+/// on after their end. Answers whether the chat has all of it.
+pub async fn saves(app: &App, chat: &str) -> bool {
+    let live = app.try_state::<Records>().map(|own| own.live_in(chat));
+    let mut kept = true;
+    for record in live.unwrap_or_default() {
+        kept &= record.is_kept().await;
+    }
+    kept
+}
+
+/// Takes out of the saved reply `run` what its user wrote to a sub-agent as `id`, where that one ended without
+/// reading it, and tells the windows (`background_work::tells`).
+pub async fn takes_back(app: &App, chat: &str, run: &str, id: &str) -> Result<(), String> {
+    use crate::background_work::tells::Refused;
+    let gone = || Refused::Gone.to_string();
+    let records = app.try_state::<Records>().ok_or_else(gone)?;
+    let _one = records.taking.lock().await;
+    // What it recorded last may still wait to be saved. Where that cannot be, what the chat lacks was not taken
+    // back.
+    if !records.late(app, chat, run).is_kept().await {
+        return Err(gone());
+    }
+    let (own, chat, run) = (app.clone(), chat.to_owned(), run.to_owned());
+    let (of, reply) = (chat.clone(), run.clone());
+    let read = crate::panics::spawn_blocking(move || {
+        let root = own.path().app_local_data_dir().ok()?;
+        reply_in(&crate::saved::text(&root, &of)?, &reply)
+    });
+    let message = read.await.ok().flatten().ok_or_else(gone)?;
+    let tool = unsaid(&message, id).unwrap_or(Err(Refused::Taken));
+    let tool = tool.map_err(|refused| refused.to_string())?;
+    let event = serde_json::json!({"kind": "tool", "tool": tool});
+    outcome(app, &chat, &run, event);
+    records.late(app, &chat, &run).save().await;
+    let told = serde_json::json!({
+        "kind": "tool", "conversationId": chat, "runId": run, "tool": tool
+    });
+    let _ = app.emit(crate::background_work::EVENT, told);
+    Ok(())
+}
+
+/// The record of the sub-agents of `message` without what was written to one of them as `id`, or why it stays
+/// there. None where the reply holds no such words. Which one that was their id tells: a record may lack what its
+/// CLI knows the sub-agent by, which a later one has.
+fn unsaid(
+    message: &Map<String, Value>,
+    id: &str,
+) -> Option<Result<Value, crate::background_work::tells::Refused>> {
+    let has = |own: &Value| {
+        let told = own.get("told").and_then(Value::as_array);
+        told.is_some_and(|told| told.iter().any(|own| own["id"] == id))
+    };
+    let mut blocks = message.get("blocks")?.as_array()?.iter();
+    let mut tool = blocks.find_map(|block| {
+        let tool = block.get("tool")?;
+        let mut agents = tool.get("agents")?.as_array()?.iter();
+        agents.any(has).then(|| tool.clone())
+    })?;
+    let agents = tool.get_mut("agents")?.as_array_mut()?;
+    let own = agents.iter_mut().find(|own| has(own))?;
+    let told = own.get_mut("told")?.as_array_mut()?;
+    let at = told.iter().position(|own| own["id"] == id)?;
+    if told[at].get("after").is_some() {
+        return Some(Err(crate::background_work::tells::Refused::Read));
+    }
+    told.remove(at);
+    if told.is_empty() {
+        own.as_object_mut()?.remove("told");
+    }
+    let revision = tool.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    tool["revision"] = (revision + 1).into();
+    Some(Ok(tool))
 }
 
 /// Background work that reported after its reply ended: a call's outcome, or a sub-agent's or a

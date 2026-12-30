@@ -102,6 +102,8 @@ fn says(app: &App, computer: &str, unfinished: &BTreeSet<String>) -> Map<String,
     // folders' git repositories.
     say("queues", true.into());
     say("repositories", true.into());
+    // It takes what is written to a sub-agent of the chats it runs, and says whom a message is about.
+    say("subAgents", true.into());
     if !unfinished.is_empty() {
         say("monitoring", unfinished.iter().cloned().collect());
     }

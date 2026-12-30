@@ -151,6 +151,36 @@ fn one_whose_check_failed_is_mended_not_merged(cx: &mut TestAppContext) {
     });
 }
 
+/// Of a chat that a workflow's run started nothing `asks` its agent, and all that GitHub does stays.
+fn is_the_users_on_github_alone(more: Value, asks: &str, cx: &mut TestAppContext) {
+    let mut desk = with(json!({ "pulls": [pull(more)] }), cx);
+    desk.click("pull/214");
+    assert!(desk.is_shown(asks));
+    desk.click("pull/more");
+    assert!(desk.is_shown("menu/Ask for a review"));
+    keys("escape", desk.cx);
+    desk.is_of_a_run("first");
+    assert!(!desk.is_shown(asks) && desk.is_shown("pull/github"));
+    desk.is_seen("Merge");
+    desk.click("pull/more");
+    assert!(!desk.is_shown("menu/Ask for a review"));
+    for act in ["Make it a draft", "Copy the link", "Close it"] {
+        assert!(desk.is_shown(&format!("menu/{act}")), "{act}");
+    }
+}
+
+#[gpui_kit::test]
+fn nothing_has_the_agent_of_a_run_mend_a_check(cx: &mut TestAppContext) {
+    let checks = json!([{ "name": "Unit tests", "standing": "failed",
+        "began": "2026-12-22T14:00:00.000Z", "ended": "2026-12-22T14:01:00.000Z" }]);
+    is_the_users_on_github_alone(json!({ "checks": checks }), "pull/mend", cx);
+}
+
+#[gpui_kit::test]
+fn nothing_has_the_agent_of_a_run_settle_conflicts(cx: &mut TestAppContext) {
+    is_the_users_on_github_alone(json!({ "conflicts": true }), "pull/settle", cx);
+}
+
 /// A draft is made ready, one can be closed, and a refusal says why.
 #[gpui_kit::test]
 fn a_draft_is_made_ready_and_one_is_closed(cx: &mut TestAppContext) {

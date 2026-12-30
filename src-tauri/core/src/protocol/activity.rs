@@ -15,6 +15,7 @@ pub(crate) use output::terminal_text;
 use output::{claude_error_text, claude_exit_code, result_parts, unwrap_shell};
 pub use output::{CapturedOutput, ImageSource, OutputSummary};
 use progress::{ToolClock, ToolProgress};
+pub use subagents::Told;
 
 use crate::{
     live_output::{Printing, Sent, Source as PrintsTo},
@@ -58,6 +59,9 @@ pub struct AgentActivity {
     /// The reasoning effort it runs at as its CLI reports it, else the one its call asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning: Option<String>,
+    /// What the chat's user wrote to it on its page while it worked (`background_work::tells`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    told: Vec<subagents::Told>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +135,9 @@ pub struct ToolActivity {
     /// went (`went`).
     #[serde(skip)]
     letter: Option<letters::Letter>,
+    /// The sub-agent a message went to, by its CLI's own id: a name may be another's too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to_agent: Option<String>,
 }
 /// What a reply waits for while a record of its own runs (`time_spent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,6 +375,7 @@ fn fresh(id: String, category: &str, name: &str) -> ToolActivity {
         connected: None,
         looks: false,
         letter: None,
+        to_agent: None,
     }
 }
 /// The server and tool of an MCP tool as Claude Code and Codex name it, `mcp__<server>__<tool>`,
@@ -742,6 +750,8 @@ pub struct ToolDecoder {
     /// the records of those Claude Code holds back (`queue`).
     batches: HashMap<Option<String>, queue::Batch>,
     waiting: std::collections::HashSet<String>,
+    /// The calls of the reply's own Claude that have not returned, by Claude's ids.
+    calls: std::collections::HashSet<String>,
     /// The records of the calls Agent Studio's gate holds, by the request of the hook each waits in.
     gated: HashMap<String, String>,
     /// Sub-agents that run: since when, and what each ran before this stretch.
@@ -953,6 +963,15 @@ impl ToolDecoder {
             }
             _ => false,
         }
+    }
+    #[cfg(test)]
+    pub fn records(&self) -> &[ToolActivity] {
+        &self.tools
+    }
+    /// Whether the reply's own Claude is in a call: one that has not returned, whatever it began that goes on, and
+    /// whether that is over already. Its hook comes just before it returns.
+    pub fn is_in_a_call(&self) -> bool {
+        !self.calls.is_empty()
     }
     fn existing(&self, id: &str) -> Option<ToolActivity> {
         self.tools.iter().find(|t| t.id == id).cloned()
@@ -1196,6 +1215,7 @@ impl ToolDecoder {
             elapsed_ms: None,
             model: None,
             reasoning: None,
+            told: vec![],
         });
         group.agents.last_mut()
     }
@@ -1833,6 +1853,10 @@ impl ToolDecoder {
             let key = format!("{}:{}", parent.as_deref().unwrap_or("root"), event["index"]);
             match event["type"].as_str().unwrap_or_default() {
                 "message_start" => {
+                    // Every call before it has returned, or was written in vain.
+                    if parent.is_none() {
+                        self.calls.clear();
+                    }
                     self.begin_message(parent.clone(), field(&event["message"], "id"))
                 }
                 "content_block_start" => {
@@ -1842,6 +1866,7 @@ impl ToolDecoder {
                             // The API runs a server tool's call as it writes the message.
                             if block["type"] == "tool_use" {
                                 self.enqueue(&parent, &id, &name);
+                                self.calls.extend(parent.is_none().then(|| id.clone()));
                             }
                             self.claude_tool(&id, &name, &block["input"], parent.clone(), out);
                             self.partial.insert(
@@ -1884,6 +1909,9 @@ impl ToolDecoder {
         if kind == "assistant" {
             self.begin_message(parent.clone(), field(&v["message"], "id"));
         }
+        if kind == "result" && parent.is_none() {
+            self.calls.clear();
+        }
         if matches!(kind, "assistant" | "user") {
             for block in v["message"]["content"].as_array().into_iter().flatten() {
                 match block["type"].as_str().unwrap_or_default() {
@@ -1891,6 +1919,7 @@ impl ToolDecoder {
                         if let (Some(id), Some(name)) = (field(block, "id"), field(block, "name")) {
                             if block["type"] == "tool_use" {
                                 self.enqueue(&parent, &id, &name);
+                                self.calls.extend(parent.is_none().then(|| id.clone()));
                             }
                             self.claude_tool(&id, &name, &block["input"], parent.clone(), out);
                         }
@@ -1899,6 +1928,7 @@ impl ToolDecoder {
                         let Some(id) = field(block, "tool_use_id") else {
                             continue;
                         };
+                        self.calls.remove(&id);
                         let mut group = self.group("claude");
                         if let Some(agent) = group.agents.iter_mut().find(|a| a.id == id) {
                             if agent.parent_id != parent {

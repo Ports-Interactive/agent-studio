@@ -1,26 +1,44 @@
 //! What works for a chat or a run now, under its row: sub-agents, chats their agents started, and the
-//! chats of runs. What has ended is on the Work tab of the chat.
+//! chats of runs. What has ended is on the Work tab of the chat, but for what shows in the window.
 use super::{
     Drawing, act, answers, began, button, chat::open as open_row, flows::open_run, named,
-    of_account, peeked, print_of, runs, stands, used,
+    of_account, peeked, print_of, runs, signed_of, stands, used,
 };
 use crate::{
-    customize,
-    kit::{El, el, icon},
-    look::HasLook,
-    model::{HasModel, Row, WorkingAgent},
-    panels::{self, Beside},
-    sidebar::{actions, lights, menus::Of, state::is_open},
+    chat, composer, customize, frame,
+    kit::{self, El, Sign, el, icon},
+    look::{self, HasLook},
+    model::{HasModel, Row, WorkingAgent, started},
+    sidebar::{
+        actions, lights,
+        menus::Of,
+        state::{is_agent_open, is_open},
+    },
     workflows,
 };
-use gpui_kit::{App, FocusHandle, SharedString, StatefulInteractiveElement as _};
+use gpui_kit::{App, FocusHandle, SharedString, StatefulInteractiveElement as _, Window};
 
 fn sub(id: &str, current: bool) -> El {
     let own = el("div.row.sub").class_if(current, "on");
     customize::part(own, "row", customize::of(id), current)
 }
 
-/// A sub-agent at work for a chat's running reply, by the reply that runs it and its own id.
+/// Opens the page of a sub-agent as a chat of a row is opened.
+fn open_agent(
+    chat: &SharedString,
+    id: &SharedString,
+    apart: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    chat::open_agent(chat, id, apart, cx);
+    if look::acts(cx).opened && !frame::Fit::of(window).phone() {
+        composer::focus(cx);
+    }
+}
+
+/// A sub-agent at work for a chat's running reply, or the one that shows on its page, by the reply that ran it
+/// and its own id.
 pub(in crate::sidebar) fn agent(
     chat: &SharedString,
     [message, id]: [&SharedString; 2],
@@ -31,45 +49,62 @@ pub(in crate::sidebar) fn agent(
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
     let now = cx.now();
-    let found: Option<(Row, WorkingAgent, SharedString)> = workspace.row(chat).and_then(|row| {
+    let found: Option<(Row, WorkingAgent, bool)> = workspace.row(chat).and_then(|row| {
         let board = of.shown.board.borrow();
         let voice = board.compared.voice(row, |id| workspace.row(id), now);
-        let mut agents = voice.agents().iter();
-        let agent = agents.find(|agent| agent.message == *message && agent.id == *id)?;
-        Some((row.clone(), agent.clone(), voice.id.clone()))
+        let mut agents = chat::listed(&voice.id, cx).into_iter();
+        let (agent, works) =
+            agents.find(|(agent, _)| agent.message == *message && agent.id == *id)?;
+        Some((voice.clone(), agent, works))
     });
-    let Some((row, agent, of_chat)) = found else {
+    let Some((row, agent, works)) = found else {
         return sub(id, false);
     };
+    let current = is_agent_open(&row.id, id, cx);
+    let model = agent.model.clone();
+    let model = model.or_else(|| chat::face(&row.id, id, cx).model);
     let own = cx.own();
-    let beside = Beside::Subagent {
-        message: agent.message.clone(),
-        agent: agent.id.clone(),
-    };
-    let current = is_open(&row, cx) && panels::is_open(&of_chat, &beside, cx);
-    let used = agent.model.as_ref().map(|name| {
+    let used = model.as_ref().map(|name| {
         let connection = row.settings.connection_id.as_deref();
         of_account(name, agent.provider, connection, cx)
     });
-    let time = own.row.time.then(|| runs(agent.began, cx)).flatten();
+    let time = own.row.time && works;
+    let time = time.then(|| runs(agent.began, cx)).flatten();
     let mark = match &used {
-        Some(used) => print_of(used, 15., own.row.account),
-        None => icon("bot", 15.),
+        Some(used) => signed_of(used, 15., own.row.account, Sign::Agent),
+        None => icon(Sign::Agent.icon(), 15.),
     };
-    let says = used.map(|used| used.label).unwrap_or_default();
+    let says = [
+        "Sub-agent".into(),
+        used.map(|used| used.label).unwrap_or_default(),
+    ];
+    let says: Vec<String> = says.into_iter().filter(|own| !own.is_empty()).collect();
+    let end = el("span.end")
+        .children(time)
+        .children(works.then(lights::working));
+    let (opened, apart) = ((row.id.clone(), id.clone()), (row.id.clone(), id.clone()));
+    let line = SharedString::from(format!("agent:{chat}:{message}:{id}"));
     let face = button(held)
-        .key(SharedString::from(format!("agent:{chat}:{message}:{id}")))
+        .key(line.clone())
         .says(agent.name.clone())
-        .aria_description(says)
+        .aria_description(says.join(" · "))
         .aria_selected(current)
         .child(mark)
         .child(named(agent.name.clone(), None))
-        .child(el("span.end").children(time).child(lights::working()))
-        .press(move |_, _, cx| {
-            actions::open(&of_chat, cx);
-            panels::open(&of_chat, beside.clone(), cx);
+        .child(end)
+        .press(move |press, window, cx| {
+            let apart = press.event.modifiers().secondary(cx);
+            open_agent(&opened.0, &opened.1, apart, window, cx);
         });
-    sub(id, current).class("at-work").child(face)
+    let what = Of::Agent {
+        chat: row.id.clone(),
+        id: id.clone(),
+        line,
+    };
+    let whole = sub(id, current).class_if(works, "at-work").child(face);
+    kit::middle(answers(whole, what, of), move |window, cx| {
+        open_agent(&apart.0, &apart.1, true, window, cx);
+    })
 }
 
 /// A chat under another: one its agent started, or one of a run it works for.
@@ -90,12 +125,17 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
         false => format!("{}, {}", row.title, light.told()),
     };
     let (opened, within) = (id.clone(), kind == "worker");
+    // A chat of a run is the workflow's, and one an agent of it started is that chat's.
+    let mark = match started::starter(&row) {
+        Some(_) => signed_of(&used, 15., own.row.account, Sign::Chat),
+        None => print_of(&used, 15., own.row.account),
+    };
     let face = button(held)
         .key(SharedString::from(format!("{kind}:{id}")))
         .says(says)
         .aria_description(used.label.clone())
         .aria_selected(current)
-        .child(print_of(&used, 15., own.row.account))
+        .child(mark)
         .child(named(row.title.clone(), None))
         .child(el("span.end").children(time).children(light.draw()))
         .press(move |press, window, cx| {
@@ -130,6 +170,10 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
         "started" => answers(whole, Of::Started(id.clone()), of),
         _ => whole,
     };
+    let apart = id.clone();
+    let whole = kit::middle(whole, move |window, cx| {
+        open_row(&apart, true, window, cx);
+    });
     peeked(whole, id)
 }
 

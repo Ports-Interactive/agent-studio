@@ -1,6 +1,7 @@
 //! The head of a chat: its project, its name, which can be changed there, its branch and what it belongs
-//! to, and a bar of buttons its reader made up of the pieces there are.
-use super::{open_chat, open_find};
+//! to, and a bar of buttons its reader made up of the pieces there are. That of a sub-agent has the project of
+//! its chat and what can be done with it alone.
+use super::{agent_menu, open_agent_menu, open_chat, open_find};
 use crate::{
     comparisons, composer,
     customize::{self, Bar},
@@ -236,6 +237,90 @@ pub(super) fn head_of_runs(
     drawn(row, naming, Some(acts), window, cx)
 }
 
+/// The project of the chat `row`, where its reader has it in the head.
+fn project(row: &Row, window: &Window, cx: &mut App) -> Option<El> {
+    if !cx.own().head_project {
+        return None;
+    }
+    let works = works(row, cx);
+    let computer = works.computer.as_ref();
+    let words = match computer.filter(|_| !Fit::of(window).phone()) {
+        Some(computer) => format!("{computer} / {}", works.name),
+        None => works.name.to_string(),
+    };
+    let row = row.clone();
+    let (named, path, here) = (works.name.clone(), works.path.clone(), works.here);
+    let own = el("button.where")
+        .key("project")
+        .title(works.path.clone().unwrap_or("No folder".into()))
+        .child(works.icon)
+        .child(el("span").child(words));
+    Some(own.press(move |press, window, cx| {
+        project_menu(press, &row, (named.clone(), path.clone(), here), window, cx);
+    }))
+}
+
+/// A control of the head as a press reaches it. The system takes a press for one on the bar wherever that shows
+/// through, and moves the window by it: a control shuts the bar out, and so opens the menu of the other button,
+/// `asks`, itself. While something is `dragged` over the window nothing is pressed, and the chat takes that
+/// wherever it is dropped.
+fn reaches(
+    control: El,
+    dragged: bool,
+    asks: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> El {
+    match dragged {
+        true => control,
+        false => control.occlude().on_mouse_down(MouseButton::Right, asks),
+    }
+}
+
+/// The head of the sub-agent `id` of the chat `row`, called `name` by the agent that gave it its task. Whose it
+/// is stands in the line under it.
+pub(super) fn head_of_agent(
+    row: &Row,
+    id: &SharedString,
+    name: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let tabbed = frame::tabbed(window, cx);
+    let (chat, own) = (row.id.clone(), id.clone());
+    let asks = move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+        open_agent_menu(&chat, &own, Some("header"), event, window, cx);
+    };
+    let dragged = cx.has_active_drag();
+    let reached = |control: El| reaches(control, dragged, asks.clone());
+    let project = project(row, window, cx);
+    let slash = project.is_some().then(|| el("em").child("/"));
+    let title = el("div.title")
+        .children(project.map(reached))
+        .children(slash)
+        .child(el("b.named").role("heading").child(name));
+    let (chat, own) = (row.id.clone(), id.clone());
+    let more = ib("ellipsis", "More")
+        .key("more")
+        .press(move |press, window, cx| {
+            let (chat, own) = (chat.clone(), own.clone());
+            menu("agent", press).ends().label("Sub-agent").open(
+                move |window, cx| agent_menu(&chat, &own, None, window, cx),
+                window,
+                cx,
+            );
+        });
+    let bar = el("div.bar")
+        .child(more)
+        .children(piece("panel", row, window, cx));
+    let back = (!tabbed).then(|| to_list(window, cx)).flatten();
+    customize::part(el("header.head").key("chat/head"), "header", 0, true)
+        .drags_window()
+        .children(back.map(reached))
+        .child(title)
+        .child(reached(bar))
+        .children((!tabbed).then(|| window_keys(window)).flatten())
+        .on_mouse_down(MouseButton::Right, asks)
+}
+
 fn drawn(
     row: &Row,
     naming: Option<El>,
@@ -255,33 +340,9 @@ fn drawn(
             cx,
         );
     };
-    // The system takes a press for one on the bar wherever that shows through, and moves the window by it: a control
-    // shuts the bar out, and so opens the menu of the other button itself. While something is dragged over the window
-    // nothing is pressed, and the chat takes that wherever it is dropped.
     let dragged = cx.has_active_drag();
-    let reached = |control: El| match dragged {
-        true => control,
-        false => control
-            .occlude()
-            .on_mouse_down(MouseButton::Right, asks.clone()),
-    };
-    let works = works(row, cx);
-    let project = own.head_project.then(|| {
-        let words = match works.computer.as_ref().filter(|_| !phone) {
-            Some(computer) => format!("{computer} / {}", works.name),
-            None => works.name.to_string(),
-        };
-        let row = row.clone();
-        let (named, path, here) = (works.name.clone(), works.path.clone(), works.here);
-        el("button.where")
-            .key("project")
-            .title(works.path.clone().unwrap_or("No folder".into()))
-            .child(works.icon)
-            .child(el("span").child(words))
-            .press(move |press, window, cx| {
-                project_menu(press, &row, (named.clone(), path.clone(), here), window, cx);
-            })
-    });
+    let reached = |control: El| reaches(control, dragged, asks.clone());
+    let project = project(row, window, cx);
     let slash = project.is_some().then(|| el("em").child("/"));
     let name = naming.unwrap_or_else(|| {
         el("button.named")
@@ -332,7 +393,8 @@ fn drawn(
         .on_mouse_down(MouseButton::Right, asks)
 }
 
-/// What it belongs to: its branch, the chat that started it, the workflow or the comparison it is of.
+/// What it belongs to: its branch, the workflow or the comparison it is of, and the chat that started it where it
+/// stands apart from that. One that works for it says so in the line under the head (`whose.rs`).
 fn chips(row: &Row, cx: &mut App) -> Vec<El> {
     let chip = |key: &'static str, mark: &str, words: SharedString| {
         el("button.branch-chip")
@@ -363,7 +425,7 @@ fn chips(row: &Row, cx: &mut App) -> Vec<El> {
         let own = chip("of-comparison", "columns-3", words.into()).title("Back to the comparison");
         chips.push(own.press(move |_, _, cx| comparisons::open(&id, cx)));
     }
-    let starter = row.started_by.as_ref();
+    let starter = row.started_by.as_ref().filter(|by| by.apart == Some(true));
     let starter = starter.and_then(|by| workspace.row(&by.chat_id));
     if let Some(starter) = starter {
         let words = format!("Started by {}", starter.title);

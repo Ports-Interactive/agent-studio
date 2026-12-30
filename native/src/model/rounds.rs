@@ -104,7 +104,7 @@ impl Rounds {
 
     /// The account the next message goes to, while a chat shows.
     fn shown(&self, cx: &App) -> Option<UsageKey> {
-        let shows_chat = self.nav.read(cx).shows_chat();
+        let shows_chat = self.nav.read(cx).place().has_box();
         let ready = self.workspace.read(cx).is_ready();
         (shows_chat && ready).then(|| UsageKey::of(&self.next.read(cx).settings(cx)))
     }

@@ -655,7 +655,11 @@ impl List {
             state: &|id| states.get(id).copied(),
             agents,
             runs,
-            open: model.nav.read(cx).chat().map(|open| open.as_ref()),
+            theirs: &|row| {
+                let own = crate::chat::listed(&row.id, cx).into_iter();
+                own.map(|(agent, _)| agent).collect()
+            },
+            open: model.nav.read(cx).of_chat().map(|open| open.as_ref()),
             kept: watch.monitored(),
             unread: &|row| watch.answered_unseen(row, now),
             now,

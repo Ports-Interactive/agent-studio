@@ -4,7 +4,6 @@
 //! stays with a card for all it made. Summed up instead of read, its calls stand together in lines, and
 //! a card at the end says what it does now.
 mod after;
-mod agent;
 mod came;
 mod cards;
 mod code;
@@ -23,7 +22,6 @@ mod stops;
 mod stretch;
 pub mod tree;
 
-pub use agent::agent_work;
 pub use code::path;
 pub use fold::{Reads, fold_above, fold_done, keep_open, shows_all};
 pub use people::{addressed, begins_with, mine, others, told_from, writer};

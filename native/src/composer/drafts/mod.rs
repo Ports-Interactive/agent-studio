@@ -69,6 +69,9 @@ pub struct Drafts {
     /// Ends as the last save did, and as all it named was kept too.
     saving: Kept,
     keeping: Kept,
+    /// Whether the last save of each draft kept it, and which of the saves that was.
+    ended: HashMap<Key, (u64, bool)>,
+    saves: u64,
     /// The drafts a save of which failed, as they were at that time, each with why, which was told once.
     failed: BTreeMap<Key, (Millis, SharedString)>,
 }
@@ -124,6 +127,8 @@ impl Drafts {
                 timer: None,
                 saving: Task::ready(()).shared(),
                 keeping: Task::ready(()).shared(),
+                ended: HashMap::new(),
+                saves: 0,
                 failed: BTreeMap::new(),
             }
         });
@@ -135,6 +140,12 @@ impl Drafts {
             drafts.load(cx);
         });
         drafts
+    }
+
+    /// Whether what was written for `key` is kept, once its save ended. Where that failed, which was told, it is here
+    /// alone.
+    pub fn is_kept(&self, key: &Key) -> bool {
+        self.ended.get(key).is_none_or(|(_, kept)| *kept)
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -231,9 +242,15 @@ impl Drafts {
     /// The drafts of chats that are gone go with them, but for what is being typed in one another
     /// device deleted.
     fn removed(&mut self, chats: &[SharedString], cx: &mut Context<Self>) {
-        let open = self.nav.read(cx).chat().cloned();
-        for chat in chats.iter().filter(|chat| Some(*chat) != open.as_ref()) {
-            self.forget(&Key::chat(chat), cx);
+        let open = self.nav.read(cx).of_chat().cloned();
+        let is_open = |of: &str| open.as_ref().is_some_and(|open| open == of);
+        let gone = |key: &Key| {
+            let of = key.of_chat();
+            of.is_some_and(|of| !is_open(of) && chats.iter().any(|chat| chat == of))
+        };
+        let theirs: Vec<Key> = self.held.keys().filter(|key| gone(key)).cloned().collect();
+        for key in theirs {
+            self.forget(&key, cx);
         }
     }
 
@@ -316,7 +333,7 @@ impl Drafts {
         let mut drafts: Vec<(Key, Saved)> = file.drafts.into_iter().collect();
         drafts.sort_by_key(|(key, saved)| (-saved.draft.updated_at, key.clone()));
         for (key, saved) in drafts {
-            if key.chat_id().is_some() {
+            if key.of_chat().is_some() {
                 let written = self.held.remove(&key);
                 let typed = written.is_some();
                 self.held.insert(key.clone(), saved.draft);
@@ -446,7 +463,8 @@ impl Drafts {
             let _ = told.send(client.call::<Value>("save_drafts", file).await.map(drop));
         });
         self.saving = saving.shared();
-        let all = self.keeping.clone();
+        self.saves += 1;
+        let (save, all) = (self.saves, self.keeping.clone());
         // The images follow the drafts that name them, and no later save waits for one.
         let keeping = cx.spawn(async move |drafts, cx| {
             let saved = saved.await.unwrap_or_else(|gone| Err(gone.to_string()));
@@ -457,7 +475,7 @@ impl Drafts {
                 }
                 Err(error) => Err(error),
             };
-            let _ = drafts.update(cx, |drafts, cx| drafts.kept(kept, named, cx));
+            let _ = drafts.update(cx, |drafts, cx| drafts.kept(save, kept, named, cx));
             all.await;
         });
         self.keeping = keeping.shared();
@@ -466,10 +484,17 @@ impl Drafts {
 
     fn kept(
         &mut self,
+        save: u64,
         kept: Result<(), String>,
         named: Vec<(Key, Millis)>,
         cx: &mut Context<Self>,
     ) {
+        for (key, _) in &named {
+            let own = (save, kept.is_ok());
+            // One whose images took long says nothing of what a later one kept.
+            let last = self.ended.entry(key.clone()).or_insert(own);
+            *last = own.max(*last);
+        }
         let Err(error) = kept else {
             // Others may have failed beside it, and what was written later in the same ones.
             for (key, at) in &named {

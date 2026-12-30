@@ -58,11 +58,11 @@ there: keep their names and meaning, and add what others need. An area draws not
 |---|---|
 | `sidebar` | the sidebar in `+page.svelte`, `ConversationContextMenu`, `ChatUses`, the row marks, `MessageFlights`, `SidebarResize`, the deletion dialog |
 | `text` | `markdown.ts`, `code-blocks.ts`, `link-marks.ts`, the `.markdown` styles, `growing-text.ts`, selecting text |
-| `chat` | the chat in `+page.svelte`, `MessageView`, the toolbar and its pickers, `FolderBrowser`, `NewChatSettings`, `ChatInstructions`, following the end, reading positions, days |
+| `chat` | the chat in `+page.svelte`, `MessageView`, the toolbar and its pickers, `FolderBrowser`, `NewChatSettings`, `ChatInstructions`, following the end, reading positions, days; `SubagentPanel`, as a page of its own (`chat/whose.rs`, `work/within.rs`, `composer/talk.rs`) |
 | `work` | `ToolActivity`, `ToolResult`, `FileChanges`, `ReplyFooter`, `BackgroundWork`, `RunningSubagents`, `PlanPanel`, `CompactionRow`, `NativeWorkflowPanel`, … |
 | `composer` | the composer in `+page.svelte`, `ComposerCommands`, `InputTemplates`, `PlanModePicker`, the model and reasoning pickers, `GoalBar`, `ImageAttachments`, drafts, the queue, steering, account balancing |
 | `questions` | `QuestionForm`, `ElicitationForm`, `PlanApproval`, `ProposedPlan`, `ImplementPlan` |
-| `panels`, `screens` | `SubagentPanel`, `ArtifactViewer`, `ClaudePageViewer`, the artifact cards, `ScreenView`, `ScreenJobs`, `ScreenTree`, `PanelResize` |
+| `panels`, `screens` | `ArtifactViewer`, `ClaudePageViewer`, the artifact cards, `ScreenView`, `ScreenJobs`, `ScreenTree`, `PanelResize` |
 | `viewers` | `FileViewer`, `ZoomableImage`, `TableView`, `DocumentView`, `ModelView`, `VideoView`, `AudioView`, `CompareView`, `SentFilesView`, `VisualizationView` |
 | `stops` | nothing of 1.x: the card of a chat a stop cut off, that of a command which waits for PowerShell, and the restart before which every chat saves (docs/promises/desktop.md) |
 | `now` | nothing of 1.x: what needs the user, works, waits and ended, answered in place, and what was read until it is put away |

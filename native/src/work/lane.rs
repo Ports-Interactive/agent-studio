@@ -1,12 +1,11 @@
-//! Where the rows of some work are drawn from: a part of a reply's, or the conversation of one of
-//! its sub-agents. Rows hold it and read the message anew each time they are drawn, so that none
-//! shows what it no longer says.
+//! Where the rows of some work are drawn from: a part of a reply's. Rows hold it and read the message
+//! anew each time they are drawn, so that none shows what it no longer says.
 use super::{
     kept::Work,
     opened,
     outcome::{Outcome, is_background, of_tool, outcome},
-    subagents::{self, is_carried},
-    timeline::{NESTED, tool_at},
+    subagents::is_carried,
+    timeline::tool_at,
 };
 use crate::{
     chat::Of,
@@ -26,8 +25,6 @@ pub struct Lane {
     pub name: SharedString,
     /// Each call shows what it does in a row of its own until it folds.
     pub live: bool,
-    /// The sub-agent whose conversation it is.
-    pub agent: Option<SharedString>,
     /// Where what is open in it is kept: the rows of a running reply and the Work history they
     /// become keep their own.
     pub opens: SharedString,
@@ -49,26 +46,6 @@ impl Lane {
             opens: format!("{name}/read").into(),
             name,
             live,
-            agent: None,
-            place: Cell::new(usize::MAX),
-        })
-    }
-
-    /// The lane of the work of the sub-agent `id`, as the side panel shows it.
-    pub fn of_agent(
-        of: &Of,
-        work: &Rc<RefCell<Work>>,
-        name: SharedString,
-        live: bool,
-        id: SharedString,
-    ) -> Rc<Self> {
-        Rc::new(Self {
-            of: of.clone(),
-            work: work.clone(),
-            opens: format!("{name}/read").into(),
-            name,
-            live,
-            agent: Some(id),
             place: Cell::new(usize::MAX),
         })
     }
@@ -85,23 +62,6 @@ impl Lane {
         })
     }
 
-    /// How the work reads: as its reply stands, or as the sub-agent whose work it is does. One of a
-    /// reply that a running one took over goes on for that.
-    pub fn standing(&self, message: &Message, cx: &App) -> Status {
-        let Some(id) = &self.agent else {
-            return message.status;
-        };
-        let found = subagents::find(message, id);
-        let reply = match message.status {
-            Status::Running => Status::Running,
-            _ if found.is_some_and(|found| runs(found.agent)) && self.is_carried(cx) => {
-                Status::Running
-            }
-            status => status,
-        };
-        found.map_or(reply, |found| subagents::standing(found.agent, reply))
-    }
-
     /// Whether a later reply that runs took this one over.
     pub fn is_carried(&self, cx: &App) -> bool {
         is_carried(&self.of.chat.read(cx).messages, &self.of.message)
@@ -109,19 +69,13 @@ impl Lane {
 
     /// The call at `at`.
     pub fn call<'a>(&self, message: &'a Message, at: usize) -> Option<Cow<'a, Tool>> {
-        match &self.agent {
-            Some(id) if at == NESTED => {
-                let found = subagents::find(message, id)?;
-                subagents::nested(found.holder, found.agent).map(Cow::Owned)
-            }
-            _ => tool_at(message, at).map(Cow::Borrowed),
-        }
+        tool_at(message, at).map(Cow::Borrowed)
     }
 
     /// How a call reads. A background call of a reply that a running one took over works on for
     /// that.
     pub fn outcome(&self, message: &Message, tool: &Tool, cx: &App) -> Outcome {
-        let reply = self.standing(message, cx);
+        let reply = message.status;
         let aside = tool.background == Some(true) && tool_runs(tool);
         if aside && reply != Status::Running && self.is_carried(cx) {
             return of_tool(tool, Status::Running);
@@ -131,7 +85,7 @@ impl Lane {
 
     /// How a sub-agent reads.
     pub fn agent_outcome(&self, message: &Message, agent: &Agent, cx: &App) -> Outcome {
-        let mut reply = self.standing(message, cx);
+        let mut reply = message.status;
         if runs(agent) && reply != Status::Running && self.is_carried(cx) {
             reply = Status::Running;
         }

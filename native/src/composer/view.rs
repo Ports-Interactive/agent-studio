@@ -14,6 +14,7 @@ use super::{
     queue,
     standing::{self, Standing},
     steer::Steers,
+    talk::Tells,
 };
 use crate::{
     kit,
@@ -70,6 +71,7 @@ pub struct Composer {
     pub(super) context: Option<Share>,
     pub(super) models: Vec<ModelInfo>,
     pub(super) steers: Steers,
+    pub(super) tells: Tells,
     balance: Balance,
     /// Why something did not go, or an image was not attached.
     pub(super) trouble: Option<SharedString>,
@@ -189,6 +191,10 @@ impl Composer {
             it.follow(window, cx)
         })
         .detach();
+        // The sub-agent that shows on its page, whom the box writes to there.
+        let on_page = crate::chat::on_page(cx);
+        cx.observe_in(&on_page, window, |it, _, window, cx| it.follow(window, cx))
+            .detach();
         let images = Images::of(cx);
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
         // A deleted chat's queued messages go with it.
@@ -234,6 +240,7 @@ impl Composer {
             context: None,
             models: Vec::new(),
             steers: Steers::default(),
+            tells: Tells::default(),
             balance: Balance::default(),
             trouble: None,
             reading: 0,
@@ -316,6 +323,7 @@ impl Composer {
             let observed = observed.map(|chat| cx.observe(chat, |it, _, cx| it.read_chat(cx)));
             (self.follows_chat, self.chat) = (observed, chat);
         }
+        self.tells.follow(&standing);
         let another = self.key.as_ref() != Some(&standing.key);
         let moved = !another && self.content.scope != standing.scope;
         let scope = standing.scope.clone();
@@ -338,7 +346,9 @@ impl Composer {
     /// only for what of it shows here.
     fn read_chat(&mut self, cx: &mut Context<Self>) {
         let chat = self.chat.clone();
-        self.read_asked(chat.as_ref(), cx);
+        // On the page of a sub-agent nothing written answers what its chat asks.
+        let asks = chat.as_ref().filter(|_| self.talk().is_none());
+        self.read_asked(asks, cx);
         let chat = chat.as_ref().map(|chat| chat.read(cx));
         let goal = chat.and_then(|chat| standing::goal(chat)).cloned();
         let of = self.standing.as_ref();
@@ -354,7 +364,7 @@ impl Composer {
     /// else took that, and no new chat to another. One deleted here gives way as that is done.
     fn replaces_gone(&mut self, cx: &mut Context<Self>) {
         let model = cx.model().clone();
-        let chat = model.nav.read(cx).chat().cloned();
+        let chat = model.nav.read(cx).of_chat().cloned();
         let place = model.nav.read(cx).place().clone();
         let gone = chat.is_some_and(|chat| {
             let workspace = model.workspace.read(cx);
@@ -374,7 +384,7 @@ impl Composer {
     /// written in one another device deleted goes on in the new chat that takes its place, whoever
     /// opens that.
     fn leaves_deleted(&mut self, gone: &[SharedString], cx: &mut Context<Self>) {
-        let written_in = self.key.as_ref().and_then(Key::chat_id);
+        let written_in = self.key.as_ref().and_then(Key::of_chat);
         let Some(chat) = written_in.filter(|chat| gone.iter().any(|gone| gone == chat)) else {
             return;
         };
@@ -475,6 +485,10 @@ impl Composer {
         let Some(standing) = self.standing.clone() else {
             return;
         };
+        // A sub-agent takes no command, and nothing is named to it.
+        if standing.talk.is_some() {
+            return self.assist.update(cx, |assist, cx| assist.close(cx));
+        }
         let persistent = self.offers_persistent();
         self.assist.update(cx, |assist, cx| {
             assist.see(&standing, text, caret, persistent, typed, cx);
@@ -496,6 +510,9 @@ impl Composer {
     /// Whether the button that sends stops the reply instead: nothing is written, or what is
     /// written is already on its way to the reply.
     pub(super) fn stops_reply(&self) -> bool {
+        if self.talk().is_some() {
+            return self.ends_agent();
+        }
         let running = self.standing.as_ref().and_then(|it| it.running.as_ref());
         let Some(running) = running else {
             return false;

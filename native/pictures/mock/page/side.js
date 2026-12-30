@@ -2,8 +2,8 @@
 // the bars made of pieces.
 
 // ---------- going somewhere ----------
-const PLACE = ['page', 'chat', 'flow', 'screen', 'draft', 'result'];
-const placeOf = (o) => ({ page: o.page, chat: o.page === 'chat' ? o.chat : undefined, flow: o.page === 'flow' ? o.flow : undefined, screen: o.page === 'screen' ? o.screen : undefined, draft: undefined, result: o.page === 'result' ? o.result : undefined });
+const PLACE = ['page', 'chat', 'sub', 'flow', 'screen', 'draft', 'result'];
+const placeOf = (o) => ({ page: o.page, chat: o.page === 'chat' ? o.chat : undefined, sub: (o.page === 'chat' && o.sub) || undefined, flow: o.page === 'flow' ? o.flow : undefined, screen: o.page === 'screen' ? o.screen : undefined, draft: undefined, result: o.page === 'result' ? o.result : undefined });
 const samePlace = (a, b) => PLACE.every((k) => a[k] === b[k]);
 const tabbed = () => cfg.top.tabs && S.w >= 640;
 /** Whether a tab stays as another place is gone to: one that is kept open, and one that was used where places are looked into in passing. */
@@ -22,11 +22,11 @@ function place(to, how = {}) {
   if (how.used) t.used = true;
   if (S.tab !== t.id) S.tabLast = S.tab;
   S.tab = t.id;
-  set({ deep: true, menu: null, palette: null, drawer: false, find: null, naming: false, peek: null, sheet: false, ...to });
+  set({ deep: true, menu: null, palette: null, drawer: false, find: null, naming: false, peek: null, sheet: false, sub: undefined, ...to });
 }
 const go = (page, more = {}, how) => place({ page, ...more }, how);
 const usedTab = () => { const t = S.tabs.find((x) => x.id === S.tab); if (t) t.used = true; };
-function openTab(t) { if (S.tab !== t.id) S.tabLast = S.tab; S.tab = t.id; S.sought = (S.sought || 0) + 1; const { id, keep, used, back, ...to } = t; if (to.page === 'chat') return openChat(to.chat, { focus: own.do.opened }); place(Object.fromEntries(Object.entries(to).filter(([, v]) => v !== undefined))); }
+function openTab(t) { if (S.tab !== t.id) S.tabLast = S.tab; S.tab = t.id; S.sought = (S.sought || 0) + 1; const { id, keep, used, back, ...to } = t; if (to.page === 'chat') return to.sub ? openAgent(to.sub) : openChat(to.chat, { focus: own.do.opened }); place(Object.fromEntries(Object.entries(to).filter(([, v]) => v !== undefined))); }
 function closeTab(t) {
   const i = S.tabs.indexOf(t); if (i < 0) return; if (t.page === 'start') keepDraft(); S.tabs.splice(i, 1);
   if (S.tab !== t.id) return draw(); if (t.back && !S.tabs.some((x) => samePlace(x, t.back))) S.tabs.splice(i, 0, { id: t.id, ...t.back }); const next = (t.back && S.tabs.find((x) => samePlace(x, t.back))) || S.tabs[Math.min(i, S.tabs.length - 1)]; if (next) openTab(next); else { S.tab = ''; go('now'); }
@@ -174,17 +174,17 @@ let peeking;
 const peekOn = (e, id) => { if (!cfg.do.peek || e.pointerType !== 'mouse' || S.menu || S.picking) return; const el = e.currentTarget; clearTimeout(peeking); peeking = setTimeout(() => { if (el.isConnected && !S.menu && !S.moving) set({ peek: { id, ...boxOf(el) } }); }, S.peek ? 90 : 520); };
 const peekOff = () => { clearTimeout(peeking); peeking = setTimeout(() => S.peek && set({ peek: null }), 60); };
 const Row = ({ c, sub, among }) => {
-  const on = S.page === 'chat' && S.chat === c.id, two = cfg.row.lines === 2 && !sub, r = cfg.row, running = c.run && !c.run.still && c.state === 'work', d = running ? doing(c) : null;
+  const on = S.page === 'chat' && S.chat === c.id && !S.sub, two = cfg.row.lines === 2 && !sub, r = cfg.row, running = c.run && !c.run.still && c.state === 'work', d = running ? doing(c) : null;
   return html`<div class=${cx('row', standing(c, true), sub && 'sub', on && 'on', two && 'two', S.moving === c.id && 'moving')} data-part="row" data-chat=${c.id} data-key=${c.id} onPointerEnter=${(e) => peekOn(e, c.id)} onPointerLeave=${peekOff} onContextMenu=${(e) => menuHere('chat', e, { c: c.id })}>
     <button type="button" onPointerDown=${(e) => { clearTimeout(peeking); among && dragAmong(e, '.row:not(.sub)', c.id, () => CHATS, () => {}, 'y'); }} onClick=${(e) => { if (!justDropped()) openChat(c.id, { tab: e.ctrlKey || e.metaKey }); }} onMouseDown=${calmMiddle} onPointerUp=${(e) => e.button === 1 && openChat(c.id, { tab: true })} onDblClick=${usedTab} aria-current=${on ? 'page' : undefined}>
-    ${c.runs ? html`<${Icon} n="columns-3" s=${16} />` : r.print && html`<${Print} m=${c.m} a=${r.account ? c.a : undefined} s=${sub ? 15 : 17} />`}<span class="name"><span>${c.title}</span>${two && html`<small>${d ? `${d.verb} ${d.what}` : c.why || projectOf(c.p).name}</small>`}</span>
+    ${c.runs ? html`<${Icon} n="columns-3" s=${16} />` : r.print && html`<${Mark} x=${c} a=${r.account ? c.a : undefined} s=${sub ? 15 : 17} />`}<span class="name"><span>${c.title}</span>${two && html`<small>${d ? `${d.verb} ${d.what}` : c.why || projectOf(c.p).name}</small>`}</span>
     <span class="end">${r.time && running && html`<time>${time(c.since)}</time>`}<${Light} c=${c} /></span></button>
     ${!c.run && html`<${IB} n="archive" s=${14} t="Move to history" c="act" click=${() => archive(c.id)} />`}</div>`;
 };
-/** Below a chat stands only what is at work: what has ended is kept on its Work tab. */
+/** Below a chat stands only what is at work, and what shows: what has ended is kept on its Work tab. */
 const Under = ({ c }) => {
-  const subs = cfg.row.subs, helpers = subs === 'all' ? c.helpers.filter((h) => h.t < h.secs && !h.cut) : [], more = subs === 'off' ? [] : chats().filter((x) => x.under === c.id && (x.run || /needs|wait/.test(x.state) || (x.state === 'done' && x.mine) || (S.page === 'chat' && S.chat === x.id)));
-  return html`${helpers.map((h) => html`<div class="row at-work sub" key=${h.id} data-part="row"><button type="button" title=${helperNow(h)} onClick=${() => { S.chat = c.id; showTab('work', { kind: 'agent', id: h.id }); }}><${Print} m=${h.m} a=${cfg.row.account ? c.a : undefined} s=${15} /><span class="name"><span>${h.name}</span></span><span class="end">${cfg.row.time && html`<time>${time(h.t)}</time>`}<${Goes} /></span></button></div>`)}${more.map((x) => html`<${Row} key=${x.id} c=${x} sub />`)}`;
+  const subs = cfg.row.subs, helpers = subs === 'all' ? agentsOf(c).filter((x) => x.run || (S.page === 'chat' && S.sub === x.id)) : [], more = subs === 'off' ? [] : chats().filter((x) => x.under === c.id && (x.run || /needs|wait/.test(x.state) || (x.state === 'done' && x.mine) || (S.page === 'chat' && S.chat === x.id)));
+  return html`${helpers.map((x) => html`<${AgentRow} key=${x.id} c=${x} />`)}${more.map((x) => html`<${Row} key=${x.id} c=${x} sub />`)}`;
 };
 const helperNow = (h) => (h.t >= h.secs ? h.found : h.steps[Math.min(h.steps.length - 1, Math.floor((h.t / h.secs) * h.steps.length))]);
 const Group = ({ id, icon, name, note, list, plus, children, open = true, act, days, box }) => {
@@ -261,7 +261,7 @@ function Peek() {
 // ---------- the tabs above ----------
 const tabNames = { now: ['Now', 'inbox'], usage: ['Usage', 'chart-column'], settings: ['Settings', 'settings'], start: ['New chat', 'pencil'], compare: ['Comparison', 'columns-3'] };
 function tabView(t) {
-  if (t.page === 'chat') { const c = chatOf(t.chat); return c ? { name: c.title, mark: c.runs ? html`<${Icon} n="columns-3" s=${15} />` : html`<${Print} m=${c.m} a=${cfg.row.account ? c.a : undefined} s=${16} />`, end: html`<${Light} c=${c} />` } : { name: 'Gone', mark: html`<${Icon} n="message-circle" s=${15} />` }; }
+  if (t.page === 'chat') { const c = chatOf(t.sub || t.chat); return c ? { name: c.title, mark: c.runs ? html`<${Icon} n="columns-3" s=${15} />` : html`<${Mark} x=${c} a=${cfg.row.account ? c.a : undefined} s=${16} />`, end: html`<${Light} c=${c} />` } : { name: 'Gone', mark: html`<${Icon} n="message-circle" s=${15} />` }; }
   if (t.page === 'flow') { const f = FLOWS.find((x) => x.id === t.flow), r = f?.runs[0]; return { name: f?.name || 'Workflow', mark: html`<${Icon} n=${f?.dynamic ? 'target' : 'workflow'} s=${15} />`, end: r && runLight[r.state] && html`<${Light} c=${runLight[r.state]} />` }; }
   if (t.page === 'screen') { const s = SCREEN_LIST.find((x) => x.id === t.screen); return { name: s?.name || 'Screen', mark: html`<${Icon} n=${s?.icon || 'layout-dashboard'} s=${15} />`, end: s && jobOf(s.id) && html`<i class="light work" />` }; }
   if (t.page === 'result') return { name: RESULTS[t.result]?.name, mark: html`<${Icon} n="app-window" s=${15} />` };
@@ -269,7 +269,7 @@ function tabView(t) {
 }
 const WinKeys = () => S.w >= 640 && html`<span class="winkeys" aria-hidden="true"><i /><i /><i /></span>`;
 /** What counts the tabs out of sight at an end of the strip, with the light of one that needs its reader or ended: a press lists them. */
-const lampOf = (t) => (t.page === 'chat' ? chatOf(t.chat) : t.page === 'flow' ? runLight[FLOWS.find((f) => f.id === t.flow)?.runs[0]?.state] : null);
+const lampOf = (t) => (t.page === 'chat' ? chatOf(t.sub || t.chat) : t.page === 'flow' ? runLight[FLOWS.find((f) => f.id === t.flow)?.runs[0]?.state] : null);
 function Out({ list, side, bare }) {
   if (!list.length) return null; const kind = 'tabs-' + side, lamps = list.map(lampOf).filter(Boolean), lamp = lamps.find((c) => c.state === 'needs') || lamps.find((c) => c.state === 'done'), last = side === 'after';
   return html`<div class=${cx('tt-end', last && 'last', bare && 'bare')}><button type="button" class="tt-more" aria-haspopup="menu" aria-expanded=${S.menu?.kind === kind} aria-label=${many(list.length, 'more tab')} title=${many(list.length, 'more tab')} onClick=${(e) => menu(kind, e, { ids: list.map((t) => t.id), end: last })}>${!last && html`<${Icon} n="chevron-left" s=${13} />`}${lamp && html`<${Light} c=${lamp} />`}${list.length}${last && html`<${Icon} n="chevron-right" s=${13} />`}</button></div>`;
@@ -299,12 +299,12 @@ function Naming({ c }) {
 const ToList = () => (S.w < 640 ? html`<${IB} n="arrow-left" t="Back" click=${() => set({ deep: false })} />` : cfg.side.kind === 'hidden' && html`<${IB} n="menu" t="Chats" on=${S.drawer || undefined} click=${() => set({ drawer: !S.drawer })} />`);
 const ends = () => !tabbed() && html`<${WinKeys} />`;
 function Head() {
-  const c = chatOf(), p = projectOf(c.p), phone = S.w < 640, pc = pcOf(c.p), up = c.under && chatOf(c.under), flow = c.flow && FLOWS.find((f) => f.id === c.flow);
+  const c = chatOf(), p = projectOf(c.p), phone = S.w < 640, pc = pcOf(c.p), flow = c.flow && FLOWS.find((f) => f.id === c.flow);
   return html`<header class="head" data-part="header" onContextMenu=${(e) => menuHere('part', e, { part: 'header' })}>${!tabbed() && html`<${ToList} />`}
     <div class="title">${cfg.headProject && html`<button type="button" class="where" title=${p.path || 'No folder'} onClick=${(e) => menu('project', e, { c: c.id })}><${Icon} n=${p.icon} s=${15} /><span>${pc && !phone ? `${pc} / ` : ''}${p.name}</span></button><em>/</em>`}
       ${S.naming ? html`<${Naming} c=${c} />` : html`<button type="button" class="named" title=${`${c.title}. Press to rename`} onClick=${() => set({ naming: true })}>${c.title}</button>`}
       ${!phone && (c.branch !== 'main' || c.worktree) && c.p && html`<button type="button" class="branch-chip" title=${c.worktree ? `Worktree, on ${c.branch}` : `On ${c.branch}`} onClick=${(e) => menu('branch', e, { c: c.id })}><${Icon} n=${c.worktree ? 'folder-git-2' : 'git-branch'} s=${13} /><span>${c.branch}</span></button>`}
-      ${(up || flow) && !phone && html`<button type="button" class="branch-chip" onClick=${() => (up ? openChat(up.id) : go('flow', { flow: flow.id }))}><${Icon} n=${up ? 'message-circle' : 'workflow'} s=${13} /><span>${up ? `Started by ${up.title}` : flow.name}</span></button>`}</div>
+      ${flow && !phone && html`<button type="button" class="branch-chip" onClick=${() => go('flow', { flow: flow.id })}><${Icon} n="workflow" s=${13} /><span>${flow.name}</span></button>`}</div>
     <${Bar} id="head" list=${(phone ? ['more', 'panel'] : cfg.head).filter((x) => !c.runs || !['panel', 'pr'].includes(x))} />${ends()}</header>`;
 }
 const PageHead = ({ name, icon, children }) => html`<header class="head">${!tabbed() && html`<${ToList} />`}<div class="title">${icon && html`<${Icon} n=${icon} s=${15} />`}<b class="named">${name}</b></div>${children}${ends()}</header>`;

@@ -191,9 +191,9 @@ impl Next {
         })
     }
 
-    /// The chat the window shows, unless it is a new one.
+    /// The chat the window shows, or whose sub-agent it shows, unless it is a new one.
     pub fn chat(&self, cx: &App) -> Option<SharedString> {
-        self.nav.read(cx).chat().cloned()
+        self.nav.read(cx).of_chat().cloned()
     }
 
     pub fn scratches(&self) -> &[Scratch] {
@@ -270,9 +270,10 @@ impl Next {
     }
 
     /// The accounts of the chat's agent it may go on with, on the computer it works on
-    /// (`switchableConnections`): none where there is no other.
+    /// (`switchableConnections`): none where there is no other, nor for one that a workflow's run started.
     pub fn switchable(&self, cx: &App) -> Vec<SharedString> {
-        let Some(chat) = self.chat(cx) else {
+        let chat = self.chat(cx);
+        let Some(chat) = chat.filter(|chat| !workflows::read_only(chat, cx)) else {
             return Vec::new();
         };
         let workspace = self.workspace.read(cx);
@@ -293,16 +294,21 @@ impl Next {
     }
 
     /// Sets what the next message goes with. While a reply runs only its account, model, reasoning
-    /// and modes may change, and a chat keeps its agent.
+    /// and modes may change, and a chat keeps its agent. One that a workflow's run started keeps all that has.
     pub fn change(
         &mut self,
         settings: ChatSettings,
         picked: Option<Picked>,
         cx: &mut Context<Self>,
     ) {
+        let chat = self.chat(cx);
+        let own = chat.as_ref();
+        if own.is_some_and(|chat| workflows::read_only(chat, cx)) {
+            return;
+        }
         let now = self.settings(cx);
         // The account it has already may be chosen for a new chat, which then keeps it.
-        let keeps = picked == Some(Picked::Agent) && self.chat(cx).is_none();
+        let keeps = picked == Some(Picked::Agent) && chat.is_none();
         if settings == now && !keeps {
             return;
         }
@@ -319,7 +325,6 @@ impl Next {
         if self.is_running(cx) && fixed(&settings) != fixed(&now) {
             return;
         }
-        let chat = self.chat(cx);
         if chat.is_some() {
             let another = settings.connection_id != now.connection_id;
             let offered = || {

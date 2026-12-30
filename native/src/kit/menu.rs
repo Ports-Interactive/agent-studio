@@ -203,6 +203,7 @@ thread_local!(static BUILDING: RefCell<Option<Building>> = const { RefCell::new(
 /// An entry of a menu.
 pub struct Item {
     name: SharedString,
+    key: Option<SharedString>,
     icon: Option<Child>,
     note: Option<SharedString>,
     keys: Option<SharedString>,
@@ -220,6 +221,7 @@ pub struct Item {
 pub fn item(name: impl Into<SharedString>) -> Item {
     Item {
         name: name.into(),
+        key: None,
         icon: None,
         note: None,
         keys: None,
@@ -242,6 +244,12 @@ impl Item {
     /// Something of its own before its name, as a print or an account's mark.
     pub fn before(mut self, before: impl Into<Child>) -> Self {
         self.icon = Some(before.into());
+        self
+    }
+
+    /// Is known by `key` rather than by its name, which others of the menu may have too.
+    pub fn keyed(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
         self
     }
 
@@ -315,7 +323,8 @@ impl From<Item> for Child {
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
-        let own = own.key(SharedString::from(format!("menu/{}", item.name)));
+        let key = item.key.as_ref().unwrap_or(&item.name);
+        let own = own.key(SharedString::from(format!("menu/{key}")));
         let own = item.class.iter().fold(own, |own, class| own.class(class));
         let own = match item.on {
             None => own.role("menuitem"),

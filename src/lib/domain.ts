@@ -31,8 +31,10 @@ import type { QuestionDraft } from './question-drafts.ts';
 import { elicitationReceiptsSchema, type ElicitationReceipt } from './elicitations.ts';
 import {
   steeringSchema,
+  aboutSchema,
   steeringPlacesSchema,
   steeringHistory,
+  type About,
   type SteeringReceipt,
 } from './steering.ts';
 import { autoContinueSchema, usageLimitSchema, type UsageLimit } from './usage-limits.ts';
@@ -281,6 +283,8 @@ export const messageSchema = z
     images: z.array(imageSchema).optional(),
     skills: z.array(skillReferenceSchema).optional(),
     mentions: z.array(mentionSchema).optional(),
+    // The sub-agent the user's message is about, on whose page they wrote it.
+    about: aboutSchema.optional(),
     status: z.enum(['complete', 'running', 'error', 'cancelled']),
     createdAt: z.string(),
     error: z.string().optional(),
@@ -458,6 +462,8 @@ export const queuedMessageSchema = z.object({
   mentions: z.array(mentionSchema).optional(),
   // The account its mentions were chosen for.
   mentionConnectionId: z.string().uuid().optional(),
+  // The sub-agent it is about, as the message has it that it becomes.
+  about: aboutSchema.optional(),
   // The device that queued it, whose composer takes it back once it no longer goes by itself.
   from: z.string().uuid(),
   // When it was queued: a chat's messages go in this order.
@@ -580,9 +586,10 @@ export type RunEvent = TokenUsage & {
   questionDraft?: QuestionDraft;
   elicitation?: ElicitationReceipt;
   steering?: SteeringReceipt;
-  // When the reply's computer confirmed that steer, and the images it carried.
+  // When the reply's computer confirmed that steer, the images it carried and the sub-agent it is about.
   at?: string;
   images?: StoredImage[];
+  about?: About;
   compaction?: Compaction;
   fileChanges?: FileChanges;
   workflow?: WorkflowProgress;
@@ -622,6 +629,8 @@ export type RunRequest = {
   // in place of a turn of its own.
   goal?: GoalAction;
   review?: ReviewRequest;
+  // The sub-agent its last message is about, whom its agent is to pass that on to.
+  about?: About;
   // The mission this conversation orchestrates, which gives it the mission
   // tools; part of the parked process's identity.
   mission?: { runId: string; role: 'orchestrator' };

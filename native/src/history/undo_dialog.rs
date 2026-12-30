@@ -146,6 +146,11 @@ impl Edits {
         let workspace = model.workspace.read(cx);
         let row = workspace.row(&self.chat);
         let idle = row.is_some_and(|row| row.running().is_none());
+        // It may turn out meanwhile to be one that a workflow's run started.
+        let refused = match crate::workflows::read_only(&self.chat, cx) {
+            true => Some("A workflow works in this chat: its files stay as they are."),
+            false => (!idle).then_some("The conversation changed. Reopen Undo."),
+        };
         let connection = row.and_then(|row| row.settings.connection_id.clone());
         let host = workspace.host_of(connection.as_deref());
         let saved = workspace.saved();
@@ -165,8 +170,8 @@ impl Edits {
             asked.insert("back".into(), json!(back));
         }
         async move {
-            if !idle {
-                return Err("The conversation changed. Reopen Undo.".into());
+            if let Some(refused) = refused {
+                return Err(refused.into());
             }
             saved.await;
             let answer = model

@@ -222,7 +222,8 @@ try {
 
   /** The rows that list a message with the chat `at` whose first line, or summary, is `says`. */
   const rows = async (at, says) => {
-    const own = `${saved()[at]?.title} ${says}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // One its agent found no name for goes by its first words, which can end in a space.
+    const own = `${saved()[at]?.title.trim()} ${says}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const parts = await window.parts('Button', new RegExp(`^${own}`));
     return parts.filter(({ width }) => width);
   };

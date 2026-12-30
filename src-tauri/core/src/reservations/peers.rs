@@ -324,10 +324,9 @@ pub fn observer(
         sent: Mutex::default(),
     };
     Arc::new(move |line: &str| {
-        if let Some(inner) = &inner {
-            inner(line);
-        }
+        let is_for_nobody = inner.as_ref().is_some_and(|inner| inner(line));
         follow.line(line);
+        is_for_nobody
     })
 }
 
@@ -592,6 +591,19 @@ mod tests {
             }
             self.broker.snapshot().messages.len()
         }
+    }
+
+    #[test]
+    fn what_the_reader_within_keeps_is_kept() {
+        let chats = Chats::new();
+        let of_nobody = observer(
+            chats.broker.clone(),
+            "bench".into(),
+            None,
+            Some(Arc::new(|line: &str| line.contains("for nobody"))),
+        );
+        assert!(of_nobody("this is for nobody") && !of_nobody("this is not"));
+        assert!(!(chats.bench)("this is for nobody"));
     }
 
     #[tokio::test]

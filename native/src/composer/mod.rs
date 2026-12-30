@@ -30,6 +30,7 @@ mod sending;
 mod shortcuts;
 mod standing;
 mod steer;
+mod talk;
 mod templates;
 #[cfg(test)]
 mod tests;

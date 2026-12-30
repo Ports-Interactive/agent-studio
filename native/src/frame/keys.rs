@@ -373,12 +373,14 @@ fn act(does: Does, window: &mut Window, cx: &mut App) -> bool {
 fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
     let model = cx.model().clone();
     let chat = model.nav.read(cx).chat().cloned();
+    // A sub-agent's page has the side panel of its chat, and words to find.
+    let reads = model.nav.read(cx).of_chat().is_some();
     match does {
         Search => crate::palette::toggle(window, cx),
         New => composer::new_chat(Start::default(), cx),
         Now => model.nav.update(cx, |nav, cx| nav.go(Place::Now, cx)),
-        Panel if chat.is_some() => toggle_panel(window, cx),
-        Find if chat.is_some() => crate::chat::open_find(cx),
+        Panel if reads => toggle_panel(window, cx),
+        Find if reads => crate::chat::open_find(cx),
         Plan => return composer::plan_key(window, cx),
         Next => sidebar::step(true, cx),
         Prev => sidebar::step(false, cx),
@@ -456,8 +458,8 @@ pub fn left_over(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
     let acts = look::acts(cx);
     // What was opened of what the chat used lies where its message box is.
     let covers = |chat: &gpui_kit::SharedString| crate::panel::at_large(chat, window, cx).is_some();
-    let covered = model.nav.read(cx).chat().is_some_and(covers);
-    if one && acts.anywhere && !covered && model.nav.read(cx).shows_chat() {
+    let covered = model.nav.read(cx).of_chat().is_some_and(covers);
+    if one && acts.anywhere && !covered && model.nav.read(cx).place().has_box() {
         return composer::write_on(letter, window, cx);
     }
     false

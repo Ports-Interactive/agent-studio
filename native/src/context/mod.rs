@@ -41,7 +41,7 @@ pub fn tokens_of(inventory: &Inventory) -> f64 {
 /// Shows what the agent of what the window shows is given: a chat's in its side panel, and a new one's in a
 /// dialog until it begins.
 pub fn open(cx: &mut App) {
-    match cx.model().nav.read(cx).chat().cloned() {
+    match cx.model().nav.read(cx).of_chat().cloned() {
         Some(chat) => crate::panel::show_context(&chat, cx),
         None => fresh::show(cx),
     }

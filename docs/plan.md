@@ -30,9 +30,6 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
   same, quieter (5A). Every other way stays a choice for everybody. Customize becomes a workbench: the part in a drawn window, dimmed around it or
   alone, zoom by the wheel and a Center button (6A with the window of 6B), the choices drawn in tabs (8A), and beside them templates that show as one
   points at them (7E). Nothing in the drawn window can be pressed. The phone's list gets the rows too.
-- **A sub-agent opens like a chat** in 2.0, and not in the side panel (picked on 28 December 2026): a line under the head says whose it is, for the
-  chats agents start as well (1B); a message box goes straight to a sub-agent of Claude's that runs, and through its chat to any other (2B); a small
-  robot or speech bubble on the print tells the two apart (3B).
 - **Worktrees that go from chat to chat, already built** (picked on 29 December 2026): turned on for a project in Settings (1B), free once its chat is
   closed (2C), kept while the disk has 50 GB free and for three days (3A with 3C). No chat ever waits for one, and none with uncommitted files, or
   with a chat or a program at work in it, is taken.
@@ -286,6 +283,11 @@ Rare, mostly older than the change whose review found them, and here so that the
 - What agents are told (`context_files`): a file replaced by one as large and of the very same time counts as the same; between the last look at a
   file and its writing another program may still write it; the chats of all proposals share one folder, so one's script could change another's copies;
   instructions further down that git does not track are not found.
+- A sub-agent's page: a message about one that is rewound in the chat, or taken from its queue on the phone, comes back into the chat's box as plain
+  text; words count as passed on with the first message its agent wrote to that sub-agent afterwards, for no record says what that held; what a
+  sub-agent changed after its reply handed over its process counts in the next reply alone; a phone's page that is open since before the relay's
+  update can take from a queued message whom it is about; what a sub-agent had read and its agent had yet to hear as the app ended, that one never
+  hears.
 
 ## Never tried
 
@@ -308,6 +310,7 @@ What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing
   phone. Fast mode really served fast, a busy Claude model that gave way to the next, an imported Claude chat that goes on by the dialog.
 - A real usage limit reached and reset, and a real compaction of an idle chat, in 2.0. A real quota that ends in a Gemini chat. Codex's own estimate
   of a thread's credits, which was empty for every account so far.
+- **What a user writes to a sub-agent** that works in WSL or on another real computer, and between two releases of which one knows nothing of it.
 - **Codex's apps by `$`** with a real catalog: Codex's service answered 403 to the app in September 2026, while the same CLI listed them from a
   terminal.
 - **Pages:** comments on a claude.ai page, a page's own data store and publishing from WSL, each with a real login; what Codex is told of its page on
@@ -325,6 +328,10 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   close, and a dot that is let go of goes back.
 - **What agents are told:** one count of chats stands for every kind of file; switches go into the user's own settings; a change can be taken back for
   a month; the agents of proposals have no tools of other servers, and their chats share a folder Context in the sidebar.
+- **A sub-agent's page:** pictures reach it as files; where its chat runs, what is about it goes into that reply at once; the menu has what ended last
+  first; one whose model nobody told is the robot alone; × on a message that waits in the chat takes one back to the sub-agent's box; what one opens
+  of its chat's context stands over its page; the phone shows what was written to one as plain lines.
+- **A chat that a workflow's run started:** the panel beside it shows all and changes nothing, but its pull request can still be merged and closed.
 - **After a restart:** a hang of PowerShell is known after some 45 seconds, and only there Restart… is offered; what was asked stays answerable; the
   phone has Continue and nothing of the restart.
 - **Worktrees:** Stop leaves one that is being made to the next message; a second chat on its branch joins it.

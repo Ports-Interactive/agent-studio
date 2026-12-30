@@ -1,8 +1,10 @@
 //! Replies: sending a message, following the reply by its run, stopping, steering and answering it,
-//! taking back the files it edited, and a new chat's title and folder icon.
+//! writing to one of its sub-agents, taking back the files it edited, and a new chat's title and folder
+//! icon.
 use super::{arguments, entries, json, Answer, Call, Entry, Sink};
 use crate::{
-    chats::By, devices, providers, reply_feed, requests, runner, sends, server, workflows, App,
+    background_work::tells, chats::By, devices, providers, reply_feed, requests, runner, sends,
+    server, workflows, App,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -23,6 +25,8 @@ pub(super) const CALLS: &[Entry] = entries![
     Acts answer_workflow_call,
     Reads pending_workflow_calls,
     Acts steer_run,
+    Acts tell_sub_agent,
+    Acts take_back_told,
     Acts generate_title,
     Reads cancel_title,
     Acts generate_folder_icon,
@@ -252,6 +256,18 @@ async fn steer_run(app: App, call: Call) -> Result<Answer, String> {
         input: providers::steering::Message,
     );
     json(requests::steer(&app, &run_id, connection_id.as_deref(), input).await)
+}
+
+/// Has a chat's running Claude sub-agent read what its user wrote to it, at its next step.
+async fn tell_sub_agent(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, conversation_id: String, agent: String, words: tells::Words);
+    json(tells::tell(&app, &conversation_id, &agent, words).await)
+}
+
+/// Takes back what a sub-agent has not read.
+async fn take_back_told(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, conversation_id: String, run_id: String, agent: String, id: String);
+    json(tells::take_back(&app, &conversation_id, &run_id, &agent, &id).await)
 }
 
 async fn generate_title(app: App, call: Call) -> Result<Answer, String> {

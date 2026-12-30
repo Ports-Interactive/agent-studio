@@ -25,7 +25,7 @@ use std::{
     sync::Arc,
 };
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path,
+    BlendMode, Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path,
     PathBuilder, Pixmap, Point, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
@@ -64,7 +64,18 @@ struct Part {
     said: Vec<Declaration>,
     path: Option<Rc<Path>>,
     even_odd: bool,
+    lays: Lays,
     inside: Vec<Part>,
+}
+
+/// How a part lies with what was drawn before it, which its `data-lays` says: over that, as any does, `under`
+/// it, or it `cuts` that out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+enum Lays {
+    #[default]
+    Over,
+    Under,
+    Cuts,
 }
 
 /// Colors along a line, by their name.
@@ -96,6 +107,7 @@ struct Mark {
     opacity: f32,
     /// Its line is as wide as it says however large the drawing is.
     fixed: bool,
+    lays: Lays,
 }
 
 /// What a drawing comes to where it stands.
@@ -426,6 +438,11 @@ fn read(text: &str, id: u32) -> Drawing {
                     said: tag.said(),
                     path: tag.path().map(Rc::new),
                     even_odd: tag.get("fill-rule") == Some("evenodd"),
+                    lays: match tag.get("data-lays") {
+                        Some("under") => Lays::Under,
+                        Some("cuts") => Lays::Cuts,
+                        _ => Lays::Over,
+                    },
                     inside: Vec::new(),
                 };
                 if tag.alone {
@@ -462,7 +479,7 @@ fn looks(marks: &[Mark], one: bool) -> u64 {
     for mark in marks {
         (Rc::as_ptr(&mark.path) as usize).hash(&mut hash);
         mark.opacity.to_bits().hash(&mut hash);
-        mark.fixed.hash(&mut hash);
+        (mark.fixed, mark.lays).hash(&mut hash);
         let mut shade = |shade: &Shade| match shade {
             Shade::Plain(color) if one => color.a.to_bits().hash(&mut hash),
             shade => format!("{shade:?}").hash(&mut hash),
@@ -562,7 +579,11 @@ impl Drawing {
                 }
                 let opacity = opacity * computed.opacity;
                 if let Some(path) = &part.path {
-                    marks.push(self.mark(path, part.even_odd, opacity, &computed));
+                    let mark = self.mark(path, part.even_odd, opacity, &computed);
+                    marks.push(Mark {
+                        lays: part.lays,
+                        ..mark
+                    });
                 }
                 self.gather(&placed, &part.inside, opacity, marks, window, cx);
             }
@@ -614,6 +635,7 @@ impl Drawing {
             stroke,
             opacity,
             fixed: letters.fixed_stroke,
+            lays: Lays::Over,
         }
     }
 }
@@ -814,6 +836,11 @@ impl Shown {
             let paint = |shade: &Shade| {
                 let mut paint = Paint {
                     anti_alias: true,
+                    blend_mode: match mark.lays {
+                        Lays::Over => BlendMode::SourceOver,
+                        Lays::Under => BlendMode::DestinationOver,
+                        Lays::Cuts => BlendMode::DestinationOut,
+                    },
                     ..Paint::default()
                 };
                 let color = |color: Hsla| {

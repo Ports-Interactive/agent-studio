@@ -1,6 +1,10 @@
 //! How the composer stands: the chat or the new chat it writes in, what that chat's reply does now,
 //! and what keeps its next message from going.
-use super::{drafts::saved::Key, mentions, queue};
+use super::{
+    drafts::saved::Key,
+    mentions, queue,
+    talk::{self, Talk},
+};
 use crate::{
     client::Host,
     history,
@@ -81,6 +85,8 @@ pub struct Standing {
     pub key: Key,
     /// None for a new chat.
     pub chat: Option<SharedString>,
+    /// The sub-agent of that chat on whose page it stands.
+    pub talk: Option<Talk>,
     /// The new chat's own id.
     pub scratch: Option<SharedString>,
     pub flow: Option<Flow>,
@@ -309,9 +315,13 @@ impl Standing {
             Some(_) => None,
             None => Some(next.scratch()?),
         };
+        let talk = talk::shown(cx).map(|(chat, id)| Talk::of(&chat, &id, cx));
         let (settings, location) = (next.settings(cx), next.location(cx));
         let key = match (&chat, scratch) {
-            (Some(chat), _) => Key::chat(chat),
+            (Some(chat), _) => match &talk {
+                Some(talk) => Key::agent(chat, &talk.known.id),
+                None => Key::chat(chat),
+            },
             (None, Some(scratch)) => Key::scratch(&scratch.id),
             (None, None) => return None,
         };
@@ -339,6 +349,7 @@ impl Standing {
         let ready = ready && !changing;
         Some(Self {
             key,
+            talk,
             scratch: id,
             flow: scratch.and_then(|scratch| scratch.flow.clone()),
             hint: hint(&settings, location.as_ref(), &next.computer(cx), saved, cx),

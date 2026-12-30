@@ -3,7 +3,10 @@
 use super::{board::Board, groups::folder_id};
 use crate::{
     format::{self, Millis},
-    look::{self, arranged::List},
+    look::{
+        self, HasLook as _,
+        arranged::{List, Subs},
+    },
     model::{HasModel, Model, Place, Row, WentToNew},
     workflows,
 };
@@ -56,9 +59,10 @@ pub struct Lists {
     folded: HashSet<SharedString>,
     opened: HashSet<SharedString>,
     /// The chat shown last, whose place in the lists was shown with it, and whether it was in
-    /// History when last looked at.
+    /// History when last looked at. A sub-agent of it that showed on its page.
     shown: Option<SharedString>,
     shown_away: bool,
+    shown_agent: Option<SharedString>,
     /// The next chat opens with the lists left as they are.
     keeps: bool,
     /// What the user did something to and when, until it left its place for that: a chat, a draft or a run
@@ -305,9 +309,15 @@ impl Lists {
             true => Mode::Workflow,
             false => Mode::Agent,
         };
+        let agent = match &place {
+            Place::Agent { id, .. } => Some(id.clone()),
+            _ => None,
+        };
         let (mode, shown) = match place {
             Place::Workflow(_) => (Mode::Workflow, None),
-            Place::Chat(id) => (mode_of(workflows::of_chat(&id, cx).is_some()), Some(id)),
+            Place::Chat(id) | Place::Agent { chat: id, .. } => {
+                (mode_of(workflows::of_chat(&id, cx).is_some()), Some(id))
+            }
             Place::NewChat => match model.next.read(cx).scratch() {
                 Some(draft) => (mode_of(draft.flow.is_some()), None),
                 None => return,
@@ -322,6 +332,16 @@ impl Lists {
                 Some(chat) if !keeps => self.reveal(&chat, cx),
                 None if mode == Mode::Agent => self.show(Scope::Active, cx),
                 _ => {}
+            }
+        }
+        // A sub-agent lies under the row of its chat, which may be folded there.
+        if self.shown_agent != agent {
+            self.shown_agent = agent;
+            let host = self.shown.as_ref().filter(|_| self.shown_agent.is_some());
+            if let Some(key) = host.map(|chat| under_key(chat))
+                && self.folded.remove(&key)
+            {
+                cx.notify();
             }
         }
         if self.mode != mode {
@@ -394,6 +414,18 @@ impl Lists {
     }
 }
 
+/// Whether the sub-agents of the chat `chat` lie under its row, as its reader has the lists: not where it lies
+/// under another's itself.
+fn lists_agents(chat: &str, cx: &App) -> bool {
+    let none = cx.try_global::<Shared>().is_some_and(|Shared(lists)| {
+        let lists = lists.read(cx);
+        let board = lists.board.borrow();
+        let within = board.under.hosts.contains_key(chat) || board.compared.of(chat).is_some();
+        lists.mode == Mode::Workflow || within || lists.is_folded(&under_key(chat))
+    });
+    cx.own().row.subs == Subs::All && !none
+}
+
 /// Whether the chat is in History.
 fn is_away(chat: &str, cx: &App) -> bool {
     let workspace = cx.model().workspace.read(cx);
@@ -406,11 +438,20 @@ pub(super) fn acts_on(ids: &[SharedString], cx: &mut App) {
     lists(cx).update(cx, |lists, _| lists.acts_on(ids, now));
 }
 
-/// Whether the window shows the chat, also as the comparison whose row it is.
+/// Whether the window shows the sub-agent `id` of the chat `chat` on its page.
+pub fn is_agent_open(chat: &str, id: &str, cx: &App) -> bool {
+    let place = cx.model().nav.read(cx).place();
+    matches!(place, Place::Agent { chat: of, id: own } if of == chat && own == id)
+}
+
+/// Whether the window shows the chat, also as the comparison whose row it is. A sub-agent of it has a row of its
+/// own to be marked, unless its reader has none of them listed.
 pub fn is_open(chat: &Row, cx: &App) -> bool {
     let Model { nav, workspace, .. } = cx.model();
-    let Some(open) = nav.read(cx).chat() else {
-        return false;
+    let open = match nav.read(cx).place() {
+        Place::Chat(id) => id,
+        Place::Agent { chat, .. } if !lists_agents(chat, cx) => chat,
+        _ => return false,
     };
     if *open == chat.id {
         return true;

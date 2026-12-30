@@ -19,7 +19,7 @@ use crate::{
 use gpui_kit::{App, Context, SharedString, Window};
 
 impl Composer {
-    fn post(&self, carried: Carried) -> Post {
+    pub(super) fn post(&self, carried: Carried) -> Post {
         Post {
             text: self.content.text.trim().to_owned(),
             images: self.content.images.clone(),
@@ -34,7 +34,7 @@ impl Composer {
     }
 
     /// Whether the draft of `key` is still what `post` was made of.
-    fn is_as_sent(&self, key: &Key, post: &Post, cx: &App) -> bool {
+    pub(super) fn is_as_sent(&self, key: &Key, post: &Post, cx: &App) -> bool {
         let written = self.drafts.read(cx).content(key);
         written.text.trim() == post.text && written.images == post.images
     }
@@ -51,7 +51,7 @@ impl Composer {
     }
 
     /// Whether images are being read or kept, which a message waits for.
-    fn is_settling(&self) -> bool {
+    pub(super) fn is_settling(&self) -> bool {
         self.reading > 0 || self.keeping
     }
 
@@ -84,7 +84,7 @@ impl Composer {
     }
 
     /// Whether what is written goes now. Sent while its agent is still looked for, it waits for that.
-    fn goes_now(&mut self, key: &Key, cx: &mut Context<Self>) -> bool {
+    pub(super) fn goes_now(&mut self, key: &Key, cx: &mut Context<Self>) -> bool {
         let now = self.can_send(cx);
         if !now && self.takes_one(cx) {
             self.awaits = Some((key.clone(), self.content.clone()));
@@ -148,6 +148,9 @@ impl Composer {
     /// Sends what is written as its button does, or with `other` the other way while a reply runs:
     /// after that, or into it. What a reply cannot take waits for the next one either way.
     pub(super) fn submit(&mut self, other: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.talk().is_some() {
+            return self.tells(window, cx);
+        }
         if self.answers(cx) {
             return self.answer(cx);
         }
@@ -167,6 +170,9 @@ impl Composer {
         let Some(standing) = self.standing.clone() else {
             return;
         };
+        if standing.talk.is_some() {
+            return self.tells(window, cx);
+        }
         // A new chat that is being prepared waits for that, and no other chat does.
         let waits = self.submitting || self.is_starting();
         if waits || standing.read_only || self.is_steering() {
@@ -412,7 +418,7 @@ impl Composer {
                     let answer = answer.await;
                     let _ = composer.update_in(cx, |composer, window, cx| {
                         let run = running.run.unwrap_or_default();
-                        composer.steers.answered(&run, answer.is_ok());
+                        composer.steers.answered(&run, None, answer.is_ok());
                         if let (Ok(()), Some(chat)) = (&answer, &chat) {
                             composer.went(chat, cx);
                         }
@@ -559,6 +565,9 @@ impl Composer {
 
     /// Stops the running reply.
     pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
+        if self.talk().is_some() {
+            return self.ends(cx);
+        }
         let chat = self.standing.as_ref().and_then(|it| it.chat.clone());
         let Some(chat) = chat else { return };
         sidebar::stops(&chat, cx);

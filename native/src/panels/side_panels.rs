@@ -8,7 +8,6 @@ use super::{
     found::Found,
     opens::{ReplyOpens, newest_page},
     page::PageViewer,
-    subagent::Conversation,
 };
 use crate::{
     frame::{At, Fit},
@@ -26,7 +25,6 @@ pub enum Viewer {
     /// One on claude.ai.
     Page(Entity<PageViewer>),
     File(Entity<FileViewer>),
-    Agent(Entity<Conversation>),
 }
 
 impl Viewer {
@@ -35,7 +33,6 @@ impl Viewer {
             Self::Artifact(own) => own.read(cx).title().clone(),
             Self::Page(own) => own.read(cx).page.title.clone(),
             Self::File(own) => own.read(cx).title.clone(),
-            Self::Agent(own) => own.read(cx).name(cx),
         }
     }
 
@@ -44,7 +41,7 @@ impl Viewer {
         match self {
             Self::Artifact(own) => Some(own.read(cx).page.clone()),
             Self::Page(own) => Some(own.read(cx).web.clone()),
-            Self::File(_) | Self::Agent(_) => None,
+            Self::File(_) => None,
         }
     }
 }
@@ -115,7 +112,7 @@ impl SidePanels {
             cx.subscribe(&model.workspace, Self::follow_changes)
                 .detach();
             cx.observe(&model.nav, |own, nav, cx| {
-                let chat = nav.read(cx).chat().cloned();
+                let chat = nav.read(cx).of_chat().cloned();
                 if own.on_screen != chat {
                     own.on_screen = chat.clone();
                     if let Some(chat) = chat {
@@ -131,7 +128,7 @@ impl SidePanels {
                 viewers: HashMap::new(),
                 opens: ReplyOpens::default(),
                 held: HashMap::new(),
-                on_screen: model.nav.read(cx).chat().cloned(),
+                on_screen: model.nav.read(cx).of_chat().cloned(),
                 slim: false,
                 shows_sites: web::shows_sites(),
                 in_browser: HashSet::new(),
@@ -151,23 +148,11 @@ impl SidePanels {
     ) -> Option<Viewer> {
         let what = Beside::of(at)?;
         if let Some(known) = self.viewers.get(chat).and_then(|own| own.get(&at.id)) {
-            let known = known.clone();
-            if let Viewer::Agent(own) = &known {
-                let held = whole(chat, cx)?;
-                return own.read(cx).is_held(held.read(cx)).then_some(known);
-            }
-            return Some(known);
+            return Some(known.clone());
         }
         let held = whole(chat, cx)?;
         let message = held.read(cx).message(what.message())?.clone();
         let viewer = match what {
-            Beside::Subagent { message: of, agent } => {
-                let own = Conversation::new(chat, of, agent, cx);
-                if !own.read(cx).is_held(held.read(cx)) {
-                    return None;
-                }
-                Viewer::Agent(own)
-            }
             Beside::Artifact { id, .. } => {
                 let found = Found::of(&message, &id)?;
                 Viewer::Artifact(ArtifactViewer::new(chat, &held, found, cx))
@@ -247,7 +232,7 @@ impl SidePanels {
         let known = self.viewers.get(chat).into_iter().flat_map(HashMap::values);
         for shown in known {
             match shown {
-                Viewer::File(_) | Viewer::Agent(_) => {}
+                Viewer::File(_) => {}
                 Viewer::Artifact(viewer) => {
                     viewer.update(cx, |viewer, cx| viewer.follow(&held, cx));
                 }

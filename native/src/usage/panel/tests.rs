@@ -127,6 +127,31 @@ fn compacting_sends_the_chat_its_command(cx: &mut TestAppContext) {
     assert_eq!(desk.staged.asked("send_message").len(), 1);
 }
 
+/// When it is compacted while it is idle is said of a chat that is, and none is of a workflow, of which it is said
+/// how long its cache is kept and nothing is offered.
+#[gpui_kit::test]
+fn a_chat_says_when_it_is_compacted_while_idle(cx: &mut TestAppContext) {
+    let mut all = nearly_full();
+    all["preferences"] = json!({ "idleCompactTokens": 100_000 });
+    let chat = &mut all["conversations"][0];
+    chat["settings"]["autoCompactTokens"] = 200_000.into();
+    let reply = &mut chat["messages"][0];
+    reply["settings"]["autoCompactTokens"] = 200_000.into();
+    reply["usage"]["cache"] = json!({ "at": "2026-12-22T14:50:00.000Z", "ttl": 3600 });
+    let mut desk = open(all, cx);
+    desk.click("tile/context");
+    // At nine tenths of the hour its cache is kept.
+    let due = crate::format::time(NOW + 44 * 60_000, crate::format::Look::Time);
+    let says = |desk: &mut Desk| desk.sees().contains(&due);
+    assert!(says(&mut desk), "{due}: {:#?}", desk.sees());
+    let acts = ["compact-now", "compact/automatic"];
+    assert!(acts.iter().all(|act| desk.is_shown(act)));
+    desk.is_of_a_run("first");
+    assert!(!says(&mut desk));
+    assert!(!acts.iter().any(|act| desk.is_shown(act)));
+    desk.is_seen("until ");
+}
+
 #[gpui_kit::test]
 fn the_size_to_compact_at_is_chosen_or_typed(cx: &mut TestAppContext) {
     let mut desk = open(nearly_full(), cx);

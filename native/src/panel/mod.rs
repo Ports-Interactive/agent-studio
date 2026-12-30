@@ -3,9 +3,9 @@
 //! opens inside it, one thing at a time, until one goes back. It stands beside the page, over it in a narrow window, or
 //! below it, as wide as its reader made whatever stands there.
 //!
-//! What stands in it is the frame's to say (`frame::Panel`), and what draws a page, a file or a
-//! sub-agent's work lives with its chat (`panels/`).
-mod agent;
+//! What stands in it is the frame's to say (`frame::Panel`), and what draws a page or a file lives with its
+//! chat (`panels/`). A sub-agent has a page of its own in the chat's place (`chat/whose.rs`), beside which this
+//! stays its chat's.
 mod changes;
 mod context;
 mod crew;
@@ -119,6 +119,12 @@ impl Of {
 
     fn runs(&self, cx: &App) -> bool {
         self.chat.read(cx).running().is_some()
+    }
+
+    /// Whether the chat is the user's to write in and to change, as none is that a workflow's run started: of one
+    /// of those the panel offers nothing that does.
+    fn is_users(&self, cx: &App) -> bool {
+        !crate::workflows::read_only(&self.id, cx)
     }
 }
 
@@ -267,8 +273,8 @@ pub fn stands(window: &Window, cx: &App) -> Option<(SharedString, bool)> {
         return None;
     }
     // Around a workflow's chat stands its graph, which leaves no room beside it.
-    let within = model.flows.read(cx).shown_in(&chat).is_some();
-    match within && !fit.slim() {
+    let graph = crate::workflows::made_at(model.nav.read(cx).on_screen(), cx);
+    match graph.is_some() && !fit.slim() {
         true => frame.sheet.then_some((chat, true)),
         false => Some((chat, fit.slim())),
     }
@@ -493,7 +499,6 @@ impl Side {
                     children: pull::draw(of, &pull, window, cx),
                 }
             }
-            "agent" => return agent::inside(of, at, window, cx),
             "native" => return native::inside(of, at, cx),
             _ => {
                 Beside::of(at)?;

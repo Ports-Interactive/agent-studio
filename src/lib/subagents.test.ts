@@ -13,6 +13,7 @@ import {
   subagentResult,
   subagentRuns,
   subagentTimeline,
+  toldSubagents,
   workingSubagents,
   type Subagent,
 } from './subagents';
@@ -205,6 +206,32 @@ describe('sub-agents', () => {
       'call:c3',
       'Checking one more',
     ]);
+    // What its user wrote stands where it read that: after the messages it had said by then, those
+    // of the same place too, and last what it never read.
+    const told = [
+      { id: 't1', text: 'First', after: 0, said: 1 },
+      { id: 't2', text: 'Both', after: 2, said: 1 },
+      { id: 't3', text: 'Last', after: 3, said: 3 },
+      { id: 't4', text: 'Too late' },
+    ];
+    expect(shape(subagentTimeline({ ...agent, told }, calls))).toEqual([
+      'Looking at the files',
+      '**You:** First',
+      'call:c1',
+      'call:c2',
+      '**You:** Both',
+      'Found the entry point',
+      'call:c3',
+      'Checking one more',
+      '**You:** Last',
+      '**You, not read yet:** Too late',
+    ]);
+    // The reply that holds those words stays as it is tried again.
+    const holds = (own: Partial<Subagent>) => {
+      const held = toolActivitySchema.parse(holder([{ ...agent, ...own }]));
+      return toldSubagents({ blocks: [{ type: 'activity', text: '', tool: held }] });
+    };
+    expect([holds({ told }), holds({ told: [] }), holds({})]).toEqual([true, false, false]);
     // A place past the recorded calls, as when later calls went past the activity limit, ends
     // the conversation.
     expect(shape(subagentTimeline(agent, calls.slice(0, 1)))).toEqual([

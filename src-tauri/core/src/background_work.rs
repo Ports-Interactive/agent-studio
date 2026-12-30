@@ -17,9 +17,12 @@
 //! Idle compaction counts from it (src/lib/idle-compact.ts), since it compacted a chat 7 minutes
 //! after such a request, 47 minutes before the cache was due to lapse, in the middle of its
 //! agent's watch of a pull request (2026-12-14).
+mod notes;
 mod stops;
+pub(crate) mod tells;
 
 pub use stops::stop;
+pub use tells::{HAS_READ, TAKEN_BACK};
 
 use crate::live_output;
 use crate::pool::OutputObserver;
@@ -407,17 +410,22 @@ pub struct Watch {
     state: Mutex<State>,
     emit: Emit,
     stops: stops::Stops,
+    tells: tells::Tells,
     /// Itself, for the end of a wait (`expect_turn`).
     me: Weak<Watch>,
 }
 
 impl Watch {
     pub fn new(conversation: &str, emit: Emit) -> Arc<Self> {
+        Self::with(conversation, emit, tells::Tells::default())
+    }
+    fn with(conversation: &str, emit: Emit, tells: tells::Tells) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             conversation: conversation.into(),
             state: Mutex::new(State::default()),
             emit,
             stops: stops::Stops::default(),
+            tells,
             me: me.clone(),
         })
     }
@@ -661,6 +669,9 @@ impl Watch {
             if settled || state.monitored() != monitored || state.own_turns() != own {
                 events.push(self.list(&state));
             }
+            if state.following.is_none() {
+                self.tells.let_go();
+            }
         }
         self.send(events);
     }
@@ -745,8 +756,16 @@ impl Watch {
             }]);
         }
     }
-    /// Each stdout line of the CLI, including while its process is parked between replies.
-    pub fn observe(&self, line: &str) {
+    /// Each stdout line of the CLI, including while its process is parked between replies. Answers whether it is for
+    /// nobody else (`notes`).
+    pub fn observe(&self, line: &str) -> bool {
+        let is_a_notes = self.is_a_notes(line);
+        if !is_a_notes {
+            self.takes_note(line);
+        }
+        is_a_notes
+    }
+    fn takes_note(&self, line: &str) {
         if line.contains("\"item/completed\"") && line.contains("\"commandExecution\"") {
             return self.codex_ended(line);
         }
@@ -782,6 +801,9 @@ impl Watch {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return;
         };
+        if value["type"] == "system" {
+            self.tells.observe(&value);
+        }
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
             // The conversation's own lines, not a sub-agent's.
@@ -979,6 +1001,7 @@ impl Watch {
     /// The process tree was terminated, taking its background work with it. Calls of a
     /// running reply keep that reply's own stopped or unconfirmed outcome.
     pub fn ended(&self) {
+        self.tells.let_go();
         let mut events = vec![];
         if let Ok(mut state) = self.state.lock() {
             let tracked = std::mem::take(&mut state.tracked);
@@ -1117,11 +1140,20 @@ impl Watch {
 
 /// Live watches by conversation, so a window that loads later can ask for current lists.
 #[derive(Default)]
-pub struct Registry(Mutex<HashMap<String, Weak<Watch>>>);
+pub struct Registry {
+    watches: Mutex<HashMap<String, Weak<Watch>>>,
+    /// What the agents of each conversation have yet to hear, which outlives its watches.
+    to_hear: Mutex<HashMap<String, Arc<Mutex<tells::ToHear>>>>,
+}
 
 impl Registry {
+    fn to_hear(&self, conversation: &str) -> Arc<Mutex<tells::ToHear>> {
+        let mut all = tells::lock(&self.to_hear);
+        all.retain(|_, own| Arc::strong_count(own) > 1 || !tells::lock(own).is_empty());
+        all.entry(conversation.into()).or_default().clone()
+    }
     pub fn register(&self, watch: &Arc<Watch>) {
-        let earlier = self.0.lock().ok().and_then(|mut watches| {
+        let earlier = self.watches.lock().ok().and_then(|mut watches| {
             watches.retain(|_, watch| watch.strong_count() > 0);
             watches.insert(watch.conversation.clone(), Arc::downgrade(watch))
         });
@@ -1131,10 +1163,10 @@ impl Registry {
     }
     /// The watch of a chat whose process lives.
     fn of(&self, conversation: &str) -> Option<Arc<Watch>> {
-        self.0.lock().ok()?.get(conversation)?.upgrade()
+        self.watches.lock().ok()?.get(conversation)?.upgrade()
     }
     pub fn snapshots(&self) -> Vec<Snapshot> {
-        let Ok(watches) = self.0.lock() else {
+        let Ok(watches) = self.watches.lock() else {
             return vec![];
         };
         watches
@@ -1148,8 +1180,9 @@ impl Registry {
     }
 }
 
-/// A watch for one conversation's Claude process that reports to this computer's window.
-pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
+/// A watch for one conversation's process, which goes on with the native session `session`, that reports to this
+/// computer's window.
+pub fn watch(app: &crate::App, conversation: &str, session: &str) -> Arc<Watch> {
     let emitter = app.clone();
     // A reservation of this computer waits for some background work (reservations.rs).
     let reservations = app
@@ -1158,8 +1191,14 @@ pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
     let live = app
         .try_state::<Arc<live_output::Live>>()
         .map(|live| live.inner().clone());
+    let registry = app.try_state::<Registry>();
+    let to_hear = registry
+        .as_ref()
+        .map(|registry| registry.to_hear(conversation))
+        .unwrap_or_default();
+    tells::lock(&to_hear).begins(session);
     let chat = conversation.to_owned();
-    let watch = Watch::new(
+    let watch = Watch::with(
         conversation,
         Box::new(move |event| {
             if let Event::Kept { run_id, what } = event {
@@ -1202,8 +1241,9 @@ pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
                 broker.changed();
             }
         }),
+        tells::Tells::of(to_hear),
     );
-    if let Some(registry) = app.try_state::<Registry>() {
+    if let Some(registry) = registry {
         registry.register(&watch);
     }
     watch
@@ -1244,9 +1284,7 @@ pub fn observer(
         if let Some(usage) = &usage {
             usage(line);
         }
-        if let Some(watch) = &watch {
-            watch.observe(line);
-        }
+        watch.as_ref().is_some_and(|watch| watch.observe(line))
     }))
 }
 

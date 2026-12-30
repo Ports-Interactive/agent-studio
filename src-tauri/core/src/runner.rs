@@ -1197,7 +1197,7 @@ pub(crate) async fn execute(
                         && channel.is_some()
                         && (request.agent.provider == "claude" || request.uses_codex_server())
                 })
-                .map(|conversation| crate::background_work::watch(&app, conversation));
+                .map(|conversation| crate::background_work::watch(&app, conversation, &session_id));
             let mut observer = crate::background_work::observer(
                 channel
                     .as_ref()
@@ -1465,6 +1465,29 @@ async fn interrupt(process: &mut crate::pool::Process, id: &str) -> std::io::Res
     let line = format!("{{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{{\"subtype\":\"interrupt\"}}}}\n");
     process.stdin.write_all(line.as_bytes()).await
 }
+/// Applies the next of a reply's settings, and once all stand hands the CLI its message: whether that went. What its
+/// agent has yet to hear of its sub-agents by then goes along, among what is ahead of the message.
+async fn goes_on(
+    settings: &mut crate::providers::claude_settings::Update,
+    process: &mut crate::pool::Process,
+    request: &RunRequest,
+    lifetime: &mut crate::providers::visualize::ClaudeInputLifetime,
+) -> Result<bool, String> {
+    if !settings.advance(process).await? {
+        return Ok(false);
+    }
+    let watch = process.background.as_ref();
+    let told = watch.and_then(|watch| watch.tells_ahead());
+    if told.is_some() {
+        lifetime.brings_context();
+    }
+    let message = request.payload(told.as_deref());
+    if process.stdin.write_all(message.as_bytes()).await.is_err() {
+        process.healthy = false;
+        return Err(crate::providers::claude_settings::NOT_SENT.into());
+    }
+    Ok(true)
+}
 /// One reply over a stream-json process: Claude chats (persistent), Claude background
 /// queries, and Antigravity (one prompt, then input closes).
 async fn stream_turn(
@@ -1501,11 +1524,9 @@ async fn take_turn(
     let persistent = claude_visualizer && (request.native_session.is_some() || adopted);
     // A turn the CLI began by itself has its message: nothing is sent to begin it, and its request
     // holds the parked reply's settings without their messages (`peer_replies::template`).
-    let prompt = if adopted {
-        String::new()
-    } else {
-        request.stdin_payload()
-    };
+    let mut input_lifetime = crate::providers::visualize::ClaudeInputLifetime::with_context(
+        !adopted && (request.native_session.is_none() || request.native_context().is_some()),
+    );
     let mut stdin_open = true;
     let mut initialized = reused;
     let mut prompt_sent = adopted;
@@ -1520,7 +1541,7 @@ async fn take_turn(
         // Background and text-only runs send one prompt and close their input.
         process
             .stdin
-            .write_all(prompt.as_bytes())
+            .write_all(request.stdin_payload().as_bytes())
             .await
             .map_err(|_| send_failed)?;
         prompt_sent = true;
@@ -1532,7 +1553,7 @@ async fn take_turn(
         if let Some(session) = &request.native_session {
             session.bind(session.id(), false)?;
         }
-        prompt_sent = settings.advance(process, &prompt).await?;
+        prompt_sent = goes_on(&mut settings, process, request, &mut input_lifetime).await?;
     } else {
         // The process keeps these hooks for every later reply, each answering them as it runs:
         // compactions, and in a chat that can reserve this computer, its gate before commands
@@ -1544,6 +1565,7 @@ async fn take_turn(
             all.extend(loaded);
         }
         if questions.as_ref().is_some_and(|q| q.pc.is_some()) {
+            // What its user writes to a sub-agent goes by these too (`background_work::tells`).
             let folder = request.location.as_ref().map(|own| own.path.as_str());
             let gate = crate::reservations::tools::hooks_in(folder);
             if let (Some(all), serde_json::Value::Object(gate)) = (hooks.as_object_mut(), gate) {
@@ -1595,9 +1617,6 @@ async fn take_turn(
         process.exe.wsl.as_ref().map(|w| w.distribution.clone()),
         channel,
         cancel.clone(),
-    );
-    let mut input_lifetime = crate::providers::visualize::ClaudeInputLifetime::with_context(
-        !adopted && (request.native_session.is_none() || request.native_context().is_some()),
     );
     // Background work an earlier reply handed over with this process, which this reply goes on
     // waiting for as for its own.
@@ -1733,7 +1752,7 @@ async fn take_turn(
                 questions.as_ref().unwrap().delivered(delivery, result);
             },
             Some(delivery) = async { match steering_rx { Some(rx) => rx.recv().await, None => std::future::pending().await } }, if !interrupting => {
-                let payload = serde_json::json!({"type":"user","uuid":delivery.input.id,"origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":delivery.input.text}]}});
+                let payload = serde_json::json!({"type":"user","uuid":delivery.input.id,"origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":delivery.said("claude")}]}});
                 if process.stdin.write_all(format!("{payload}\n").as_bytes()).await.is_err() {
                     questions.as_ref().unwrap().steering.delivered(delivery, Err("Could not send steering to Claude.".into()));
                     process.healthy = false; break Err(send_failed.into());
@@ -1773,6 +1792,15 @@ async fn take_turn(
                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                 }
             },
+            // What the user writes to one of its sub-agents, or takes back, which its record says.
+            asked = async { match &watch { Some(watch) => watch.told().await, None => std::future::pending().await } }, if persistent && prompt_sent && stdin_open && !interrupting => {
+                if let Some(mut done) = watch.as_ref().map(|watch| watch.does(asked, decoder.calls())) {
+                    for tool in std::mem::take(&mut done.records) {
+                        if let Some(channel) = channel { if channel.send(RunEvent::Tool { tool: Box::new(tool) }).is_err() { cancel.cancel(); } }
+                    }
+                    done.answers();
+                }
+            },
             // One task of it the user ends alone, while the reply goes on (`background_work::stop`).
             line = async { match &watch { Some(watch) => watch.asked().await, None => std::future::pending().await } }, if persistent && prompt_sent && stdin_open && !interrupting => {
                 if process.stdin.write_all(format!("{line}\n").as_bytes()).await.is_err() {
@@ -1796,7 +1824,7 @@ async fn take_turn(
                             if initialized && !prompt_sent {
                                 match settings.acknowledge(&value, &process.session_id) {
                                     Ok(true) => {
-                                        prompt_sent = settings.advance(process, &prompt).await?;
+                                        prompt_sent = goes_on(&mut settings, process, request, &mut input_lifetime).await?;
                                         continue;
                                     }
                                     Err(error) => { process.healthy = false; break Err(error); }
@@ -1817,10 +1845,22 @@ async fn take_turn(
                                 let discovery = value["request"]["subtype"] == "mcp_message"
                                     && value["request"]["server_name"] == "agent_studio"
                                     && matches!(value["request"]["message"]["method"].as_str(), Some("initialize" | "notifications/initialized" | "ping" | "tools/list"));
-                                let response = if let Some(answer) = compaction_guidance.answer(&value, || request.compaction_context()) { answer } else if discovery { visualizer.claude_response(&value) } else {
+                                // A sub-agent taken over with the process reads what waits for it, as it may
+                                // end before those settings stand.
+                                let told = watch.as_ref().map(|watch| watch.hears(&value, process.exe.wsl.is_some(), decoder.calls())).unwrap_or_default();
+                                let read = told.holds(&value).or_else(|| told.alone(&value));
+                                let reads = read.is_some();
+                                let response = if let Some(answer) = read { answer } else if let Some(answer) = compaction_guidance.answer(&value, || request.compaction_context()) { answer } else if discovery { visualizer.claude_response(&value) } else {
                                     serde_json::json!({"type":"control_response","response":{"subtype":"error","request_id":value["request_id"],"error":"Unavailable while applying next-reply settings"}})
                                 };
                                 process.stdin.write_all(format!("{response}\n").as_bytes()).await.map_err(|_| send_failed)?;
+                                if let Some(watch) = watch.as_ref().filter(|_| reads) {
+                                    if told.arrives(&mut process.stdin, &cancel).await.map_err(|_| send_failed)? {
+                                        for tool in watch.read(told, decoder.calls()) {
+                                            if let Some(channel) = channel { if channel.send(RunEvent::Tool { tool: Box::new(tool) }).is_err() { cancel.cancel(); } }
+                                        }
+                                    }
+                                }
                                 continue;
                             }
                             // Lines about the sub-agents of a reply that handed this process over
@@ -1882,17 +1922,24 @@ async fn take_turn(
                                     }
                                 }
                             }
-                            if !session_received && (value["type"] == "assistant" || (request.compact && value["type"] == "system" && value["subtype"] == "compact_boundary")) && value["parent_tool_use_id"].is_null() {
+                            // An answer to something from before the message says nothing of whether that came.
+                            if !session_received && prompt_replayed && (value["type"] == "assistant" || (request.compact && value["type"] == "system" && value["subtype"] == "compact_boundary")) && value["parent_tool_use_id"].is_null() {
                                 if let Some(session) = &request.native_session {
                                     if let Err(error) = session.bind(&process.session_id, true) { process.healthy = false; break Err(error); }
                                 }
                                 session_received = true;
                                 if let Some(q) = &questions { q.steering.ready(!request.compact && !interrupting); }
                             }
+                            // Its agent has read what went ahead of its message as it answers that, and not as it
+                            // answers something from before.
+                            let answers = value["type"] == "assistant" || value["event"]["type"] == "message_start" || value["subtype"] == "compact_boundary";
+                            if prompt_replayed && answers && value["parent_tool_use_id"].is_null() {
+                                if let Some(watch) = &watch { watch.is_answered(); }
+                            }
                             if value["type"] == "control_response" && value["response"]["request_id"] == "studio-init" && !initialized {
                                 if value["response"]["subtype"] != "success" { process.healthy = false; break Err("Claude could not initialize conversation tools. Check its CLI version.".into()); }
                                 initialized = true;
-                                prompt_sent = settings.advance(process, &prompt).await?;
+                                prompt_sent = goes_on(&mut settings, process, request, &mut input_lifetime).await?;
                                 continue;
                             }
                             if let Some(questions) = &mut questions { questions.observe_claude(&value); questions.elicitation.observe(&value, None); }
@@ -1924,10 +1971,30 @@ async fn take_turn(
                                         if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                                     }
                                 }
+                                // A sub-agent reads what the user wrote to it at the end of a step, and
+                                // goes on with it where it was about to end. Nobody is told anything as the
+                                // reply is being stopped: it ends, and a CLI that hangs takes no more words.
+                                let told = watch.as_ref().filter(|_| !interrupting);
+                                let told = told.map(|watch| watch.hears(&value, process.exe.wsl.is_some(), decoder.calls())).unwrap_or_default();
+                                // It has read that once the CLI has the answer, and not before.
+                                let reads = |told, decoder: &mut Decoder| {
+                                    for tool in watch.as_ref().map(|watch| watch.read(told, decoder.calls())).unwrap_or_default() {
+                                        if let Some(channel) = channel { if channel.send(RunEvent::Tool { tool: Box::new(tool) }).is_err() { cancel.cancel(); } }
+                                    }
+                                };
+                                if let Some(answer) = told.holds(&value) {
+                                    process.stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|_| send_failed)?;
+                                    if told.arrives(&mut process.stdin, &cancel).await.map_err(|_| send_failed)? { reads(told, &mut decoder); }
+                                    continue;
+                                }
                                 // Before a command: another chat may hold this computer for a measurement.
-                                if let Some(answer) = questions.as_ref().and_then(|q| q.pc.as_ref()).and_then(|pc| pc.gate(&value)) {
+                                if let Some(mut answer) = questions.as_ref().and_then(|q| q.pc.as_ref()).and_then(|pc| pc.gate(&value)) {
+                                    if let Some(answer) = &mut answer { told.joins(answer); }
                                     match answer {
-                                        Some(answer) => process.stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|_| send_failed)?,
+                                        Some(answer) => {
+                                            process.stdin.write_all(format!("{answer}\n").as_bytes()).await.map_err(|_| send_failed)?;
+                                            if told.arrives(&mut process.stdin, &cancel).await.map_err(|_| send_failed)? { reads(told, &mut decoder); }
+                                        }
                                         // The gate holds the call until there is room for its work.
                                         None => for event in decoder.gate_holds(&value) {
                                             if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
@@ -2048,6 +2115,15 @@ async fn take_turn(
                     if claude_visualizer && stdin_open { break Err("Claude exited before confirming the final reply. Partial output has been kept.".into()); }
                     if decoder.text.trim().is_empty() && !visualizer.has_visuals() && !sender.has_files() && !published.has_artifacts() && !screen_tools.has_screens() { break Err("The CLI exited without a text response. Check Connections or try another model.".into()); }
                     break Ok(("complete".to_string(), decoder.text));
+                }
+            },
+            // Its agent hears of its sub-agents what no call of its brings it (`background_work::notes`): after the
+            // output branch, by which it is known whether it is in one. What is due before this reply's message is
+            // there goes with that (`goes_on`), and so does what a stopped one had yet to hear.
+            Some(line) = async { watch.as_ref()?.note(decoder.calls()) }, if persistent && prompt_sent && !interrupting => {
+                if process.stdin.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                    process.healthy = false;
+                    break Err(send_failed.into());
                 }
             },
             // After the output branch, so a turn the CLI already reported refuses the request.

@@ -119,7 +119,7 @@ struct Entry {
 
 impl Entry {
     fn waits_for(&mut self, lane: &Rc<Lane>) {
-        let same = |own: &Rc<Lane>| own.of.message == lane.of.message && own.agent == lane.agent;
+        let same = |own: &Rc<Lane>| own.of.message == lane.of.message;
         if matches!(self.read, Read::Reading) && !self.waits.iter().any(same) {
             self.waits.push(lane.clone());
         }
@@ -262,12 +262,7 @@ impl Outputs {
                 });
                 for lane in waits.unwrap_or_default() {
                     let opened = key.full || lane.has_opened(&key.tool, cx);
-                    match (&lane.agent, opened) {
-                        (None, opened) => opened::brings(&lane.of, &key.tool, opened, cx),
-                        // What a sub-agent's call returned shows within the step that started it too.
-                        (Some(_), true) => opened::moved(&lane.of, cx),
-                        (Some(_), false) => opened::comes(&lane.of, cx),
-                    }
+                    opened::brings(&lane.of, &key.tool, opened, cx);
                 }
             });
         });

@@ -16,7 +16,7 @@ use crate::{
         arranged::{self, Subs},
     },
     model::{HasModel, Place, Row},
-    workflows, worktrees,
+    panels, workflows, worktrees,
 };
 use gpui_kit::{App, Entity, Pixels, Point, SharedString, Window};
 use std::rc::Rc;
@@ -27,6 +27,12 @@ pub enum Of {
     Chat(SharedString),
     /// A chat under the row of the one it was started for.
     Started(SharedString),
+    /// A sub-agent under the row of its chat, by the key of its line.
+    Agent {
+        chat: SharedString,
+        id: SharedString,
+        line: SharedString,
+    },
     Draft(SharedString),
 }
 
@@ -334,9 +340,22 @@ pub(super) fn open_menu(
     window.defer(cx, move |_, cx| {
         of_list.update(cx, |list, cx| list.menu_opened(&opened, cx));
     });
-    menu_here("chat", at).label("Chat").open(
+    // What a sub-agent was given to do is in its chat, which is read for that.
+    let held = match of {
+        Of::Agent { chat, .. } => panels::whole(chat, cx),
+        _ => None,
+    };
+    let (kind, label) = match of {
+        Of::Agent { .. } => ("agent", "Sub-agent"),
+        _ => ("chat", "Chat"),
+    };
+    menu_here(kind, at).label(label).open(
         move |window, cx| match &own {
             Of::Chat(id) | Of::Started(id) => of_chat(id, Some(&list), Some("row"), window, cx),
+            Of::Agent { chat, id, .. } => {
+                let _ = held.as_ref().map(|held| held.read(cx));
+                chat::agent_menu(chat, id, Some("row"), window, cx)
+            }
             Of::Draft(id) => {
                 let id = id.clone();
                 let discard = item("Discard draft").icon("trash").danger();

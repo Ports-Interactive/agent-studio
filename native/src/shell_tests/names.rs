@@ -506,6 +506,103 @@ fn what_stands_beside_a_name_is_the_same_however_long_that_is() {
     has("Time and cost", &["33m 51s", "Longest calls"]);
 }
 
+/// What lies right on the page of a sub-agent, by its name there, and what it lies in.
+const OF_AGENT: [(&str, &str); 7] = [
+    ("whose/before", "chat/whose"),
+    ("whose/list", "chat/whose"),
+    ("whose/next", "chat/whose"),
+    ("plus", "message-box"),
+    ("engine", "message-box"),
+    ("send", "message-box"),
+    ("more", "chat/head"),
+];
+
+/// On the page of a sub-agent its own name, that of its chat and what its user wrote give way, and all else there is as
+/// beside short ones: what it is, how many work there, what a message waits for, who reads it and the buttons.
+#[test]
+fn what_a_sub_agents_page_says_is_whole_beside_long_names() {
+    let shown = |name: &str| {
+        let mut all = workspace(name);
+        let busy = &mut all["conversations"][0]["messages"];
+        let last = busy.as_array().unwrap().len() - 1;
+        let blocks = busy[last]["blocks"].as_array_mut().unwrap();
+        let is_holder = |block: &&mut Value| block["tool"]["agents"][0].is_object();
+        let holder = blocks.iter_mut().find(is_holder).unwrap();
+        holder["tool"]["id"] = "claude:agents".into();
+        let told = json!([{ "id": "waits", "text": name }]);
+        let agents = holder["tool"]["agents"].as_array_mut().unwrap();
+        agents[0]["told"] = told;
+        agents[0]["task"] = name.into();
+        agents.push(json!({ "id": "over", "name": name, "status": "complete", "task": name,
+            "result": name, "startMs": 5_000, "elapsedMs": 4_920_000, "model": "claude-haiku-4-5" }));
+        all["queuedMessages"] = json!([{ "id": "queued", "conversationId": "busy", "text": name,
+            "from": "win", "at": "2026-12-22T14:40:00.000Z", "about": { "id": "over", "name": name } }]);
+        let mut cx = TestAppContext::single();
+        let (_, cx) = open(all, Place::NewChat, &mut cx);
+        let (mut texts, mut wrong) = (BTreeMap::new(), Vec::new());
+        for (wide, letters) in [(1500., 13.), (1000., 13.), (680., 13.), (1100., 18.)] {
+            cx.update(|_, cx| look::set("text", letters, cx));
+            cx.simulate_resize(size(px(wide), px(1000.)));
+            for (id, waits) in [
+                ("helper-agent", "told/waits/back"),
+                ("over", "with/queued/go"),
+            ] {
+                let place_of = Place::Agent {
+                    chat: "busy".into(),
+                    id: id.to_owned().into(),
+                };
+                cx.update(|_, cx| go(place_of, cx));
+                settle(cx);
+                let called = format!("{id}, {wide} wide, {letters} high");
+                for (own, within) in OF_AGENT.into_iter().chain([(waits, "message-box")]) {
+                    let [own, within] = [own, within].map(|name| (name, place(name, cx)));
+                    let (Some(at), Some(around)) = (own.1, within.1) else {
+                        wrong.push(format!("{called}: there is no {}", own.0));
+                        continue;
+                    };
+                    if at.left() < around.left() || at.right() > around.right() + px(0.5) {
+                        wrong.push(format!("{called}: {} at {at:?} leaves {around:?}", own.0));
+                    }
+                }
+                let page = place("chat/head", cx).unwrap();
+                let drawn = cx.update(|window, _| window.drawn_texts()).into_iter();
+                // The list and the panel beside it say as much elsewhere.
+                let drawn = drawn.filter(|(text, at)| {
+                    let is_here = at.left() >= page.left() && at.right() <= page.right() + px(0.5);
+                    is_here && !text.contains(NAMED) && !text.contains('…')
+                });
+                for (text, at) in drawn {
+                    let size = [at.size.width.as_f32(), at.size.height.as_f32()];
+                    let known: &mut Vec<_> = texts.entry((called.clone(), text)).or_default();
+                    known.push(size.map(|side| side.round()));
+                }
+            }
+        }
+        (texts, wrong)
+    };
+    let all = NAMES.map(shown);
+    for (name, (_, wrong)) in NAMES.iter().zip(&all) {
+        assert!(wrong.is_empty(), "{name:.20}: {wrong:#?}");
+    }
+    let [(short, _), long @ ..] = &all;
+    for ((at, text), size) in short.iter().filter(|((_, text), _)| *text != "atlas") {
+        for (long, _) in long {
+            let own = long.get(&(at.clone(), text.clone()));
+            assert_eq!(own, Some(size), "{text} of {at}");
+        }
+    }
+    let has = |text: &str| short.keys().any(|(_, own)| own == text);
+    for text in [
+        "Sub-agent",
+        "After this step",
+        "With its chat",
+        "1h 22m",
+        "1 of 2",
+    ] {
+        assert!(has(text), "{text} is not there: {:?}", short.keys());
+    }
+}
+
 /// What shows of `whole` where `drawn` is all or the beginning of it, which says so by its end.
 fn shows(drawn: &str, whole: &str) -> bool {
     let kept = drawn.trim_end_matches('…');

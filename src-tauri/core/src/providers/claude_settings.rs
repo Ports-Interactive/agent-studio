@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use tokio::io::AsyncWriteExt;
 
+pub const NOT_SENT: &str = "Could not send Claude's next-reply settings or input.";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     model: String,
@@ -63,33 +65,23 @@ impl Update {
         })
     }
 
-    /// Send exactly one control at a time. Only send the prompt after all acks.
-    pub async fn advance(&mut self, process: &mut Process, prompt: &str) -> Result<bool, String> {
-        let payload = if let Some(request) = self.requests.pop_front() {
-            let id = format!("studio-settings-{}", uuid::Uuid::new_v4());
-            self.pending = Some(id.clone());
-            format!(
-                "{}\n",
-                json!({"type":"control_request", "request_id":id, "request":request})
-            )
-        } else {
+    /// Send exactly one control at a time. Whether all are acknowledged, and only then the prompt may go.
+    pub async fn advance(&mut self, process: &mut Process) -> Result<bool, String> {
+        let Some(request) = self.requests.pop_front() else {
             self.pending = None;
-            prompt.to_string()
-        };
-        process
-            .stdin
-            .write_all(payload.as_bytes())
-            .await
-            .map_err(|_| {
-                process.healthy = false;
-                "Could not send Claude's next-reply settings or input.".to_string()
-            })?;
-        if self.pending.is_none() {
             process.claude_settings = Some(self.desired.clone());
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+            return Ok(true);
+        };
+        let id = format!("studio-settings-{}", uuid::Uuid::new_v4());
+        self.pending = Some(id.clone());
+        let control = json!({"type":"control_request", "request_id":id, "request":request});
+        let control = format!("{control}\n");
+        let sent = process.stdin.write_all(control.as_bytes()).await;
+        sent.map_err(|_| {
+            process.healthy = false;
+            NOT_SENT
+        })?;
+        Ok(false)
     }
 
     pub fn acknowledge(&self, value: &Value, session_id: &str) -> Result<bool, String> {

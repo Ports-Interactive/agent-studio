@@ -141,9 +141,9 @@ fn check(own: &Check, now: Millis) -> El {
 fn more(of: &Of, pull: &Rc<Pull>, press: &Press, window: &mut Window, cx: &mut App) {
     let (of, pull) = (of.clone(), pull.clone());
     menu("pr", press).ends().label("This pull request").open(
-        move |_, _| {
+        move |_, cx| {
             let mut all: Vec<Child> = Vec::new();
-            if pull.is_open() {
+            if pull.is_open() && of.is_users(cx) {
                 let (id, own) = (of.id.clone(), pull.clone());
                 all.push(
                     item("Ask for a review")
@@ -157,6 +157,8 @@ fn more(of: &Of, pull: &Rc<Pull>, press: &Press, window: &mut Window, cx: &mut A
                         })
                         .into(),
                 );
+            }
+            if pull.is_open() {
                 let (id, own) = (of.id.clone(), pull.clone());
                 let name = if pull.draft {
                     "Ready for review"
@@ -327,7 +329,9 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
             .checks
             .iter()
             .find(|check| check.standing == Standing::Failed);
-        if let Some(failed) = failed {
+        // What GitHub does with it is the user's in any chat, and what its agent does in theirs alone.
+        let asks = of.is_users(cx);
+        if let Some(failed) = failed.filter(|_| asks) {
             let says = format!(
                 "The check “{}” of #{} failed. Mend it.",
                 failed.name, pull.number
@@ -338,7 +342,7 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
                     .key("pull/mend")
                     .press(move |_, _, cx| say(&id, &says, cx)),
             );
-        } else if pull.conflicts {
+        } else if pull.conflicts && asks {
             let says = format!(
                 "#{} conflicts with {}. Bring {} into it and settle the conflicts.",
                 pull.number, pull.into, pull.into

@@ -346,7 +346,7 @@ impl Pulls {
         let model = cx.model().clone();
         let own = cx.new(|cx: &mut Context<Self>| {
             cx.observe(&model.nav, |own, nav, cx| {
-                let shown = nav.read(cx).chat().cloned();
+                let shown = nav.read(cx).of_chat().cloned();
                 if own.shown != shown {
                     own.shown = shown;
                     own.look(cx);
@@ -379,7 +379,7 @@ impl Pulls {
         });
         cx.set_global(Shared(own.clone()));
         own.update(cx, |own, cx| {
-            own.shown = cx.model().nav.read(cx).chat().cloned();
+            own.shown = cx.model().nav.read(cx).of_chat().cloned();
             own.look(cx);
         });
         own

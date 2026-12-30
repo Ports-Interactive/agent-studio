@@ -6,19 +6,21 @@ use crate::{
     chat::{
         Of,
         days::clock,
+        face,
         notes::{first_event, open_chat},
+        open_agent,
         parts::Part,
         recall,
     },
     history,
     kit::{El, copy, el, ib, icon, print},
     look::{HasLook, arranged::Mine},
-    model::{HasModel, Image, Message, Row, Sender, Tool, Workspace, started},
+    model::{About, HasModel, Image, Message, Row, Sender, Tool, Workspace, started},
     sidebar,
     text::{Said, markdown, selectable},
     ui::made_of,
     viewers,
-    work::visual::Mark,
+    work::{visual::Mark, within},
 };
 use gpui_kit::{App, SharedString, Window};
 use serde_json::Value;
@@ -43,6 +45,20 @@ fn bubble(id: SharedString, text: &SharedString, images: &[Image], cx: &mut App)
         .children((!text.is_empty()).then(|| el("p").put(selectable(id, text.clone()))))
 }
 
+/// The sub-agent that what the user wrote is about, over their words, which they wrote on its page: a press
+/// leads there.
+fn about(of: &Of, about: &About, id: &str) -> El {
+    let (chat, agent) = (of.chat_id.clone(), about.id.clone());
+    let leads = el("button.link")
+        .key(of.key(format_args!("about/{id}")))
+        .child(format!("About {}", about.name))
+        .press(move |press, _, cx| {
+            let apart = press.event.modifiers().secondary(cx);
+            open_agent(&chat, &agent, apart, cx);
+        });
+    el("small.by").child(icon("bot", 13.)).child(leads)
+}
+
 /// What the user wrote.
 pub fn mine(of: &Of, cx: &App) -> Option<Leaf> {
     let message = of.read(cx)?;
@@ -52,6 +68,7 @@ pub fn mine(of: &Of, cx: &App) -> Option<Leaf> {
     let free = !of.read_only && !runs && !history::is_held(&of.chat_id, cx);
     let version = made_of((message.changes, free, cx.own().chat.mine));
     let (own, said) = (of.clone(), text.clone());
+    let of_one = message.about.clone();
     let row = leaf(
         of.key("mine"),
         version,
@@ -75,23 +92,27 @@ pub fn mine(of: &Of, cx: &App) -> Option<Leaf> {
                     .press(move |_, _, cx| history::rewind(&chat, Some(&message), cx))
             });
             let row = row.role("article").says(name);
-            row.child(words)
+            row.children(of_one.as_ref().map(|one| about(of, one, "mine")))
+                .child(words)
                 .child(el("span.mine-acts").child(copies).children(rewinds))
         },
     );
     Some(row.told_whole().says(move |_| Said::one(said.clone())))
 }
 
-/// What the user told the reply that runs, which stands between two parts of it.
+/// What the user told the reply that runs, which stands between two parts of it. To a sub-agent, which
+/// takes nothing else from them, it is a message as any.
 pub fn steered(of: &Of, part: &Part, cx: &App) -> Option<Leaf> {
     let message = of.read(cx)?;
     let steer = message.steering.get(part.steer?)?;
     let mut places = message.steering_places.iter();
     let place = places.find(|place| place.id == steer.id);
     let carried = place.and_then(|place| place.images.clone());
+    let of_one = place.and_then(|place| place.about.clone());
     let (text, id) = (steer.text.clone(), steer.id.clone());
     let at = part.since.as_ref().and_then(|at| clock(at));
-    let version = made_of((&text, &carried, &at, cx.own().chat.mine));
+    let steers = of.within(cx).is_none();
+    let version = made_of((&text, &carried, &at, &of_one, cx.own().chat.mine));
     let (own, said) = (of.clone(), text.clone());
     let row = leaf(
         of.key(format_args!("steer/{id}")),
@@ -102,17 +123,27 @@ pub fn steered(of: &Of, part: &Part, cx: &App) -> Option<Leaf> {
                 Some(ids) => images(&own, Some(ids), cx),
                 None => Vec::new(),
             };
+            let name = if steers {
+                "Steering message, you"
+            } else {
+                "You"
+            };
             let name = match &at {
-                Some(at) => format!("Steering message, you, {at}"),
-                None => "Steering message, you".into(),
+                Some(at) => format!("{name}, {at}"),
+                None => name.into(),
             };
             let words = own.key(format_args!("steer/{id}/words"));
-            let by = el("small.by")
-                .child(icon("ship-wheel", 13.))
-                .child("Steered");
+            let by = match &of_one {
+                Some(one) => Some(about(&own, one, &id)),
+                None => steers.then(|| {
+                    el("small.by")
+                        .child(icon("ship-wheel", 13.))
+                        .child("Steered")
+                }),
+            };
             row.role("group")
                 .says(name)
-                .child(by)
+                .children(by)
                 .child(bubble(words, &text, &images, cx))
         },
     );
@@ -124,6 +155,9 @@ pub fn steered(of: &Of, part: &Part, cx: &App) -> Option<Leaf> {
 pub fn others(of: &Of, cx: &App) -> Option<Option<Leaf>> {
     let message = of.read(cx)?;
     let text = SharedString::from(message.text());
+    if of.within(cx).is_some() {
+        return Some(Some(task(of, message, text, cx)));
+    }
     if message.sent_by.as_deref() == Some("limit") {
         let words = "Went on once the limit reset".into();
         return Some(Some(aside(of, message, "gauge", words)));
@@ -156,7 +190,7 @@ pub fn others(of: &Of, cx: &App) -> Option<Option<Leaf>> {
         return Some(Some(endings(of, message, ended)));
     }
     let workflow = message.sent_by.as_deref() == Some("workflow");
-    workflow.then(|| Some(update(of, message, text)))
+    workflow.then(|| Some(update(of, message, text, cx)))
 }
 
 /// The chat whose agent wrote a message, by its id where that is known, and what it was called: none for what its
@@ -282,6 +316,41 @@ pub fn sent(of: &Of, tool: &Tool, cx: &App) -> Option<Leaf> {
     Some(own.says(move |cx| vec![Said::markdown(&said, Default::default(), cx)]))
 }
 
+/// What the agent wrote to one of its sub-agents by the call `tool`, in the few words it summed that up in, for the
+/// rest stays out of every record: a press leads to that one's page. Nothing where the chat has none it names.
+pub fn told(of: &Of, tool: &Tool, cx: &App) -> Option<Leaf> {
+    let (agent, name) = within::told_one(of.chat.read(cx), tool)?;
+    let text = tool.detail.clone().unwrap_or_default();
+    let (id, said) = (of.key(format_args!("told/{}", tool.id)), text.clone());
+    let version = made_of((&text, &agent, &name));
+    let (chat, key) = (of.chat_id.clone(), id.clone());
+    let draw = move |row: El, _: &mut Window, cx: &mut App| {
+        let mark = face(&chat, &agent, cx).mark;
+        let leads = (chat.clone(), agent.clone());
+        let head = el("button.mail-from")
+            .key(SharedString::from(format!("{key}/open")))
+            .says(format!("To {name}"))
+            .child(el("small").child("To ").child(el("b").child(name.clone())))
+            .press(move |press, _, cx| {
+                let apart = press.event.modifiers().secondary(cx);
+                open_agent(&leads.0, &leads.1, apart, cx);
+            });
+        let words = (!text.is_empty()).then(|| {
+            let words = SharedString::from(format!("{key}/words"));
+            el("span").put(selectable(words, text.clone()))
+        });
+        row.class("out")
+            .child(icon(Mark::Message.icon(), 15.))
+            .child(el("span").child(head).children(words))
+            .children(mark.map(|mark| print(&mark, 17., None)))
+    };
+    let own = leaf(id, version, || el("div.mail"), draw);
+    Some(own.says(move |_| match said.is_empty() {
+        true => Vec::new(),
+        false => Said::one(said.clone()),
+    }))
+}
+
 /// The chat an agent wrote to: by its title or its id, or the beginning of that, as agents are told of
 /// them.
 pub fn addressed<'a>(named: &str, workspace: &'a Workspace) -> Option<&'a Row> {
@@ -338,6 +407,89 @@ fn letter(
     row.says(move |cx| vec![Said::markdown(&said, Default::default(), cx)])
 }
 
+/// How long a task can be to stand whole: more shows from its beginning until one asks for all of it.
+const WHOLE: usize = 420;
+const WHOLE_LINES: usize = 6;
+
+/// What the agent of its chat gave a sub-agent to do, or wrote to it as it woke that up again.
+fn task(of: &Of, message: &Message, text: SharedString, cx: &App) -> Leaf {
+    let first = of.chat.read(cx).messages.first();
+    let begins = first.is_some_and(|first| first.id == message.id);
+    let from = of.chat_id.clone();
+    let (page, key) = (of.page(cx), of.key("task"));
+    let long = text.len() > WHOLE || text.lines().count() > WHOLE_LINES;
+    let (within, name, said) = (page.clone(), key.clone(), text.clone());
+    // One that another sub-agent started has its task from that.
+    let by = message.senders.first().cloned();
+    let draw = move |row: El, _: &mut Window, cx: &mut App| {
+        let open = !long || recall::is_open(&page, &key, cx);
+        let title = match &by {
+            Some(by) => by.name.clone(),
+            None => title_of(&from, cx).unwrap_or("a chat that is gone".into()),
+        };
+        let (mark, says) = match begins {
+            true => ("bot", "Task from "),
+            false => (Mark::Received.icon(), "From "),
+        };
+        let print = match &by {
+            Some(by) => {
+                let mark = face(&from, &by.chat_id, cx).mark;
+                mark.map(|mark| print(&mark, 17., None))
+            }
+            None => print_of(&from, 17., cx),
+        };
+        let (chat, by) = (from.clone(), by.as_ref().map(|by| by.chat_id.clone()));
+        let link = el("button.link")
+            .key(SharedString::from(format!("{key}/open")))
+            .child(title.clone())
+            .press(move |_, _, cx| match &by {
+                Some(id) => open_agent(&chat, id, false, cx),
+                None => open_chat(chat.clone(), cx),
+            });
+        let words = match open {
+            true => {
+                let words = SharedString::from(format!("{key}/words"));
+                el("span.letter-text").put(selectable(words, text.clone()))
+            }
+            false => {
+                let short: Vec<&str> = text.split_whitespace().collect();
+                el("span.letter-text.is-cut").child(short.join(" "))
+            }
+        };
+        let more = long.then(|| {
+            let (page, key) = (page.clone(), key.clone());
+            el("button.quiet")
+                .key(SharedString::from(format!("{key}/more")))
+                .expanded(open)
+                .child(if open { "Show less" } else { "Show all of it" })
+                .press(move |_, _, cx| recall::set_open(&page, &key, !open, cx))
+        });
+        // The record of one that another sub-agent started may have no task.
+        let words = (!text.is_empty()).then_some(words);
+        let letter = el("span")
+            .child(el("small").child(says).child(link))
+            .children(words)
+            .children(more);
+        row.role("article")
+            .says(format!("{says}{title}"))
+            .child(icon(mark, 15.))
+            .child(letter)
+            .children(print)
+    };
+    let row = leaf(
+        of.key("sender"),
+        message.changes,
+        || el("div.mail.as-item.letter-in"),
+        draw,
+    );
+    row.says(
+        move |cx| match !long || recall::is_open(&within, &name, cx) {
+            true => Said::one(said.clone()),
+            false => Vec::new(),
+        },
+    )
+}
+
 /// Chats this chat's agent started that ended, whose replies it goes on with below.
 fn endings(of: &Of, message: &Message, ended: Vec<Sender>) -> Leaf {
     let key = of.key("ended");
@@ -374,12 +526,12 @@ fn endings(of: &Of, message: &Message, ended: Vec<Sender>) -> Leaf {
 }
 
 /// What a workflow wrote: what happened first, over all of it once opened.
-fn update(of: &Of, message: &Message, text: SharedString) -> Leaf {
+fn update(of: &Of, message: &Message, text: SharedString, cx: &App) -> Leaf {
     let first = SharedString::from(match first_event(&text) {
         first if first.is_empty() => "Update".into(),
         first => first,
     });
-    let (chat, key, said) = (of.chat_id.clone(), of.key("update"), text.clone());
+    let (chat, key, said) = (of.page(cx), of.key("update"), text.clone());
     let (within, name) = (chat.clone(), key.clone());
     let draw = move |row: El, _: &mut Window, cx: &mut App| {
         let open = recall::is_open(&chat, &key, cx);

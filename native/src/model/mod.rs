@@ -48,7 +48,7 @@ pub mod workspace;
 
 pub use accounts::Accounts;
 pub use background::Background;
-pub use chat::{Chat, Reading, Row, Said, Stamp, WorkingAgent, asks_the_user};
+pub use chat::{Chat, Reading, Row, Said, Stamp, Within, WorkingAgent, asks_the_user};
 pub use cli_updates::CliUpdates;
 pub use clis::Clis;
 pub use clock::Clock;

@@ -7,6 +7,7 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
+pub mod about;
 pub mod after_compaction;
 pub mod artifact_tool;
 pub mod background;
@@ -883,6 +884,9 @@ pub struct RunRequest {
     // A Codex chat's message that starts Codex's own review instead of a turn of its own.
     #[serde(default)]
     pub review: Option<codex_goals::Review>,
+    // The sub-agent its last message is about, which its user wrote on that one's page (`about`).
+    #[serde(default)]
+    pub about: Option<about::About>,
     pub messages: Vec<ChatMessage>,
 }
 #[derive(Clone, Deserialize)]
@@ -1198,12 +1202,24 @@ impl RunRequest {
         self.conversation_id.is_some()
             && (self.uses_codex_server() || self.uses_claude_visualizer())
     }
+    /// The message it answers, as its agent reads that.
+    fn asked(&self) -> String {
+        let last = self.messages.last();
+        let text = last.map(|m| m.text.as_str()).unwrap_or_default();
+        match &self.about {
+            Some(about) => about.told(text, &self.agent.provider),
+            None => text.into(),
+        }
+    }
     pub fn prompt(&self) -> String {
-        let messages: Vec<_> = self
+        let mut messages: Vec<_> = self
             .messages
             .iter()
             .map(|message| self.earlier_message(message))
             .collect();
+        if let (Some(last), true) = (messages.last_mut(), self.about.is_some()) {
+            last["text"] = self.asked().into();
+        }
         let context = serde_json::json!({ "agent_instructions": self.agent.instructions, "conversation": messages });
         format!("{}\n{context}", self.guidance())
     }
@@ -1446,6 +1462,7 @@ impl RunRequest {
         if !session.resumed {
             let mut history = self.clone();
             history.messages.pop();
+            history.about = None;
             Some(format!("{}\nThis is earlier context only. Answer the NEXT user message, not the history above.", history.prompt()))
         } else {
             let mut context = Vec::new();
@@ -1500,15 +1517,17 @@ impl RunRequest {
                 .unwrap_or_default();
         }
         if self.native_session.as_ref().is_some_and(|s| s.retry) {
-            format!("Continue the previous request after an interrupted or failed attempt. Inspect existing changes and results before taking further actions; do not blindly repeat completed side effects. The user's request was: {}", self.messages.last().map(|m| m.text.as_str()).unwrap_or_default())
+            format!("Continue the previous request after an interrupted or failed attempt. Inspect existing changes and results before taking further actions; do not blindly repeat completed side effects. The user's request was: {}", self.asked())
         } else {
-            self.messages
-                .last()
-                .map(|m| m.text.clone())
-                .unwrap_or_default()
+            self.asked()
         }
     }
     pub fn stdin_payload(&self) -> String {
+        self.payload(None)
+    }
+    /// What a reply hands its CLI: of a chat that has a session of its own with `told`, which its agent has yet to
+    /// hear, among what goes ahead of the message.
+    pub fn payload(&self, told: Option<&str>) -> String {
         if self.agent.provider == "claude" {
             if !self.tools_enabled() {
                 return format!(
@@ -1518,8 +1537,12 @@ impl RunRequest {
             }
             if self.native_session.is_some() {
                 let mut payload = String::new();
-                if let Some(context) = self.native_context() {
-                    let mut content = vec![serde_json::json!({"type":"text","text":context})];
+                // First, for an import knows by it that nobody typed this.
+                let context = self.native_context();
+                let context: Vec<_> = told.into_iter().chain(context.as_deref()).collect();
+                if !context.is_empty() {
+                    let mut content =
+                        vec![serde_json::json!({"type":"text","text":context.join("\n\n")})];
                     {
                         for (index, message) in self
                             .messages
@@ -1553,13 +1576,12 @@ impl RunRequest {
             // Only the current user submission is human input. History and app
             // instructions must not opt a new turn into ultracode accidentally.
             let mut history = self.clone();
+            history.about = None;
             // A request without messages, which `validate` refuses, makes an empty one rather
             // than ending the app, as the release build ends at any panic (2026-12-17).
-            let (text, images) = history
-                .messages
-                .pop()
-                .map(|current| (current.text, current.images))
-                .unwrap_or_default();
+            let text = self.asked();
+            let images = history.messages.pop();
+            let images = images.map(|current| current.images).unwrap_or_default();
             let mut content = vec![
                 serde_json::json!({"type":"text","text":format!("{}\nThis is earlier context only. Answer the NEXT user message, not the history above.", history.prompt())}),
             ];
@@ -2194,6 +2216,54 @@ mod tests {
             }
         }
     }
+    /// What a message is about a sub-agent of the chat stands ahead of its words in every way they reach an
+    /// agent, and nowhere in what the chat and its session are known by.
+    #[test]
+    fn whom_a_message_is_about_is_told_ahead_of_it() {
+        let about = about::About {
+            id: "claude:launch".into(),
+            name: "Read the tides".into(),
+            agent_id: Some("a1".into()),
+        };
+        let mut r = request();
+        r.messages = serde_json::from_value(serde_json::json!([
+            {"role": "user", "text": "Read them"},
+            {"role": "assistant", "text": "It read them."},
+            {"role": "user", "text": "/look at the ebb"},
+        ]))
+        .unwrap();
+        r.about = Some(about.clone());
+        let says = |text: &str| text.contains("(agent a1)") && text.contains("/look at the ebb");
+        assert!(says(&r.native_user_text()));
+        assert_eq!(r.messages[2].text, "/look at the ebb");
+        for provider in ["claude", "codex", "gemini"] {
+            r.agent.provider = provider.into();
+            let sent = r.stdin_payload();
+            assert!(says(&sent), "{provider}");
+            assert_eq!(sent.matches("(agent a1)").count(), 1, "{provider}");
+        }
+        // The words of a turn are the user's alone, apart from what came before them.
+        r.agent.provider = "claude".into();
+        let sent = r.stdin_payload();
+        let [context, asked] = sent.lines().collect::<Vec<_>>()[..] else {
+            panic!("two lines")
+        };
+        assert!(context.contains("Read them") && !context.contains("(agent a1)"));
+        assert!(asked.contains("(agent a1)"));
+        // Nor is it in what a session that begins anew hears of the chat until then.
+        let root = tempfile::tempdir().unwrap();
+        r.conversation_id = Some(uuid::Uuid::new_v4().to_string());
+        r.native_session = sessions::Session::prepare(root.path(), &r).unwrap();
+        let before = r.base_native_context().unwrap();
+        assert!(before.contains("Read them") && !before.contains("(agent a1)"));
+        // What takes over the process of its reply is about nobody.
+        assert!(crate::peer_replies::template(&r).about.is_none());
+        // It goes to the computer that runs the chat as every other field does.
+        let sent = serde_json::json!({"runId": r.run_id, "agent": {"provider": "claude", "model": "", "instructions": ""},
+            "messages": [{"role": "user", "text": "Go"}], "about": about});
+        let read: RunRequest = serde_json::from_value(sent).unwrap();
+        assert_eq!(read.about, Some(about));
+    }
     fn request() -> RunRequest {
         RunRequest {
             compact: false,
@@ -2222,6 +2292,7 @@ mod tests {
             take_over: None,
             goal: None,
             review: None,
+            about: None,
             agent: Agent {
                 fast_mode: None,
                 fallback_model: None,

@@ -300,7 +300,7 @@ pub async fn run(
             // A steer goes as a prompt of its own, which Antigravity takes into the running turn:
             // the prompt before it then answers at once, and this one carries the turn on.
             Some(delivery) = questions.steering.rx.recv(), if !cancelling && matches!(pending, Some((_, Step::Prompt))) => {
-                let text = delivery.input.text.clone();
+                let text = delivery.said("gemini");
                 match send(process, Step::Prompt, "session/prompt", json!({"sessionId":session,"prompt":[{"type":"text","text":text}]})).await {
                     Ok((id, _)) => steers.push_back((id, delivery)),
                     Err(error) => {

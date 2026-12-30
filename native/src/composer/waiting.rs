@@ -8,13 +8,15 @@ use super::{
     returned,
     send::{self, Post, tell},
     standing::Standing,
-    unshared,
+    talk, unshared,
     view::Composer,
 };
 use crate::{
+    chat,
     client::Told,
     model::{HasModel, settings::QueuedMessage, settings::list_of},
 };
+use agent_studio_core::reply_record::is_command;
 use gpui_kit::{AppContext as _, Context, SharedString, Window};
 use serde::Deserialize;
 use serde_json::json;
@@ -65,15 +67,21 @@ impl Composer {
         let Some(standing) = &self.standing else {
             return;
         };
+        // What is about a sub-agent comes back on that one's page.
+        let is_of = |queued: &QueuedMessage| match &standing.talk {
+            Some(talk) => talk::is_about(queued.about.as_ref(), talk),
+            None => queued.about.is_none(),
+        };
         let held = standing.queue.iter().filter(|queued| {
-            queued.held == Some(true)
+            is_of(queued)
+                && queued.held == Some(true)
                 && Some(&queued.from) == here.as_ref()
                 && !self.taking.contains(&queued.id)
                 && !unshared::is_going(&queued.id, cx)
         });
         let held: Vec<QueuedMessage> = held.cloned().collect();
         if !held.is_empty() {
-            self.take_back(held, window, cx);
+            self.take_back(held, false, window, cx);
         }
     }
 
@@ -87,7 +95,7 @@ impl Composer {
         item.held != Some(true)
             && item.skills.is_empty()
             && !self.is_steering()
-            && !item.text.trim_start().starts_with('/')
+            && !is_command(&item.text)
             && (plain || running.carries())
     }
 
@@ -100,7 +108,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.steering_queued = Some(item.id.clone());
-        self.take_back(vec![item], window, cx);
+        self.take_back(vec![item], true, window, cx);
     }
 
     /// Sends the message `back`, which left its queue, to the running reply of `chat`. Answers whether
@@ -124,6 +132,7 @@ impl Composer {
             text: back.text.clone(),
             images: back.images.clone(),
             mentions: back.mentions.clone(),
+            about: back.about.clone(),
             ..Post::default()
         };
         let answer = self.steers.send(&running, &post, cx);
@@ -132,18 +141,19 @@ impl Composer {
         cx.spawn_in(window, async move |composer, cx| {
             let answer = answer.await;
             let _ = composer.update_in(cx, |composer, _, cx| {
-                composer
-                    .steers
-                    .answered(&running.run.unwrap_or_default(), answer.is_ok());
+                let run = running.run.unwrap_or_default();
+                let about = back.about.as_ref();
+                composer.steers.answered(&run, about, answer.is_ok());
                 if let Err(error) = answer {
-                    // What the reply did not take is written on.
-                    let key = Key::chat(&chat);
+                    // What the reply did not take is written on, where that was.
+                    let key = talk::key_of(&chat, back.about.as_ref());
                     let content = composer.drafts.read(cx).content(&key);
                     let content = returned::ahead(&chat, content, back, cx);
                     let drafts = composer.drafts.clone();
                     drafts.update(cx, |drafts, cx| drafts.replace(&key, content, cx));
-                    if composer.standing.as_ref().is_some_and(|it| it.key == key) {
-                        composer.trouble = Some(error.into());
+                    match composer.standing.as_ref().is_some_and(|it| it.key == key) {
+                        true => composer.trouble = Some(error.into()),
+                        false => tell(error, cx),
                     }
                 }
                 composer.watch_stop(cx);
@@ -154,11 +164,13 @@ impl Composer {
         true
     }
 
-    /// Takes queued messages back into their chat's composer, ahead of its draft. Each is held
+    /// Takes queued messages back into the box they were written in, ahead of its draft: their chat's, or that of
+    /// the sub-agent they are about, which shows then where one asked for it (`by_hand`). Each is held
     /// first, so that no computer sends it meanwhile; one sent before its hold arrived stays sent.
     pub(super) fn take_back(
         &mut self,
         items: Vec<QueuedMessage>,
+        by_hand: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -211,7 +223,7 @@ impl Composer {
             }
             let _ = composer.update_in(cx, |composer, window, cx| {
                 composer.taking.retain(|id| !ids.contains(id));
-                composer.put_back(&chat, returning, unread, window, cx);
+                composer.put_back(&chat, returning, unread, by_hand, window, cx);
             });
         })
         .detach();
@@ -222,6 +234,7 @@ impl Composer {
         chat: &SharedString,
         returning: Vec<(SharedString, Returning)>,
         unread: usize,
+        by_hand: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -244,15 +257,15 @@ impl Composer {
             });
             return send::sync_now(cx);
         }
-        let several = back.len() > 1;
-        // Each goes ahead of what is there, so the oldest goes last and comes first.
-        let key = Key::chat(chat);
-        let mut content = self.drafts.read(cx).content(&key);
-        for (_, message) in back.into_iter().rev() {
-            content = returned::ahead(chat, content, message, cx);
+        let about = back[0].1.about.clone();
+        let key = talk::key_of(chat, about.as_ref());
+        let shows = self.standing.as_ref().is_some_and(|it| it.key == key);
+        let back = back.into_iter().map(|(_, message)| message).collect();
+        self.puts_back(chat, &key, back, unread, window, cx);
+        if let Some(about) = about.filter(|_| by_hand && !shows) {
+            chat::open_agent(chat, &about.id, false, cx);
+            self.focus(window, cx);
         }
-        self.drafts
-            .update(cx, |drafts, cx| drafts.replace(&key, content, cx));
         model.workspace.update(cx, |workspace, cx| {
             workspace.change_settings(
                 |raw| queue::remove(list_of(raw, "queuedMessages"), &ids),
@@ -260,15 +273,6 @@ impl Composer {
             );
         });
         send::sync_now(cx);
-        if self.standing.as_ref().is_none_or(|it| it.key != key) {
-            return;
-        }
-        self.trouble = (unread > 0).then(|| {
-            let images = if unread == 1 { "image" } else { "images" };
-            let messages = if several { "messages" } else { "message" };
-            format!("{unread} {images} of the queued {messages} could not be read.").into()
-        });
-        self.focus(window, cx);
     }
 
     /// The app says why a queued message waits although the reply before it is idle.

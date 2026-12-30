@@ -96,13 +96,11 @@ impl Shown {
         }
         if self.goes.as_ref().is_none_or(|goes| goes.place != *place) {
             let page = self.page(place, window, cx);
-            let chat = match place {
-                Place::Chat(id) => {
-                    let workspace = cx.model().workspace.clone();
-                    workspace.update(cx, |workspace, cx| workspace.hold(id, cx))
-                }
-                _ => None,
-            };
+            // A sub-agent's page is made of its chat.
+            let workspace = cx.model().workspace.clone();
+            let chat = place
+                .of_chat()
+                .and_then(|id| workspace.update(cx, |workspace, cx| workspace.hold(id, cx)));
             let late = cx.spawn(async move |shown, cx| {
                 cx.background_executor().timer(STANDS).await;
                 let _ = shown.update(cx, |shown: &mut Self, cx| {
@@ -126,7 +124,9 @@ impl Shown {
                 let is_read = |chat: &Entity<Chat>| chat.read(cx).reading != Reading::Reading;
                 chat.as_ref().is_none_or(is_read)
                     && !cx.model().nav.read(cx).awaits()
-                    && !chat.is_some_and(|chat| chat::awaits(&chat, cx))
+                    && !chat
+                        .filter(|_| goes.place.is_chat())
+                        .is_some_and(|chat| chat::awaits(&chat, cx))
             }
             _ => true,
         };
@@ -150,7 +150,9 @@ impl Shown {
             return Some(page.clone());
         }
         Some(match place {
-            Place::NewChat | Place::Chat(_) | Place::Workflow(_) => return None,
+            Place::NewChat | Place::Chat(_) | Place::Agent { .. } | Place::Workflow(_) => {
+                return None;
+            }
             Place::Now => now::page(window, cx),
             Place::Settings => settings::page(window, cx),
             Place::Usage => usage::page(window, cx),
@@ -188,6 +190,7 @@ impl Shown {
             Place::Workflow(id) => workflows::name(id, cx),
             Place::Screen { id, .. } => screens::title(id, cx),
             Place::Result { chat, id } => panel::result_name(chat, id, cx),
+            Place::Agent { chat, id } => chat::name_of(chat, id, cx),
         }
     }
 
@@ -247,7 +250,7 @@ impl Shown {
         let look = cx.look();
         // The two stand in one workspace, which fades in as the window comes to it. From one to the
         // other, and to another of each, they open in place.
-        if matches!(place, Place::NewChat | Place::Chat(_) | Place::Workflow(_)) {
+        if place.has_box() || matches!(place, Place::Workflow(_)) {
             let shown = entering(&"workspace".into(), look.duration, window, cx);
             return faded(page, shown).reaching(px(24.)).into_any_element();
         }

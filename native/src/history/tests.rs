@@ -396,6 +396,27 @@ fn a_computer_of_an_earlier_release_takes_back_all_of_them(cx: &mut TestAppConte
     });
 }
 
+/// It may turn out only then to be a chat that a workflow's run started.
+#[gpui_kit::test]
+fn nothing_is_taken_back_in_a_chat_of_a_run(cx: &mut TestAppContext) {
+    let staged = staged(edited(), cx);
+    staged.answers("undo_files", |asked| {
+        Ok(json!({ "files": ["a.rs"], "undone": asked["commit"], "parts": [part("a.rs", [false, false])] }))
+    });
+    let cx = stage_over(cx);
+    open_undo(cx);
+    cx.update(|_, cx| {
+        let flows = cx.model().flows.clone();
+        flows.update(cx, |flows, cx| flows.own(&chat(), cx));
+    });
+    settle(cx);
+    click("undo-files/confirm", cx);
+    assert_eq!(staged.asked("undo_files").len(), 1, "it was only looked at");
+    let read = crate::testing::reads(cx);
+    let says = |line: &String| line.contains("A workflow works in this chat");
+    assert!(read.iter().any(says), "{read:#?}");
+}
+
 #[gpui_kit::test]
 fn the_edits_of_the_whole_chat_are_taken_back_together(cx: &mut TestAppContext) {
     let staged = staged(edited(), cx);

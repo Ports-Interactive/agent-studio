@@ -12,7 +12,7 @@ fn chat(cx: &App) -> Option<&Row> {
         return None;
     }
     let model = cx.model();
-    let id = model.nav.read(cx).chat()?;
+    let id = model.nav.read(cx).of_chat()?;
     model.workspace.read(cx).row(id)
 }
 

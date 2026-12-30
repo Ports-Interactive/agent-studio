@@ -169,33 +169,27 @@ fn a_sub_agent_opens_from_what_the_chat_started(cx: &mut TestAppContext) {
     // The first words of what it found, without its marks.
     desk.is_seen("Gaps in the wind, Two harbours have no wind at night., 9 min");
     desk.is_seen("The page on a phone, Failed, 10 min");
-    desk.click("crew/agent:two:gaps");
-    let (tab, at) = desk.at();
-    assert_eq!((tab, at), (Tab::Work, Some(At::of("agent", "two/gaps"))));
-    for text in [
-        "Gaps in the wind",
-        "Haiku",
-        "Find the harbours without wind.",
-    ] {
-        desk.is_seen(text);
-    }
-    desk.is_told("a sub-agent");
-    desk.click("panel/back");
-    assert_eq!(desk.at().1, None);
+    desk.click("crew/agent:gaps");
+    let place = desk
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).place().clone());
+    let (chat, id) = ("first".into(), "gaps".into());
+    assert_eq!(place, Place::Agent { chat, id });
+    // The panel stays its chat's, and marks the one that shows.
+    desk.is_seen("Gaps in the wind, Two harbours have no wind at night., 9 min");
+    desk.is_told("the work of the chat of a sub-agent that shows");
 }
 
-/// A command left running, or a sub-agent, is ended alone.
+/// A command left running is ended alone.
 #[gpui_kit::test]
 fn one_thing_that_goes_on_is_ended_alone(cx: &mut TestAppContext) {
     let serves = json!({ "type": "activity", "text": "", "tool": {
         "id": "claude:serve", "name": "Bash", "category": "tool", "revision": 1, "status": "running",
         "background": true, "detail": "Preview server", "startMs": 0, "elapsedMs": 4000 } });
-    let agents = json!([{ "id": "gaps", "name": "Gaps in the wind", "status": "running",
-        "task": "Find the harbours without wind.", "startMs": 1000 }]);
     let running = reply(
         "one",
         json!({ "status": "running", "durationMs": null,
-        "blocks": [serves, holder(agents, "running")] }),
+        "blocks": [serves] }),
     );
     let mut desk = open(json!([running]), cx);
     let asked = |desk: &Desk| -> Vec<Value> {
@@ -208,10 +202,6 @@ fn one_thing_that_goes_on_is_ended_alone(cx: &mut TestAppContext) {
     desk.click("aside/claude:serve/stop");
     assert_eq!(asked(&desk), ["claude:serve"]);
     assert_eq!(told_now(desk.cx).as_deref(), Some("It no longer runs."));
-    desk.click("crew/agent:one:gaps");
-    desk.is_told("a sub-agent that runs");
-    desk.click("one/subagent/gaps/stop");
-    assert_eq!(asked(&desk), ["claude:serve", "gaps"]);
 }
 
 /// A workflow of Claude Code's own stands among them, and opens with its phases and agents.
@@ -265,7 +255,7 @@ fn what_finished_is_found_among_many(cx: &mut TestAppContext) {
     let mut desk = open(messages, cx);
     let shown = |desk: &mut Desk| {
         (0..9)
-            .filter(|at| desk.is_shown(&format!("crew/agent:one:a{at}")))
+            .filter(|at| desk.is_shown(&format!("crew/agent:a{at}")))
             .count()
     };
     assert_eq!(shown(&mut desk), 4);
@@ -375,6 +365,17 @@ fn edits_are_undone_and_a_pull_request_asked_for(cx: &mut TestAppContext) {
                 .any(|line| line.ends_with("Undo edits"))
         );
     }
+}
+
+/// What a chat that a workflow's run started changed is there to be read, and not to be undone.
+#[gpui_kit::test]
+fn what_a_run_started_changed_is_read_and_not_undone(cx: &mut TestAppContext) {
+    let mut desk = open(worked(), cx);
+    desk.click("tab/Changes");
+    assert!(desk.is_shown("changes/undo") && desk.is_shown("changes/pull"));
+    desk.is_of_a_run("first");
+    assert!(!desk.is_shown("changes/undo") && !desk.is_shown("changes/pull"));
+    assert!(desk.is_shown("file/src/wind.ts") && desk.is_shown("file/src/wind.ts/whole"));
 }
 
 /// A file whole, with what the chat changed in it, and the map of the project.

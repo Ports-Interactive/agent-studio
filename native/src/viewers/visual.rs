@@ -65,7 +65,7 @@ pub fn piece(of: &Of, id: &str, cx: &mut App) -> Option<Piece> {
     );
     shown.update(cx, |shown, cx| shown.follow(&visual, cx));
     let height = shown.read(cx).page.read(cx).height();
-    let code = recall::is_open(&of.chat_id, &wrote(&key), cx);
+    let code = recall::is_open(&of.page(cx), &wrote(&key), cx);
     let version = crate::ui::made_of((height.as_f32().to_bits(), visual.revision, code));
     let (of, id, source) = (of.clone(), key.clone(), visual.source.clone());
     let piece = Piece::new(key, version, move |window, cx| {
@@ -102,8 +102,9 @@ fn draw(
             .says(format!("{name}: {title}"))
     };
     let restarts = page.clone();
+    let within = of.page(cx);
     let turn = |open: bool| {
-        let (chat, key) = (of.chat_id.clone(), wrote(id));
+        let (chat, key) = (within.clone(), wrote(id));
         move |cx: &mut App| recall::set_open(&chat, &key, open, cx)
     };
     let (shuts, turns) = (turn(false), turn(!code));

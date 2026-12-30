@@ -1650,6 +1650,7 @@ async fn agent_finishing_during_the_last_message(stop: bool) -> Reported {
             if ended.load(Ordering::Relaxed) && line.contains("\"subtype\":\"init\"") {
                 begun.fetch_add(1, Ordering::Relaxed);
             }
+            false
         })
     };
     let mut process = crate::pool::Process::new_observed(
@@ -1819,6 +1820,7 @@ async fn installed_claude_runs_the_commands_of_a_turn_it_starts_between_replies(
             if parked.load(Ordering::Relaxed) {
                 seen.lock().unwrap().push(line.to_owned());
             }
+            false
         })
     };
     let mut process = crate::pool::Process::new_observed(
@@ -4048,6 +4050,130 @@ async fn installed_claude_records_what_its_sub_agents_run_on() {
         "{inherited}"
     );
     assert_eq!(inherited["reasoning"], "high", "{inherited}");
+}
+
+/// What the user writes to a sub-agent at work reaches it, a picture too, and changes what it does; its record
+/// says where it read each; and the agent that started it, which reads a report that does otherwise than
+/// it asked, knows why. One it waits for, and one in the background, whose report begins a turn.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_sub_agents_read_what_their_user_writes() {
+    use crate::background_work::{tells, Registry, Watch};
+    for background in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::App::headless(&root.path().join("data"));
+        app.manage(Registry::default());
+        let runtime = root.path().join("chat-runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let text = format!("Call the Agent tool once, with subagent_type general-purpose, description 'Counter', run_in_background {background}, and exactly this prompt: Run the Bash command `sleep 2; echo N` for N = 1 to 6, one call at a time, never two in one message. End with a report of one line: the numbers you saw. Once its report is there, tell me in one or two sentences what it did, and whether it did what you had asked of it.");
+        let conversation = uuid::Uuid::new_v4().to_string();
+        let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","reasoning":"medium","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+        request.conversation_id = Some(conversation.clone());
+        request.native_session =
+            crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+        let exe = crate::providers::resolve("claude").await.unwrap();
+        let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+            .await
+            .unwrap();
+        let watch = Watch::new(&conversation, Box::new(|_| {}));
+        app.state::<Registry>().register(&watch);
+        let mut process = crate::pool::Process::new_observed(
+            exe,
+            command.spawn().unwrap(),
+            "real-told-sub-agent-test".into(),
+            request.native_session.as_ref().unwrap().id().to_string(),
+            crate::background_work::observer(None, Some(watch.clone())),
+        )
+        .unwrap();
+        process.background = Some(watch);
+        let broker = crate::reservations::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        broker.run_started(&request.run_id, &conversation);
+        let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |event| {
+            let _ = tx.send(event);
+            Ok(())
+        });
+        let mut questions = Questions::default()
+            .open(&request.run_id, None, channel.clone())
+            .unwrap();
+        questions.pc = Some(crate::reservations::tools::Session::new(
+            broker.clone(),
+            &conversation,
+            &request.run_id,
+        ));
+        // A red square, which only a look at the picture can name.
+        let picture = base64::engine::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsAtx/ZMZxgi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKqxUDxqh7TUQAAAABJRU5ErkJggg==",
+        )
+        .unwrap();
+        let store = crate::chat_images::root(&app).unwrap();
+        let stored = crate::chat_images::store(&store, &picture).unwrap();
+        let image = json!({"id":uuid::Uuid::new_v4(),"name":"square.png","mediaType":"image/png","hash":stored.hash,"bytes":stored.bytes});
+        let words = |text: &str, images: serde_json::Value| {
+            let words = json!({"id":uuid::Uuid::new_v4(),"text":text,"images":images});
+            serde_json::from_value::<tells::Words>(words).unwrap()
+        };
+        let (mut last, mut chats) = (json!({}), vec![]);
+        let (sent, conversation) = (std::cell::Cell::new(0), conversation.as_str());
+        let user = async {
+            while let Some(event) = received.recv().await {
+                if let RunEvent::Text { text } = &event {
+                    chats.push(text.clone());
+                }
+                let RunEvent::Tool { tool } = event else {
+                    continue;
+                };
+                let record = serde_json::to_value(&*tool).unwrap();
+                if record["category"] == "agent" {
+                    last = record["agents"][0].clone();
+                    continue;
+                }
+                let own = last["id"]
+                    .as_str()
+                    .filter(|_| !record["parentId"].is_null());
+                if let (Some(id), "running", 0) = (own, tool.status.as_str(), sent.get()) {
+                    sent.set(1);
+                    let words = words("Stop after the number 3: skip 4, 5 and 6. And name the color of the square in this picture in your report.", json!([image]));
+                    tells::tell(&app, conversation, id, words).await.unwrap();
+                }
+            }
+        };
+        let turn = async {
+            let result = stream_turn(
+                &mut process,
+                &request,
+                Some(&channel),
+                CancellationToken::new(),
+                Some(&mut questions),
+                false,
+            )
+            .await;
+            drop((channel, questions));
+            result
+        };
+        let both = async { tokio::join!(turn, user) };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(300), both)
+            .await
+            .expect("Installed CLI test timed out");
+        process.kill().await;
+        let (status, answer) = result.expect("Installed CLI failed");
+        assert_eq!(status, "complete");
+        eprintln!("In the background: {background}\n{last:#}\nIts chat: {answer}");
+        let told = &last["told"][0];
+        assert!(
+            told["after"].as_u64().is_some_and(|after| after > 0),
+            "{last}"
+        );
+        let report = last["result"].as_str().unwrap().to_lowercase();
+        assert!(report.contains("red"), "{report}");
+        assert!(!answer.is_empty());
+    }
 }
 
 /// A sub-agent that the reply's sub-agent started keeps its report as its result, not the text

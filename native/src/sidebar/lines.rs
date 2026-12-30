@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     look::arranged::{Arranged, Density, Group as By, Past},
-    model::{Row, cut_off, started},
+    model::{Row, WorkingAgent, cut_off, started},
 };
 use gpui_kit::SharedString;
 use std::{
@@ -54,7 +54,8 @@ pub enum Line {
     },
     /// A workflow of the Workflow mode, by its place there.
     Workflow(usize),
-    /// A sub-agent at work for the chat above, and the reply that runs it.
+    /// A sub-agent at work for the chat above, or the one of it that shows on its page, and the reply that
+    /// ran it.
     Agent {
         chat: SharedString,
         message: SharedString,
@@ -316,6 +317,8 @@ pub struct Laid<'a> {
     /// Whether the sub-agents of chats, and the chats of runs, are listed under rows.
     pub agents: bool,
     pub runs: bool,
+    /// The sub-agents a chat's row lists: those at work, and the one that shows on its page.
+    pub theirs: &'a dyn Fn(&Row) -> Vec<WorkingAgent>,
     /// The chat on screen, and those that go on though their reply ended: a Monitor of theirs, or a
     /// chat they started, works still.
     pub open: Option<&'a str>,
@@ -343,10 +346,11 @@ impl Laid<'_> {
         };
         if self.agents {
             let voice = board.compared.voice(row, self.find, self.now);
-            lines.extend(voice.agents().iter().map(|agent| Line::Agent {
+            let agents = (self.theirs)(voice).into_iter();
+            lines.extend(agents.map(|agent| Line::Agent {
                 chat: id.clone(),
-                message: agent.message.clone(),
-                agent: agent.id.clone(),
+                message: agent.message,
+                agent: agent.id,
             }));
         }
         let started = board.under.rows.get(id).into_iter().flatten();

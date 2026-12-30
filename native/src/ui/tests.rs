@@ -4,17 +4,32 @@ use crate::{
     kit,
     look::colors::Rgb,
     testing::{
-        Stage, button, choose_all, click, focused, keys, place, reads, settle, stage, told, wheel,
+        Stage, button, choose_all, click, focused, keys, place, places, reads, settle, stage, told,
+        wheel,
     },
 };
 use gpui_kit::{
-    AnyView, AppContext, Context, Entity, InteractiveElement, Modifiers, MouseButton,
-    ParentElement, Render, Role, ScrollHandle, TestAppContext, VisualTestContext, accesskit,
-    base::input::InputState, div, point,
+    AnyView, AppContext, Bounds, Context, Entity, InteractiveElement, Modifiers, MouseButton,
+    ParentElement, Pixels, Render, Role, ScrollHandle, TestAppContext, VisualTestContext,
+    accesskit, base::input::InputState, div, point,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 type Said = Rc<RefCell<Vec<String>>>;
+
+/// What the hint that shows says, and where.
+fn hint(cx: &mut VisualTestContext) -> Option<(String, Bounds<Pixels>)> {
+    let (name, at) = places("hint/", cx).pop()?;
+    Some((name.trim_start_matches("hint/").to_owned(), at))
+}
+
+/// Rests the pointer on `name` for so many milliseconds.
+fn rests_on(name: &str, for_ms: u64, cx: &mut VisualTestContext) {
+    let at = place(name, cx).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(for_ms));
+    cx.run_until_parked();
+}
 
 #[gpui_kit::test]
 fn a_hint_comes_once_the_pointer_rests(cx: &mut TestAppContext) {
@@ -22,17 +37,51 @@ fn a_hint_comes_once_the_pointer_rests(cx: &mut TestAppContext) {
         let gear = div().id("gear").size(px(30.)).hint("Settings");
         measured("gear", gear).into_any_element()
     });
-    let rest = |name: &str, for_ms: u64, cx: &mut gpui_kit::VisualTestContext| {
-        let at = place(name, cx).unwrap().center();
-        cx.simulate_mouse_move(at, None, Modifiers::default());
-        cx.executor().advance_clock(Duration::from_millis(for_ms));
-        cx.run_until_parked();
-        place("hint", cx)
-    };
-    assert!(rest("gear", 300, cx).is_none(), "not as it passes by");
-    let hint = rest("gear", 300, cx).expect("its name");
+    rests_on("gear", 300, cx);
+    assert!(hint(cx).is_none(), "not as it passes by");
+    rests_on("gear", 300, cx);
+    let (says, at) = hint(cx).expect("its name");
     let gear = place("gear", cx).unwrap();
-    assert!(hint.top() > gear.center().y + px(16.), "below the pointer");
+    assert_eq!(says, "Settings");
+    assert!(at.top() > gear.center().y + px(16.), "below the pointer");
+}
+
+/// The button that sends becomes the one that stops under a pointer that rests on it: with the old word
+/// beside it, a press would do what nobody asked for.
+#[gpui_kit::test]
+fn a_hint_says_what_its_button_does_by_now(cx: &mut TestAppContext) {
+    let title = Shared::new(Some("Send"));
+    let shown = title.clone();
+    let (view, cx) = stage(cx, move |_, cx| {
+        let button = |name: &'static str| kit::el("button.ib").key(name).press(|_, _, _| {});
+        let sends = shown.get().into_iter().fold(button("send"), kit::El::title);
+        let other = button("other").title("Images");
+        let row = kit::el("div").child(sends).child(other);
+        kit::page(cx).child(row).into_any_element()
+    });
+    let now = |words, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| title.set(&view, words, cx));
+        cx.run_until_parked();
+    };
+    let says = |cx: &mut VisualTestContext| hint(cx).map(|(says, _)| says);
+    // It changes between the pointer's coming and the hint.
+    rests_on("send", 300, cx);
+    now(Some("Stop"), cx);
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(says(cx).as_deref(), Some("Stop"));
+    // It changes while the hint shows.
+    now(Some("Steers the reply"), cx);
+    assert_eq!(says(cx).as_deref(), Some("Steers the reply"));
+    // What another button says stays its own.
+    rests_on("other", 600, cx);
+    now(Some("Send"), cx);
+    assert_eq!(says(cx).as_deref(), Some("Images"));
+    // One that says nothing anymore has none.
+    rests_on("send", 600, cx);
+    assert_eq!(says(cx).as_deref(), Some("Send"));
+    now(None, cx);
+    assert_eq!(says(cx), None);
 }
 
 /// Its words stand on one line while they have room, and break only once they are wider than a hint gets.
@@ -49,11 +98,8 @@ fn a_hint_is_as_wide_as_its_words(cx: &mut TestAppContext) {
     });
     let mut hints = Vec::new();
     for name in ["short", "long"] {
-        let at = place(name, cx).unwrap().center();
-        cx.simulate_mouse_move(at, None, Modifiers::default());
-        cx.executor().advance_clock(Duration::from_millis(700));
-        cx.run_until_parked();
-        hints.push(place("hint", cx).expect(name).size);
+        rests_on(name, 700, cx);
+        hints.push(hint(cx).expect(name).1.size);
         cx.simulate_mouse_move(point(px(880.), px(680.)), None, Modifiers::default());
         cx.run_until_parked();
     }

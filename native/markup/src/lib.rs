@@ -31,5 +31,5 @@ pub use el::{Child, El, el, el_of, stands_as, svg};
 pub use names::Name;
 pub use page::{Faces, Page, Placed, around, room, standing};
 pub use paint::clipped;
-pub use press::{Hooks, Press, stays_out_of_view};
+pub use press::{Hooks, Press, Title, stays_out_of_view};
 pub use value::{Own, color};

@@ -26,10 +26,10 @@ mod words;
 
 pub use afloat::afloat;
 pub use agent_studio_markup::{
-    Child, Computed, El, Hooks, Ink, Press, around, el, el_of, standing, stands_as, svg,
+    Child, Computed, El, Hooks, Ink, Press, Title, around, el, el_of, standing, stands_as, svg,
 };
 pub use dialog::{Dialog, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
-pub use drawings::{folder_icon, has_icon, icon, print};
+pub use drawings::{Sign, folder_icon, has_icon, icon, print, signed};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{grip, grip_held};
 pub use kept::{
@@ -55,7 +55,7 @@ use crate::{
     look::{HasLook, Mode},
     ui,
 };
-use gpui_kit::{App, Bounds, ElementId, Pixels, SharedString};
+use gpui_kit::{App, Bounds, ElementId, Pixels};
 
 /// The window's outermost element, whose attributes say how it is arranged: rules of the sheets go by
 /// those.
@@ -101,7 +101,7 @@ pub fn init(cx: &mut App) {
         }
     }
     cx.set_global(Hooks {
-        title: |text: SharedString, _, cx| ui::hint_view(text, cx),
+        title: |title: Title, _, cx| ui::hint_view(title, cx),
         into_view: ui::has_the_keyboard,
         lies,
     });

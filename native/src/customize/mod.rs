@@ -75,7 +75,7 @@ pub fn choose(id: &str, cx: &mut App) {
     let fit = parts::fit();
     let nav = model.nav.read(cx);
     match id {
-        "header" | "messages" | "composer" | "panel" if nav.chat().is_none() => {
+        "header" | "messages" | "composer" | "panel" if nav.of_chat().is_none() => {
             let behind = nav.behind().clone();
             let chat = match behind {
                 Place::Chat(_) => Some(behind),
@@ -92,7 +92,7 @@ pub fn choose(id: &str, cx: &mut App) {
         }
         _ => {}
     }
-    let chat = model.nav.read(cx).chat().cloned();
+    let chat = model.nav.read(cx).of_chat().cloned();
     let hidden = cx.own().side.kind == SideKind::Hidden;
     model.frame.update(cx, |frame, cx| {
         let of_list = matches!(id, "sidebar" | "row" | "footer");

@@ -417,7 +417,22 @@ impl Row {
 
     /// Whether two rows tell a list the same, whichever copies of the chat they were read from.
     pub fn is_like(&self, other: &Self) -> bool {
-        let alike = |a: &Arc<Message>, b: &Arc<Message>| same(&without_work(a), &without_work(b));
+        self.is_alike(other, without_work)
+    }
+
+    /// The same, but for the answers of replies that still write them, which no list tells.
+    pub fn is_no_news_to(&self, other: &Self) -> bool {
+        self.is_alike(other, |message| match message.is_running() {
+            true => Message {
+                blocks: Vec::new(),
+                ..without_work(message)
+            },
+            false => without_work(message),
+        })
+    }
+
+    fn is_alike(&self, other: &Self, of: impl Fn(&Message) -> Message) -> bool {
+        let alike = |a: &Arc<Message>, b: &Arc<Message>| same(&of(a), &of(b));
         let either = |a: &Option<Arc<Message>>, b: &Option<Arc<Message>>| {
             a.is_some() == b.is_some() && a.iter().zip(b).all(|(a, b)| alike(a, b))
         };
@@ -557,9 +572,29 @@ pub enum Reading {
     Failed(SharedString),
 }
 
+/// Whose conversation a chat is that is a sub-agent's (`work::within`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Within {
+    /// The chat it works for.
+    pub chat: SharedString,
+    /// Its id among the sub-agents of that chat's replies.
+    pub agent: SharedString,
+}
+
+impl Within {
+    /// What its conversation is called among the chats the window shows.
+    pub fn id(&self) -> SharedString {
+        format!("{}/{}", self.chat, self.agent).into()
+    }
+}
+
 /// A chat held whole.
 #[derive(Debug, Default)]
 pub struct Chat {
+    /// None for a chat of its own.
+    pub within: Option<Within>,
+    /// How the replies of a sub-agent's conversation came out that did not come to their end, by each.
+    pub ended: HashMap<SharedString, &'static str>,
     raw: Map<String, Value>,
     head: Arc<Head>,
     pub messages: Vec<Message>,
@@ -594,6 +629,46 @@ impl Chat {
             head: row.head.clone(),
             ..Self::default()
         }
+    }
+
+    /// The conversation of a sub-agent of `of`, called `name`, with no message yet: it works where that chat
+    /// does.
+    pub fn within(of: &Chat, within: Within, name: SharedString) -> Self {
+        let head = Head {
+            id: within.id(),
+            title: name,
+            settings: of.settings.clone(),
+            location: of.location.clone(),
+            ..Head::default()
+        };
+        Self {
+            within: Some(within),
+            head: Arc::new(head),
+            ..Self::default()
+        }
+    }
+
+    /// The chat it is, or whose sub-agent it is of: what the workspace knows it by.
+    pub fn owner(&self) -> &SharedString {
+        self.within.as_ref().map_or(&self.id, |own| &own.chat)
+    }
+
+    /// Takes what a sub-agent's conversation came to, and what it is called.
+    pub fn goes_on(
+        &mut self,
+        name: SharedString,
+        messages: Vec<Message>,
+        ended: HashMap<SharedString, &'static str>,
+        reading: Reading,
+    ) {
+        if self.title != name {
+            let head = Head {
+                title: name,
+                ..(*self.head).clone()
+            };
+            self.head = Arc::new(head);
+        }
+        (self.messages, self.ended, self.reading) = (messages, ended, reading);
     }
 
     /// Takes the copy `saved`. Of a reply `live` says this window follows, it keeps its own: every
@@ -996,6 +1071,7 @@ fn without_work(message: &Message) -> Message {
         elicitations: message.elicitations.clone(),
         steering: Vec::new(),
         steering_places: Vec::new(),
+        about: message.about.clone(),
         compact: message.compact,
         compactions: message.compactions.clone(),
         file_changes: None,

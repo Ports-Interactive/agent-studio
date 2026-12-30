@@ -700,6 +700,7 @@ async fn a_heartbeat_tells_of_the_accounts_the_replies_and_the_monitors() {
         (&says["queues"], &says["repositories"]),
         (&json!(true), &json!(true))
     );
+    assert_eq!(says["subAgents"], true);
     assert_eq!(says["start"], crate::session::started().id.as_str());
     assert!(says.get("monitoring").is_none());
     assert_eq!(says["connections"], json!([]), "no account was checked yet");
@@ -733,7 +734,7 @@ async fn a_heartbeat_tells_of_the_accounts_the_replies_and_the_monitors() {
     };
     scene.sees("read", read).await;
     // A chat a Monitor keeps at work is told at once, and once it does no more.
-    let watch = crate::background_work::watch(&app, CHAT);
+    let watch = crate::background_work::watch(&app, CHAT, "session");
     let sent = scene.sends(CHAT, "Watch the build").await;
     let played = plays(&mut scene).await;
     let monitor: crate::protocol::activity::ToolActivity =

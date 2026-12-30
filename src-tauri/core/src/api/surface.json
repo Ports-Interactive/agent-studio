@@ -121,6 +121,8 @@
     "stop_waiting_command",
     "store_chat_image",
     "store_tool_output_model_views",
+    "take_back_told",
+    "tell_sub_agent",
     "undo_files",
     "unsynced_chats",
     "upload_chat_images",

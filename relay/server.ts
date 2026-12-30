@@ -25,7 +25,7 @@ import { worksForStarter } from '../src/lib/started-chats.ts';
 import { MonitorReports } from '../src/lib/monitored-chats.ts';
 import { answerSchema } from '../src/lib/questions.ts';
 import { elicitationInputSchema } from '../src/lib/elicitations.ts';
-import { steeringMessageSchema } from '../src/lib/steering.ts';
+import { steeringMessageSchema, toldSchema } from '../src/lib/steering.ts';
 import { mcpRequestSchema } from '../src/lib/mcp.ts';
 import { pluginRequestSchema } from '../src/lib/plugins.ts';
 import { mentionRequestSchema } from '../src/lib/mentions.ts';
@@ -200,6 +200,8 @@ const jobInput = z
       'steer',
       'release',
       'stopWork',
+      'tellAgent',
+      'untellAgent',
       'goOn',
       'screens',
       'repository',
@@ -270,6 +272,34 @@ const jobInput = z
         .safeParse(job.args).success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid stop request' });
+    // What its user writes to a sub-agent of a chat there while it works, and takes back unread.
+    if (
+      job.method === 'tellAgent' &&
+      !z
+        .object({
+          conversationId: uuid,
+          connectionId: uuid,
+          agent: z.string().min(1),
+          words: toldSchema,
+        })
+        .strict()
+        .safeParse(job.args).success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid message to a sub-agent' });
+    if (
+      job.method === 'untellAgent' &&
+      !z
+        .object({
+          conversationId: uuid,
+          connectionId: uuid,
+          runId: uuid,
+          agent: z.string().min(1),
+          id: uuid,
+        })
+        .strict()
+        .safeParse(job.args).success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid message to a sub-agent' });
     // Chats a stop cut off, each with the settings its user chose for it, what they answer to what it had
     // asked (src/lib/cut-off.ts), and whether it goes on with the chat that `started` it.
     if (
@@ -474,6 +504,8 @@ const presenceInput = z.object({
   queues: z.literal(true).optional(),
   // It answers other devices about its folders' git repositories (src/lib/chat-worktrees.ts).
   repositories: z.literal(true).optional(),
+  // It takes what a user writes to a sub-agent of its chats (src-tauri/core/src/background_work/tells.rs).
+  subAgents: z.literal(true).optional(),
   // The chats its Monitors keep at work (src/lib/monitored-chats.ts), and the start of its app,
   // with which those of an earlier one ended.
   monitoring: z.array(uuid).optional(),
@@ -1221,6 +1253,7 @@ export function createRelay({
               value.features?.length ||
               value.queues ||
               value.repositories ||
+              value.subAgents ||
               value.monitoring?.length ||
               value.hangs)
           ) {

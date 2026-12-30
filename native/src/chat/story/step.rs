@@ -123,7 +123,7 @@ impl Told {
             _ => described,
         });
         let why = why.flatten().or_else(|| looks::purpose(&tool).cloned());
-        let waits = outcome::waits(&tool, lane.standing(message, cx));
+        let waits = outcome::waits(&tool, message.status);
         let score = (sort == Sort::Test).then(|| super::came::score(lane, message, &tool, cx));
         let ran = sort.runs() && !outcome.aside();
         Some(Self {

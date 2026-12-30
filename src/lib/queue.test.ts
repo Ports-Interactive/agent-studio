@@ -234,6 +234,13 @@ describe('message queue', () => {
     ).toEqual(['theirs', 'three', 'two']);
     // A side without the list predates queued messages and removes nothing.
     expect(mergeQueued(base, local, undefined)).toBe(local);
+    // Whom one is about stays, though the page that saved the other copy knew nothing of that.
+    const about = { id: 'gaps', name: '/root/gaps' };
+    const [asked] = local;
+    const told = [{ ...asked, about }];
+    expect(sameQueued(told, [asked])).toBe(false);
+    expect(mergeQueued([], told, [asked])).toEqual(told);
+    expect(mergeQueued([], [asked], told)).toEqual(told);
     expect(mergeQueued(base, undefined, remote)).toBe(remote);
     expect(mergeQueued(undefined, [one], [two])!.map((m) => m.text)).toEqual(['one', 'two']);
     expect(sameQueued(base, [...base].reverse())).toBe(true);

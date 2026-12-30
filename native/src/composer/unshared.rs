@@ -39,8 +39,8 @@ impl Global for Following {}
 enum Step {
     Wait,
     Send(Box<QueuedMessage>),
-    /// The reply they waited for did not complete, or they name things of another account: they come
-    /// back to the composer once the chat is open.
+    /// The reply they waited for did not complete, or they name things of another account or are for a
+    /// sub-agent, which such a computer knows nothing of: they come back to the composer once the chat is open.
     Hold(Vec<SharedString>),
 }
 
@@ -103,7 +103,8 @@ fn step(row: &Row, waiting: Vec<QueuedMessage>) -> Step {
     }
     let connection = &row.settings.connection_id;
     let (fit, misfit): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|queued| {
-        queued.mentions.is_empty() || queued.mention_connection_id == *connection
+        let known = queued.mentions.is_empty() || queued.mention_connection_id == *connection;
+        known && queued.about.is_none()
     });
     if !misfit.is_empty() {
         return Step::Hold(ids(&misfit));

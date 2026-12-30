@@ -624,6 +624,7 @@
     carriedSubagents,
     findSubagent,
     replyTools,
+    toldSubagents,
     workingSubagents,
     type WorkingSubagent,
   } from '$lib/subagents';
@@ -9600,6 +9601,12 @@
     const peer = presence.find((p) => p.environmentId === host);
     return !!peer && !peer.queues;
   }
+  /** Whether the app that runs a chat knows what is about one of its sub-agents (`Message.about`). */
+  function knowsSubAgents(conversation: Conversation) {
+    const host = chatHost(conversation);
+    if (!host || (desktop() && host === installation?.id)) return true;
+    return !!presence.find((p) => p.environmentId === host)?.subAgents;
+  }
   /**
    * Whether this computer's app sends what a chat waits to send (src-tauri/core/src/sends.rs), which
    * leaves this window only what goes to another computer.
@@ -9990,13 +9997,19 @@
     const images = compactRequest ? [] : attachedImages;
     const skills = command?.skills;
     const mentions = command?.mentions;
+    const asked = retry ? active?.messages.findLast((m) => m.role === 'user') : undefined;
+    // One about a sub-agent goes where that is understood: an app from before would hand it to the chat's
+    // own agent as if it were for that.
+    if (asked?.about && active && !knowsSubAgents(active)) {
+      notice = `Update Agent Studio on ${computerNameOf(chatHost(active))} to write to its sub-agents.`;
+      return;
+    }
     // A goal or review a Codex chat asked for goes again on Retry, as the command its message is.
-    const retried =
-      retry && active?.settings.provider === 'codex'
-        ? (active.messages.findLast((m) => m.role === 'user')?.blocks.find(
-            (b) => b.type === 'markdown',
-          )?.text ?? '')
-        : '';
+    // One about a sub-agent is for that one, whatever it begins with.
+    const again = active?.settings.provider === 'codex' ? asked : undefined;
+    const retried = again?.about
+      ? ''
+      : (again?.blocks.find((b) => b.type === 'markdown')?.text ?? '');
     const goalOf = (value: ReturnType<typeof goalCommand>) =>
       value && !('error' in value) ? value : undefined;
     const goal = command?.goal ?? (retried ? goalOf(goalCommand(retried)) : undefined);
@@ -10126,9 +10139,9 @@
     endRewind(conversation);
     if (retry && conversation.messages.at(-1)?.role === 'assistant') {
       const attempt = conversation.messages.at(-1)!;
-      if (attempt.steering?.length || attempt.interim?.length) {
+      if (attempt.steering?.length || attempt.interim?.length || toldSubagents(attempt)) {
         // Preserve the attempt and its accepted inputs for portable history, or what it already
-        // told the user.
+        // told the user, or was told for a sub-agent.
         const again = crypto.randomUUID();
         unsentMessages.add(again);
         conversation.messages.push({
@@ -10255,7 +10268,7 @@
   }
   function addUserMessage(
     conversation: Conversation,
-    input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions'> & {
+    input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions' | 'about'> & {
       images: StoredImage[];
       sentBy?: Message['sentBy'];
       senders?: Sender[];
@@ -10366,7 +10379,7 @@
     return false;
   }
   function userMessage(
-    input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions'> & {
+    input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions' | 'about'> & {
       images: StoredImage[];
       sentBy?: Message['sentBy'];
       senders?: Sender[];
@@ -10380,6 +10393,7 @@
       ...(input.senders?.length ? { senders: input.senders } : {}),
       ...(input.skills?.length ? { skills: input.skills } : {}),
       ...(input.mentions?.length ? { mentions: input.mentions } : {}),
+      ...(input.about ? { about: input.about } : {}),
       blocks: [
         {
           type: 'markdown',
@@ -10517,6 +10531,9 @@
         );
     // The reply this message follows, ahead of the placeholder of this one.
     const lastReply = lastReplyOf(conversation);
+    // The sub-agent it is about, which its text leaves to the request to say.
+    const answers = takeOver?.user ?? conversation.messages.findLast((m) => m.role === 'user');
+    const about = compact ? undefined : ($state.snapshot(answers?.about) as Message['about']);
     const rewound = rewoundSends.delete(conversation.id);
     const assistantId = resume?.id ?? crypto.randomUUID();
     const responseSettings = structuredClone(
@@ -10681,6 +10698,7 @@
                 ...(codexText.trim() ? { codexInstructions: codexText } : {}),
                 ...(options.goal ? { goal: options.goal } : {}),
                 ...(options.review ? { review: options.review } : {}),
+                ...(about ? { about } : {}),
                 messages: history,
                 conversationId: conversation.id,
                 historyRevision: conversation.historyRevision,

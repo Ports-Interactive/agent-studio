@@ -102,10 +102,14 @@ impl Watch {
         }
     }
 
-    /// The CLI's task behind the call `id`: of a background command, a Monitor or a sub-agent.
+    /// The CLI's task behind the call `id`: of a background command, a Monitor or a sub-agent. A sub-agent
+    /// that was woken up again is known by its task's own id, for that runs under another call by then.
     fn task_of(&self, id: &str) -> Option<String> {
         let call = id.strip_prefix("claude:").unwrap_or(id);
         let state = self.state.lock().ok()?;
+        if state.tasks.contains_key(id) {
+            return Some(id.to_owned());
+        }
         let mut tasks = state.tasks.iter();
         tasks
             .find(|(_, own)| *own == call)
@@ -191,6 +195,17 @@ mod tests {
         let (ended, ()) = tokio::join!(watch.end("reviewer", &pool), reply);
         assert_eq!(ended, Err(GONE.into()));
         assert_eq!(watch.end("claude:other", &pool).await, Err(GONE.into()));
+        // Woken up again it runs under another call, and its own id still names it.
+        let line = json!({"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"message","task_type":"local_agent"});
+        watch.observe(&line.to_string());
+        let reply = async {
+            let line = watch.asked().await;
+            assert!(line.contains("\"a1\""), "{line}");
+            watch.observe(&answer(&line, "success"));
+        };
+        let (ended, ()) = tokio::join!(watch.end("a1", &pool), reply);
+        assert_eq!(ended, Ok(()));
+        assert_eq!(watch.end("reviewer", &pool).await, Err(GONE.into()));
     }
 
     #[tokio::test(start_paused = true)]

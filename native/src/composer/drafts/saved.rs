@@ -19,7 +19,7 @@ const LATEST: i64 = (1 << 53) - 1;
 /// How much of a new chat's first line names it.
 const TITLE: usize = 120;
 
-/// What a draft belongs to: a chat, or a new one that has no message yet.
+/// What a draft belongs to: a chat, a sub-agent of one, or a new chat that has no message yet.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Key(SharedString);
 
@@ -28,13 +28,18 @@ impl Key {
         Self(format!("chat:{id}").into())
     }
 
+    /// That of the sub-agent `id` of the chat `chat`, which this device alone keeps.
+    pub fn agent(chat: &str, id: &str) -> Self {
+        Self(format!("agent:{chat}/{id}").into())
+    }
+
     pub fn scratch(id: &str) -> Self {
         Self(format!("scratch:{id}").into())
     }
 
     /// One as it was saved. `folder:` and `computer:` are the new-chat drafts of earlier releases.
     pub fn read(text: &str) -> Option<Self> {
-        let kinds = ["chat:", "scratch:", "folder:", "computer:"];
+        let kinds = ["chat:", "agent:", "scratch:", "folder:", "computer:"];
         let known = kinds.iter().any(|kind| text.starts_with(kind));
         known.then(|| Self(text.to_owned().into()))
     }
@@ -45,6 +50,16 @@ impl Key {
 
     pub fn chat_id(&self) -> Option<&str> {
         self.0.strip_prefix("chat:")
+    }
+
+    /// The chat and the sub-agent of it whose it is.
+    pub fn of_agent(&self) -> Option<(&str, &str)> {
+        self.0.strip_prefix("agent:")?.split_once('/')
+    }
+
+    /// The chat it is of, whether of its own box or that of a sub-agent of it.
+    pub fn of_chat(&self) -> Option<&str> {
+        self.chat_id().or_else(|| Some(self.of_agent()?.0))
     }
 
     pub fn scratch_id(&self) -> Option<&str> {

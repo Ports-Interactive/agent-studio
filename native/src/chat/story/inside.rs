@@ -88,7 +88,6 @@ impl Holds {
             facts.push(("Waited for earlier calls".into(), waited.into()));
         }
         let parent = tool.parent_id.as_ref().filter(|parent| !parent.is_empty());
-        let parent = parent.filter(|parent| Some(*parent) != lane.agent.as_ref());
         if let Some(parent) = parent {
             let found = subagents::find(message, parent);
             let name = found.map_or("sub-agent".into(), |found| found.agent.name.clone());

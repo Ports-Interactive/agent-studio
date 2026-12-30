@@ -146,6 +146,7 @@ const sameMessage = (a: QueuedMessage | undefined, b: QueuedMessage | undefined)
     a.id === b.id &&
     a.conversationId === b.conversationId &&
     a.at === b.at &&
+    a.about?.id === b.about?.id &&
     !!a.held === !!b.held);
 /** Whether two lists hold the same queued messages, whatever their order. */
 export function sameQueued(a: readonly QueuedMessage[] = [], b: readonly QueuedMessage[] = []) {
@@ -157,7 +158,8 @@ export function sameQueued(a: readonly QueuedMessage[] = [], b: readonly QueuedM
 /**
  * Keeps each side's changes since the shared base: messages either side queued, and those either
  * side sent or took back, which stay gone whatever the other did to them meanwhile. A message
- * either side held stays held. A side without the list predates queued messages (an older relay
+ * either side held stays held, and one either side knows to be about a sub-agent stays about
+ * that, which a page from before drops. A side without the list predates queued messages (an older relay
  * or app drops them), so its absence removes nothing.
  */
 export function mergeQueued(
@@ -177,7 +179,12 @@ export function mergeQueued(
     // Gone from a side that had it: sent there, or taken back.
     if ((!left || !right) && original.has(id)) continue;
     const message = left ?? right!;
-    merged.push(left?.held || right?.held ? { ...message, held: true } : message);
+    const held = left?.held || right?.held;
+    const about = message.about ?? right?.about;
+    const same = !held && about === message.about;
+    merged.push(
+      same ? message : { ...message, ...(held ? { held } : {}), ...(about ? { about } : {}) },
+    );
   }
   return stored(merged);
 }

@@ -52,7 +52,7 @@ fn written(key: impl Into<ElementId>, found: Found) -> El {
 
 /// Opens the page `id` of a reply beside the chat the window shows.
 fn open_page(id: &SharedString, cx: &mut App) {
-    let Some(chat) = cx.model().nav.read(cx).chat().cloned() else {
+    let Some(chat) = cx.model().nav.read(cx).of_chat().cloned() else {
         return;
     };
     let Some(messages) = held(&chat, cx) else {

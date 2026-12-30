@@ -312,9 +312,10 @@ pub struct Lay {
 /// stands its graph, with the settings of a step at the right.
 fn shows_made(cx: &App) -> bool {
     let model = cx.model();
-    let chat = model.nav.read(cx).chat_on_screen();
+    let place = model.nav.read(cx).on_screen();
+    let chat = place.of_chat();
     chat.is_some_and(|chat| {
-        model.flows.read(cx).shown_in(chat).is_none() && panels::shows_made(chat, cx)
+        crate::workflows::made_at(place, cx).is_none() && panels::shows_made(chat, cx)
     })
 }
 
@@ -386,7 +387,7 @@ pub fn most_side(fit: Fit) -> f32 {
 pub fn page_wide(window: &Window, cx: &App) -> f32 {
     let lay = lay(window, cx);
     let model = cx.model();
-    let chat = model.nav.read(cx).chat().cloned();
+    let chat = model.nav.read(cx).of_chat().cloned();
     let fit = Fit::of(window);
     let with_panel =
         chat.is_some_and(|chat| !fit.slim() && model.frame.read(cx).shows_panel(&chat, fit, cx));
@@ -434,7 +435,10 @@ pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
     let Place::Chat(chat) = place.clone() else {
         return;
     };
-    model.nav.update(cx, |nav, cx| nav.go_for(place, cx));
+    // It stands beside the page of a sub-agent as beside the chat itself.
+    if model.nav.read(cx).of_chat() != Some(&chat) {
+        model.nav.update(cx, |nav, cx| nav.go_for(place, cx));
+    }
     model.frame.update(cx, |frame, cx| {
         frame.change_panel(&chat, |panel| *panel = Panel::led_to(&chat, tab, at), cx);
         frame.sheet = true;
@@ -447,7 +451,7 @@ pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
 /// Opens or closes the side panel of the chat that shows.
 pub fn toggle_panel(window: &Window, cx: &mut App) {
     let model = cx.model().clone();
-    let Some(chat) = model.nav.read(cx).chat().cloned() else {
+    let Some(chat) = model.nav.read(cx).of_chat().cloned() else {
         return;
     };
     let fit = Fit::of(window);
@@ -499,9 +503,9 @@ pub fn open_again(cx: &mut App) {
             let rows = workspace.read(cx).rows();
             rows.map(|row| row.id.clone()).collect()
         };
-        let there = |place: &Place| match place {
-            Place::Chat(id) => chats.contains(id),
-            _ => true,
+        let there = |place: &Place| match place.of_chat() {
+            Some(chat) => chats.contains(chat),
+            None => true,
         };
         nav.read_tabs(&before?, there, cx)
     });
@@ -519,7 +523,7 @@ pub fn open_again(cx: &mut App) {
         Start::New => Place::NewChat,
         Start::Now => Place::Now,
     };
-    let writes = stays.is_none() && matches!(to, Place::Chat(_) | Place::NewChat);
+    let writes = stays.is_none() && to.has_box();
     model.nav.update(cx, |nav, cx| nav.go(to, cx));
     if writes {
         composer::focus(cx);

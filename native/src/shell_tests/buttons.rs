@@ -336,14 +336,28 @@ const STARTED: &str = "started";
 /// So wide that all a head can have stands in it, with some to spare.
 const WHOLE: f32 = 2400.;
 
-fn started() -> Value {
+/// A chat another one started, which works for that or stands `apart` from it, and a sub-agent of the other.
+fn started(apart: bool) -> Value {
+    let mut by = json!({ "chatId": "first", "runId": "first-run" });
+    if apart {
+        by["apart"] = true.into();
+    }
     let more = json!({ "worktree": { "branch": "wind", "folder": "C:\\worktrees\\atlas" },
-        "startedBy": { "chatId": "first", "runId": "first-run" } });
-    let chats = vec![
-        chat("first", "12:00", json!({})),
-        chat(STARTED, "13:00", more),
-    ];
+        "startedBy": by });
+    let mut first = chat("first", "12:00", json!({}));
+    first["messages"][1]["blocks"] = json!([{ "type": "activity", "text": "", "tool": {
+        "id": "claude:agents", "name": "Sub-agents", "category": "agent", "revision": 1,
+        "status": "complete", "agents": [{ "id": "maps", "name": "Old maps", "status": "complete",
+            "task": "Look at the maps.", "result": "They are old.", "startMs": 10 }] } }]);
+    let chats = vec![first, chat(STARTED, "13:00", more)];
     chats_of(chats, json!({}))
+}
+
+fn sub_agent() -> Place {
+    Place::Agent {
+        chat: "first".into(),
+        id: "maps".into(),
+    }
 }
 
 /// The system takes a press on a control for one on the bar that moves the window wherever that shows through, and
@@ -368,7 +382,7 @@ fn no_control_of_a_chat_is_taken_for_the_bar_that_moves_the_window(cx: &mut Test
     if cfg!(target_os = "macos") {
         return;
     }
-    let (_, cx) = open(started(), Place::Chat(STARTED.into()), cx);
+    let (_, cx) = open(started(true), Place::Chat(STARTED.into()), cx);
     // As wide as all that a head can have needs, and as narrow as a phone, where a button leads back to the list.
     takes_no_other(WHOLE, cx);
     takes_no_other(560., cx);
@@ -436,25 +450,61 @@ fn no_control_of_a_page_is_taken_for_the_bar_that_moves_the_window() {
     assert!(place("screen/more", cx).is_some(), "no screen shows");
 }
 
+/// Whether the other button of the mouse opens the menu of a head at `at`.
+fn menu_at(at: Point<Pixels>, cx: &mut VisualTestContext) -> bool {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    settle(cx);
+    // What was pressed can be customized from that menu, and not from the one of the button "…".
+    let opened = reads(cx)
+        .iter()
+        .any(|line| line == "MenuItem Customize this");
+    keys("escape", cx);
+    opened
+}
+
+/// The head of a sub-agent does as that of a chat, and so does that of a chat that works for another. The line under
+/// it, which says whose they are, is no part of the bar.
+#[gpui_kit::test]
+fn the_head_of_what_works_for_a_chat_is_one_as_any_other(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let (_, cx) = open(started(false), Place::Chat(STARTED.into()), cx);
+    for place_of in [Place::Chat(STARTED.into()), sub_agent()] {
+        cx.update(|_, cx| super::go(place_of.clone(), cx));
+        settle(cx);
+        for wide in [WHOLE, 560.] {
+            takes_no_other(wide, cx);
+            let line = place("chat/whose", cx).expect("whose it is");
+            for at in [line.center(), place("whose/back", cx).unwrap().center()] {
+                assert_eq!(area(at, cx), None, "{at:?} of {line:?}, {wide} wide");
+            }
+        }
+    }
+    cx.simulate_resize(size(px(1900.), px(900.)));
+    settle(cx);
+    let [project, more] = ["project", "more"].map(|name| place(name, cx).expect(name));
+    let free = point((project.right() + more.left()) / 2., more.center().y);
+    assert_eq!(area(free, cx), Some(WindowControlArea::Drag), "{free:?}");
+    for at in [
+        free,
+        project.center(),
+        more.center(),
+        place("side-panel", cx).unwrap().center(),
+    ] {
+        assert!(menu_at(at, cx), "{at:?} has no menu");
+    }
+}
+
 /// What is free of the head of a chat moves the window, and the other button of the mouse opens the menu of the chat
 /// on all of it, whatever it is pressed on.
 #[gpui_kit::test]
 fn the_head_of_a_chat_moves_the_window_and_has_its_menu_everywhere(cx: &mut TestAppContext) {
-    let (_, cx) = open(started(), Place::Chat(STARTED.into()), cx);
+    let (_, cx) = open(started(true), Place::Chat(STARTED.into()), cx);
     cx.simulate_resize(size(px(1900.), px(900.)));
     settle(cx);
-    let menu_at = |at: Point<Pixels>, cx: &mut VisualTestContext| {
-        cx.simulate_mouse_move(at, None, Modifiers::default());
-        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
-        settle(cx);
-        // What was pressed can be customized from that menu, and not from the one of the button "…".
-        let opened = reads(cx)
-            .iter()
-            .any(|line| line == "MenuItem Customize this");
-        keys("escape", cx);
-        opened
-    };
     let [by, first] = ["of-chat", "archive"].map(|name| place(name, cx).expect(name));
     let free = point((by.right() + first.left()) / 2., first.center().y);
     assert_eq!(area(free, cx), Some(WindowControlArea::Drag), "{free:?}");

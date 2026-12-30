@@ -20,7 +20,7 @@ fn counter() -> Beside {
     }
 }
 
-/// A reply that made a page, a visual and a file, after one that had two sub-agents work.
+/// A reply that made a page, a visual and a file.
 fn made() -> Value {
     let file = json!({ "index": 0, "name": "notes.md", "mediaType": "text/markdown", "bytes": 12 });
     let one = json!({
@@ -29,9 +29,7 @@ fn made() -> Value {
         "laterSentFiles": [{ "id": "notes", "revision": 1, "runId": "run-one", "toolId": "call",
             "files": [file] }],
     });
-    let mut messages = reader::agents();
-    messages.as_array_mut().unwrap().push(reply("one", one));
-    messages
+    json!([reply("one", one)])
 }
 
 /// The edge of an artifact makes that wider alone, and the edge of the panel all else in it.
@@ -106,8 +104,6 @@ fn what_tells_of_a_chat_is_as_wide_as_its_tabs(cx: &mut TestAppContext) {
         window.opens(what.clone());
         assert_eq!(wide(&mut window), 700., "{what:?}");
     }
-    window.opens(reader::agent("reader"));
-    assert_eq!(wide(&mut window), 420., "a sub-agent");
     window.click("panel/back");
     for tab in ["Work", "Changes", "Context", "Results", "Details"] {
         window.click(&format!("tab/{tab}"));

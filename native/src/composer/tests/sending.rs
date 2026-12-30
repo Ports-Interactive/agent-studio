@@ -281,6 +281,11 @@ fn a_reply_another_computer_runs_is_told_through_it(cx: &mut TestAppContext) {
 /// A chat the laptop answers, whose app knows no shared queue, with a message queued here behind that
 /// reply and one queued on a phone.
 fn behind_an_older_app(cx: &mut TestAppContext) -> Stand<'_> {
+    behind_an_older_app_with(|_| {}, cx)
+}
+
+/// The same, whose queue is as `change` leaves it.
+fn behind_an_older_app_with(change: impl FnOnce(&mut Value), cx: &mut TestAppContext) -> Stand<'_> {
     let mut workspace = with_laptop(vec![
         on_laptop("away", json!({ "status": "running" })),
         chat("open", "Here", codex(), json!({})),
@@ -295,6 +300,7 @@ fn behind_an_older_app(cx: &mut TestAppContext) -> Stand<'_> {
         queued("mine", HERE, "2026-12-22T09:00:02.000Z"),
         queued("next", HERE, "2026-12-22T09:00:03.000Z"),
     ]);
+    change(&mut workspace["queuedMessages"]);
     workspace["answers"]["relay_resume"] = "https://relay.example".into();
     workspace["answers"]["relay_sync"] = json!({ "left": 0 });
     // Its reply is nothing this computer runs.
@@ -380,6 +386,25 @@ fn what_waits_for_a_reply_an_older_computer_stopped_comes_back(cx: &mut TestAppC
     );
     stand.chat("away");
     assert_eq!(stand.text(), "From mine\n\nFrom next");
+}
+
+/// Such a computer knows no sub-agents either: its chat's agent would take what is about one for its own.
+#[gpui_kit::test]
+fn what_is_about_a_sub_agent_goes_to_no_older_computer(cx: &mut TestAppContext) {
+    let about = json!({ "id": "rocks", "name": "Rocks" });
+    let mut stand = behind_an_older_app_with(
+        |queue| {
+            queue[1]["about"] = about;
+        },
+        cx,
+    );
+    ends_away(&mut stand, "complete");
+    assert_eq!(texts(&stand), ["From next"]);
+    let queue = stand.app.settings()["queuedMessages"].clone();
+    assert_eq!(
+        (&queue[1]["id"], &queue[1]["held"]),
+        (&json!("mine"), &json!(true))
+    );
 }
 
 #[gpui_kit::test]
@@ -575,6 +600,39 @@ fn a_reply_that_was_stopped_is_tried_again(cx: &mut TestAppContext) {
     // One that took a steer stays, and what goes says so.
     retry(&mut stand, TWO);
     assert!(stand.last_text().contains("including my steering"));
+}
+
+/// What its user wrote to a sub-agent is in the reply alone, which stays for that; and what they wrote for one is no
+/// command, whatever it begins with.
+#[gpui_kit::test]
+fn what_was_for_a_sub_agent_outlives_trying_again(cx: &mut TestAppContext) {
+    let told = json!([{ "id": "t", "text": "Skip the tests" }]);
+    let agents = json!([{ "id": "wind", "name": "Wind", "status": "cancelled", "told": told }]);
+    let crew = json!({ "id": "claude:agents", "name": "Sub-agents", "category": "agent", "revision": 1,
+        "status": "cancelled", "agents": agents });
+    let stopped = json!({ "status": "cancelled", "blocks": [{ "type": "activity", "text": "", "tool": crew }] });
+    let mut commands = chat(TWO, "Asked", codex(), json!({ "status": "cancelled" }));
+    commands["messages"][0]["blocks"][0]["text"] = "/goal clear".into();
+    commands["messages"][0]["about"] = json!({ "id": "gaps", "name": "/root/gaps" });
+    let chats = vec![chat(ONE, "Told", claude(), stopped), commands];
+    let stand = open(workspace(chats), at(ONE), cx);
+    let mut retry = |id: &str| {
+        let id = SharedString::from(id.to_owned());
+        stand.cx.update(|_, cx| composer::retry(&id, cx));
+        settle(stand.cx);
+        stand.sent().last().cloned().unwrap()
+    };
+    let sent = retry(ONE);
+    let says = sent["message"]["blocks"][0]["text"].as_str().unwrap();
+    assert!(
+        says.starts_with("Continue the previous request. "),
+        "{says}"
+    );
+    let sent = retry(TWO);
+    assert_eq!((sent.get("goal"), sent.get("message")), (None, None));
+    let kept = stand.app.chat(ONE).unwrap();
+    let left = &kept["messages"][1]["blocks"][0]["tool"]["agents"][0]["told"][0]["text"];
+    assert_eq!(*left, "Skip the tests");
 }
 
 /// The window over failed chats of which the last two, `one` and `two`, are as the lists have them: it holds the few

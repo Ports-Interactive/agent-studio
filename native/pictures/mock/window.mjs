@@ -150,6 +150,15 @@ const mine = () => {
   const own = kind('mine'), images = [0, 1].map((at) => ({ id: `own ${at}`, name: `${at}.png`, mediaType: 'image/png', data: picture(five.toolId, at + 2).data }));
   return { conversations: [...world.conversations, { ...own, messages: own.messages.map((one) => (one.role === 'user' ? { ...one, images } : one)) }] };
 };
+/** The sample world, whose chat at work has `more` on the record of its sub-agent `name`. */
+const toldTo = (name, more) => ({
+  conversations: world.conversations.map((one) => {
+    const has = (tool) => ({ ...tool, agents: tool.agents.map((own) => (own.name === name ? { ...own, ...more } : own)) });
+    const reached = (message) => ({ ...message, blocks: message.blocks.map((block) => (block.tool?.agents?.length ? { ...block, tool: has(block.tool) } : block)) });
+    return one.id === chat('tide') ? { ...one, messages: one.messages.map(reached) } : one;
+  }),
+});
+const about = (name) => ({ id: helper(name), name, agentId: `${helper(name)}-task` });
 /** The chat whose reply runs, once that ended, with `more` in place of what the reply has. */
 const ended = (more = {}) =>
   world.conversations.map((one) => {
@@ -172,6 +181,8 @@ const MORE = {
   mine: mine(),
   runs: { comparisons: [comparison] },
   queue: { queuedMessages: [waits('q1', 'Then do the same for the phone'), waits('q2', 'And tell me what it cost')] },
+  agenttold: toldTo('Gaps in the wind', { told: [{ id: 'read', text: 'Only from May on.', after: 0, said: 2 }, { id: 'waits', text: 'Leave out the hours before sunrise.' }] }),
+  agentwith: { queuedMessages: [{ ...waits('q1', 'Does that hold at spring tide?'), about: about('Heights against the table') }] },
   images: { conversations: pictured(['before', 'after', 'novo', 'farol', 'noon']) },
 };
 /** The reply that is at work on a command. */
@@ -238,6 +249,20 @@ const large = (name, of, tool, at = 0) => [world.names.kinds[of], ['click', `${n
 /** More chats in tabs of their own than have room above the page. */
 const tabs = ['week', 'map', 'forecast', 'icon', 'offline', 'last', 'export', 'readings', 'radio', 'photos'];
 const many = [...tabs.map((name) => ['middle', `chat:${chat(name)}`]), ['click', `chat:${chat('forecast')}`], ['away']];
+/** The page of a sub-agent. */
+const agent = (name) => `agent:${chat('tide')}/${helper(name)}`;
+MORE.agentqueue = MORE.agentwith;
+/** The chat whose reply runs, as its user wrote to a sub-agent through it and its agent passed that on. */
+MORE.agentpassed = {
+  conversations: world.conversations.map((one) => {
+    if (one.id !== chat('tide')) return one;
+    const own = one.messages.at(-1), of = about('Heights against the table');
+    const steering = [{ id: 'asks', text: 'Does that hold at spring tide?', runId: own.runId, sequence: 1 }];
+    const steeringPlaces = [{ id: 'asks', after: own.blocks.filter((block) => block.type !== 'markdown').length, at: world.now, about: of }];
+    const passes = { type: 'activity', text: '', tool: { id: 'claude:passes', revision: 1, category: 'tool', name: 'Message agent', operation: 'sendMessage', status: 'complete', detail: 'Compare at spring tide too', facts: [{ label: 'Sub-agent', value: of.name }], sources: [], agents: [] } };
+    return { ...one, messages: [...one.messages.slice(0, -1), { ...own, steering, steeringPlaces, blocks: [...own.blocks, passes] }] };
+  }),
+};
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   document: large('document', 'files', 'sent-plan'),
@@ -386,7 +411,17 @@ const PLACES = {
   replies: [chat('tide'), ['click', 'tile/time'], ['click', 'time/replies']],
   'tile-context': [chat('tide'), ['click', 'tile/context']],
   'tile-limits': [chat('tide'), ['click', 'tile/limits']],
-  agent: [chat('tide'), ['click', `crew/agent:${replies.at(-1).id}:${helper('Gaps in the wind')}`]],
+  agent: [agent('Gaps in the wind')],
+  crewmenu: [agent('Gaps in the wind'), ['click', 'whose/list']],
+  agenttold: [agent('Gaps in the wind')],
+  agentover: [agent('Heights against the table')],
+  agentwith: [agent('Heights against the table')],
+  agentqueue: [chat('tide')],
+  agenttabs: [agent('Gaps in the wind'), ['middle', `chat:${chat('forecast')}`], ['middle', `started:${chat('review')}`], ...tabs.slice(2, 7).map((name) => ['middle', `chat:${chat(name)}`]), ['away']],
+  agentpassed: [chat('tide')],
+  agenttyped: [agent('Heights against the table'), ['click', 'message'], ['type', 'Does that hold at spring tide?']],
+  subchat: [chat('review')],
+  agentmenu: [agent('Gaps in the wind'), ['click', 'more']],
   crew: [chat('tide'), ['wheel', 'tile/time', 20], ['click', 'crew/more'], ['wheel', 'crew/more', -20]],
   page: [chat('tide'), ['click', 'tab/Results'], ['click', `made/made/${wrote.id}/notes`]],
   source: [chat('tide'), ['click', 'tab/Results'], ['click', `made/made/${wrote.id}/notes`], ['click', 'tab/Source']],

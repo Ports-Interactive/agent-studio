@@ -1,6 +1,7 @@
 //! The chat as the window shows it: its head, its messages, and under them what is over the message box,
 //! that box and what is left of its account. A comparison's grid takes their place while it shows, and
-//! a workflow's page lays the chat out as a part of its own.
+//! a workflow's page lays the chat out as a part of its own. A sub-agent of a chat has the same page, over
+//! the conversation its chat records of it (`work::within`).
 #[cfg(feature = "checks")]
 use super::column::Column;
 use super::{
@@ -9,7 +10,7 @@ use super::{
     head::{self, Naming},
     list::{MessageList, Moved, way_back},
     recall::Recalls,
-    start,
+    start, whose,
 };
 use crate::{
     comparisons,
@@ -17,9 +18,10 @@ use crate::{
     customize,
     frame::{self, Fit},
     kit::{El, el, icon, keeps, standing},
-    model::{Chat, HasModel, Place, Told, replies::Sends},
+    model::{Chat, HasModel, Place, Told, Within, replies::Sends},
     panel, sidebar,
     ui::draws,
+    work::within::Inside,
     workflows,
 };
 use gpui_kit::{
@@ -30,9 +32,11 @@ use gpui_kit::{
 
 pub struct ChatPage {
     composer: Entity<Composer>,
-    /// The messages of the chat the window shows.
+    /// The messages of the chat the window shows, or of the sub-agent of one.
     pub(super) messages: Option<Entity<MessageList>>,
     moved: Option<Subscription>,
+    /// The conversation of that sub-agent, which goes on as its chat does.
+    inside: Option<(Inside, Subscription)>,
     /// It lies beside a workflow's graph, whose page gives it its place.
     beside: bool,
     /// The name of the chat, while that is being changed.
@@ -72,6 +76,7 @@ impl ChatPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(Page(cx.weak_entity()));
         find::bind_keys(cx);
+        whose::on_page(cx);
         let model = cx.model().clone();
         let hears = [
             cx.subscribe(&model.replies, |page, _, sends: &Sends, cx| {
@@ -86,10 +91,9 @@ impl ChatPage {
                 let Told::Removed(gone) = told else { return };
                 let recalls = Recalls::of(cx);
                 recalls.update(cx, |recalls, _| recalls.forget(gone));
-                let shown = page
-                    .messages
-                    .as_ref()
-                    .map(|list| list.read(cx).id().clone());
+                whose::forget(gone, cx);
+                let shown = page.shown_chat(cx);
+                let shown = shown.map(|chat| chat.read(cx).owner().clone());
                 // One deleted here gives way as that is done. What is being written in one another
                 // device deleted goes on in a new chat, which the message box opens.
                 let here = |id: &SharedString| cx.model().workspace.read(cx).deleted_here(id);
@@ -104,6 +108,7 @@ impl ChatPage {
             composer: cx.new(|cx| Composer::new(window, cx)),
             messages: None,
             moved: None,
+            inside: None,
             beside: false,
             naming: None,
             filled: false,
@@ -153,7 +158,7 @@ impl ChatPage {
     pub(super) fn find(&self, ask: Ask, cx: &mut App) {
         let nav = cx.model().nav.read(cx);
         let shows = match nav.place() {
-            Place::NewChat | Place::Chat(_) => self.beside || !self.filled,
+            Place::NewChat | Place::Chat(_) | Place::Agent { .. } => self.beside || !self.filled,
             Place::Workflow(_) => self.beside,
             _ => false,
         };
@@ -176,9 +181,10 @@ impl ChatPage {
         }
     }
 
-    /// What stands in the message box's place in a chat that takes nothing from the user: whose it is.
+    /// What stands in the message box's place in a chat that takes nothing from the user, and in its
+    /// sub-agents: whose it is.
     fn owned(&self, chat: &Chat, cx: &App) -> El {
-        let run = workflows::run_of(&chat.id, cx);
+        let run = workflows::run_of(chat.owner(), cx);
         let title = run.as_ref().map(|run| run.title.clone());
         let line = el("div.strip").role("note");
         let mark = match run.is_some_and(|run| run.dynamic) {
@@ -191,12 +197,21 @@ impl ChatPage {
         line.child(icon(mark, 15.)).child(el("span").child(words))
     }
 
-    /// Holds the messages of the chat the window shows.
-    fn follow(&mut self, cx: &mut Context<Self>) {
+    /// Holds the messages of the chat the window shows, or of the sub-agent of one.
+    pub(super) fn follow(&mut self, cx: &mut Context<Self>) {
         let model = cx.model().clone();
-        let id = model.nav.read(cx).chat().cloned();
+        let place = model.nav.read(cx).place().clone();
+        let within = match &place {
+            Place::Agent { chat, id } => Some(Within {
+                chat: chat.clone(),
+                agent: id.clone(),
+            }),
+            _ => None,
+        };
+        let id = place.of_chat().cloned();
+        let shows = within.as_ref().map(Within::id).or(id.clone());
         if let Some(messages) = &self.messages
-            && Some(messages.read(cx).id()) == id.as_ref()
+            && Some(messages.read(cx).id()) == shows.as_ref()
         {
             return;
         }
@@ -207,6 +222,21 @@ impl ChatPage {
                 Some(chat)
             })
         });
+        self.inside = None;
+        let chat = match within {
+            None => chat,
+            Some(within) => chat.map(|of| {
+                let inside = Inside::new(of.clone(), within.agent, cx);
+                let own = inside.chat().clone();
+                let hears = cx.observe(&of, |page, _, cx| {
+                    if let Some((inside, _)) = &mut page.inside {
+                        inside.follow(cx);
+                    }
+                });
+                self.inside = Some((inside, hears));
+                own
+            }),
+        };
         self.messages = chat.map(|chat| cx.new(|cx| MessageList::new(chat, LIES, cx)));
         // The way back to the end stands in the page.
         self.moved = self
@@ -238,7 +268,10 @@ impl ChatPage {
     /// account.
     fn below(&mut self, chat: &Entity<Chat>, window: &mut Window, cx: &mut Context<Self>) -> El {
         let column = el("div.col");
-        if workflows::read_only(&chat.read(cx).id, cx) {
+        if whose::is_gone(chat, cx) {
+            return el("div.below");
+        }
+        if workflows::read_only(chat.read(cx).owner(), cx) {
             let chat = chat.read(cx);
             return el("div.below").child(column.child(self.owned(chat, cx)));
         }
@@ -261,6 +294,7 @@ const LIES: Lies = Lies {
 impl Render for ChatPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("chat");
+        let place = cx.model().nav.read(cx).place().clone();
         let id = cx.model().nav.read(cx).chat().cloned();
         let compared = id.as_ref().filter(|_| !self.beside);
         let compared = compared.and_then(|chat| comparisons::grid(chat, window, cx));
@@ -290,19 +324,30 @@ impl Render for ChatPage {
                 false => start::start(composer, wide, &self.welcome, window, cx),
             };
         };
-        // What the chat used and its reader opened has its place until that is put away.
+        // What the chat used and its reader opened has its place until that is put away, and that of a
+        // sub-agent's page, beside which the chat's panel stands.
+        let owner = chat.read(cx).owner().clone();
+        let whole = cx.model().workspace.read(cx).held(&owner);
         if !self.beside
-            && let Some(opened) = panel::large(&chat, window, cx)
+            && let Some(opened) = whole.and_then(|whole| panel::large(&whole, window, cx))
         {
             return view.child(opened);
         }
-        let id = chat.read(cx).id.clone();
+        let id = owner;
         let listed = cx.model().workspace.read(cx).row(&id).is_some();
-        let head = (!self.beside && listed).then(|| {
+        let heads = !self.beside && listed;
+        let wide = px(frame::page_wide(window, cx));
+        let head = heads.then(|| {
             // What it is drawn from beside what it reads.
             let fit = Fit::of(window);
+            // A chat is heard of with every word its reply writes, none of which its head tells.
+            let agent = {
+                let own = chat.read(cx);
+                let within = own.within.as_ref();
+                within.map(|within| (within.agent.clone(), own.title.clone()))
+            };
             let of = (
-                id.clone(),
+                (id.clone(), agent.clone()),
                 (fit.phone(), fit.slim()),
                 frame::tabbed(window, cx),
                 frame::mac_buttons::beside_page(window, cx).to_bits(),
@@ -311,14 +356,26 @@ impl Render for ChatPage {
             );
             let draw = move |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 let row = cx.model().workspace.read(cx).row(&id).cloned();
-                let head = row.map(|row| {
-                    let naming = head::naming(&mut page.naming, &row, window, cx);
-                    head::head(&row, naming, window, cx)
+                let head = row.map(|row| match &agent {
+                    Some((id, name)) => head::head_of_agent(&row, id, name.clone(), window, cx),
+                    None => {
+                        let naming = head::naming(&mut page.naming, &row, window, cx);
+                        head::head(&row, naming, window, cx)
+                    }
                 });
                 head.unwrap_or_else(|| el("header.head")).into_any_element()
             };
-            let wide = px(frame::page_wide(window, cx));
             keeps("chat/head", "chat/head", wide, of, draw, window, cx)
+        });
+        // Whose it is, where it works for another chat.
+        let whose = whose::works_for(&place, cx).filter(|_| heads);
+        let whose = whose.map(|_| {
+            let shown = chat.read(cx).id.clone();
+            let draw = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                let line = whose::line(&place, cx);
+                line.unwrap_or_else(|| el("div.whose")).into_any_element()
+            };
+            keeps("chat/whose", "chat/whose", wide, shown, draw, window, cx)
         });
         let messages = self.listed(cx).cloned();
         let list = match &messages {
@@ -328,16 +385,22 @@ impl Render for ChatPage {
                 customize::part(own, "messages", 0, true)
                     .put(messages.clone().cached_while(filling, standing(cx)))
             }
+            None if whose::is_gone(&chat, cx) => {
+                let says = el("p").child("This sub-agent is no longer in its chat.");
+                el("div.chat")
+                    .key("messages/box")
+                    .child(el("div.empty").role("note").child(says))
+            }
             // It is being read.
             None => el("div.chat").key("messages/box"),
         };
         let finder = messages.as_ref().and_then(|list| list.read(cx).bar());
         let back = messages.as_ref().and_then(|list| way_back(list, cx));
         let below = self.below(&chat, window, cx);
-        let read_only = workflows::read_only(&chat.read(cx).id, cx);
+        let read_only = workflows::read_only(chat.read(cx).owner(), cx);
         let takes = !read_only && self.composer.read(cx).takes_drops(cx);
         let drops = (takes && cx.has_active_drag()).then(|| start::drops(&self.composer, cx));
-        let view = view.children(head);
+        let view = view.children(head).children(whose);
         let view = match finder {
             Some(finder) => view.put(finder),
             None => view,

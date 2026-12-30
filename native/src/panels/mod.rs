@@ -1,9 +1,9 @@
-//! What opens beside the chat: a page an agent made, an artifact on
-//! claude.ai, a visual, a file, a sub-agent's work. All of it stands in the side panel, one thing at a
-//! time (`panel/`), as large as the window (`viewers/`), or in a tab of its own.
+//! What opens beside the chat: a page an agent made, an artifact on claude.ai, a visual, a file. All of it
+//! stands in the side panel, one thing at a time (`panel/`), as large as the window (`viewers/`), or in a tab
+//! of its own.
 //!
-//! What draws each is held for the app's life (side_panels.rs, artifact.rs, page.rs, file.rs,
-//! subagent.rs): a chat shown again has it as its reader left it. What its replies open by themselves is
+//! What draws each is held for the app's life (side_panels.rs, artifact.rs, page.rs, file.rs): a chat shown
+//! again has it as its reader left it. What its replies open by themselves is
 //! in reports.rs, by the rules of opens.rs, and the cards that open it in a reply are in cards.rs.
 pub mod artifact;
 mod cards;
@@ -13,7 +13,6 @@ mod opens;
 pub mod page;
 mod reports;
 mod side_panels;
-pub mod subagent;
 #[cfg(test)]
 mod tests;
 
@@ -31,11 +30,6 @@ use gpui_kit::{App, SharedString};
 /// Something that opens beside a chat.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Beside {
-    /// A sub-agent's work, of the call of a message that runs or ran it.
-    Subagent {
-        message: SharedString,
-        agent: SharedString,
-    },
     /// A page a reply showed, by its id, or one of its answer's own code blocks.
     Artifact {
         message: SharedString,
@@ -63,8 +57,7 @@ impl Beside {
     /// The message that holds it.
     pub fn message(&self) -> &SharedString {
         match self {
-            Self::Subagent { message, .. }
-            | Self::Artifact { message, .. }
+            Self::Artifact { message, .. }
             | Self::Visual { message, .. }
             | Self::Page { message, .. }
             | Self::File { message, .. } => message,
@@ -74,9 +67,6 @@ impl Beside {
     /// The tab it stands in, and what the panel knows it by.
     pub fn at(&self) -> (Tab, At) {
         match self {
-            Self::Subagent { message, agent } => {
-                (Tab::Work, At::of("agent", format!("{message}/{agent}")))
-            }
             Self::Visual { message, id } => {
                 (Tab::Results, At::of("visual", format!("{message}/{id}")))
             }
@@ -107,10 +97,6 @@ impl Beside {
             Some((own(one), own(other)))
         };
         Some(match at.kind {
-            "agent" => {
-                let (message, agent) = parted(&at.id)?;
-                Self::Subagent { message, agent }
-            }
             "visual" => {
                 let (message, id) = parted(&at.id)?;
                 Self::Visual { message, id }
@@ -172,10 +158,9 @@ pub fn open(chat: &SharedString, what: Beside, cx: &mut App) {
     show(chat, tab, Some(at), cx);
 }
 
-/// Opens `what` as large as the window. A sub-agent has no such place, and opens beside the chat.
+/// Opens `what` as large as the window.
 pub fn open_large(chat: &SharedString, what: Beside, cx: &mut App) {
     match &what {
-        Beside::Subagent { .. } => open(chat, what, cx),
         Beside::File {
             message,
             group,

@@ -708,7 +708,7 @@ pub async fn run(
             },
             Some(delivery) = questions.steering.rx.recv(), if !cancelling => {
                 let id = process.next_id;
-                let result = steer(process, &mut pending, Kind::Steer, (&thread, &turn), &delivery.input.text, &delivery.carried).await;
+                let result = steer(process, &mut pending, Kind::Steer, (&thread, &turn), &delivery.said("codex"), &delivery.carried).await;
                 if result.is_ok() { steering.insert(id, delivery); }
                 else { questions.steering.delivered(delivery, result); process.healthy = false; return Err("Could not send steering to Codex.".into()); }
             },

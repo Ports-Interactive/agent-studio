@@ -357,6 +357,13 @@ fn a_compaction_and_a_steer_take_their_place_in_the_work() {
         reply["steeringPlaces"],
         json!([{"id": STEER, "after": 1, "at": "2026-12-20T10:00:09.000Z"}])
     );
+    // One its user wrote on the page of a sub-agent keeps which that is.
+    const OF_ONE: &str = "f0000000-0000-4000-8000-0000000000f3";
+    let about = json!({"id": "claude:launch", "name": "Read the tides", "agentId": "a1"});
+    let of_one = json!({"id": OF_ONE, "runId": RUN, "sequence": 2, "text": "The ebb too"});
+    let event = json!({"kind": "steering", "steering": of_one, "about": about});
+    assert_eq!(applied(&mut reply, &mut places, event), Applied::AtOnce);
+    assert_eq!(reply["steeringPlaces"][1]["about"], about);
     // Another run's receipt is not this reply's, nor one the window's schema refuses.
     let mut stray = steer.clone();
     stray["id"] = json!("f0000000-0000-4000-8000-0000000000f2");
@@ -379,7 +386,7 @@ fn a_compaction_and_a_steer_take_their_place_in_the_work() {
         ),
         Applied::Nothing
     );
-    assert_eq!(reply["steering"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["steering"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -642,6 +649,338 @@ async fn background_work_that_reports_after_the_end_goes_into_its_reply() {
     }
     assert_eq!(saved_reply(&app)["blocks"][0]["tool"]["status"], "complete");
     assert_eq!(saved_reply(&app)["status"], "complete");
+}
+
+/// The record of a reply's sub-agents, whose first was written to: `told` is what of that it has.
+fn agents(revision: u64, told: Value) -> Value {
+    let mut group = tool("claude:agents", revision, "complete", 0);
+    group["category"] = "agent".into();
+    group["agents"] = json!([
+        {"id": "call", "agentId": "task", "name": "Reader", "status": "cancelled", "told": told},
+        {"id": "other", "name": "Writer", "status": "complete"}
+    ]);
+    json!({"kind": "tool", "tool": group})
+}
+
+fn image(id: &str) -> Value {
+    json!({
+        "id": format!("{}-{}-4{}-8{}-{}", id.repeat(8), id.repeat(4), id.repeat(3), id.repeat(3), id.repeat(12)),
+        "name": "shot.png", "mediaType": "image/png", "hash": id.repeat(64), "bytes": 3
+    })
+}
+
+#[test]
+fn the_images_shown_to_a_sub_agent_are_the_replys_own() {
+    let mut reply = message(placeholder());
+    let mut places = Places::default();
+    let told = |more: bool| {
+        let mut told = vec![json!({"id": "one", "text": "Look", "images": [image("a")]})];
+        if more {
+            told.push(json!({"id": "two", "text": "And", "images": [image("b"), image("a")]}));
+        }
+        Value::Array(told)
+    };
+    applied(&mut reply, &mut places, agents(1, told(false)));
+    assert_eq!(reply["images"], json!([image("a")]));
+    applied(&mut reply, &mut places, agents(2, told(true)));
+    assert_eq!(reply["images"], json!([image("a"), image("b")]));
+    assert_eq!(reply["blocks"][0]["tool"]["agents"][0]["told"], told(true));
+}
+
+#[tokio::test]
+async fn what_a_sub_agent_never_read_is_taken_out_of_the_reply_that_ended() {
+    let (_dir, app) = app();
+    let mut reply = placeholder();
+    let unread = json!({"id": "one", "text": "Too late"});
+    let read = json!({"id": "two", "text": "Read", "after": 2, "said": 1});
+    let mut event = agents(7, json!([read, unread]));
+    let mut group = message(event["tool"].take());
+    group.insert("name".into(), "Sub-agents".into());
+    reply["blocks"] =
+        json!([{"type": "activity", "text": "Sub-agents", "tool": group, "order": 0}]);
+    reply["status"] = "complete".into();
+    save(&app, vec![chat(CHAT, vec![user(), reply])]);
+    let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = heard.clone();
+    let _listens = app.listen(Arc::new(move |name: &str, payload: &RawValue| {
+        if name == crate::background_work::EVENT {
+            lock(&sink).push(serde_json::from_str(payload.get()).unwrap());
+        }
+        Ok(())
+    }));
+    let told = |app: &App| saved_reply(app)["blocks"][0]["tool"]["agents"][0]["told"].clone();
+    // Only what it has not read, and where it is.
+    let refused = takes_back(&app, CHAT, RUN, "two").await;
+    assert_eq!(refused.unwrap_err(), "It has read this already.");
+    let refused = takes_back(&app, CHAT, OTHER, "one").await;
+    assert_eq!(refused.unwrap_err(), "This sub-agent no longer runs.");
+    let refused = takes_back(&app, CHAT, RUN, "three").await;
+    assert_eq!(refused.unwrap_err(), "This was taken back already.");
+    assert_eq!(told(&app).as_array().unwrap().len(), 2);
+    // As its window asks, which knows no reply that runs, and the sub-agent by what a later reply says of it.
+    let back = crate::background_work::tells::take_back(&app, CHAT, RUN, "later", "one");
+    back.await.unwrap();
+    for _ in 0..200 {
+        if told(&app).as_array().is_some_and(|told| told.len() == 1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(told(&app), json!([read]));
+    // Whoever had it back before is told apart from whoever comes too late: the words are elsewhere already.
+    let refused = takes_back(&app, CHAT, RUN, "one").await;
+    assert_eq!(refused.unwrap_err(), "This was taken back already.");
+    let heard = lock(&heard);
+    assert_eq!((heard.len(), &heard[0]["runId"]), (1, &json!(RUN)));
+    assert_eq!(heard[0]["tool"]["revision"], 8);
+}
+
+/// What was written to a sub-agent, and that it read it, is saved at once, for nothing else holds it. The rest of
+/// what sub-agents do streams.
+#[test]
+fn what_becomes_of_what_a_user_wrote_to_a_sub_agent_is_saved_at_once() {
+    let mut reply = message(placeholder());
+    let mut places = Places::default();
+    let words = json!({"id": "one", "text": "Look"});
+    let read = json!({"id": "one", "text": "Look", "after": 2, "said": 1});
+    let mut revision = 0;
+    let mut told = |told: Value, status: &str| {
+        revision += 1;
+        let mut event = agents(revision, told);
+        event["tool"]["agents"][1]["status"] = status.into();
+        applied(&mut reply, &mut places, event)
+    };
+    assert_eq!(told(json!([]), "running"), Applied::Streamed);
+    assert_eq!(told(json!([words]), "running"), Applied::AtOnce);
+    assert_eq!(told(json!([words]), "complete"), Applied::Streamed);
+    assert_eq!(told(json!([read]), "complete"), Applied::AtOnce);
+    assert_eq!(told(json!([read, words]), "complete"), Applied::AtOnce);
+    assert_eq!(told(json!([read]), "complete"), Applied::AtOnce);
+    assert_eq!(told(json!([read]), "running"), Applied::Streamed);
+}
+
+#[tokio::test]
+async fn two_taken_back_at_once_are_both_gone() {
+    let (_dir, app) = app();
+    let mut reply = placeholder();
+    let ids = ["one", "two", "three", "four"];
+    let told = ids.map(|id| json!({"id": id, "text": "Too late"}));
+    let mut group = message(agents(7, json!(told))["tool"].take());
+    group.insert("name".into(), "Sub-agents".into());
+    reply["blocks"] =
+        json!([{"type": "activity", "text": "Sub-agents", "tool": group, "order": 0}]);
+    reply["status"] = "complete".into();
+    save(&app, vec![chat(CHAT, vec![user(), reply])]);
+    let back = |id: &'static str| takes_back(&app, CHAT, RUN, id);
+    let (one, two, three) = tokio::join!(back("one"), back("two"), back("four"));
+    assert_eq!((one, two, three), (Ok(()), Ok(()), Ok(())));
+    let agent = &saved_reply(&app)["blocks"][0]["tool"]["agents"][0];
+    assert_eq!(agent["told"], json!([{"id": "three", "text": "Too late"}]));
+}
+
+/// What the reply recorded last may still wait to be saved as one takes something back.
+#[tokio::test]
+async fn what_is_taken_back_need_not_be_saved_yet() {
+    let (_dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let record = app.state::<Records>().open(&app, CHAT, RUN);
+    let agents = |revision: u64, told: Value| {
+        let mut event = agents(revision, told);
+        event["tool"]["name"] = "Sub-agents".into();
+        event
+    };
+    record.take(agents(1, json!([])), false);
+    record.save().await;
+    record.take(agents(2, json!([{"id": "one", "text": "Too late"}])), false);
+    takes_back(&app, CHAT, RUN, "one").await.unwrap();
+    record.save().await;
+    let agent = &saved_reply(&app)["blocks"][0]["tool"]["agents"][0];
+    assert!(agent.get("told").is_none(), "{agent}");
+}
+
+/// A running reply whose agent started the sub-agent `reader`, as its runner has it.
+struct Runs {
+    app: App,
+    record: Arc<Record>,
+    watch: Arc<crate::background_work::Watch>,
+    own: crate::protocol::activity::ToolDecoder,
+}
+
+impl Runs {
+    async fn begun(app: &App) -> Self {
+        use crate::background_work::{Registry, Watch};
+        let watch = Watch::new(CHAT, Box::new(|_| {}));
+        app.state::<Registry>().register(&watch);
+        watch.follow(RUN);
+        let mut runs = Self {
+            app: app.clone(),
+            record: app.state::<Records>().open(app, CHAT, RUN),
+            watch,
+            own: Default::default(),
+        };
+        for line in [
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
+                {"type":"tool_use","id":"read","name":"Agent","input":{"description":"Reader","prompt":"Read it"}}]}}),
+            json!({"type":"system","subtype":"task_started","task_id":"reader","tool_use_id":"read",
+                "task_type":"local_agent","description":"Reader","is_backgrounded":false}),
+        ] {
+            runs.watch.observe(&line.to_string());
+            let tools = runs.own.decode("claude", &line);
+            runs.records(tools);
+        }
+        runs.record.save().await;
+        runs
+    }
+
+    fn records(&self, tools: Vec<crate::protocol::activity::ToolActivity>) {
+        for tool in tools {
+            self.record.event(&RunEvent::Tool {
+                tool: Box::new(tool),
+            });
+        }
+    }
+
+    /// Writes `text` to the sub-agent, which its runner takes, records and answers.
+    async fn tells(&mut self, text: &str) -> Result<(), String> {
+        use crate::background_work::tells;
+        let words = json!({"id": uuid::Uuid::new_v4(), "text": text});
+        let words = serde_json::from_value::<tells::Words>(words).unwrap();
+        let app = self.app.clone();
+        let (told, ()) = tokio::join!(tells::tell(&app, CHAT, "reader", words), async {
+            let ask = self.watch.told().await;
+            let mut done = self.watch.does(ask, &mut self.own);
+            self.records(std::mem::take(&mut done.records));
+            done.answers();
+        });
+        told
+    }
+}
+
+/// The box lets go of what was written to a sub-agent as its writer hears that it arrived: it is saved by then,
+/// however long that takes.
+#[tokio::test]
+async fn what_is_written_to_a_sub_agent_is_saved_before_its_writer_hears() {
+    let (_dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let mut runs = Runs::begun(&app).await;
+    // Something else holds the workspace for a while.
+    let (holds, held) = std::sync::mpsc::channel();
+    let other = app.clone();
+    let busy = std::thread::spawn(move || {
+        crate::with_workspace(&other, |_, _| {
+            holds.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(())
+        })
+    });
+    held.recv().unwrap();
+    runs.tells("Skip the tests").await.unwrap();
+    let reply = saved_reply(&app);
+    let told = &reply["blocks"][0]["tool"]["agents"][0]["told"];
+    assert_eq!(told[0]["text"], "Skip the tests");
+    busy.join().unwrap().unwrap();
+}
+
+/// Between two replies nobody is there to ask, and what waits with the CLI alone is taken back all the same.
+#[tokio::test]
+async fn what_is_taken_back_between_two_replies_reaches_nobody() {
+    let (_dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let mut runs = Runs::begun(&app).await;
+    runs.tells("Skip the tests").await.unwrap();
+    let agent = || saved_reply(&app)["blocks"][0]["tool"]["agents"][0].clone();
+    let id = agent()["told"][0]["id"].clone();
+    let hook = json!({"type":"control_request","request_id":"hook","request":{"subtype":"hook_callback",
+        "callback_id":"studio-pc-messages","input":{"hook_event_name":"PostToolUse","agent_id":"reader"}}});
+    let reads = |runs: &Runs| {
+        let adds = runs.watch.hears(&hook, false, &Default::default());
+        adds.alone(&hook).is_some()
+    };
+    assert!(reads(&runs));
+    runs.watch.detach(RUN);
+    let back = crate::background_work::tells::take_back;
+    back(&app, CHAT, RUN, "reader", id.as_str().unwrap())
+        .await
+        .unwrap();
+    runs.watch.follow("next");
+    assert!(!reads(&runs));
+    assert!(agent().get("told").is_none(), "{}", agent());
+}
+
+/// What another program has open can be read and not written.
+#[cfg(windows)]
+#[tokio::test]
+async fn what_was_never_saved_is_not_said_to_be_taken_back() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let record = app.state::<Records>().open(&app, CHAT, RUN);
+    let agents = |revision: u64, told: Value| {
+        let mut event = agents(revision, told);
+        event["tool"]["name"] = "Sub-agents".into();
+        event
+    };
+    record.take(agents(1, json!([])), false);
+    assert!(record.save().await);
+    let mut reads = std::fs::OpenOptions::new();
+    let reads = reads.read(true).share_mode(1);
+    let held = reads.open(dir.path().join("workspace.json")).unwrap();
+    record.take(agents(2, json!([{"id": "one", "text": "Too late"}])), false);
+    // Whoever has it in a box by then would lose it there.
+    let refused = takes_back(&app, CHAT, RUN, "one").await;
+    assert_eq!(refused.unwrap_err(), "This sub-agent no longer runs.");
+    drop(held);
+    assert_eq!(takes_back(&app, CHAT, RUN, "one").await, Ok(()));
+}
+
+#[tokio::test]
+async fn a_save_says_whether_the_chat_has_all_of_the_reply() {
+    let (_dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let record = app.state::<Records>().open(&app, CHAT, RUN);
+    assert!(record.is_kept().await, "nothing is new");
+    let says = |text: &str| record.take(json!({"kind": "text", "text": text}), false);
+    says("Done");
+    assert!(record.save().await);
+    says("Done, and more");
+    says("Done");
+    assert!(record.is_kept().await, "it has the same already");
+    save(&app, vec![chat(CHAT, vec![user()])]);
+    says("Done now");
+    assert!(!record.is_kept().await, "it is gone from its chat");
+}
+
+/// What no chat has is not let go of: its writer hears so, though the sub-agent has the words.
+#[tokio::test]
+async fn whoever_writes_to_a_sub_agent_hears_where_that_was_not_saved() {
+    let (dir, app) = app();
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    let mut runs = Runs::begun(&app).await;
+    let unsaved = Err("The sub-agent has this, but it could not be saved.".to_owned());
+    // Its reply was taken out of the chat meanwhile.
+    save(&app, vec![chat(CHAT, vec![user()])]);
+    assert_eq!(runs.tells("Skip the tests").await, unsaved);
+    save(&app, vec![chat(CHAT, vec![user(), placeholder()])]);
+    assert_eq!(runs.tells("And the docs").await, Ok(()));
+    let told = |app: &App| {
+        let told = &saved_reply(app)["blocks"][0]["tool"]["agents"][0]["told"];
+        told.as_array().map_or(0, Vec::len)
+    };
+    // Once it is there again it has all of it.
+    assert_eq!(told(&app), 2);
+    // Nothing can be read or written.
+    let list = dir.path().join("workspace.json");
+    let whole = std::fs::read(&list).unwrap();
+    std::fs::write(&list, "{").unwrap();
+    assert_eq!(runs.tells("And be brief").await, unsaved);
+    // What cannot be looked for is not said to be taken back, or whoever has it in a box would lose it there.
+    let sent = serde_json::to_value(runs.own.records().last()).unwrap();
+    let last = sent["agents"][0]["told"][2]["id"].clone();
+    let refused = takes_back(&app, CHAT, RUN, last.as_str().unwrap()).await;
+    assert_eq!(refused.unwrap_err(), "This sub-agent no longer runs.");
+    std::fs::write(&list, whole).unwrap();
+    assert!(runs.record.is_kept().await);
+    assert_eq!(told(&app), 3);
 }
 
 #[tokio::test]

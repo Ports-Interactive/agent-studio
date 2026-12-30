@@ -81,7 +81,7 @@ fn last_of(chat: &Entity<Chat>, cx: &App) -> Option<(Of, bool)> {
     let last = own.messages.last().is_some_and(|last| last.id == reply.id);
     let of = Of {
         chat: chat.clone(),
-        chat_id: own.id.clone(),
+        chat_id: own.owner().clone(),
         message: reply.id.clone(),
         last,
         read_only: false,
@@ -143,13 +143,23 @@ fn drawn(
             super::go_to_moment(&leads, at as u64, cx)
         })
         .draw(window, cx);
-    let total = el("button.st-total")
-        .key("strip/total")
-        .title("Time and cost")
-        .child(time((took / 1000.).max(0.)))
-        .press(|_, _, cx| {
-            frame::show_in_panel(Tab::Work, Some(frame::At::new("time")), cx);
-        });
+    // The panel tells of the time and the cost of its chat alone.
+    let within = of.within(cx).is_some();
+    let total = time((took / 1000.).max(0.));
+    let total = match within {
+        true => el("span.st-total")
+            .key("strip/total")
+            .role("note")
+            .says(format!("Time {total}"))
+            .child(total),
+        false => el("button.st-total")
+            .key("strip/total")
+            .title("Time and cost")
+            .child(total)
+            .press(|_, _, cx| {
+                frame::show_in_panel(Tab::Work, Some(frame::At::new("time")), cx);
+            }),
+    };
     let fit = Fit::of(window);
     let beside = {
         let frame = cx.model().frame.read(cx);
@@ -159,7 +169,7 @@ fn drawn(
             && panel.tab == Tab::Work
             && panel.at.is_none()
     };
-    let facts = (!beside).then(|| facts(&of, cx));
+    let facts = (!beside && !within).then(|| facts(&of, cx));
     Some(
         el("div.strip-time")
             .key("strip")

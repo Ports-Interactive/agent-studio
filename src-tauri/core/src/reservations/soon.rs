@@ -1212,7 +1212,7 @@ mod tests {
             broker.reserve("run-bench", "bench", "Frame timing", None);
             assert_eq!(phase(&broker), "draining");
             if taken_over {
-                let watch = watch(&app, "art");
+                let watch = watch(&app, "art", "session");
                 watch.adopt("first", (decoder, WorkflowDecoder::default()), None, None);
                 broker.run_started("next", "art");
                 broker.run_ended("first");

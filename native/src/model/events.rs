@@ -74,6 +74,7 @@ pub enum Event {
         steering: Steering,
         at: Option<SharedString>,
         images: Vec<Image>,
+        about: Option<About>,
     },
     Compaction(Compaction),
     Workflow(Box<WorkflowProgress>),
@@ -146,6 +147,8 @@ impl Event {
             #[serde(borrow, default)]
             steering: Option<&'a RawValue>,
             #[serde(borrow, default)]
+            about: Option<&'a RawValue>,
+            #[serde(borrow, default)]
             compaction: Option<&'a RawValue>,
             #[serde(borrow, default)]
             workflow: Option<&'a RawValue>,
@@ -203,6 +206,7 @@ impl Event {
                 steering: part(read.steering)?,
                 at: some(read.at),
                 images: part(read.images).unwrap_or_default(),
+                about: part(read.about),
             },
             "compaction" => Self::Compaction(part(read.compaction)?),
             "workflow" => Self::Workflow(part(read.workflow)?),
@@ -477,6 +481,7 @@ fn change(message: &mut Message, places: &mut Places, event: Event) -> Applied {
             steering,
             at,
             images,
+            about,
         } if assistant && own(&steering.run_id) => {
             if message.steering.iter().any(|held| held.id == steering.id) {
                 return Nothing;
@@ -488,6 +493,7 @@ fn change(message: &mut Message, places: &mut Places, event: Event) -> Applied {
                 at,
                 images: (!images.is_empty())
                     .then(|| images.iter().map(|image| image.id.clone()).collect()),
+                about,
             };
             message.steering.push(steering);
             message.steering.sort_by_key(|steering| steering.sequence);
@@ -603,6 +609,13 @@ fn change(message: &mut Message, places: &mut Places, event: Event) -> Applied {
                     .is_none_or(|held| rest.revision >= held.revision)
             {
                 message.resting = Some(rest);
+            }
+            // The images its user showed a sub-agent are the reply's, as those of a steer are.
+            let told = tool.agents.iter().flat_map(|agent| &agent.told);
+            for image in told.flat_map(|told| &told.images) {
+                if !message.images.iter().any(|held| held.id == image.id) {
+                    message.images.push(image.clone());
+                }
             }
             match places.find(&message.blocks, &Key::Tool(tool.id.clone())) {
                 Some(at) => {

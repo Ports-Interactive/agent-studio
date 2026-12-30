@@ -7,11 +7,12 @@ mod stairs;
 mod target;
 
 pub use accounts::{payer, use_account};
+pub(super) use stairs::level_mark;
 pub use target::{Target, beside};
 
 use super::{
     commands,
-    standing::{self, Hint},
+    standing::{self, Hint, Standing},
     view::Composer,
 };
 use crate::{
@@ -288,7 +289,10 @@ impl Composer {
     /// Whether nothing can be chosen for the next message.
     fn is_fixed(&self) -> bool {
         let standing = self.standing.as_ref();
-        standing.is_none_or(|it| it.read_only || it.location.is_none() && it.chat.is_none())
+        let fixed = |it: &Standing| {
+            it.read_only || it.talk.is_some() || it.location.is_none() && it.chat.is_none()
+        };
+        standing.is_none_or(fixed)
     }
 
     /// The button that says who answers, or the two of the model and of the reasoning.

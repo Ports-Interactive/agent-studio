@@ -16,11 +16,12 @@ use crate::window::Stage;
 use agent_studio_core::{App as Core, device_settings, manage_states};
 use agent_studio_native::{
     assets::Assets,
-    chat::{self, Of, forget_place},
+    chat::{self, Of, forget_place, open_agent},
     client::Client,
-    frame, look,
+    frame::{self, At},
+    look::{self, arranged::Tab},
     model::{HasModel, Model, Place, Reading, staged::Staged},
-    panels::{self, Beside},
+    panels,
     shell::Shell,
     sidebar, ui,
     web::{self, Browser, Live, Opening},
@@ -83,6 +84,7 @@ const PARTS: &[&str] = &[
     "flow-zoom",
     "menu",
     "panel",
+    "agent",
     "select",
     "dialog",
     "drag-sidebar",
@@ -328,6 +330,7 @@ impl Real {
                 .await?),
             "menu" => one(self.menu(part, cx).await?),
             "panel" => one(self.panel(part, cx).await?),
+            "agent" => one(self.agent(part, cx).await?),
             "select" => one(self.selects(part, cx).await?),
             "kept" => one(self.keeps(part, cx).await?),
             "long-reply" => one(self.long_reply(part, cx).await?),
@@ -634,8 +637,23 @@ impl Real {
         Ok(watching.end(part))
     }
 
-    /// Opens a sub-agent's work beside its chat and closes it again.
+    /// Opens where the time of a chat's last reply went beside it and closes that again.
     async fn panel(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+        self.shows(&self.long, cx).await?;
+        self.settles(cx).await;
+        let watching = Watching::begin(&self.stage, true, cx)?;
+        for _ in 0..4 {
+            let time = Some(At::new("time"));
+            cx.update(|cx| panels::show(&self.long, Tab::Work, time, cx));
+            self.stage.rest(400, cx).await;
+            cx.update(|cx| panels::close(&self.long, cx));
+            self.stage.rest(400, cx).await;
+        }
+        Ok(watching.end(part))
+    }
+
+    /// Goes to the page of a sub-agent and back to its chat.
+    async fn agent(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
         for chat in [&self.long, &self.large, &self.largest]
             .into_iter()
             .chain(&self.usual)
@@ -646,23 +664,19 @@ impl Real {
                 let messages = held.read(cx).messages.iter().rev();
                 let mut agents = messages.filter_map(|message| {
                     let agent = message.tools().find_map(|tool| tool.agents.first())?;
-                    Some((message.id.clone(), agent.id.clone()))
+                    Some(agent.id.clone())
                 });
                 agents.next()
             });
-            let Some((message, agent)) = found else {
+            let Some(agent) = found else {
                 continue;
             };
             self.settles(cx).await;
             let watching = Watching::begin(&self.stage, true, cx)?;
             for _ in 0..4 {
-                let what = Beside::Subagent {
-                    message: message.clone(),
-                    agent: agent.clone(),
-                };
-                cx.update(|cx| panels::open(chat, what, cx));
+                cx.update(|cx| open_agent(chat, &agent, false, cx));
                 self.stage.rest(400, cx).await;
-                cx.update(|cx| panels::close(chat, cx));
+                self.shows(chat, cx).await?;
                 self.stage.rest(400, cx).await;
             }
             return Ok(watching.end(part));

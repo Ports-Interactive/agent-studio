@@ -85,7 +85,7 @@ fn switch(connection: SharedString, cx: &mut App) {
         };
         next.change(settings, Some(Picked::Agent), cx);
     });
-    let Some(chat) = model.nav.read(cx).chat().cloned() else {
+    let Some(chat) = model.nav.read(cx).of_chat().cloned() else {
         return;
     };
     let now = cx.now();

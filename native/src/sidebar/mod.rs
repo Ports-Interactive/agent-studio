@@ -53,6 +53,7 @@ pub use opening::begin;
 pub use peek::peeks;
 pub use rows::used;
 pub use shutdown::shutdown;
+pub use state::is_agent_open;
 pub use watch::{look_again, reads};
 
 use crate::{
@@ -61,7 +62,7 @@ use crate::{
     frame::{self, Fit, RAIL},
     kit::{Child, El, el, ib, kept, scrolled, standing},
     look::{HasLook, arranged::SideKind},
-    model::HasModel,
+    model::{HasModel, Row, started},
     stops,
     ui::{Drags as _, draws},
 };
@@ -92,6 +93,25 @@ pub fn started(chat: &str, cx: &mut App) -> usize {
     // Whoever shows it hears of another.
     let _ = cx.model().workspace.read(cx);
     state::board(cx).borrow().starters.count(chat)
+}
+
+/// The chats the agent of `chat` started itself and goes on with, the oldest first, each with whether it is at
+/// work: it replies, or a Monitor or a chat of its own keeps it so.
+pub fn started_by(chat: &str, cx: &mut App) -> Vec<(SharedString, bool)> {
+    let board = state::board(cx);
+    let watch = watch::watch(cx);
+    let theirs = board.borrow().starters.from(chat);
+    let (watch, workspace) = (watch.read(cx), cx.model().workspace.read(cx));
+    let rows = theirs.iter().filter_map(|id| workspace.row(id));
+    let own = rows.filter(|row| started::starter(row).is_some_and(|by| by == chat));
+    let mut own: Vec<&Row> = own.collect();
+    own.sort_by(|one, other| one.created_at.cmp(&other.created_at));
+    own.into_iter()
+        .map(|row| {
+            let works = started::at_work(row) || watch.monitored().contains(&row.id);
+            (row.id.clone(), works)
+        })
+        .collect()
 }
 
 /// Moves the chat `id` to History, as its toolbar's button does, and answers whether it moved
@@ -220,7 +240,8 @@ impl Sidebar {
     /// The prints alone, one below another, with what the list has at its top and its foot.
     fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
         self.stage.borrow_mut().pegs.clear();
-        let shown = cx.model().nav.read(cx).chat().cloned();
+        // A sub-agent on its page has no print of its own there.
+        let shown = cx.model().nav.read(cx).of_chat().cloned();
         let pegs: Vec<El> = lights::active_chats(cx)
             .into_iter()
             .filter_map(|id| {

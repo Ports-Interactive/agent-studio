@@ -9,6 +9,7 @@ mod images;
 mod lists;
 mod sending;
 mod starts;
+mod talk;
 mod templates;
 mod unsaved;
 
@@ -425,7 +426,7 @@ impl Stand<'_> {
     fn takes_back(&mut self) {
         self.composer.update_in(self.cx, |composer, window, cx| {
             let waiting = composer.standing.as_ref().unwrap().queue.clone();
-            composer.take_back(waiting, window, cx);
+            composer.take_back(waiting, true, window, cx);
         });
         settle(self.cx);
     }

@@ -1011,6 +1011,81 @@ fn what_a_reply_writes_draws_its_message_alone(cx: &mut TestAppContext) {
     );
 }
 
+/// The page of a sub-agent goes by its own record: what its chat's reply writes meanwhile and what others do draws
+/// nothing there, and what it says draws its message alone.
+#[gpui_kit::test]
+fn a_sub_agents_page_draws_what_it_is_about(cx: &mut TestAppContext) {
+    let mut chat = chat("c0", 3);
+    let mut reply = message("now", "assistant", "So far".into());
+    (reply["status"], reply["runId"]) = ("running".into(), "run".into());
+    let agent = |id: &str, said: &str| {
+        json!({ "id": id, "agentId": format!("agent-{id}"), "name": id, "status": "running",
+            "task": format!("The task of {id}"), "model": "claude-haiku-4-5", "startMs": 10,
+            "messages": [{ "id": "m", "text": said, "complete": false, "after": 0 }] })
+    };
+    let holder = |revision: u64, wind: &str, rocks: &str| {
+        json!({ "id": "claude:agents", "name": "Sub-agents", "category": "agent", "revision": revision,
+            "status": "running", "facts": [], "sources": [],
+            "agents": [agent("wind", wind), agent("rocks", rocks)] })
+    };
+    let began = json!({ "type": "activity", "text": "", "tool": holder(1, "One", "One") });
+    reply["blocks"] = json!([began, { "type": "markdown", "text": "So far" }]);
+    chat["messages"].as_array_mut().unwrap().push(reply);
+    let workspace = json!({
+        "version": 3,
+        "installation": { "id": "win", "computerId": "pc", "name": "Desktop", "platform": "windows" },
+        "fleet": { "computers": [{ "id": "pc", "name": "Desktop" }],
+            "environments": [{ "id": "win", "computerId": "pc", "name": "Windows", "platform": "windows" }],
+            "accounts": [{ "id": "me", "name": "Personal", "provider": "claude", "purpose": "personal" }],
+            "connections": [{ "id": "mine", "environmentId": "win", "accountId": "me", "profile": "existing" }] },
+        "accounts": { "statuses": { "mine": { "id": "claude", "installed": true, "version": "2.1.400",
+            "auth": "ready", "detail": "Signed in", "location": "Windows" } } },
+        "conversations": [chat],
+        "answers": { "live_runs": [{ "runId": "run", "conversationId": "c0" }] },
+    });
+    let place = Place::Agent {
+        chat: "c0".into(),
+        id: "wind".into(),
+    };
+    let (staged, cx) = over(workspace, place, cx);
+    cx.update(|_, cx| look::change(cx, |own| own.panel.open = false));
+    let does = |event: Value, cx: &mut VisualTestContext| {
+        frames(cx);
+        parts();
+        staged.says("run", vec![event]);
+        cx.run_until_parked();
+        counts()
+    };
+    let says = |text: &str| json!({ "kind": "text", "text": text });
+    let tells = |revision, wind: &str, rocks: &str| json!({ "kind": "tool", "tool": holder(revision, wind, rocks) });
+    let page = [
+        "messages",
+        "row",
+        "strip",
+        "composer",
+        "chat/head",
+        "chat/whose",
+    ];
+    for event in [
+        says("So far, so good. One more sentence. And"),
+        tells(2, "One", "One. Two"),
+    ] {
+        let drew = does(event.clone(), cx);
+        assert!(
+            page.iter().all(|own| !drew.contains_key(*own)),
+            "{event}: {drew:?}"
+        );
+    }
+    let drew = does(tells(3, "One. Two sentences", "One. Two"), cx);
+    assert!(
+        drew.contains_key("messages") && drew["row"] <= 4,
+        "{drew:?}"
+    );
+    for own in ["composer", "chat/head", "chat/whose"] {
+        assert!(!drew.contains_key(own), "{drew:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_call_draws_its_own_line_alone(cx: &mut TestAppContext) {
     let (staged, cx) = open(cx);

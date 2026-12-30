@@ -293,7 +293,6 @@ pub fn view(
             let whole = gpui_kit::div().flex_1().min_h(px(0.)).child(own);
             el("div.pageview").put(whole)
         }
-        Viewer::Agent(_) => return None,
     })
 }
 

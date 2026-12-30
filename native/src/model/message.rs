@@ -283,6 +283,9 @@ pub struct Tool {
     pub path: Option<SharedString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<SharedString>,
+    /// The sub-agent a message to one went to, by what its CLI knows that by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_agent: Option<SharedString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_run: Option<bool>,
     /// The launch returned while its task runs on; the status then follows the task.
@@ -429,6 +432,34 @@ pub struct Agent {
     pub model: Option<SharedString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<SharedString>,
+    /// What its user wrote to it on its page while it worked.
+    #[serde(
+        default,
+        deserialize_with = "each",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub told: Vec<AgentTold>,
+}
+
+/// What the user wrote to a sub-agent, which reads it at its next step.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentTold {
+    pub id: SharedString,
+    pub text: SharedString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<SharedString>,
+    #[serde(
+        default,
+        deserialize_with = "each",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub images: Vec<Image>,
+    /// How many of its own calls, and of its messages, were there as it read this. One without waits, or
+    /// was never read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -920,6 +951,19 @@ pub struct Steering {
     pub sequence: u64,
 }
 
+/// The sub-agent a message is about, on whose page its user wrote it: the agent of the chat, which alone can
+/// reach that one, is told so (`providers::about` of the core).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct About {
+    /// Its id among the sub-agents of the chat's replies.
+    pub id: SharedString,
+    pub name: SharedString,
+    /// What its CLI knows it by, where that said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<SharedString>,
+}
+
 /// Where a steer arrived among its reply's work: after this many of its records.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SteeringPlace {
@@ -929,6 +973,12 @@ pub struct SteeringPlace {
     pub at: Option<SharedString>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<Vec<SharedString>>,
+    #[serde(
+        default,
+        deserialize_with = "maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub about: Option<About>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1159,6 +1209,13 @@ pub struct Message {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub mentions: Vec<Mention>,
+    /// The sub-agent the user's message is about.
+    #[serde(
+        default,
+        deserialize_with = "maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub about: Option<About>,
     #[serde(default)]
     pub status: Status,
     #[serde(default)]

@@ -40,6 +40,8 @@ fn held(own: &Entity<Composer>, cx: &mut App) -> Vec<Child> {
     let names_files = place.is_some_and(|place| place.has_folder())
         && standing.settings.provider != Provider::Gemini;
     let plans = standing.settings.plans();
+    // A sub-agent reads what is written and its pictures, and nothing else.
+    let talks = standing.talk.is_some();
     let mut all: Vec<Child> = vec![
         entry("Images", "image")
             .keys(if cfg!(target_os = "macos") {
@@ -52,6 +54,11 @@ fn held(own: &Entity<Composer>, cx: &mut App) -> Vec<Child> {
         entry("Templates", "file-text")
             .press(templates::open)
             .into(),
+    ];
+    if talks {
+        return all;
+    }
+    all.extend([
         entry("Skills and commands", "sparkles")
             .keys("/")
             .press(writes(|held| match held.starts_with('/') {
@@ -70,7 +77,7 @@ fn held(own: &Entity<Composer>, cx: &mut App) -> Vec<Child> {
             }))
             .into(),
         line(),
-    ];
+    ]);
     let mode = own.clone();
     all.push(
         entry("Plan first", "list-checks")

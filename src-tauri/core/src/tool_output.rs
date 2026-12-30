@@ -308,7 +308,7 @@ fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
     }
     None
 }
-fn extension(media_type: &str) -> &'static str {
+pub(crate) fn extension(media_type: &str) -> &'static str {
     match media_type {
         "image/jpeg" => "jpg",
         "image/gif" => "gif",
@@ -318,7 +318,7 @@ fn extension(media_type: &str) -> &'static str {
 }
 
 /// Writes `bytes` to `path` through a temporary file, so readers see all of it or nothing.
-fn write_file(path: &Path, bytes: &[u8]) -> Result<u64, String> {
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<u64, String> {
     let parent = path.parent().ok_or("Invalid tool output path")?;
     std::fs::create_dir_all(parent).map_err(|_| "Cannot create the tool output folder")?;
     let mut file =

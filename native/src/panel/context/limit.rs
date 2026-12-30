@@ -90,7 +90,7 @@ pub fn handle(
         // One that is let go of where it was changes nothing, nor does that of a chat its reader left, whose picture
         // may stand until the next one shows.
         let own = own.filter(|own| own.of == id && own.at != limit.at);
-        let is_here = cx.model().nav.read(cx).chat() == Some(&id);
+        let is_here = cx.model().nav.read(cx).of_chat() == Some(&id);
         let Some(own) = own.filter(|_| is_here) else {
             return;
         };

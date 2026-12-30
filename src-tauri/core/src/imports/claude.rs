@@ -175,6 +175,12 @@ pub fn prompt(v: &Value) -> Option<(String, Vec<ImageInput>)> {
     if interruption(&text) || STUDIO_CONTEXT.iter().any(|p| text.starts_with(p)) {
         return None;
     }
+    // What the app tells an agent of its sub-agents names nobody it is from, as what a person writes does, who may
+    // quote it.
+    let is_the_apps = text.starts_with(crate::background_work::tells::FROM_THE_APP);
+    if is_the_apps && v["origin"].is_null() {
+        return None;
+    }
     // A slash command reads as the person typed it.
     if let Some(name) = tagged(&text, "command-name") {
         let args = tagged(&text, "command-args").unwrap_or_default().trim();
@@ -891,6 +897,7 @@ mod tests {
             json!("<local-command-stdout>ok</local-command-stdout>"),
             json!("[Request interrupted by user]"),
             json!("You are having a conversation in Agent Studio. Answer…"),
+            json!("This is from Agent Studio, the app the user has this conversation in, and not from a sub-agent. While…"),
             json!("   "),
         ] {
             assert!(
@@ -904,6 +911,10 @@ mod tests {
         let mut notified = user("e", None, json!("Done"), "t");
         notified["origin"] = json!({"kind":"task-notification"});
         assert!(prompt(&notified).is_none());
+        let quoted = "This is from Agent Studio, the app the user has this conversation in: why?";
+        let mut quotes = user("g", None, json!(quoted), "t");
+        quotes["origin"] = json!({"kind":"human"});
+        assert_eq!(prompt(&quotes).unwrap().0, quoted);
         let image = user(
             "f",
             None,

@@ -183,6 +183,26 @@ fn rest_of(tool: &Value) -> Option<Value> {
     Some(Value::Object(rest))
 }
 
+/// What the chat's user wrote to the sub-agents of `tool`, and what of it was read. The box let go of it, so
+/// whatever becomes of it is saved at once.
+fn told_of(tool: Option<&Value>) -> Vec<(Option<&str>, bool)> {
+    let agents = tool.and_then(|tool| tool.get("agents"));
+    let told = list_of(agents)
+        .iter()
+        .flat_map(|agent| list_of(agent.get("told")));
+    told.map(|own| (text(own, "id"), own.get("after").is_some()))
+        .collect()
+}
+
+/// The images that what the chat's user wrote to the sub-agents of `tool` carried.
+fn told_images(tool: &Value) -> Vec<Value> {
+    let agents = list_of(tool.get("agents")).iter();
+    let told = agents.flat_map(|agent| list_of(agent.get("told")));
+    told.flat_map(|told| list_of(told.get("images")))
+        .cloned()
+        .collect()
+}
+
 /// Whether two records of a running call differ only in how long it has run (`sameButClock`).
 fn same_but_clock(before: &Value, after: &Value) -> bool {
     if text(before, "status") != Some("running") || text(after, "status") != Some("running") {
@@ -360,6 +380,11 @@ pub fn apply(message: &mut Map<String, Value>, places: &mut Places, event: &Valu
                         .map(|image| image.get("id").cloned().unwrap_or(Value::Null))
                         .collect();
                     place.insert("images".into(), Value::Array(ids));
+                }
+                // As the page parses it, or none where that refuses one.
+                let about = event.get("about").filter(|about| !about.is_null());
+                if let Some(about) = about.and_then(|about| schema::message_field("about", about)) {
+                    place.insert("about".into(), about);
                 }
                 let places = reply::steering_places(
                     message.get("steeringPlaces"),
@@ -566,6 +591,16 @@ pub fn apply(message: &mut Map<String, Value>, places: &mut Places, event: &Valu
                 let kept = reply::at_least(Some(&rest), message.get("resting")).cloned();
                 crate::relay_sync::json::put(message, "resting", kept);
             }
+            // The images its user showed a sub-agent are the reply's, as those of a steer are: whatever
+            // keeps, sends on or exports a chat's images looks there.
+            let shown = told_images(tool);
+            if !shown.is_empty() {
+                let held = message.get("images");
+                let merged = reply::images(held, Some(&Value::Array(shown)));
+                if list_of(Some(&merged)).len() > list_of(held).len() {
+                    message.insert("images".into(), merged);
+                }
+            }
             let key = format!("tool\n{}", text(tool, "id").unwrap_or("undefined"));
             let blocks = blocks_of(message);
             let applied = match places.find(blocks, &key) {
@@ -574,14 +609,15 @@ pub fn apply(message: &mut Map<String, Value>, places: &mut Places, event: &Valu
                     if revision(tool) > number_or(get(held, "tool"), "revision", -1.0) {
                         let clock =
                             get(held, "tool").is_some_and(|before| same_but_clock(before, tool));
+                        let told = told_of(get(held, "tool")) != told_of(Some(tool));
                         if let Value::Object(held) = held {
                             held.insert("tool".into(), tool.clone());
                             held.insert("text".into(), name);
                         }
-                        if clock {
-                            Clock
-                        } else {
-                            Streamed
+                        match (told, clock) {
+                            (true, _) => AtOnce,
+                            (false, true) => Clock,
+                            (false, false) => Streamed,
                         }
                     } else {
                         Nothing

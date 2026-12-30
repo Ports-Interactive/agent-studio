@@ -35,6 +35,7 @@ mod structured;
 mod switches;
 #[cfg(test)]
 mod tests;
+mod whose;
 
 pub use days::said_at;
 pub use fallbacks::fallbacks;
@@ -48,14 +49,19 @@ pub use notes::open_chat;
 pub use page::ChatPage;
 #[cfg(feature = "checks")]
 pub use page::stands;
-pub use story::{addressed, agent_work, awaits, begins_with, path, told_from, writer};
+pub use story::{addressed, awaits, begins_with, path, told_from, writer};
+pub use whose::{
+    agent_menu, ends_agent, face, listed, name_of, on_page, open_agent, open_agent_menu, shown_of,
+    works_for,
+};
 
 use crate::{
-    model::{Chat, HasModel, Message},
+    model::{Chat, HasModel, Message, Place, Within},
     text::{Blocks, Passage, Said},
     ui::made_of,
 };
 use gpui_kit::{AnyElement, App, Entity, Global, IntoElement as _, SharedString, Window, div};
+use list::MessageList;
 use recall::Recalls;
 use std::{
     cell::{Cell, OnceCell},
@@ -270,6 +276,17 @@ impl Of {
         self.chat.read(cx).message(&self.message)
     }
 
+    /// The conversation it stands in, by which the window recalls what is open there and where its reader
+    /// is: the chat's own, or that of its sub-agent whose message it is.
+    pub fn page(&self, cx: &App) -> SharedString {
+        self.chat.read(cx).id.clone()
+    }
+
+    /// Whose sub-agent said it, where its message is one's.
+    pub fn within<'a>(&self, cx: &'a App) -> Option<&'a Within> {
+        self.chat.read(cx).within.as_ref()
+    }
+
     /// A name for a piece of it.
     pub fn key(&self, part: impl std::fmt::Display) -> SharedString {
         format!("{}/{part}", self.message).into()
@@ -325,18 +342,29 @@ pub fn open_connections(connection: Option<SharedString>, cx: &mut App) {
     crate::frame::go_setting("accounts", cx);
 }
 
+/// The messages `of` is one of. Beside the page of a sub-agent stands what its chat did, to which the window goes
+/// for that.
+fn list_of(of: &Of, cx: &mut App) -> Option<Entity<MessageList>> {
+    let page = page::shown(cx)?;
+    let place = cx.model().nav.read(cx).place();
+    let is_theirs = matches!(place, Place::Agent { chat, .. } if *chat == of.chat_id);
+    if is_theirs && of.within(cx).is_none() {
+        crate::sidebar::open(&of.chat_id, cx);
+        page.update(cx, |page, cx| page.follow(cx));
+    }
+    page.read(cx).messages.clone()
+}
+
 /// Shows the entry of the reply `of` that began last before `at`, in milliseconds into it.
 pub fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
-    let list = page::shown(cx).and_then(|page| page.read(cx).messages.clone());
-    if let Some(list) = list {
+    if let Some(list) = list_of(of, cx) {
         list.update(cx, |list, cx| list.go_to_moment(of, at, cx));
     }
 }
 
 /// Shows the reply `of` from where it begins.
 pub fn go_to_reply(of: &Of, cx: &mut App) {
-    let list = page::shown(cx).and_then(|page| page.read(cx).messages.clone());
-    if let Some(list) = list {
+    if let Some(list) = list_of(of, cx) {
         list.update(cx, |list, cx| list.go_to_reply(&of.message, cx));
     }
 }

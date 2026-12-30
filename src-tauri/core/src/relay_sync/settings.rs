@@ -375,14 +375,21 @@ fn queued(base: Option<&Value>, local: Option<&Value>, remote: Option<&Value>) -
         if (left.is_none() || right.is_none()) && had.contains(key) {
             continue;
         }
-        let message = left.or(right).unwrap();
-        if truthy(left.and_then(|l| l.get("held"))) || truthy(right.and_then(|r| r.get("held"))) {
-            let mut copy = object(message);
-            copy.insert("held".into(), Value::Bool(true));
-            merged.push(Value::Object(copy));
-        } else {
-            merged.push(message.clone());
+        let mut message = object(left.or(right).unwrap());
+        let either = |field: &str| {
+            let sides = [left, right].into_iter().flatten();
+            sides
+                .filter_map(|side| side.get(field))
+                .find(|own| truthy(Some(own)))
+        };
+        if either("held").is_some() {
+            message.insert("held".into(), Value::Bool(true));
         }
+        // Whom it is about stays, though a page from before lacks that.
+        if let Some(about) = either("about") {
+            message.insert("about".into(), about.clone());
+        }
+        merged.push(Value::Object(message));
     }
     merged.sort_by(|a, b| {
         let at = |v: &Value| text(v, "at").unwrap_or("").to_owned();
@@ -775,7 +782,13 @@ pub fn same_meta(a: &Value, b: &Value) -> bool {
             field(b, "queuedMessages"),
             &item_key,
             &|x, y| {
+                // A page from before drops whom one is about, which the others then give back to it.
+                let about = |own: Option<&Value>| {
+                    let about = own.and_then(|own| own.get("about"));
+                    about.and_then(|about| text(about, "id")).map(str::to_owned)
+                };
                 same_fields(x, y, &["id", "conversationId", "at"])
+                    && about(x) == about(y)
                     && truthy(x.and_then(|x| x.get("held")))
                         == truthy(y.and_then(|y| y.get("held")))
             },
@@ -838,6 +851,16 @@ mod tests {
             merged["queuedMessages"],
             json!([queued(2, false), queued(3, false)])
         );
+        // Whom one is about stays, whichever side has it, and so does it that one is held.
+        let mut about = queued(3, false);
+        about["about"] = json!({"id": "s", "name": "S"});
+        for own in [about, queued(3, true)] {
+            let mine = json!({"queuedMessages": [own]});
+            for (one, other) in [(&mine, &remote), (&remote, &mine)] {
+                let both = merge(&json!({}), one, other).unwrap();
+                assert_eq!(both["queuedMessages"], mine["queuedMessages"]);
+            }
+        }
         let remote = json!({"queuedMessages": [queued(1, false)]});
         assert_eq!(
             merge(&base, &local, &remote).unwrap()["queuedMessages"],
@@ -897,5 +920,11 @@ mod tests {
         assert!(same_meta(&a, &b));
         let c = json!({"fleet": {"computers": [{"id": "2"}], "environments": [], "accounts": [], "connections": []}});
         assert!(!same_meta(&a, &c));
+        // A page from before saved it without whom it is about, which goes back there.
+        let mut told = json!({"queuedMessages": [{"id": "q", "conversationId": "c", "at": "t", "text": "Go"}]});
+        let plain = told.clone();
+        told["queuedMessages"][0]["about"] = json!({"id": "s", "name": "S"});
+        assert!(same_meta(&told, &told.clone()));
+        assert!(!same_meta(&told, &plain) && !same_meta(&plain, &told));
     }
 }

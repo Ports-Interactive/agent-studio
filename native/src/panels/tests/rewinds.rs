@@ -267,18 +267,3 @@ fn a_file_stays_through_a_rewind(cx: &mut TestAppContext) {
     window.shows("notes.md");
     assert!(window.is_shown("page/save") && window.is_shown("page/large"));
 }
-
-/// A sub-agent's work is told from its reply alone, and goes with that until the rewind is taken back.
-#[gpui_kit::test]
-fn a_sub_agents_work_goes_with_its_reply(cx: &mut TestAppContext) {
-    let mut messages = vec![asked("asked")];
-    messages.extend(reader::agents().as_array().unwrap().iter().cloned());
-    let mut window = open(messages.into(), cx);
-    window.opens(reader::agent("reader"));
-    window.is_seen("Explore the auth flow");
-    rewinds(&mut window);
-    assert!(!window.reads("Explore the auth flow"));
-    window.is_seen("This agent is gone.");
-    takes_that_back(&mut window);
-    window.is_seen("Explore the auth flow");
-}

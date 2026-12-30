@@ -2,15 +2,15 @@
 //! on stands first, under it all that has finished, a few lines of it until one asks for the rest.
 use super::{Side, ago, native};
 use crate::{
-    chat::open_chat,
+    chat::{self, open_chat},
     format::{self, Millis},
-    kit::{Child, El, el, field, icon, print, tabs, time},
+    kit::{self, Child, El, Sign, el, field, icon, print, signed, tabs, time},
     look::{HasLook, arranged::Tab},
     model::{
-        Agent, Chat, HasModel, Message, Provider, Row,
-        started::{Standing, standing},
+        Agent, Chat, HasModel, Message, Place, Provider, Row,
+        started::{Standing, standing, starter},
     },
-    panels::{self, Beside},
+    panels,
     sidebar::{self, Light},
     ui::ModelMark,
     work::{
@@ -21,7 +21,10 @@ use crate::{
     },
     workflows::{self, Listed},
 };
-use gpui_kit::{App, Entity, SharedString, Window, base::input::InputState};
+use gpui_kit::{
+    App, Entity, InteractiveElement as _, MouseButton, SharedString, Window,
+    base::input::InputState,
+};
 use std::collections::HashSet;
 
 /// How many that have finished show until all of them are asked for, and from how many on they have a
@@ -53,11 +56,8 @@ impl Kind {
 enum What {
     Chat(SharedString),
     Run(SharedString),
-    /// A sub-agent, by the reply that ran it and its own id.
-    Agent {
-        message: SharedString,
-        agent: SharedString,
-    },
+    /// A sub-agent, by its own id among those of the chat.
+    Agent(SharedString),
     /// A workflow of Claude Code's own, by the reply that ran it.
     Native {
         message: SharedString,
@@ -70,21 +70,20 @@ impl What {
         match self {
             Self::Chat(id) => format!("crew/chat:{id}").into(),
             Self::Run(id) => format!("crew/run:{id}").into(),
-            Self::Agent { message, agent } => format!("crew/agent:{message}:{agent}").into(),
+            Self::Agent(id) => format!("crew/agent:{id}").into(),
             Self::Native { message, run } => format!("crew/native:{message}:{run}").into(),
         }
     }
 
-    /// Shows it: a chat, or a workflow, in the place of `chat`, or a sub-agent in its panel.
-    fn open(&self, chat: &SharedString, cx: &mut App) {
+    /// Shows it in the place of `chat`: a chat, a sub-agent or a workflow, the first two `apart` in a tab of
+    /// their own.
+    fn open(&self, chat: &SharedString, apart: bool, cx: &mut App) {
         match self {
             Self::Chat(id) if workflows::owns(id, cx) => workflows::open_chat(id, cx),
+            Self::Chat(id) if apart => crate::frame::go(Place::Chat(id.clone()), true, cx),
             Self::Chat(id) => open_chat(id.clone(), cx),
             Self::Run(id) => workflows::open(id, cx),
-            Self::Agent { message, agent } => {
-                let (message, agent) = (message.clone(), agent.clone());
-                panels::open(chat, Beside::Subagent { message, agent }, cx);
-            }
+            Self::Agent(id) => chat::open_agent(chat, id, apart, cx),
             Self::Native { message, run } => {
                 panels::show(chat, Tab::Work, Some(native::at(message, run)), cx);
             }
@@ -107,6 +106,8 @@ pub struct Entry {
     took: Option<Millis>,
     /// The model it uses, and the account.
     uses: Option<(ModelMark, SharedString, Option<SharedString>)>,
+    /// What it is of the chat's own, which its print has a sign of.
+    sign: Option<Sign>,
     dynamic: bool,
 }
 
@@ -156,6 +157,7 @@ fn of_chat(row: &Row) -> Entry {
             model,
             settings.connection_id.clone(),
         )),
+        sign: starter(row).map(|_| Sign::Chat),
         dynamic: false,
     }
 }
@@ -175,6 +177,7 @@ fn of_run(run: &Listed) -> Entry {
         },
         took: run.ended.zip(run.began).map(|(ended, began)| ended - began),
         uses: None,
+        sign: None,
         dynamic: run.dynamic,
     }
 }
@@ -243,6 +246,7 @@ fn agents_of(message: &Message) -> impl Iterator<Item = (Provider, &Agent)> {
     })
 }
 
+/// Its sub-agents, each once: one that was woken up again goes on with what it did before.
 fn sub_agents(chat: &Chat) -> Vec<Entry> {
     let mut agents: Vec<Entry> = Vec::new();
     for message in &chat.messages {
@@ -261,21 +265,26 @@ fn sub_agents(chat: &Chat) -> Vec<Entry> {
                 Outcome::Complete => result().unwrap_or("Finished".into()),
                 came => came.label().into(),
             };
+            let what = What::Agent(agent.id.clone());
+            // The record of one that was woken again may not name its model.
+            let before = agents.iter().position(|own| own.what == what);
+            let before = before.map(|at| agents.remove(at));
             agents.push(Entry {
-                what: What::Agent {
-                    message: message.id.clone(),
-                    agent: agent.id.clone(),
-                },
+                what,
                 kind: Kind::Agent,
                 name: agent.name.clone(),
                 on,
                 says,
                 at: from.map(|from| if on { from } else { from + took.unwrap_or(0) }),
                 took,
-                uses: model.map(|model| {
-                    let mark = ModelMark::of(provider, &model);
-                    (mark, model, connection.clone())
-                }),
+                uses: match model {
+                    Some(model) => {
+                        let mark = ModelMark::of(provider, &model);
+                        Some((mark, model, connection.clone()))
+                    }
+                    None => before.and_then(|own| own.uses),
+                },
+                sign: Some(Sign::Agent),
                 dynamic: false,
             });
         }
@@ -313,6 +322,7 @@ fn native_runs(chat: &Chat) -> Vec<Entry> {
                 },
                 took: run.duration_ms.map(|took| took as Millis),
                 uses: None,
+                sign: None,
                 dynamic: false,
             }
         });
@@ -354,14 +364,18 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, window: &mut Window, cx: &
     let light = match &one.what {
         What::Chat(id) => sidebar::light_of(id, cx),
         What::Run(id) => sidebar::flow_light_of(id, cx),
-        What::Agent { .. } | What::Native { .. } => Light::works(),
+        What::Agent(_) | What::Native { .. } => Light::works(),
     };
     let mark: Child = match &one.uses {
         Some((mark, _, connection)) => {
             let color = connection.as_deref().and_then(|id| super::color_of(id, cx));
             // A sub-agent uses the account of its chat, which needs no frame of its own.
             let framed = one.kind != Kind::Agent && cx.own().row.account;
-            print(mark, 17., color.filter(|_| framed)).into()
+            let color = color.filter(|_| framed);
+            match one.sign {
+                Some(sign) => signed(mark, 17., color, sign).into(),
+                None => print(mark, 17., color).into(),
+            }
         }
         None if one.kind == Kind::Agent => icon("bot", 16.).into(),
         None => icon(if one.dynamic { "target" } else { "workflow" }, 16.).into(),
@@ -374,7 +388,13 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, window: &mut Window, cx: &
     let name = el("span.name")
         .child(el("span").child(one.name.clone()))
         .child(el("small").child(does.clone()));
+    let here = match &one.what {
+        What::Chat(id) => *cx.model().nav.read(cx).place() == Place::Chat(id.clone()),
+        What::Agent(id) => sidebar::is_agent_open(chat, id, cx),
+        What::Run(_) | What::Native { .. } => false,
+    };
     let (what, chat) = (one.what.clone(), chat.clone());
+    let (apart, asked) = ((what.clone(), chat.clone()), chat.clone());
     let stands = match (one.on, ran.filter(|ran| *ran >= 1000)) {
         (true, ran) => ran.map(|ran| time(secs(ran))),
         (false, _) => one.at.map(|at| ago(at, now)),
@@ -384,10 +404,26 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, window: &mut Window, cx: &
     let row = el("button.line.crew-line")
         .key(what.key())
         .class_if(one.on, "on")
+        .class_if(here, "is-here")
+        .selected(here)
         .says(says.join(", "))
         .child(mark)
         .child(name)
-        .press(move |_, _, cx| what.open(&chat, cx));
+        .press(move |press, _, cx| {
+            let apart = press.event.modifiers().secondary(cx);
+            what.open(&chat, apart, cx);
+        });
+    let row = kit::middle(row, move |_, cx| apart.0.open(&apart.1, true, cx));
+    let row = match &one.what {
+        What::Agent(id) => {
+            let id = id.clone();
+            row.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                chat::open_agent_menu(&asked, &id, None, event, window, cx);
+            })
+        }
+        _ => row,
+    };
     let row = match ran.filter(|ran| *ran > 1000) {
         Some(ran) => row.title(format!("Took {}", time(secs(ran)))),
         None => row,

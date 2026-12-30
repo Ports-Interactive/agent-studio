@@ -32,13 +32,19 @@ fn filled(s: &str) -> bool {
     !s.chars().all(js_space)
 }
 
+/// Whether `text` begins as a command does. A reply keeps no record of having been told such words as it ran
+/// (`steeringInputSchema`), so they are no steering.
+pub fn is_command(text: &str) -> bool {
+    text.trim_start_matches(js_space).starts_with('/')
+}
+
 /// `/[\u0000-\u001f\u007f]/.test(s)`.
 fn controls(s: &str) -> bool {
     s.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}')
 }
 
 /// `(s) => !!s.trim() && !s.includes("\0")`: a question's text, a visual's source.
-fn written(s: &str) -> bool {
+pub fn written(s: &str) -> bool {
     filled(s) && !s.contains('\0')
 }
 
@@ -213,9 +219,7 @@ pub fn kept(field: &str, part: &Value) -> bool {
         }
         "publishedArtifacts" | "screens" => field_keeps(part, "title", one_line),
         "sentFiles" | "extraSentFiles" | "laterSentFiles" => sent_files(part),
-        "steering" => field_keeps(part, "text", |s| {
-            written(s) && !s.trim_start_matches(js_space).starts_with('/')
-        }),
+        "steering" => field_keeps(part, "text", |s| written(s) && !is_command(s)),
         // A reply keeps references to its images alone (`storedImageSchema`), never their bytes.
         "images" => part.get("data").is_none(),
         _ => true,

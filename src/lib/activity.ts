@@ -13,7 +13,12 @@ import { screenCardSchema, mergeScreenCards } from './screens.ts';
 import { questionRequestSchema, mergeQuestions } from './questions.ts';
 import { applyQuestionDraft } from './question-drafts.ts';
 import { elicitationReceiptSchema, mergeElicitations } from './elicitations.ts';
-import { steeringReceiptSchema, mergeSteering, mergeSteeringPlaces } from './steering.ts';
+import {
+  aboutSchema,
+  steeringReceiptSchema,
+  mergeSteering,
+  mergeSteeringPlaces,
+} from './steering.ts';
 import { workflowProgressSchema, nativeWorkflowsSchema } from './workflows.ts';
 import { reasoningBlockSchema, mergeReasoningBlocks } from './reasoning.ts';
 import { usageLimitSchema, latestUsageLimit } from './usage-limits.ts';
@@ -76,6 +81,8 @@ export const toolActivitySchema = z.object({
   query: z.string().optional(),
   path: z.string().optional(),
   operation: z.string().optional(),
+  // The sub-agent a message to one went to, by what its CLI knows that by.
+  toAgent: z.string().optional(),
   commandRun: z.boolean().optional(),
   // The launch returned while its task kept running; the status then follows that task.
   background: z.boolean().optional(),
@@ -116,6 +123,21 @@ export const toolActivitySchema = z.object({
         // saved before 2026-12-16 have neither.
         model: z.string().optional(),
         reasoning: z.string().optional(),
+        // What the chat's user wrote to it on its page while it worked, which it read once `after`
+        // of its calls and `said` of its messages were there. One without a place waits for its
+        // next step, or was never read. The reply keeps the images too (`applyRunEvent`).
+        told: z
+          .array(
+            z.object({
+              id: z.string(),
+              text: z.string(),
+              at: z.string().optional(),
+              images: z.array(storedImageSchema).optional(),
+              after: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+              said: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+            }),
+          )
+          .optional(),
       }),
     )
     .default([]),
@@ -393,6 +415,7 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
       const held = message.steering?.length ?? 0;
       message.steering = mergeSteering(message.steering, [parsed.data]);
       const images = z.array(storedImageSchema).safeParse(event.images ?? []).data ?? [];
+      const about = aboutSchema.safeParse(event.about).data;
       // A steer divides the reply's work where it arrived: its first arrival records how much
       // the reply held until then. One already held gets no place from what came since.
       if (message.steering.length > held) {
@@ -402,6 +425,7 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
             after: recordedWork(message),
             ...(typeof event.at === 'string' && event.at ? { at: event.at } : {}),
             ...(images.length ? { images: images.map((image) => image.id) } : {}),
+            ...(about ? { about } : {}),
           },
         ]);
         if (images.length) message.images = mergeImages(message.images, images);
@@ -506,6 +530,12 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     const rest =
       message.role === 'assistant' && message.status === 'running' ? restOf(tool) : undefined;
     if (rest) message.resting = latestResting(rest, message.resting);
+    // The images its user showed a sub-agent are the reply's, as those of a steer are: whatever
+    // keeps, sends on or exports a chat's images looks there.
+    const shown = tool.agents.flatMap((agent) => agent.told ?? []).flatMap((it) => it.images ?? []);
+    const held = new Set(message.images?.map((image) => image.id));
+    if (shown.some((image) => !held.has(image.id)))
+      message.images = mergeImages(message.images, shown);
     if (block?.type === 'activity') {
       if (tool.revision > (block.tool?.revision ?? -1)) {
         const clock = !!block.tool && sameButClock(block.tool, tool);
@@ -731,6 +761,7 @@ export function retainRunEvent(events: RunEvent[], event: RunEvent) {
         steering: parsed.data,
         ...(typeof event.at === 'string' && event.at ? { at: event.at } : {}),
         ...(event.images?.length ? { images: event.images } : {}),
+        ...(event.about ? { about: event.about } : {}),
       });
     return;
   }

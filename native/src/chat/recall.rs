@@ -98,10 +98,15 @@ impl Recalls {
         }
     }
 
-    /// Lets go of chats that are gone.
+    /// Lets go of chats that are gone, and of their sub-agents, whose conversations are named after them
+    /// (`Within::id`).
     pub fn forget(&mut self, chats: &[SharedString]) {
-        self.chats.retain(|chat, _| !chats.contains(chat));
-        self.shown.take_if(|(chat, _)| chats.contains(chat));
+        let is_gone = |own: &SharedString| {
+            let of = own.split_once('/').map_or(own.as_ref(), |(of, _)| of);
+            chats.iter().any(|chat| chat == of)
+        };
+        self.chats.retain(|chat, _| !is_gone(chat));
+        self.shown.take_if(|(chat, _)| is_gone(chat));
     }
 
     /// Whether the window shows `chat` now, whose place moves with its reader.

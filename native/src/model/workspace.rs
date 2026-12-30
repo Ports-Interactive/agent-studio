@@ -641,12 +641,17 @@ impl Workspace {
         }
     }
 
-    /// The lists show the chat `id`, held whole, as it is now.
+    /// The lists show the chat `id`, held whole, as it is now. What tells them nothing new, as what its sub-agents
+    /// say with every word they write, has nothing drawn again.
     pub fn refresh(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.held(id) {
             let row = chat.read(cx).row();
+            let before = self.rows.get(&row.id);
+            let is_news = before.is_none_or(|before| !row.is_no_news_to(before));
             self.rows.insert(row);
-            cx.notify();
+            if is_news {
+                cx.notify();
+            }
         }
     }
 

@@ -24,6 +24,7 @@ An agent starts another chat with `chat_start`: an ordinary chat, the user's to 
 **Where it shows.**
 
 - Under its starter's row while it works, and once it ended only where `sidebar.md` says so, nor a count of those (the owner's words). Sub-chats in the toolbar, and Work in 2.0, list all of them for as long as they exist. What that lists stands twice, in `related.ts` and in `panel/crew.rs`: change both, and give `related.test.ts` and `panel/crew/tests.rs` the same cases.
+- In 2.0 a line under its head says whose it is, as under that of a sub-agent, and its print has a speech bubble wherever it is listed (the owner's pick).
 - A reply has cards of the chats it started only while it runs, or in 2.0 where a limit or a failure stopped it, never once it ended well (the owner's words).
 
 **Its answer comes back by itself.**

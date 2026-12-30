@@ -112,7 +112,7 @@ function Entry_({ x, r, c, free }) {
   return html`<section class=${cx('en card-en', free && 'free')} ...${own_}><span /><div><${View} p=${x.p} c=${c} /></div></section>`;
 }
 /** The sub-agents a reply started, where it started them: what each does, or found. */
-const Crew = ({ c, r }) => { const all = c.crew.filter((h) => h.reply === r.id).reverse(); return html`<ul class="looked">${all.map((h) => html`<li key=${h.id}><button type="button" onClick=${() => showTab('work', { kind: 'agent', id: h.id })}><${Print} m=${h.m} s=${14} /><span class="crew-name">${h.name}</span><small>${helperNow(h)}</small></button></li>`)}</ul>`; };
+const Crew = ({ c, r }) => { const all = c.crew.filter((h) => h.reply === r.id).reverse(); return html`<ul class="looked">${all.map((h) => html`<li key=${h.id}><button type="button" onClick=${() => openAgent(h.id)}><${Print} m=${h.m} s=${14} /><span class="crew-name">${h.name}</span><small>${helperNow(h)}</small></button></li>`)}</ul>`; };
 const EVERY = 3200, STAYS = 12000, KEEPS = 0.36;
 const paced = new Map(), entries = new Map();
 /** An entry that will not change any more is drawn once. */

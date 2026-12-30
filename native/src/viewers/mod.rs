@@ -25,6 +25,7 @@ mod picture_menu;
 mod player;
 mod result;
 mod room;
+mod saving;
 mod shelf;
 mod shown;
 mod sound;

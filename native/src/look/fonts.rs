@@ -198,6 +198,16 @@ fn load(font: &Bundled, text: &TextSystem) {
     }
 }
 
+/// Loads every font the app brings into a text system that is not the one of a window, whatever was loaded before.
+#[cfg(test)]
+pub fn load_all(text: &dyn gpui_kit::PlatformTextSystem) {
+    for font in [&GEIST, &GEIST_MONO].into_iter().chain(&BUNDLED) {
+        let files = font.files.iter().map(|file| Cow::Borrowed(*file)).collect();
+        text.add_fonts(files)
+            .expect("the app's own fonts are fonts");
+    }
+}
+
 /// Loads the font whose family is `family` if the app brings it, for what is drawn in a font that was
 /// not chosen, such as its name in a picker.
 pub fn ready(family: &str, text: &TextSystem) {

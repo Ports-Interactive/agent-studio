@@ -270,6 +270,7 @@ fn player(video: &Entity<Video>, room: El, cx: &mut App) -> El {
     let video = video.clone();
     let start = el("button.go.round")
         .key(id)
+        .title("Play")
         .says(format!("Play video, {size}"))
         .child(icon("play", 16.))
         .press(move |_, _, cx| video.update(cx, |video, cx| video.play(cx)));

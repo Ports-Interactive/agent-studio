@@ -372,9 +372,11 @@ impl Bar<'_> {
         let over = window.use_keyed_state(self.id.clone(), cx, |_, _| None::<f64>);
         let tip = (*over.read(cx)).map(|at| {
             let at = at.min(took);
+            let along = share(at);
+            // As far over to the left as it is along the bar, it never leaves that.
             el("span.tb-tip")
-                .class_if(at > all * 0.6, "left")
-                .style(format!("left:{}%", share(at)))
+                .key("time/said")
+                .style(format!("left:{along}%;translate:-{along}% 0"))
                 .child(el("b").child(time(at / 1000.)))
                 .child(format!(" {}", said(at, cx)))
         });
@@ -1055,8 +1057,9 @@ fn reply(
         });
     }
     let rows = calls.iter().map(|own| {
-        let (left, wide) = (own.from / took * 100., own.took / took * 100.);
-        let style = format!("left:{}%;width:{}%", left.min(98.), wide.clamp(1.5, 100.));
+        let left = (own.from / took * 100.).min(98.);
+        let wide = (own.took / took * 100.).clamp(1.5, 100. - left);
+        let style = format!("left:{left}%;width:{wide}%");
         el("li")
             .key(SharedString::from(format!("time/call/{}", own.id)))
             .title(own.whole.clone())

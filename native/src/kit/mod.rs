@@ -3,6 +3,7 @@
 //! (native/look) lay out and color, and the small controls all parts share (its kit.js). A part
 //! writes no color, size or space of its own.
 mod afloat;
+mod asks;
 mod dialog;
 mod drawings;
 mod field;
@@ -29,6 +30,7 @@ pub use agent_studio_markup::{
     Child, Computed, El, Hooks, Ink, Press, Seen, Title, around, at_times, el, el_of, fitted,
     leave_rooms, rooms_changed, scaled, standing, stands_as, svg, watch_rooms,
 };
+pub use asks::{asks, told};
 pub use dialog::{Dialog, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
 pub use drawings::{Sign, folder_icon, has_icon, icon, print, signed};
 pub use field::{area, field, typed, typed_area};
@@ -109,4 +111,5 @@ pub fn init(cx: &mut App) {
         lies,
     });
     over::init(cx);
+    asks::init(cx);
 }

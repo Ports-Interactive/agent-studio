@@ -27,8 +27,10 @@ const STANDS: Duration = Duration::from_millis(250);
 
 pub struct Shown {
     chat: Entity<ChatPage>,
-    /// The page shown last in the chat's place, which stays as it was left while a chat shows.
-    page: Option<(Place, AnyView)>,
+    /// The pages shown in the chat's place, the last one last. Now, Settings and Usage stay as they were left, with what
+    /// was opened there and how far they were scrolled, and any other does until the next page.
+    pages: Vec<(Place, AnyView)>,
+    flows: workflows::Left,
     /// What shows, none before the first place did, and what it is called.
     place: Option<Place>,
     title: SharedString,
@@ -64,7 +66,8 @@ impl Shown {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             chat: cx.new(|cx| ChatPage::new(window, cx)),
-            page: None,
+            pages: Vec::new(),
+            flows: workflows::Left::default(),
             place: None,
             title: SharedString::default(),
             within: cx.new(|_| Within(None)),
@@ -75,6 +78,14 @@ impl Shown {
 
     pub fn chat(&self) -> &Entity<ChatPage> {
         &self.chat
+    }
+
+    /// Leaves nothing of the pages one was at before, for what looks at the window anew.
+    #[cfg(test)]
+    pub fn forgets(&mut self) {
+        let shown = self.place.clone();
+        self.pages.retain(|(own, _)| Some(own) == shown.as_ref());
+        self.flows = workflows::Left::default();
     }
 
     /// Whether what it shows stands until the place that is gone to can be seen.
@@ -96,6 +107,7 @@ impl Shown {
         }
         if self.goes.as_ref().is_none_or(|goes| goes.place != *place) {
             let page = self.page(place, window, cx);
+            workflows::reads(&mut self.flows, &self.chat, place, window, cx);
             // A sub-agent's page is made of its chat.
             let workspace = cx.model().workspace.clone();
             let chat = place
@@ -124,6 +136,7 @@ impl Shown {
                 let is_read = |chat: &Entity<Chat>| chat.read(cx).reading != Reading::Reading;
                 chat.as_ref().is_none_or(is_read)
                     && !cx.model().nav.read(cx).awaits()
+                    && !workflows::awaits(place, cx)
                     && !chat
                         .filter(|_| goes.place.is_chat())
                         .is_some_and(|chat| chat::awaits(&chat, cx))
@@ -135,18 +148,24 @@ impl Shown {
             // The page that stood goes with its place, and what that showed.
             let page = self.goes.take().and_then(|goes| goes.page);
             if let Some(page) = page {
-                self.page = Some((place.clone(), page));
+                let stays =
+                    |place: &Place| matches!(place, Place::Now | Place::Settings | Place::Usage);
+                self.pages.retain(|(own, _)| own != place && stays(own));
+                self.pages.push((place.clone(), page));
             }
             let nav = cx.model().nav.clone();
             nav.update(cx, |nav, cx| nav.came(cx));
         }
     }
 
-    /// The page of `place`, unless that shows a chat: the one shown last where that was its.
+    fn known(&self, place: &Place) -> Option<&AnyView> {
+        let mut own = self.pages.iter().filter(|(own, _)| own == place);
+        own.next().map(|(_, page)| page)
+    }
+
+    /// The page of `place`, unless that shows a chat: the one that was left there, where there is one.
     fn page(&self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
-        if let Some((shown, page)) = &self.page
-            && shown == place
-        {
+        if let Some(page) = self.known(place) {
             return Some(page.clone());
         }
         Some(match place {
@@ -164,14 +183,12 @@ impl Shown {
     }
 
     /// What the card of the place that shows holds.
-    fn within(&self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
-        if let Some((shown, page)) = &self.page
-            && shown == place
-        {
+    fn within(&mut self, place: &Place, cx: &mut Context<Self>) -> AnyView {
+        if let Some(page) = self.known(place) {
             return page.clone();
         }
         // Asked each time: a chat may become a workflow's while it shows.
-        let around = workflows::around(&self.chat, place, window, cx);
+        let around = workflows::around(&mut self.flows, &self.chat, place, cx);
         around.unwrap_or_else(|| self.chat.clone().into())
     }
 
@@ -300,7 +317,7 @@ impl Render for Shown {
                 .into_any_element()
         } else {
             if !stands {
-                let within = self.within(&place, window, cx);
+                let within = self.within(&place, cx);
                 self.within.update(cx, |own, _| own.0 = Some(within));
                 // The parts of it are kept by themselves (`ui::kept`).
                 self.drawn += 1;

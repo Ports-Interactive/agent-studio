@@ -630,6 +630,9 @@ pub fn way_back(list: &Entity<MessageList>, cx: &App) -> Option<El> {
         .key("jump-to-latest")
         .class_if(live, "on")
         .title("To the end")
+        .may_cover(
+            "It comes as one reads further up, and what it lies on scrolls out from under it",
+        )
         // It lies over the chat, whose rows answer the pointer as well.
         .block_mouse_except_scroll()
         .child(icon("arrow-down", 15.))

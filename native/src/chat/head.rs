@@ -108,6 +108,7 @@ pub(super) fn naming(
     let input = kept.as_ref()?.input.clone();
     let field = el("div.naming")
         .key("naming")
+        .may_be_forgotten("Giving a name ends as one goes elsewhere, with what was written so far")
         .child(typed(&input, "Name of the chat"));
     Some(field.capture_key_down(|event, _, cx| {
         if event.keystroke.key == "escape" {
@@ -484,7 +485,7 @@ fn piece(name: &str, row: &Row, window: &mut Window, cx: &mut App) -> Option<El>
         }
         "flow" => ib("workflow", "Make a workflow")
             .key("make-workflow")
-            .disabled(workflows::convertible(&id, cx).is_none())
+            .disabled(!workflows::can_convert(&id, cx))
             .press(|_, window, cx| workflows::make_of_shown(window, cx)),
         "fork" => ib("git-fork", "Fork")
             .key("fork")

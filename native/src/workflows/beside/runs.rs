@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     format::{self, Millis},
-    kit::{Child, El, el, go, icon, sliding, soft, time},
+    kit::{self, Child, El, el, go, icon, sliding, soft, time},
     model::{Clock, HasModel},
     workflows::{
         flows::{made, tried},
@@ -26,7 +26,7 @@ use agent_studio_core::workflows::model::{
     Activation, Actor, CommandKind, Event, Mode, Run, RunStatus, Stage, StartConfig, Summary,
     config,
 };
-use gpui_kit::{App, Entity, IntoElement as _, Pixels, SharedString, Window};
+use gpui_kit::{App, Entity, IntoElement as _, Pixels, SharedString, Task, Window};
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 /// How many lines of a list are one part, which is drawn again by itself.
@@ -261,17 +261,12 @@ impl Side {
         kind: CommandKind,
         activation: Option<String>,
         cx: &mut gpui_kit::Context<Self>,
-    ) {
+    ) -> Task<()> {
         let flows = cx.model().flows.clone();
         let asked = flows.update(cx, |flows, cx| {
             flows.command(id, kind, activation, None, cx)
         });
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = asked.await {
-                cx.update(|cx| crate::kit::tell(error, cx));
-            }
-        })
-        .detach();
+        kit::told(asked, cx)
     }
 }
 
@@ -389,18 +384,12 @@ fn failed(side: &Entity<Side>, id: &SharedString, run: &Run, cx: &App) -> Option
     };
     let again = step.map(|step| {
         let (run, step) = (id.clone(), step.id.clone());
-        go("Try the step again")
-            .key("again")
-            .press(move |_, _, cx| {
-                let flows = cx.model().flows.clone();
-                let asked = flows.update(cx, |flows, cx| flows.try_again(&run, &step, cx));
-                cx.spawn(async move |cx| {
-                    if let Err(error) = asked.await {
-                        cx.update(|cx| crate::kit::tell(error, cx));
-                    }
-                })
-                .detach();
-            })
+        let again = go("Try the step again").key("again");
+        kit::asks(again, format!("again/{run}"), cx, move |_, cx| {
+            let flows = cx.model().flows.clone();
+            let asked = flows.update(cx, |flows, cx| flows.try_again(&run, &step, cx));
+            kit::told(asked, cx)
+        })
     });
     // The step as the workflow has it now, where it still does.
     let editor = side.read(cx).editor().cloned();
@@ -583,15 +572,15 @@ fn opened_of(
     let mut acts = leads(step, cx);
     let commands = |name: &'static str, glyph: &str, kind: CommandKind| {
         let (side, run, step) = (side.clone(), id.clone(), step.id.clone());
-        el("button.quiet.w-chat")
+        let own = el("button.quiet.w-chat")
             .key(name)
             .child(icon(glyph, 13.))
-            .child(name)
-            .press(move |_, _, cx| {
-                side.update(cx, |side, cx| {
-                    side.command(&run, kind, Some(step.clone()), cx)
-                });
+            .child(name);
+        kit::asks(own, format!("{name}/{run}/{step}"), cx, move |_, cx| {
+            side.update(cx, |side, cx| {
+                side.command(&run, kind, Some(step.clone()), cx)
             })
+        })
     };
     if run.status.active() && matches!(step.status, Stage::Failed | Stage::Stopped) {
         acts.push(commands("Try again", "rotate-ccw", CommandKind::Retry));

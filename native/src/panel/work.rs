@@ -4,7 +4,7 @@ use super::{Of, Pulls, changes, crew, pull, show_context, show_limits, show_time
 use crate::{
     chat::{addressed, begins_with, open_chat, told_from, writer},
     context, format,
-    kit::{Child, El, apart, el, ib_of, icon, state_dot, time as took},
+    kit::{self, Child, El, apart, el, ib_of, icon, state_dot, time as took},
     look::{
         HasLook,
         arranged::{Tab, Tile},
@@ -143,7 +143,7 @@ fn plan_of(reply: &Message, live: bool) -> Option<Vec<Child>> {
             .role("listitem")
             .says(format!("{}, {came}", step.title))
             .child(el("i"))
-            .child(name.unwrap_or(step.title.clone()))
+            .child(el("span").child(name.unwrap_or(step.title.clone())))
             .children(tells.then(|| el("small").child(came)))
     });
     let rows = el("ul.steps").children(rows.collect::<Vec<_>>());
@@ -202,9 +202,11 @@ fn background(of: &Of, cx: &mut App) -> Vec<Child> {
             .map(|ran| el("time").child(took(ran as f64 / 1000.)));
         let stop = ends.then(|| {
             let (chat, id) = (of.id.clone(), aside.id.clone());
-            ib_of("circle-stop", 14., "Stop it")
-                .key(SharedString::from(format!("aside/{}/stop", aside.id)))
-                .press(move |_, _, cx| work::end(&chat, &id, cx))
+            let key = SharedString::from(format!("aside/{}/stop", aside.id));
+            let own = ib_of("circle-stop", 14., "Stop it").key(key);
+            kit::asks(own, format!("stop/{chat}/{id}"), cx, move |_, cx| {
+                work::end(&chat, &id, cx)
+            })
         });
         let row = el("div.line")
             .key(SharedString::from(format!("aside/{}", aside.id)))

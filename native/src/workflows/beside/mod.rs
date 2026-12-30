@@ -483,12 +483,11 @@ fn step_tab(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let trying = step.side.read(cx).tries(&node.id, cx);
     let tries = can_try(&node).then(|| {
         let (side, id) = (step.side.clone(), step.id.clone());
-        el("button.soft.small")
-            .key("try")
-            .disabled(trying)
-            .child(icon("play", 12.))
-            .child("Try it")
-            .press(move |_, _, cx| side.update(cx, |side, cx| side.try_step(&id, cx)))
+        let own = el("button.soft.small").key("try").disabled(trying);
+        let own = own.child(icon("play", 12.)).child("Try it");
+        kit::asks(own, format!("try/{id}"), cx, move |_, cx| {
+            side.update(cx, |side, cx| side.try_step(&id, cx))
+        })
     });
     let (side, own) = (step.side.clone(), step.id.clone());
     let more = ib("ellipsis", "More")

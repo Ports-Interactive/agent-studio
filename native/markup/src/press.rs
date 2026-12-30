@@ -272,6 +272,19 @@ pub fn stays_out_of_view(focus: &FocusHandle, window: &Window, cx: &mut App) {
         .insert(window.window_handle().window_id(), focus.clone());
 }
 
+/// Whether the pointer, and not the keyboard, is on what lies at `bounds`: it is where its reader looks already, also
+/// while assistive technology listens.
+pub fn is_pointed_at(bounds: Bounds<Pixels>, window: &Window) -> bool {
+    !window.last_input_was_keyboard() && bounds.contains(&window.mouse_position())
+}
+
+/// Whether `focus` was given the keyboard so (`stays_out_of_view`), for what draws itself. It is told once.
+pub fn takes_out_of_view(focus: &FocusHandle, window: &Window, cx: &mut App) -> bool {
+    let came = &mut cx.default_global::<Came>().0;
+    let id = window.window_handle().window_id();
+    came.get(&id) == Some(focus) && came.remove(&id).is_some()
+}
+
 /// What takes the keyboard out of sight comes into view, once, as in a browser. What lies in a box
 /// that is out of sight itself comes there from the outside in, a frame for each.
 pub(crate) fn comes_into_view(
@@ -289,6 +302,10 @@ pub(crate) fn comes_into_view(
         return;
     }
     if came || !(window.last_input_was_keyboard() || window.is_a11y_active()) {
+        return;
+    }
+    if is_pointed_at(bounds, window) {
+        cx.default_global::<Came>().0.insert(id, focus.clone());
         return;
     }
     if !window.sight().is_empty() {

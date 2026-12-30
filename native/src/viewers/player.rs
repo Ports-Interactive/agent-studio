@@ -65,6 +65,7 @@ fn play_button(sound: &Entity<Sound>, cx: &App) -> El {
     let (pressed, near) = (sound.clone(), sound.clone());
     el("button.go.round")
         .key(part(&state.kept.element("sound"), "play"))
+        .title(act)
         .says(format!("{act} {}", state.name()))
         .child(icon(glyph, 16.))
         .on_hover(move |over, _, cx| near.update(cx, |sound, cx| sound.point(*over, cx)))

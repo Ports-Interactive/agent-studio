@@ -6,9 +6,13 @@ use crate::{
     format,
 };
 use agent_studio_core::api::Sink;
-use futures::{FutureExt, channel::oneshot, future::BoxFuture};
+use futures::{
+    FutureExt,
+    channel::oneshot,
+    future::{BoxFuture, Shared},
+};
 use gpui_kit::App;
-use serde_json::{Value, json, value::RawValue};
+use serde_json::{Map, Value, json, value::RawValue};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
@@ -32,7 +36,11 @@ struct Stage {
     runs: HashMap<String, Run>,
     /// The time its clock stands at, for what it reads by itself.
     now: Option<format::Millis>,
+    /// What every call waits for, while the test has the app answer none.
+    silence: Option<(oneshot::Sender<()>, Silence)>,
 }
+
+type Silence = Shared<oneshot::Receiver<()>>;
 
 struct Held {
     arguments: Value,
@@ -78,10 +86,14 @@ impl Staged {
     }
 
     /// Has the other computers of a picture answer as this one does.
-    #[cfg(any(feature = "pictures", feature = "checks"))]
     pub fn answers_for_others(&self) {
-        let stage = self.clone();
+        // It answers for as long as the app is there, and keeps nothing of it after.
+        let stage = Arc::downgrade(&self.0);
         self.answers_in_time("ask_computer", move |asked| {
+            let gone = || futures::future::ready(Err("The app is gone.".to_owned())).boxed();
+            let Some(stage) = stage.upgrade().map(Self) else {
+                return gone();
+            };
             let method = asked["method"].as_str().filter(|method| !method.is_empty());
             let is_it = |name: &str| method.is_some() && crate::client::asked_as(name) == method;
             let stage = stage.lock();
@@ -126,6 +138,14 @@ impl Staged {
         let sink = held.and_then(|held| held.sink.as_ref());
         let news = RawValue::from_string(news.to_string()).expect("it is JSON");
         sink.expect("nobody follows that call")(news).expect("the window hears it");
+    }
+
+    /// Refuses every call that waits. Each holds the app until it is answered, and the app what is to answer it.
+    #[cfg(test)]
+    pub fn refuses_all(&self) {
+        self.speaks();
+        let held = std::mem::take(&mut self.lock().held);
+        drop(held);
     }
 
     /// Answers the calls of `name` that wait as `answers` said it does, and leaves none waiting any
@@ -229,6 +249,17 @@ impl Staged {
         *own.find(|own| own["id"] == id).expect("the app has it") = chat;
     }
 
+    /// The app holds `chat` from now on, whether it had it before or not.
+    #[cfg(test)]
+    pub fn holds_chat(&self, chat: Value) {
+        let mut stage = self.lock();
+        let all = chats(&mut stage.workspace);
+        match all.iter_mut().find(|own| own["id"] == chat["id"]) {
+            Some(own) => *own = chat,
+            None => all.push(chat),
+        }
+    }
+
     /// The reply of `run` cannot go on, for the reason `why`.
     pub fn fails(&self, run: &str, why: &str) {
         let run = self.lock().runs.remove(run);
@@ -252,7 +283,38 @@ impl Staged {
         }
     }
 
+    /// Has the app answer nothing from now on, until `speaks`: what the window shows by then it knew by itself.
+    #[cfg(test)]
+    pub fn is_silent(&self) {
+        let (speaks, silence) = oneshot::channel();
+        self.lock().silence = Some((speaks, silence.shared()));
+    }
+
+    /// Has it answer again, those calls first that waited.
+    #[cfg(test)]
+    pub fn speaks(&self) {
+        let silence = self.lock().silence.take();
+        if let Some((speaks, _)) = silence {
+            let _ = speaks.send(());
+        }
+    }
+
     fn answer(&self, asked: Asked) -> BoxFuture<'static, Result<Value, String>> {
+        let silence = self.lock().silence.as_ref().map(|(_, own)| own.clone());
+        match silence {
+            None => self.answers_now(asked),
+            Some(silence) => {
+                let staged = self.clone();
+                async move {
+                    let _ = silence.await;
+                    staged.answers_now(asked).await
+                }
+                .boxed()
+            }
+        }
+    }
+
+    fn answers_now(&self, asked: Asked) -> BoxFuture<'static, Result<Value, String>> {
         let Asked {
             name,
             arguments,
@@ -519,12 +581,19 @@ impl Model {
     /// `conversations`, the app's `installation`, what `Accounts::stage` reads of `accounts`, the
     /// `device`'s own settings, and `answers` to other calls by their names.
     /// `now` is the time its clock stands at.
-    pub fn stage(workspace: Value, now: format::Millis, cx: &mut App) -> Staged {
+    pub fn stage(mut workspace: Value, now: format::Millis, cx: &mut App) -> Staged {
+        // A sample world is megabytes, of which each part is copied for who holds it alone.
+        let answers = workspace["answers"].take();
+        let answers = match answers {
+            Value::Object(answers) => answers,
+            _ => Map::new(),
+        };
         let staged = Staged::new(workspace.clone());
         staged.lock().now = Some(now);
         // What the app answers to other calls, by their names, as both sides of a picture have it:
         // some fail, saying why, some are not answered, and some answer by what they are asked.
-        for (name, answer) in workspace["answers"].as_object().into_iter().flatten() {
+        for (name, answer) in answers {
+            let name = name.as_str();
             if answer["$waits"] == true {
                 staged.holds(name);
                 continue;
@@ -561,7 +630,7 @@ impl Model {
             }
             let answer = match answer["$fails"].as_str() {
                 Some(why) => Err(why.to_owned()),
-                None => Ok(answer.clone()),
+                None => Ok(answer),
             };
             // Some tell another thing for each of what one of their arguments names.
             if let Some(by) = answer.as_ref().ok().and_then(|own| own["$by"].as_str()) {
@@ -577,12 +646,13 @@ impl Model {
         let client = staged.client(cx);
         let kept = serde_json::from_value(workspace["device"].clone()).unwrap_or_default();
         let model = Self::over(client, super::Clock::still(now, cx), kept, cx);
+        let known = workspace["accounts"].clone();
         model
             .workspace
-            .update(cx, |held, cx| held.stage(workspace.clone(), cx));
-        model.accounts.update(cx, |accounts, cx| {
-            accounts.stage(&workspace["accounts"], cx)
-        });
+            .update(cx, |held, cx| held.stage(workspace, cx));
+        model
+            .accounts
+            .update(cx, |accounts, cx| accounts.stage(&known, cx));
         cx.set_global(model);
         staged
     }

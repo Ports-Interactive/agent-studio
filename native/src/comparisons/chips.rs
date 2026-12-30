@@ -60,6 +60,7 @@ fn run(choice: &Choice, off: bool, cx: &mut App) -> El {
         .child(
             el("button")
                 .key(key("/remove"))
+                .title("Take out")
                 .says(format!("Take out {says}"))
                 .disabled(off)
                 .child("×")

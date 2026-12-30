@@ -1,0 +1,403 @@
+//! The faults these tests have found and nobody has mended yet: they wait for the owner's word on how, or for more work
+//! than the change that brought the tests. None of them is an exception. A line goes with the fault it is of, which the
+//! tests ask for as soon as that is seen no more. Never write one here to have a test pass: mend what your change
+//! breaks, or write the exception where it is drawn.
+use agent_studio_markup::rules::Rule;
+
+#[derive(Clone, Copy)]
+pub struct Known {
+    pub rule: Rule,
+    /// What the tests know the fault by, or the beginning of that for some of one kind: `RULES_TOLD=1` tells it.
+    pub alike: &'static str,
+    /// Of what is not easy to read, how little it stands out now: fainter is another fault.
+    pub least: f64,
+    /// What one sees, and what would mend it.
+    pub what: &'static str,
+}
+
+pub const KNOWN: &[Known] = &[
+    Known {
+        rule: Rule::Stays,
+        alike: "a reply ends #",
+        least: 0.,
+        what: "The lamps at the top of the sidebar stand in the order of what they tell, so they change places as a reply ends. Each chat could keep its place there. On Now the lines of the last hours move down for the new one, which could push only as its reader is away.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "another reply fails #",
+        least: 0.,
+        what: "The lamps at the top of the sidebar stand in the order of what they tell, so they change places as a reply ends. Each chat could keep its place there. On Now the lines of the last hours move down for the new one, which could push only as its reader is away.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "a reply ends crew/",
+        least: 0.,
+        what: "In Work what goes on stands above what is over, so a row goes down as its work ends and the others move up. It could keep its place until one comes back.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "a reply ends now/",
+        least: 0.,
+        what: "On Now a tile that comes or grows moves those below it. It could wait below the others until its reader comes back to the page.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "another reply fails now/",
+        least: 0.,
+        what: "On Now a tile that comes or grows moves those below it. It could wait below the others until its reader comes back to the page.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "a chat comes from another device now/",
+        least: 0.,
+        what: "On Now a tile that comes or grows moves those below it. It could wait below the others until its reader comes back to the page.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "another chat gets another name now/",
+        least: 0.,
+        what: "On Now a tile that comes or grows moves those below it. It could wait below the others until its reader comes back to the page.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "an update is ready channel",
+        least: 0.,
+        what: "The channel in About moves by 6 pixels as the button beside it gets another word. The button could have the room of its longest word.",
+    },
+    Known {
+        rule: Rule::Stays,
+        alike: "another chat gets another name branch",
+        least: 0.,
+        what: "The branch in the head of a chat stands right behind the name, and moves as the name is another. It could stand at the end of the head, with what else is told there.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "branch",
+        least: 0.,
+        what: "The branch, and the switch for a worktree, come once Git has answered. They could show what was known last at once.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "start/branch",
+        least: 0.,
+        what: "The branch, and the switch for a worktree, come once Git has answered. They could show what was known last at once.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "crew/",
+        least: 0.,
+        what: "The pull requests of a chat come to Work once GitHub has answered, and move what the chat started, below them, down. They could show as they were known last, or stand below it.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "chat at #",
+        least: 0.,
+        what: "The dialogs that bring chats in, look for a folder, undo edits and apply a run open empty and fill, two of them growing by it. They could open once the first answer is there, a quarter of a second at most, as a page does.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "folders/folder/",
+        least: 0.,
+        what: "The dialogs that bring chats in, look for a folder, undo edits and apply a run open empty and fill, two of them growing by it. They could open once the first answer is there, a quarter of a second at most, as a page does.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "undo-files",
+        least: 0.,
+        what: "The dialogs that bring chats in, look for a folder, undo edits and apply a run open empty and fill, two of them growing by it. They could open once the first answer is there, a quarter of a second at most, as a page does.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "comparison-dialog",
+        least: 0.,
+        what: "The dialogs that bring chats in, look for a folder, undo edits and apply a run open empty and fill, two of them growing by it. They could open once the first answer is there, a quarter of a second at most, as a page does.",
+    },
+    Known {
+        rule: Rule::Whole,
+        alike: "setting/data/page",
+        least: 0.,
+        what: "The card of the private workspaces comes to the page of data once the relay has answered. It is made only as the page is drawn; made with the page, it could be awaited as the rest of it is.",
+    },
+    Known {
+        rule: Rule::Found,
+        alike: "chat",
+        least: 0.,
+        what: "A run of a comparison that was opened alone shows all of them side by side again once one was elsewhere.",
+    },
+    Known {
+        rule: Rule::Found,
+        alike: "branch",
+        least: 0.,
+        what: "The branch in the head of a chat stands right behind the name, and moves as the name is another.",
+    },
+    Known {
+        rule: Rule::Found,
+        alike: "context/ask",
+        least: 0.,
+        what: "What a reply brought comes beside it once it is looked up, and takes room from the question. It could have its room from the first.",
+    },
+    Known {
+        rule: Rule::Found,
+        alike: "context/place/",
+        least: 0.,
+        what: "The field for another size a chat compacts at is closed again as one goes elsewhere, with what was written in it. What the panel shows of the chat could keep it.",
+    },
+    Known {
+        rule: Rule::Found,
+        alike: "#now",
+        least: 0.,
+        what: "What its reader closed near the end of a chat leaves its room there, which is gone as they come back: the chat stands lower by it.",
+    },
+    Known {
+        rule: Rule::Found,
+        alike: "tab/",
+        least: 0.,
+        what: "How far a row of tabs that is too long for its panel was scrolled is forgotten as one goes elsewhere, and so is whether two pictures of a comparison move together.",
+    },
+    Known {
+        rule: Rule::Clear,
+        alike: "on div.scroll.panel-in > div.ct > div.ct-tracks > button.ib",
+        least: 0.,
+        what: "The first track of what a chat used lies 3 pixels over the button above it. The heading is as high as its text, not as that button.",
+    },
+    Known {
+        rule: Rule::Fits,
+        alike: "on div.scroll.panel-in > div.ct > div.ct-tracks > button.ib",
+        least: 0.,
+        what: "The first track of what a chat used lies 3 pixels over the button above it.",
+    },
+    Known {
+        rule: Rule::Fits,
+        alike: "on div.sections > div.matrix",
+        least: 0.,
+        what: "The table of accounts and computers has room for about eight computers: with more the names give way to nothing, and in a small window it leaves that. It could scroll sideways beside the names.",
+    },
+    Known {
+        rule: Rule::Fits,
+        alike: "window div.sections > div.matrix",
+        least: 0.,
+        what: "The table of accounts and computers has room for about eight computers: with more the names give way to nothing, and in a small window it leaves that. It could scroll sideways beside the names.",
+    },
+    Known {
+        rule: Rule::Fits,
+        alike: "cut div.sections > div.matrix",
+        least: 0.,
+        what: "The table of accounts and computers has room for about eight computers: with more the names give way to nothing, and in a small window it leaves that. It could scroll sideways beside the names.",
+    },
+    Known {
+        rule: Rule::Lined,
+        alike: "row button.ct-at button.ib",
+        least: 0.,
+        what: "Where a chat compacts stands 1 pixel above the line of the button beside it.",
+    },
+    Known {
+        rule: Rule::Lined,
+        alike: "row button.steer button.send",
+        least: 0.,
+        what: "In the message box Steer is 30 pixels high beside a Send of 32.",
+    },
+    Known {
+        rule: Rule::Lined,
+        alike: "row button.go button.ib",
+        least: 0.,
+        what: "In the head of a page a button with a word is 28 pixels high, beside icons of 30.",
+    },
+    Known {
+        rule: Rule::Lined,
+        alike: "row button.soft button.ib",
+        least: 0.,
+        what: "In the head of a page a button with a word is 28 pixels high, beside icons of 30.",
+    },
+    Known {
+        rule: Rule::Answers,
+        alike: "button.st-head<section.en<div.trail",
+        least: 0.,
+        what: "The line of a step that holds nothing more, such as an edit whose lines show already, is a button like the others, and nothing opens. It could be plain text.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --text-faint",
+        least: 2.11,
+        what: "The color of times, sizes, keys, hints and what a field asks for reaches 3.0 to 3.4 to 1 in Graphite, the look the app comes with, 2.3 in Paper and less in others. It would have to come closer to that of quiet text (--text-muted), or go.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --text-muted",
+        least: 2.38,
+        what: "Quiet text reaches less than 4.5 to 1 where it stands on something lit in most light looks, and on the white page of an artifact in the dark ones.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --text-secondary",
+        least: 2.60,
+        what: "Text beside the main one reaches 2.6 to 4.4 to 1 on the lit parts of the map of files and of the map of the context in some looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --surface-inverse",
+        least: 3.60,
+        what: "What a tile of the map of the context is called, and the count on a button that is chosen in a color, reach 3.6 to 4.4 to 1 in some looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --accent",
+        least: 3.50,
+        what: "The accent as the color of text reaches 3.5 to 4.4 to 1 on a soft ground in seven looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --bg",
+        least: 3.60,
+        what: "The number on a mark in the color for waiting or for memories reaches 3.6 to 4.4 to 1 in light looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --on-solid",
+        least: 4.10,
+        what: "White on the red of a button that deletes reaches 4.2 to 4.5 to 1 in most looks. A slightly darker red would do.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --danger",
+        least: 2.00,
+        what: "Red as the color of text reaches 3.7 to 4.5 to 1 on a soft ground in some looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --success",
+        least: 3.60,
+        what: "Green as the color of text reaches 3.6 to 4.5 to 1 in some light looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --warning",
+        least: 3.50,
+        what: "Orange as the color of text reaches 3.5 to 4.5 to 1 in some light looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --info",
+        least: 3.50,
+        what: "Blue as the color of text reaches 3.5 to 4.4 to 1 on a soft ground in some looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --syntax-comment",
+        least: 2.90,
+        what: "The colors of code reach 3.0 to 4.4 to 1 in light looks where the code stands on a lit ground, as a line of a diff or what a command printed.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --syntax-keyword",
+        least: 4.00,
+        what: "The colors of code reach 3.0 to 4.4 to 1 in light looks where the code stands on a lit ground, as a line of a diff or what a command printed.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --syntax-number",
+        least: 3.40,
+        what: "The colors of code reach 3.0 to 4.4 to 1 in light looks where the code stands on a lit ground, as a line of a diff or what a command printed.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --syntax-string",
+        least: 3.70,
+        what: "The colors of code reach 3.0 to 4.4 to 1 in light looks where the code stands on a lit ground, as a line of a diff or what a command printed.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --syntax-title",
+        least: 3.60,
+        what: "The colors of code reach 3.0 to 4.4 to 1 in light looks where the code stands on a lit ground, as a line of a diff or what a command printed.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --syntax-type",
+        least: 3.90,
+        what: "The colors of code reach 3.0 to 4.4 to 1 in light looks where the code stands on a lit ground, as a line of a diff or what a command printed.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "written in --text-prose",
+        least: 4.20,
+        what: "Text reaches 4.3 to 1 on a line of a diff in some light looks.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "a color of its own in small, div.ct-map",
+        least: 2.60,
+        what: "The size on a lit tile of the map of the context reaches 2.6 to 4.4 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "a color of its own in small, div.rows > div.row",
+        least: 3.10,
+        what: "The quiet words and times in the rows of the chat list, which take the color of how a chat stands, reach 3.1 to 4.4 to 1 in light looks: the color itself is made to read, and is then drawn weaker.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "a color of its own in time, div.rows > div.row",
+        least: 4.20,
+        what: "The quiet words and times in the rows of the chat list, which take the color of how a chat stands, reach 3.1 to 4.4 to 1 in light looks: the color itself is made to read, and is then drawn weaker.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in div.knobs",
+        least: 1.80,
+        what: "The settings of a light of the rows that is off are drawn faint in Customize, down to 1.8 to 1, though they can be read and changed.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "a color of its own in i.w-val",
+        least: 3.50,
+        what: "A value in the text of a step reaches 3.6 to 4.4 to 1 on its colored ground in Solarized and Everforest.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in i, ",
+        least: 1.60,
+        what: "The numbers of lines are the color of quiet text at three quarters, 1.7 to 3 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in span.w-way",
+        least: 1.90,
+        what: "The way a run did not take, or has yet to, is drawn faint in its graph, down to 2 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in span.w-head",
+        least: 2.10,
+        what: "A step a run has yet to come to is drawn faint in its graph, down to 2.2 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in div.w-in",
+        least: 1.80,
+        what: "A step a run has yet to come to is drawn faint in its graph, down to 1.8 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in button.ct-page",
+        least: 1.90,
+        what: "What a chat has no longer in its context is drawn faint, down to 2 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in button.ct-track",
+        least: 1.60,
+        what: "What a chat has no longer in its context is drawn faint, down to 1.6 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in label.switch",
+        least: 1.90,
+        what: "A switch that cannot be used now, with the reason in its words, is drawn faint, down to 2 to 1.",
+    },
+    Known {
+        rule: Rule::Reads,
+        alike: "drawn faint in span.name",
+        least: 2.30,
+        what: "A trigger that is off, and a change to the context that is done, are drawn faint, down to 2.4 to 1.",
+    },
+];

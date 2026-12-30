@@ -165,16 +165,21 @@ impl Element for Stack {
         let is_near = |top: Pixels, height: Pixels| top < to && top + height > from;
         let (before, guess) = (kept.total(&self.shown), kept.guess());
         let began = Instant::now();
+        // Each frame gets at least one further, however long what is in sight took: it would go on without end.
+        let mut went = false;
         let (mut drawn, mut waits, mut top) = (Vec::new(), false, bounds.top());
         for (at, id) in &self.shown {
             let generation = self.messages.generation(*at, id, cx);
             let made = kept.messages.get(id);
             if made.is_none_or(|made| made.generation != generation) {
                 let height = made.map_or(guess, |made| made.height(guess));
-                if !is_near(top, height) && began.elapsed() > AHEAD {
-                    waits = true;
-                    top += height;
-                    continue;
+                if !is_near(top, height) {
+                    if went && began.elapsed() > AHEAD {
+                        waits = true;
+                        top += height;
+                        continue;
+                    }
+                    went = true;
                 }
                 let pieces = self.messages.pieces(*at, id, window, cx);
                 let made = Made::new(generation, pieces, kept.messages.remove(id));
@@ -189,11 +194,12 @@ impl Element for Stack {
                     .as_ref()
                     .is_some_and(|focus| focus.contains_focused(window, cx));
                 let shows = held || is_near(top, height);
-                if !shows && (row.known || began.elapsed() > AHEAD) {
+                if !shows && (row.known || went && began.elapsed() > AHEAD) {
                     waits |= !row.known;
                     top += height;
                     continue;
                 }
+                went |= !shows;
                 let focus = focus.unwrap_or_else(|| cx.focus_handle());
                 let content = div().flex().flex_col().w(width);
                 let mut element = div()
@@ -258,6 +264,8 @@ mod tests {
         drawn: Rc<Cell<usize>>,
         made: Rc<Cell<usize>>,
         generation: Rc<Cell<u64>>,
+        /// How long each piece takes to draw.
+        takes: Duration,
     }
 
     fn height(at: usize) -> Pixels {
@@ -272,9 +280,11 @@ mod tests {
         fn pieces(&self, _: usize, _: &SharedString, _: &mut Window, _: &mut App) -> Vec<Piece> {
             self.made.set(self.made.get() + 1);
             let piece = |at: usize| {
-                let counts = self.drawn.clone();
+                let (counts, takes) = (self.drawn.clone(), self.takes);
                 Piece::new(format!("piece-{at}"), 0, move |_, _| {
                     counts.set(counts.get() + 1);
+                    assert!(counts.get() < 50_000, "it is drawn without end");
+                    std::thread::sleep(takes);
                     let row = div().w_full().h(height(at));
                     let row = row.when(at == 1, |row| row.child(button("open", "Open")));
                     measured(format!("piece-{at}"), row).into_any_element()
@@ -282,6 +292,36 @@ mod tests {
             };
             (0..self.count).map(piece).collect()
         }
+    }
+
+    /// Where what is in sight alone takes longer than a frame has for the rest, as on a busy computer, each frame gets
+    /// further all the same: until 2.0.4 none did, and the window was drawn anew for as long as it showed.
+    #[gpui_kit::test]
+    fn what_is_out_of_sight_is_laid_out_however_long_the_rest_takes(cx: &mut TestAppContext) {
+        const COUNT: usize = 60;
+        let messages = Rc::new(Long {
+            count: COUNT,
+            drawn: Rc::default(),
+            made: Rc::default(),
+            generation: Rc::new(Cell::new(1)),
+            takes: Duration::from_micros(500),
+        });
+        let kept = Rc::<RefCell<Kept>>::default();
+        let scroll = ScrollHandle::new();
+        let handle = scroll.clone();
+        let (_, _cx) = stage(cx, move |_, _| {
+            let stack = Stack {
+                messages: messages.clone(),
+                shown: vec![(1, "reply".into())],
+                kept: kept.clone(),
+            };
+            scroll_box("runs")
+                .track(&handle)
+                .h(px(400.))
+                .child(div().flex_none().child(stack))
+                .into_any_element()
+        });
+        assert_eq!(scroll.max_offset().y + px(400.), px(30. * COUNT as f32));
     }
 
     /// What is out of sight costs nothing once it was laid out, and what comes into view stands where
@@ -296,6 +336,7 @@ mod tests {
             drawn: drawn.clone(),
             made: made.clone(),
             generation: generation.clone(),
+            takes: Duration::ZERO,
         });
         let kept = Rc::<RefCell<Kept>>::default();
         let scroll = ScrollHandle::new();

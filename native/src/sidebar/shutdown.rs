@@ -150,6 +150,9 @@ impl Shutdown {
         }
         self.turn += 1;
         let (turn, armed) = (self.turn, arm(true, cx));
+        // It shows as it was pressed, and is taken back where the app cannot.
+        self.state = State::Watching;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let armed = armed.await;
             let _ = this.update(cx, |this, cx| {
@@ -159,10 +162,12 @@ impl Shutdown {
                 match armed {
                     Ok(status) => {
                         this.running = status.running;
-                        this.state = State::Watching;
                         this.look(cx);
                     }
-                    Err(error) => tell(error, cx),
+                    Err(error) => {
+                        this.turn_off(cx);
+                        tell(error, cx);
+                    }
                 }
             });
         })

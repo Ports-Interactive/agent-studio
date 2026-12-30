@@ -7,10 +7,10 @@ use crate::{
     computed::{Computed, Kind, White, within as length_within},
     css::{Declaration, Sheet, What},
     draw::{Drawing, Lies, Shown, drawing, sized},
-    inline::{Inline, Piece, collapsed},
+    inline::{Inline, Known, Piece, collapsed},
     motion::{Fades, fading, in_fading, in_pulse, in_tint, pulses_in, shown as shown_now, tinted},
     names::Name,
-    notes::{Noted, note, noted},
+    notes::note,
     page::{
         Apart, Inside, Kinds, New, Placed, around, held, know_room, note_room, pass_over, place,
         stands_in, stirred, within,
@@ -145,6 +145,11 @@ pub struct El {
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
     known: std::cell::OnceCell<Option<ElementId>>,
+    /// The rules of a good interface it is an exception to, and its number among what the tests watch.
+    #[cfg(feature = "rules")]
+    pub(crate) may: Vec<crate::rules::May>,
+    #[cfg(feature = "rules")]
+    pub(crate) part: Option<u32>,
 }
 
 /// The sign `tag.class.class` writes.
@@ -241,6 +246,10 @@ impl El {
             goes_on: [false; 2],
             apart: None,
             known: Default::default(),
+            #[cfg(feature = "rules")]
+            may: Vec::new(),
+            #[cfg(feature = "rules")]
+            part: None,
         }
     }
 
@@ -666,24 +675,67 @@ impl El {
             cx,
         );
         self.placed = Some(placed.clone());
+        #[cfg(feature = "rules")]
+        let title = self.title.clone();
         if placed.is_apart() {
             // What is told of it is told by what it stands in.
             (self.interactivity, self.focus, self.press) = (None, None, None);
         } else {
             self.answer(own.as_ref(), focus, usable, window, cx);
             self.touch = own;
-        }
-        if self.note.is_none() {
-            self.note = noted(|| Noted {
-                path: placed.path,
-                around: placed.around(),
-                sign: self.sign.to_string(),
-                text: self.words(false).trim().to_owned(),
-                says: self.says.clone().or(self.title.clone()),
-                bounds: None,
-            });
+            #[cfg(feature = "rules")]
+            {
+                self.part = crate::rules::part(|| self.as_part(&placed, answers, title));
+            }
         }
         placed
+    }
+
+    #[cfg(feature = "rules")]
+    fn as_part(
+        &self,
+        placed: &Placed,
+        answers: bool,
+        title: Option<SharedString>,
+    ) -> crate::rules::Part {
+        let node = self.interactivity.as_ref().map(|own| {
+            let role = own
+                .a11y_role()
+                .unwrap_or(gpui_kit::accesskit::Role::GenericContainer);
+            let mut node = gpui_kit::accesskit::Node::new(role);
+            own.write_a11y_info(&mut node);
+            node
+        });
+        let name = node
+            .as_ref()
+            .and_then(|node| node.label().map(str::to_owned));
+        let is_on = |node: &gpui_kit::accesskit::Node| {
+            node.toggled() == Some(gpui_kit::accesskit::Toggled::True)
+                || node.is_selected() == Some(true)
+        };
+        let chosen = node.as_ref().is_some_and(is_on);
+        crate::rules::Part {
+            path: placed.path,
+            around: placed.around(),
+            sign: self.sign.to_string(),
+            key: self.key.clone(),
+            text: self.words(false).trim().to_owned(),
+            name,
+            title,
+            role: self.interactivity.as_ref().and_then(|own| own.a11y_role()),
+            presses: answers,
+            points: self.points,
+            disabled: self.states.has(States::DISABLED),
+            chosen,
+            scrolls: self.scrolls,
+            draws: self.drawing.is_some(),
+            flows: false,
+            may: self.may.clone(),
+            painted: None,
+            bounds: None,
+            shows: Bounds::default(),
+            looks: None,
+        }
     }
 
     /// Has it answer a press and the keyboard, and say what it is, as it was told to.
@@ -1096,7 +1148,7 @@ impl Sorting<'_> {
         };
         if self.flows && !own.absolute && own.kind == Kind::Inline {
             let text = own.content.clone().unwrap_or_default();
-            self.line.push(Piece::Begin(own.clone(), None));
+            self.line.push(Piece::Begin(own.clone(), Known::default()));
             self.line
                 .push(Piece::Text(text, own.letters.clone(), own.stands.raised()));
             return self.line.push(Piece::End);
@@ -1182,7 +1234,8 @@ impl Sorting<'_> {
             let piece = Piece::Box(el.into_any_element(), computed, on_foot);
             return self.line.push(piece);
         }
-        self.line.push(Piece::Begin(computed.clone(), el.note));
+        let known = Known::of(el.note, &el, placed.path);
+        self.line.push(Piece::Begin(computed.clone(), known));
         within(placed, el.kinds(), || {
             for child in el.children {
                 match child {
@@ -1557,6 +1610,8 @@ impl Element for El {
             note_room(&placed, inside.as_f32(), computed.letters.size, window, cx);
         }
         note(self.note, bounds);
+        #[cfg(feature = "rules")]
+        crate::rules::lies(self.part, bounds, &computed, window);
         if let Some(lies) = &self.lies {
             lies(bounds, window, cx);
         }
@@ -1682,6 +1737,20 @@ impl Element for El {
         let (computed, placed) = (laid.computed.clone(), laid.placed.clone());
         if computed.kind == Kind::None {
             return;
+        }
+        #[cfg(feature = "rules")]
+        let _picture =
+            (self.apart.is_some()).then(|| crate::rules::Picture::begins(lies.bounds, window));
+        #[cfg(feature = "rules")]
+        if !placed.is_apart() {
+            crate::rules::paints(
+                self.part,
+                placed.path,
+                self.key.as_ref(),
+                &self.may,
+                lies.bounds,
+                window,
+            );
         }
         if let (Some(touch), Some(hitbox)) = (&self.touch, &lies.touch) {
             follow(touch, hitbox, window, cx);

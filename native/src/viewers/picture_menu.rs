@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Entity, Image, ImageFormat, InteractiveElement as _,
-    MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window,
+    MouseButton, MouseDownEvent, Pixels, Point, SharedString, Task, Window,
 };
 use image::{
     ImageDecoder as _,
@@ -124,13 +124,12 @@ fn save(kept: &Entity<Kept>, name: &SharedString, cx: &mut App) {
 }
 
 /// Saves a picture where a browser would, and says so.
-pub fn save_to_downloads(kept: &Entity<Kept>, name: &SharedString, cx: &mut App) {
+pub fn save_to_downloads(kept: &Entity<Kept>, name: &SharedString, cx: &mut App) -> Task<()> {
     let (file, name) = (kept.read(cx).file(cx), name.clone());
     cx.spawn(async move |cx| {
         let read = file.await.map(|file| file.to_vec());
-        cx.update(|cx| saving::save_file(name, read, cx));
+        cx.update(|cx| saving::save_file(name, read, cx)).await;
     })
-    .detach();
 }
 
 #[cfg(test)]

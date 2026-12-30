@@ -21,6 +21,7 @@ use crate::{
     sidebar::{self, Sidebar},
     usage, window as app_window,
 };
+use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, Pixels, Point, Render, Window,
@@ -46,6 +47,12 @@ impl Shell {
     #[cfg(test)]
     pub fn chat<'a>(&self, cx: &'a App) -> &'a Entity<ChatPage> {
         self.shown.read(cx).chat()
+    }
+
+    /// See `Shown::forgets`.
+    #[cfg(test)]
+    pub fn forgets(&self, cx: &mut App) {
+        self.shown.update(cx, |shown, _| shown.forgets());
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -100,6 +107,8 @@ impl Shell {
             let is_lost = |window: &Window| window.context_stack().is_empty();
             for next in around.iter().chain([&own]) {
                 if is_lost(window) {
+                    // Nothing its reader did asks for another part of the page.
+                    stays_out_of_view(next, window, cx);
                     next.focus(window, cx);
                 }
             }

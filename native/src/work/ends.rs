@@ -14,14 +14,9 @@ pub fn can_end(chat: &str, cx: &App) -> bool {
 }
 
 /// Has the CLI of `chat` end what the call `id` of it started, and tells where it did not.
-pub fn end(chat: &SharedString, id: &SharedString, cx: &mut App) {
+pub fn end(chat: &SharedString, id: &SharedString, cx: &mut App) -> Task<()> {
     let ending = ends(chat, id, cx);
-    cx.spawn(async move |cx| {
-        if let Err(error) = ending.await {
-            cx.update(|cx| kit::tell(error, cx));
-        }
-    })
-    .detach();
+    kit::told(ending, cx)
 }
 
 /// The same, for who tells what came of it. Its reply and the lists of what goes on hear of it as of any other

@@ -73,7 +73,8 @@ use gpui_kit::{
     IntoElement, Pixels, Render, SharedString, StyleRefinement, Styled as _, Window, px,
 };
 use list::List;
-use state::{Scope, lists};
+use state::Scope;
+pub use state::lists;
 use std::{cell::RefCell, hash::Hash, rc::Rc};
 pub use top::{brand, list_of, runs, standings};
 
@@ -328,6 +329,10 @@ impl Render for Sidebar {
         // On a phone it is all of the window.
         let wide = match phone {
             true => Fit::of(window).wide,
+            // Hidden, it lies over the page as wide as it stood beside that.
+            false if own.side.kind == SideKind::Hidden => {
+                own.side.width.min(frame::most_side(Fit::of(window)))
+            }
             false => frame::lay(window, cx).side.max(RAIL),
         };
         let inner = px(wide);

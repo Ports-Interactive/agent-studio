@@ -63,10 +63,14 @@ pub use kept::{
 };
 pub use layer::layered;
 pub use marks::{account_color, glyph_font, provider_glyph};
+#[cfg(test)]
+pub use menu::LIES_OVER;
 pub use menu::{Item, Menu, asks_menu, menu, pointed};
 pub use model_mark::ModelMark;
 pub use ring::{ringed, shows_focus};
 pub use rows::{Rows, rows};
+#[cfg(test)]
+pub use scroll::SCROLLS;
 pub use scroll::{
     Mover, ScrollBox, Scrolls, ScrollsBy, scroll_area, scroll_box, scroll_column, scroll_list,
     scrolls, show_within,

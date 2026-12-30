@@ -11,6 +11,11 @@ publish = false
 [lib]
 name = "agent_studio_markup"
 
+[features]
+# Keeps the exceptions to the owner's rules of a good interface, and notes what is laid out where, for the tests that
+# hold the window to them (native/src/rules).
+rules = ["gpui-kit/test-support"]
+
 [dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
 # A drawing's pictures, as GPUI takes them.

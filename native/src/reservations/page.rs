@@ -13,6 +13,7 @@ use crate::{
     kit::{Child, El, el, icon, time},
     model::{
         HasModel,
+        nav::Awaited,
         reservations::{Phase, Reservation, Reservations, Scope, Snapshot, Train, Turn},
     },
     sidebar,
@@ -54,6 +55,8 @@ pub struct Kept {
     all: HashSet<List>,
     /// What is reserved or held now: once one of these ends, it joins the history.
     held: Vec<SharedString>,
+    /// Its page shows with the first reading.
+    first: Option<Awaited>,
 }
 
 /// What of now goes into the history as it ends.
@@ -401,6 +404,12 @@ impl Kept {
             read_at: 0,
             all: HashSet::new(),
             held: held(&standing, cx),
+            first: Some(
+                cx.model()
+                    .nav
+                    .clone()
+                    .update(cx, |nav, _| nav.awaits_first()),
+            ),
         };
         this.load(cx);
         this
@@ -411,6 +420,7 @@ impl Kept {
         self.read_at = cx.now();
         let client = cx.model().client.clone();
         let lines = client.call::<Vec<Box<RawValue>>>("pc_history", json!({}));
+        let (nav, first) = (cx.model().nav.clone(), self.first.take());
         cx.spawn(async move |this, cx| {
             let read = match lines.await {
                 Ok(lines) => {
@@ -427,6 +437,9 @@ impl Kept {
                 }
                 cx.notify();
             });
+            if let Some(first) = first {
+                nav.update(cx, |nav, cx| nav.arrived(first, cx));
+            }
         })
         .detach();
     }

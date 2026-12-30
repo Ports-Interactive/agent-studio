@@ -27,8 +27,45 @@ pub enum Piece {
     /// A box of its own size, which stands on its foot or on its first line of text.
     Box(AnyElement, Rc<Computed>, bool),
     /// An element begins, whose own box surrounds what follows up to its end.
-    Begin(Rc<Computed>, Option<u32>),
+    Begin(Rc<Computed>, Known),
     End,
+}
+
+/// What the checks know an element in a line by: the pictures by its number, and the tests of the rules as a part.
+#[derive(Clone, Default)]
+pub struct Known {
+    number: Option<u32>,
+    #[cfg(feature = "rules")]
+    part: Option<u32>,
+    #[cfg(feature = "rules")]
+    may: (u64, Rc<[crate::rules::May]>),
+}
+
+impl Known {
+    pub fn of(number: Option<u32>, el: &crate::el::El, path: u64) -> Self {
+        #[cfg(not(feature = "rules"))]
+        let _ = (el, path);
+        Self {
+            number,
+            #[cfg(feature = "rules")]
+            part: el.part,
+            #[cfg(feature = "rules")]
+            may: (path, el.may.as_slice().into()),
+        }
+    }
+
+    fn lies(&self, bounds: Bounds<Pixels>, computed: &Rc<Computed>, window: &mut Window) {
+        note(self.number, bounds);
+        #[cfg(not(feature = "rules"))]
+        let _ = (computed, window);
+        #[cfg(feature = "rules")]
+        {
+            crate::rules::lies(self.part, bounds, computed, window);
+            crate::rules::flows(self.part);
+            let (path, may) = &self.may;
+            crate::rules::paints(self.part, *path, None, may, bounds, window);
+        }
+    }
 }
 
 /// White space as CSS shows it: one space however much was written, none at the ends of the whole.
@@ -110,7 +147,7 @@ struct Shape {
 
 /// An element among the text: the shapes it holds, its own rooms among them.
 struct Around {
-    number: Option<u32>,
+    known: Known,
     computed: Rc<Computed>,
     shapes: Range<usize>,
 }
@@ -250,11 +287,11 @@ impl Inline {
                     left += width;
                     after_space = false;
                 }
-                Piece::Begin(computed, number) => {
+                Piece::Begin(computed, known) => {
                     left += margin(&computed.style.margin.left, window);
                     open.push(around.len());
                     around.push(Around {
-                        number: *number,
+                        known: known.clone(),
                         computed: computed.clone(),
                         shapes: shapes.len()..shapes.len(),
                     });
@@ -541,7 +578,7 @@ impl Laid {
                     base + descent + fixed(&padding.bottom, window),
                 ),
             );
-            note(around.number, bounds);
+            around.known.lies(bounds, &around.computed, window);
             paint::beneath(&around.computed, bounds, window);
         }
     }

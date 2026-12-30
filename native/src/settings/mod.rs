@@ -23,6 +23,8 @@ mod worktrees;
 pub use app_updates::AppUpdates;
 pub use new_chats::{include, takes_new_chats};
 pub use notifications::{Tells, tells_of};
+#[cfg(test)]
+pub use own::Own;
 pub use own::own_window;
 pub use parts::looks_again;
 #[cfg(any(test, feature = "pictures", feature = "checks"))]

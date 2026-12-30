@@ -7,7 +7,7 @@ use crate::{
     format::{self, Look, Millis},
     kit::{
         self, Child, Choice, El, Tone, dot, el, icon, meter, pick, print, slides_but_for, soft,
-        tabs,
+        tabs_within,
     },
     look::HasLook,
     model::{
@@ -384,7 +384,11 @@ impl LimitsView {
         let main = main.into_iter().find_map(|kind| row.limit(kind));
         match (main.and_then(of), &row.stands) {
             (Some(then), _) => small.child(then),
-            (None, stands) if stands.reading.loading => small.child("Checking…"),
+            (None, stands) if stands.reading.loading => small
+                .may_come_later(
+                    "An account without a limit says that it is asked again until it answered",
+                )
+                .child("Checking…"),
             (None, _) => small,
         }
     }
@@ -560,6 +564,7 @@ impl LimitsView {
             .role("checkbox")
             .checked(takes)
             .aria(takes)
+            .title("New chats may start on it")
             .says(says)
             .press(move |_, _, cx| settings::include(&own, !takes, cx));
         let line = el("div.lt-row")
@@ -716,16 +721,27 @@ impl Render for LimitsView {
         }
         let names = connections::short_names(&computers).into_iter();
         let ids = computers.iter().map(|own| own.id.clone());
-        let mut list: Vec<(SharedString, SharedString, Option<SharedString>)> =
-            vec![(EVERYWHERE.into(), "All".into(), None)];
-        list.extend(ids.zip(names).map(|(id, name)| (id, name, None)));
+        let all = std::iter::once((EVERYWHERE.into(), "All".into()));
+        let list = all
+            .chain(ids.zip(names))
+            .map(|(of, name)| (of, name, None).into());
+        let list = list.collect();
         let view = cx.weak_entity();
-        let places = tabs("Computer", &self.on, list, move |on, _, cx| {
+        let choose = move |on, _: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |view, cx| {
                 view.on = on;
                 cx.notify();
             });
-        });
+        };
+        let places = tabs_within(
+            "limits/computers",
+            "Computer",
+            &self.on,
+            list,
+            choose,
+            window,
+            cx,
+        );
         let view = cx.weak_entity();
         let orders = vec![
             Choice::new(false, "As registered"),

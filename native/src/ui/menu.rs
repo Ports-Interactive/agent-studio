@@ -5,6 +5,7 @@ use crate::{
     look::HasLook,
     motion::{entering, fading},
 };
+use agent_studio_markup::stays_out_of_view;
 use gpui_kit::base::{POPUP_PRIORITY, layer_priority};
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ElementId, Entity, FocusHandle, InteractiveElement,
@@ -84,6 +85,7 @@ impl Menu {
             if let Some(before) = &before
                 && !taken
             {
+                stays_out_of_view(before, window, cx);
                 before.focus(window, cx);
             }
         });
@@ -291,14 +293,16 @@ impl RenderOnce for MenuView {
     }
 }
 
+/// The beginning of the name such a panel has in a frame, which no element of the sheets is, before its own.
+#[cfg(test)]
+pub const LIES_OVER: &str = "lies over ";
+
 /// `panel` over everything with its corner at `at`, kept 8px within the window.
 pub fn placed_at(id: ElementId, at: Point<Pixels>, panel: AnyElement) -> impl IntoElement {
     let mut panel = Some(panel);
     canvas(
         move |_, window, cx| {
-            let Some(mut panel) = panel.take() else {
-                return;
-            };
+            let mut panel = panel.take()?;
             let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
             let laid_out = panel.layout_as_root(space, window, cx);
             let (margin, viewport) = (px(8.), window.viewport_size());
@@ -308,10 +312,19 @@ pub fn placed_at(id: ElementId, at: Point<Pixels>, panel: AnyElement) -> impl In
                 within(at.x, laid_out.width, viewport.width),
                 within(at.y, laid_out.height, viewport.height),
             );
-            measure(|| name_of(&id), Bounds::new(origin, laid_out), cx);
+            let bounds = Bounds::new(origin, laid_out);
+            measure(|| name_of(&id), bounds, cx);
             window.defer_draw(panel, origin, layer_priority(POPUP_PRIORITY), None);
+            Some((id, bounds))
         },
-        |_, _, _, _| {},
+        |_, lies, window, _| {
+            #[cfg(test)]
+            if let Some((id, bounds)) = lies {
+                window.record_debug_bounds(format!("{LIES_OVER}{}", name_of(&id)), bounds);
+            }
+            #[cfg(not(test))]
+            let _: (Option<(ElementId, Bounds<Pixels>)>, &mut Window) = (lies, window);
+        },
     )
     .absolute()
 }

@@ -60,7 +60,10 @@ pub fn window_keys(window: &Window) -> Option<El> {
                 Some("Minimize"),
                 WindowControlArea::Min,
             ))
-            .child(button("maximize", says, title, WindowControlArea::Max))
+            .child(
+                button("maximize", says, title, WindowControlArea::Max)
+                    .may_be_nameless("Windows shows its snap layouts there"),
+            )
             .child(button(
                 "close",
                 "Close window",

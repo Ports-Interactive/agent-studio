@@ -65,6 +65,7 @@ pub fn counted(side: Side, ids: Vec<u64>, lights: &[Option<Light>], tight: bool,
         .children(after.then(|| icon("chevron-right", 13.)))
         .press(move |press, window, cx| list(side, ids.clone(), press, window, cx));
     let end = el("div.tt-end")
+        .may_cover("It counts the tabs that are scrolled under it")
         .class_if(after, "last")
         .class_if(tight, "bare")
         .child(button);

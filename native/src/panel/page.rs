@@ -4,7 +4,7 @@
 use super::{Inside, Of};
 use crate::{
     frame::{self, At},
-    kit::{Child, Choice, El, el, ib_of, icon, item, menu, tabs},
+    kit::{self, Child, Choice, El, el, ib_of, icon, item, menu, tabs},
     look::HasLook,
     model::{HasModel, Place},
     panels::{
@@ -58,7 +58,7 @@ fn room(page: WebView, chat: &SharedString, at: &At, stands: Where, cx: &App) ->
 }
 
 /// The source of a page, line by line.
-fn source(viewer: &Entity<ArtifactViewer>, cx: &App) -> El {
+fn source(viewer: &Entity<ArtifactViewer>, stands: Where, cx: &App) -> El {
     let (look, own) = (cx.look(), cx.own());
     let read = viewer.read(cx);
     let size = px(own.text - 1.);
@@ -92,7 +92,7 @@ fn source(viewer: &Entity<ArtifactViewer>, cx: &App) -> El {
     let text = code.text().clone();
     let lines = scroll_box(id)
         .both_ways()
-        .track(&read.source)
+        .track(&read.source[usize::from(stands == Where::Large)])
         .size_full()
         .child(code_lines("lines", code, set));
     whole.put(spoken("text", text).size_full().child(lines))
@@ -182,14 +182,12 @@ fn made(
                     page.update(cx, |page, cx| page.reload(window, cx));
                 }),
         )
-        .child(
-            ib_of("download", 14., "Save")
-                .key("page/save")
-                .press(move |_, _, cx| {
-                    let saves = saves.clone();
-                    saves.update(cx, |viewer, cx| viewer.save(cx));
-                }),
-        );
+        .child(kit::asks(
+            ib_of("download", 14., "Save").key("page/save"),
+            format!("save/{}", viewer.entity_id()),
+            cx,
+            move |_, cx| saves.update(cx, |viewer, cx| viewer.save(cx)),
+        ));
     let bar = match stands {
         Where::Beside => bar.children(larger(chat, at)),
         Where::Large => bar,
@@ -210,7 +208,7 @@ fn made(
         }
         Shows::Source => body
             .style("background:var(--code-bg)")
-            .child(source(viewer, cx)),
+            .child(source(viewer, stands, cx)),
     };
     el("div.pageview").child(bar).child(body)
 }
@@ -317,11 +315,16 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
         let id = of.id.clone();
         let saves = {
             let (id, message, group) = (id.clone(), message.clone(), group.clone());
-            el("button.soft")
+            let own = el("button.soft")
                 .key("page/save")
                 .child(icon("download", 14.))
-                .child("Save")
-                .press(move |_, _, cx| viewers::save_file(&id, &message, &group, place, cx))
+                .child("Save");
+            kit::asks(
+                own,
+                format!("save/{message}/{group}/{place}"),
+                cx,
+                move |_, cx| viewers::save_file(&id, &message, &group, place, cx),
+            )
         };
         let large = el("button.soft")
             .key("page/large")

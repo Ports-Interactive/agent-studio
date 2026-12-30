@@ -64,17 +64,18 @@ fn acts(key: &str, cx: &mut App) -> El {
         );
     };
     let watch = restart(cx);
+    let held = going.now || watch.read(cx).is_called_off();
     let (now, cancel) = (watch.clone(), watch);
     acts.child(
         soft("Restart now")
             .key(named("now"))
-            .disabled(going.now)
+            .disabled(held)
             .press(move |_, _, cx| now.update(cx, |own, cx| own.now(cx))),
     )
     .child(
         soft("Cancel")
             .key(named("cancel"))
-            .disabled(going.now)
+            .disabled(held)
             .press(move |_, _, cx| cancel.update(cx, |own, cx| own.cancel(cx))),
     )
 }

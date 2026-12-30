@@ -447,6 +447,7 @@ impl Tells {
                 .child(name)
         });
         el("div.ct-tip")
+            .key("context/graph/said")
             .style(format!("top:{top}px;{side}"))
             .child(el("span").child(el("b").child(self.head)).child(self.name))
             .children(rows)

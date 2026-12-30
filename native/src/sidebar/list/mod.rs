@@ -658,6 +658,7 @@ impl Render for List {
         let name = lists.read(cx).list().word();
         let rows = el("div.rows")
             .key(name)
+            .may_move("Its lines stay for whoever uses it, and at any other moment have what comes or goes among them at once")
             .track_focus(&self.panel)
             .put(content);
         // It is a view of its own, laid out in the room the sidebar has for it.

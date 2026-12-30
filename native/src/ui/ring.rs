@@ -2,6 +2,7 @@
 //! pixels of `--focus-ring`, two pixels out. It takes no room of its own.
 use super::{Held, Pass, measure, name_of, scroll::bring_into_view};
 use crate::look::HasLook;
+use agent_studio_markup::{is_pointed_at, takes_out_of_view};
 use gpui_kit::{
     AnyElement, App, BorderStyle, Bounds, Corners, Edges, Element, ElementId, FocusHandle, Global,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, Window,
@@ -70,7 +71,12 @@ impl Ringed {
             }
             return;
         }
+        let stays = takes_out_of_view(&self.focus, window, cx);
         if came || !(window.last_input_was_keyboard() || window.is_a11y_active()) {
+            return;
+        }
+        if stays || is_pointed_at(bounds, window) {
+            cx.set_global(Came(Some(self.focus.clone())));
             return;
         }
         if !window.sight().is_empty() {

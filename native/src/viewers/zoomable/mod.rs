@@ -157,7 +157,7 @@ impl Zoomable {
     }
 
     /// Its size and its stage's are known.
-    fn is_ready(&self) -> bool {
+    pub fn is_ready(&self) -> bool {
         let known = |size: Size| size.width > 0. && size.height > 0.;
         known(self.image) && known(self.stage.size)
     }
@@ -204,6 +204,11 @@ impl Zoomable {
     /// It shows whole.
     pub fn is_fitted(&self) -> bool {
         self.fitted
+    }
+
+    /// It shows as small as it gets.
+    pub fn is_smallest(&self) -> bool {
+        self.is_ready() && self.view.scale <= self.zoom.limits(self.image, self.stage).0 * 1.001
     }
 
     /// Shows the picture at its own size.

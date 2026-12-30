@@ -3,6 +3,9 @@
 //
 //   node native/pictures/mock/window.mjs <out folder> [place,…] [look] [width x height]
 //
+// With `--list` for the folder it takes none, and writes these places into ../workspaces/places.json, where the tests of
+// the owner's rules begin (native/src/rules). src/lib/native-rules.test.ts holds that to be up to date.
+//
 // It runs the `pictures` example as it was built last (cargo build --example pictures --features pictures).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -462,12 +465,45 @@ const PLACES = {
   skills: [chat('tide'), ['click', 'tab/Context'], ['click', 'reads/Skills']],
 };
 const [out, places = 'chat', look, size = '1294x860'] = process.argv.slice(2);
+/** Those of a window so narrow that its side panel lies over the page. */
+const SLIM = ['holdsover', 'holdsoverone'];
+/** The places, with what each has beside the sample world, once for all that have the same. What is the world's own is
+    written as where that has it: `{ $world: 3 }` and `{ $kinds: 1 }` are chats, `$image:2` is the data of a picture, and an
+    answer left out is the world's. */
+function listed() {
+  const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+  const own = (chat) => {
+    for (const list of ['conversations', 'kinds']) {
+      const at = world[list].findIndex((one) => one.id === chat.id && same(one, chat));
+      if (at >= 0) return { [list === 'kinds' ? '$kinds' : '$world']: at };
+    }
+    return chat;
+  };
+  const short = ({ conversations, answers, ...more }) => ({
+    ...more,
+    ...(conversations ? { conversations: conversations.map(own) } : {}),
+    ...(answers ? { answers: Object.fromEntries(Object.entries(answers).filter(([name, answer]) => !same(answer, world.answers[name]))) } : {}),
+  });
+  const images = new Map(world.answers.read_tool_output_image.$by.map(([, answer], at) => [answer.data, `$image:${at}`]));
+  const worlds = [], known = new Map();
+  const places = Object.entries(PLACES).map(([name, [place, ...steps]]) => {
+    const more = JSON.stringify(short(MORE[name] ?? {}), (_, value) => images.get(value) ?? value);
+    if (!known.has(more)) known.set(more, worlds.push(more) - 1);
+    return JSON.stringify({ name, place, steps, world: known.get(more), look: wears[name] ? { ...wears[name] } : undefined, slim: SLIM.includes(name) || undefined });
+  });
+  return `{\n"worlds": [\n${worlds.join(',\n')}\n],\n"places": [\n${places.join(',\n')}\n]\n}\n`;
+}
 const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));
 const worn = look ? (looks[look] ?? JSON.parse(look)) : {};
 /** The page stands with steps that come as they happen, which is when what a command prints shows unopened. */
 const live = { ...worn, do: { ...worn.do, pace: 'live' } };
 const summed = { ...worn, chat: { ...worn.chat, work: 'steps' } };
 const wears = { prints: live, printed: live, sawlook: summed };
+/** The list alone, into its file or, for `-`, to whoever asked. */
+if (out === '--list') {
+  writeFileSync(places === '-' ? process.stdout.fd : join(here, '../workspaces/places.json'), listed());
+  process.exit(0);
+}
 const [width, height] = size.split('x').map(Number);
 const named = places === 'all' ? Object.keys(PLACES) : places.split(',');
 const { names: _, now, ...workspace } = world;

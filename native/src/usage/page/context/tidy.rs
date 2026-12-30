@@ -576,7 +576,13 @@ fn begun(files: &Entity<Files>, own: &Begun, cx: &mut App) -> El {
         .child(
             el("span.name")
                 .child(el("span").child(title))
-                .child(el("small").child(says)),
+                .child(match says.is_empty() {
+                    // What it came to is read, and has its room meanwhile.
+                    true => el("small").style("visibility:hidden").child("Reads"),
+                    false => el("small")
+                        .may_be_forgotten("What it came to is known once it was looked at")
+                        .child(says),
+                }),
         )
         .child(el("time").child(ago(own.at, now)))
         .press(move |_, _, cx| {

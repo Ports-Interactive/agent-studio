@@ -1,0 +1,104 @@
+//! Lined up: controls side by side stand on one line, those with an edge or a ground of their own have one height, and
+//! rows of one kind below one another begin at one edge.
+use super::{
+    Breaks,
+    clear::{is_box, is_in_sight},
+    named::is_control,
+    seen::{Look, told},
+    tour::{kind, sign},
+};
+use agent_studio_markup::rules::Part;
+use gpui_kit::{Bounds, Pixels, px};
+use std::collections::HashMap;
+
+/// Less than this nobody sees: a third of a pixel of the display.
+const HAIR: Pixels = px(0.34);
+
+pub fn breaks(look: &Look) -> Vec<(&Part, Breaks)> {
+    let mut found = Vec::new();
+    let mut within: HashMap<u64, Vec<(&Part, Bounds<Pixels>)>> = HashMap::new();
+    for part in &look.parts {
+        let (Some(around), Some(bounds)) = (part.around, is_in_sight(look, part)) else {
+            continue;
+        };
+        // What the sheet puts somewhere by itself is in no row, and a word stands where the one before it ends.
+        if part.flows || part.looks.as_ref().is_some_and(|looks| looks.absolute) {
+            continue;
+        }
+        within.entry(around).or_default().push((part, bounds));
+    }
+    let mut boxes: Vec<_> = within.into_values().collect();
+    boxes.sort_by_key(|own| look.at[&own[0].0.path]);
+    for own in &boxes {
+        for row in own.windows(2) {
+            let [(one, bounds), (other, next)] = row else {
+                continue;
+            };
+            let beside = next.left() >= bounds.right() - px(1.)
+                && next.top() < bounds.bottom()
+                && bounds.top() < next.bottom();
+            // What the pointer is on has a ground for as long.
+            let is_lit = bounds.contains(&look.pointer) || next.contains(&look.pointer);
+            if !beside || is_lit || !is_control(one) || !is_control(other) {
+                continue;
+            }
+            let high = (bounds.size.height - next.size.height).abs();
+            let off = (bounds.center().y - next.center().y).abs();
+            let differs = high > HAIR && is_box(one) && is_box(other);
+            if differs || off > HAIR {
+                let (own, after) = (sign(look, one), sign(look, other));
+                let why = if off > HAIR {
+                    "stand on one line"
+                } else {
+                    "are as high as one another"
+                };
+                let what = format!(
+                    "{own}, {}, and {after} beside it, {}, do not {why}",
+                    told(bounds),
+                    told(next)
+                );
+                let alike = format!("row {} {}", kind(one), kind(other));
+                found.push((
+                    *other,
+                    Breaks {
+                        alike,
+                        what: what.replace("do not are", "are not"),
+                    },
+                ));
+            }
+        }
+        // The first of each row, by which the rows begin.
+        let mut firsts: Vec<&(&Part, Bounds<Pixels>)> = Vec::new();
+        let mut foot = px(f32::MIN);
+        for one in own {
+            if one.1.top() >= foot - px(1.) {
+                firsts.push(one);
+            }
+            foot = foot.max(one.1.bottom());
+        }
+        for pair in firsts.windows(2) {
+            let [(above, bounds), (below, next)] = pair else {
+                continue;
+            };
+            // What belongs under another begins further in.
+            let is_under = |part: &Part| part.sign.split(['.', '[']).any(|class| class == "sub");
+            let is_alike = kind(above) == kind(below) && is_under(above) == is_under(below);
+            if is_alike && (bounds.left() - next.left()).abs() > HAIR {
+                let own = sign(look, below);
+                let what = format!(
+                    "{own}, {}, does not begin where the one above it does, {}",
+                    told(next),
+                    told(bounds)
+                );
+                found.push((
+                    *below,
+                    Breaks {
+                        alike: format!("column {}", kind(above)),
+                        what,
+                    },
+                ));
+            }
+        }
+    }
+    found
+}

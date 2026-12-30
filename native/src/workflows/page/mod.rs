@@ -27,7 +27,7 @@ use crate::{
     chat::ChatPage,
     format,
     frame::{Fit, head_of},
-    kit::{Child, El, el, ib, icon, menu_here},
+    kit::{self, Child, El, el, ib, icon, menu_here},
     model::{HasModel, Place as At},
     ui::typing,
 };
@@ -41,7 +41,11 @@ use gpui_kit::{
     Subscription, Window,
     base::input::{InputEvent, InputState},
 };
-use std::{collections::HashSet, rc::Rc, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 const NAME: &str = "New workflow";
 
@@ -109,27 +113,83 @@ pub struct Page {
     blank: Option<Entity<Side>>,
 }
 
-/// See `workflows::around`.
-pub fn around(
+/// The pages of the workflows and runs one was at, each as it was left: what was chosen and opened, where its graph and
+/// its panel stand, and what can be undone.
+#[derive(Default)]
+pub struct Left {
+    pages: HashMap<SharedString, Entity<Page>>,
+    /// That of a workflow about to be made.
+    new: Option<Entity<Page>>,
+}
+
+impl Left {
+    fn page(&mut self, chat: &Entity<ChatPage>, shows: &Shows, cx: &mut App) -> Entity<Page> {
+        let known = match shows {
+            Shows::New { .. } => self.new.clone(),
+            // One goes on in the page it was asked for in, as its chat makes it.
+            Shows::Workflow { id, chat } => {
+                let known = self.pages.get(id).cloned();
+                known.or_else(|| self.new.take_if(|_| *chat))
+            }
+        };
+        let page = known.unwrap_or_else(|| {
+            let (chat, shows) = (chat.clone(), shows.clone());
+            cx.new(|_| Page {
+                chat,
+                shows,
+                flow: None,
+                canvas: None,
+                seen: None,
+                draft: None,
+                blank: None,
+            })
+        });
+        match shows {
+            Shows::New { .. } => self.new = Some(page.clone()),
+            Shows::Workflow { id, .. } if !self.pages.contains_key(id) => {
+                let flows = cx.model().flows.read(cx);
+                self.pages.retain(|id, _| flows.summary(id).is_some());
+                self.pages.insert(id.clone(), page.clone());
+            }
+            Shows::Workflow { .. } => {}
+        }
+        page
+    }
+}
+
+/// See `workflows::reads`.
+pub fn reads(
+    left: &mut Left,
     chat: &Entity<ChatPage>,
     place: &At,
     window: &mut Window,
+    cx: &mut App,
+) {
+    if let At::Workflow(id) = place {
+        let shows = Shows::Workflow {
+            id: id.clone(),
+            chat: false,
+        };
+        let page = left.page(chat, &shows, cx);
+        page.update(cx, |page, cx| {
+            page.hold(id, window, cx);
+            page.stage(id, cx);
+        });
+    }
+}
+
+/// See `workflows::around`.
+pub fn around(
+    left: &mut Left,
+    chat: &Entity<ChatPage>,
+    place: &At,
     cx: &mut App,
 ) -> Option<AnyView> {
     let Some(shows) = Shows::of(place, cx) else {
         chat.update(cx, |chat, cx| chat.lies_beside(false, cx));
         return None;
     };
-    let first = (chat.clone(), shows.clone());
-    let page = window.use_keyed_state("workflow", cx, move |_, _| Page {
-        chat: first.0,
-        shows: first.1,
-        flow: None,
-        canvas: None,
-        seen: None,
-        draft: None,
-        blank: None,
-    });
+    let page = left.page(chat, &shows, cx);
     page.update(cx, |page, _| page.shows = shows);
     Some(page.into())
 }
@@ -411,7 +471,7 @@ impl Page {
     }
 
     /// Pauses, resumes or stops a run that goes on.
-    fn run_keys(&self, id: &SharedString, run: &Run, title: &SharedString) -> Vec<El> {
+    fn run_keys(&self, id: &SharedString, run: &Run, title: &SharedString, cx: &App) -> Vec<El> {
         let Some(flow) = &self.flow else {
             return Vec::new();
         };
@@ -422,13 +482,10 @@ impl Page {
             } else {
                 el("button.soft.small")
             };
-            button
-                .key(name)
-                .child(icon(glyph, 13.))
-                .child(name)
-                .press(move |_, _, cx| {
-                    side.update(cx, |side, cx| side.command(&id, kind, None, cx));
-                })
+            let button = button.key(name).child(icon(glyph, 13.)).child(name);
+            kit::asks(button, format!("{name}/{id}"), cx, move |_, cx| {
+                side.update(cx, |side, cx| side.command(&id, kind, None, cx))
+            })
         };
         let mut all = match run.status {
             // One that waits for its user does nothing that could be held.
@@ -548,7 +605,7 @@ impl Page {
                 .child(el("em").child("/"))
                 .child(el("span").child(says)),
         );
-        let mut acts = self.run_keys(id, run, &title);
+        let mut acts = self.run_keys(id, run, &title, cx);
         let editor = self.flow.as_ref()?.editor.clone();
         if !run.status.active()
             && let Some(editor) = editor.filter(|_| back)
@@ -568,15 +625,10 @@ impl Page {
                 .child(icon("play", 13.))
                 .child("Run again");
             acts.extend((!tried).then(|| {
-                again.press(move |_, _, cx| {
+                kit::asks(again, format!("again/{id}"), cx, move |_, cx| {
                     let start = start.clone();
                     let started = editor.update(cx, |editor, cx| editor.start(start, cx));
-                    cx.spawn(async move |cx| {
-                        if let Err(error) = started.await {
-                            cx.update(|cx| crate::kit::tell(error, cx));
-                        }
-                    })
-                    .detach();
+                    kit::told(started, cx)
                 })
             }));
         }

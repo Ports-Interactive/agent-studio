@@ -108,7 +108,7 @@ impl Notifications {
                 phones: None,
                 _rounds: rounds,
             };
-            own.look(cx);
+            own.looks_first(cx);
             own
         })
     }
@@ -120,19 +120,39 @@ impl Notifications {
             return;
         }
         let read = devices::read(&cx.model().client);
-        then(cx, read, |card, read, _| {
-            if let Ok(phones) = read {
-                card.phones = phones;
-            }
-        });
+        then(cx, read, Self::knows);
+    }
+
+    /// The same as the page opens, which shows once it is known.
+    fn looks_first(&mut self, cx: &mut Context<Self>) {
+        if cx.model().link.read(cx).is_paired() {
+            let read = devices::read(&cx.model().client);
+            first(cx, read, Self::knows);
+        }
+    }
+
+    fn knows(&mut self, read: Result<Option<Devices>, String>, _: &mut Context<Self>) {
+        if let Ok(phones) = read {
+            self.phones = phones;
+        }
     }
 
     /// Has the relay tell the phones that take alerts of chats, or none of them.
     fn tell_phones(&mut self, on: bool, cx: &mut Context<Self>) {
         let told = devices::tell(&cx.model().client, on);
-        then(cx, told, |card, told, _| match told {
+        // It shows as it was pressed, and is taken back where the relay does not take it.
+        if let Some(phones) = &mut self.phones {
+            phones.alerts = on;
+        }
+        cx.notify();
+        then(cx, told, move |card, told, _| match told {
             Ok(phones) => card.phones = phones,
-            Err(error) => card.error = Some(error.into()),
+            Err(error) => {
+                if let Some(phones) = &mut card.phones {
+                    phones.alerts = !on;
+                }
+                card.error = Some(error.into());
+            }
         });
     }
 

@@ -194,6 +194,7 @@ fn modes(comparison: &Entity<Comparison>, cx: &App) -> Option<El> {
 fn controls(comparison: &Entity<Comparison>, place: Where, expand: Option<Act>, cx: &App) -> El {
     let state = comparison.read(cx);
     let id = part(&element(state, "compare-bar"), format!("{place:?}"));
+    let whole = state.is_whole(place);
     let act = |name: &'static str, glyph: &'static str, act: Act| {
         ib_of(glyph, 14., name)
             .key(part(&id, name))
@@ -217,20 +218,26 @@ fn controls(comparison: &Entity<Comparison>, place: Where, expand: Option<Act>, 
         .style("display:flex")
         .children(plays)
         .children(lights)
-        .child(act(
-            "Smaller",
-            "minus",
-            acts(comparison, move |this, cx| this.zoom(place, SMALLER, cx)),
-        ))
+        .child(
+            act(
+                "Smaller",
+                "minus",
+                acts(comparison, move |this, cx| this.zoom(place, SMALLER, cx)),
+            )
+            .disabled(whole),
+        )
         .child(act(
             "Larger",
             "plus",
             acts(comparison, move |this, cx| this.zoom(place, LARGER, cx)),
         ))
-        .child(act(
-            "Reset views",
-            "rotate-ccw",
-            acts(comparison, move |this, cx| this.reset(place, cx)),
-        ))
+        .child(
+            act(
+                "Reset views",
+                "rotate-ccw",
+                acts(comparison, move |this, cx| this.reset(place, cx)),
+            )
+            .disabled(whole),
+        )
         .children(expand.map(|expand| act("As large as the window", "maximize-2", expand)))
 }

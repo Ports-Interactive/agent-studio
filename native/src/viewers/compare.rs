@@ -51,6 +51,8 @@ pub struct Comparison {
     pub group: Rc<SentFiles>,
     pub panes: Vec<Pane>,
     syncs: [Sync; 2],
+    /// Its reader looks closer at a picture, or from farther away, in each place.
+    zoomed: [bool; 2],
     /// The viewer shows it, and its models' places in the chat stand empty.
     large: bool,
     /// The comparison in the chat has the keyboard, from a press on one of its panes or controls.
@@ -97,6 +99,7 @@ impl Comparison {
             group,
             panes,
             syncs: Default::default(),
+            zoomed: [false; 2],
             large: false,
             focus: cx.focus_handle(),
         }
@@ -222,6 +225,13 @@ impl Comparison {
         if self.syncs[place as usize].moved(pane, view.kind()) {
             self.follow(pane, place, view, cx);
         }
+        let zoomed = self.panes.iter().any(|pane| match pane {
+            Pane::Image { views, .. } => !views[place as usize].read(cx).is_fitted(),
+            Pane::Model(_) => false,
+        });
+        if std::mem::replace(&mut self.zoomed[place as usize], zoomed) != zoomed {
+            cx.notify();
+        }
     }
 
     fn image_told(&mut self, pane: usize, place: Where, told: &Told, cx: &mut Context<Self>) {
@@ -283,6 +293,12 @@ impl Comparison {
                 }
             }
         }
+    }
+
+    /// Whether each of its pictures shows whole, so that there is nothing to reset. Of a model nobody here knows that.
+    pub fn is_whole(&self, place: Where) -> bool {
+        let has_model = self.panes.iter().any(|pane| matches!(pane, Pane::Model(_)));
+        !has_model && !self.zoomed[place as usize]
     }
 
     pub fn reset(&mut self, place: Where, cx: &mut Context<Self>) {

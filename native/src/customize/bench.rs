@@ -420,6 +420,7 @@ impl Bench {
         let turns = holds(!self.original);
         let original = el("button.soft.small")
             .key("customize/original")
+            .may_answer_later("It shows the original for as long as it is held")
             .occlude()
             .focused_by(&self.eye)
             .pressed(self.original)

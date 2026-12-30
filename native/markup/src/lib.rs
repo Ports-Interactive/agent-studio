@@ -20,6 +20,7 @@ pub mod notes;
 mod page;
 mod paint;
 mod press;
+pub mod rules;
 mod scaled;
 mod select;
 mod split;
@@ -35,6 +36,6 @@ pub use page::{
     Apart, Faces, Page, Placed, around, leave_rooms, room, rooms_changed, standing, watch_rooms,
 };
 pub use paint::clipped;
-pub use press::{Hooks, Press, Title, stays_out_of_view};
+pub use press::{Hooks, Press, Title, is_pointed_at, stays_out_of_view, takes_out_of_view};
 pub use scaled::{Scaled, Seen, at_times, fitted, scaled};
 pub use value::{Own, color};

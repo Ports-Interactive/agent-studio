@@ -51,7 +51,7 @@ use crate::{
     look::HasLook,
     model::{Chat, FileKind, HasModel, Image},
 };
-use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, Pixels, SharedString, Window};
+use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, Pixels, SharedString, Task, Window};
 use std::rc::Rc;
 
 pub use card::{round, waits};
@@ -211,9 +211,10 @@ pub fn save_file(
     group: &SharedString,
     place: usize,
     cx: &mut App,
-) {
-    if let Some(of) = of(chat, message, cx) {
-        viewer::save_place(&of, group, place, cx);
+) -> Task<()> {
+    match of(chat, message, cx) {
+        Some(of) => viewer::save_place(&of, group, place, cx),
+        None => Task::ready(()),
     }
 }
 

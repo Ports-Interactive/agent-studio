@@ -53,7 +53,7 @@ pub fn downloads(cx: &App) -> PathBuf {
 }
 
 /// Writes `read`, a file called `name`, where a browser saves to, beside any of that name, and says so.
-pub fn save_file(name: SharedString, read: Result<Vec<u8>, String>, cx: &mut App) {
+pub fn save_file(name: SharedString, read: Result<Vec<u8>, String>, cx: &mut App) -> Task<()> {
     let folder = downloads(cx);
     let saved = cx.background_spawn(async move {
         let file = read?;
@@ -65,11 +65,11 @@ pub fn save_file(name: SharedString, read: Result<Vec<u8>, String>, cx: &mut App
         let saved = made.and_then(|made| beside(made.into_temp_path(), &folder, &name));
         saved.map_err(|error| error.to_string())
     });
-    tell(saved, cx);
+    tell(saved, cx)
 }
 
 /// Says where a file is once it is there, or why it never came.
-fn tell(saved: Task<Result<PathBuf, String>>, cx: &mut App) {
+fn tell(saved: Task<Result<PathBuf, String>>, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         let says = match saved.await {
             Ok(path) => {
@@ -80,7 +80,6 @@ fn tell(saved: Task<Result<PathBuf, String>>, cx: &mut App) {
         };
         cx.update(|cx| crate::kit::tell(says, cx));
     })
-    .detach();
 }
 
 fn words(name: Option<&OsStr>) -> String {
@@ -119,7 +118,7 @@ impl Coming {
             how?;
             beside(at, &folder, &name).map_err(|error| error.to_string())
         });
-        tell(saved, cx);
+        tell(saved, cx).detach();
     }
 }
 

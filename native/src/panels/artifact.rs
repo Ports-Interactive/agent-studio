@@ -9,7 +9,7 @@ use crate::{
     ui::Code,
     web::{Content, Looks, Source, WebPage},
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString};
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Task};
 use serde_json::{Value, json};
 use std::{collections::HashSet, rc::Rc};
 
@@ -26,7 +26,9 @@ pub struct ArtifactViewer {
     pub page: Entity<WebPage>,
     /// Its source by its lines, once the reader looked at it.
     pub code: Option<Rc<Code>>,
-    pub source: ScrollHandle,
+    /// How far that is scrolled beside the chat, and where it has more room: both can show at once, and with one between
+    /// them each put it right for its own size without end.
+    pub source: [ScrollHandle; 2],
     /// An earlier version its reader looks back at, by the message that has it.
     pub back: Option<SharedString>,
     /// The messages that have had a version of it.
@@ -73,7 +75,7 @@ impl ArtifactViewer {
                 page: page_of(chat, &found, Vec::new(), cx),
                 found,
                 code: None,
-                source: ScrollHandle::new(),
+                source: Default::default(),
                 back: None,
                 had: HashSet::new(),
             };
@@ -223,7 +225,7 @@ impl ArtifactViewer {
         .detach();
     }
 
-    pub fn save(&self, cx: &mut App) {
+    pub fn save(&self, cx: &mut App) -> Task<()> {
         let artifact = &self.found.artifact;
         let arguments = json!({
             "source": artifact.source, "filename": artifact.file_name(),
@@ -241,6 +243,5 @@ impl ArtifactViewer {
                 kit::tell(says, cx);
             });
         })
-        .detach();
     }
 }

@@ -24,7 +24,7 @@ pub fn first_event(text: &str) -> String {
     let first = events
         .first()
         .copied()
-        .or_else(|| others.find(|line| !line.trim().is_empty() && !is_heading(line)));
+        .or_else(|| others.find(|line| line.contains(char::is_alphanumeric) && !is_heading(line)));
     let first = first.unwrap_or_default();
     let first = first.trim_start_matches(|letter: char| {
         letter == '-' || letter == '#' || letter.is_whitespace()

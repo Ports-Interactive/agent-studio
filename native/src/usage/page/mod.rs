@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
-const PAGES: [(&str, &str); 5] = [
+pub const PAGES: [(&str, &str); 5] = [
     ("limits", "Limits"),
     ("costs", "Costs"),
     ("time", "Time"),

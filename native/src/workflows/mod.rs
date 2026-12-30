@@ -37,6 +37,7 @@ use crate::{
 };
 use agent_studio_core::workflows::model::{CommandKind, DriverChoice};
 use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, SharedString, Window};
+pub use page::Left;
 use page::dialogs;
 use std::collections::{HashMap, HashSet};
 
@@ -257,6 +258,11 @@ pub fn convertible(chat: &str, cx: &App) -> Option<Convertible> {
     begin::convertible(chat, cx)
 }
 
+/// Whether a workflow can be made of `chat` now: not while a reply of it runs.
+pub fn can_convert(chat: &str, cx: &App) -> bool {
+    begin::convertible(chat, cx).is_some_and(|own| !own.busy)
+}
+
 /// Asks what the workflow the chat that shows is to be made one of is called, and which kind it is.
 pub fn make_of_shown(window: &mut Window, cx: &mut App) {
     if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {
@@ -327,15 +333,36 @@ fn drivers(cx: &mut App) -> Vec<Child> {
 }
 
 /// The workflow's page where `place` is a workflow's: its graph with the panel beside it, which has the
-/// window's chat in it while the place is the one that makes it. None where a chat shows alone. The window asks with every frame it draws, since a chat may become a workflow's while it
-/// shows, so the page is kept rather than made again.
+/// window's chat in it while the place is the one that makes it. None where a chat shows alone. The window asks with every
+/// frame it draws, since a chat may become a workflow's while it shows, so the page is `left` rather than made again.
 pub fn around(
+    left: &mut Left,
+    chat: &Entity<ChatPage>,
+    place: &Place,
+    cx: &mut App,
+) -> Option<AnyView> {
+    page::around(left, chat, place, cx)
+}
+
+/// Has the workflow or run `place` is read, before its page shows.
+pub fn reads(
+    left: &mut Left,
     chat: &Entity<ChatPage>,
     place: &Place,
     window: &mut Window,
     cx: &mut App,
-) -> Option<AnyView> {
-    page::around(chat, place, window, cx)
+) {
+    page::reads(left, chat, place, window, cx);
+}
+
+/// Whether the workflow or run `place` is, with the run that shows in its place, is on its way.
+pub fn awaits(place: &Place, cx: &App) -> bool {
+    let Place::Workflow(id) = place else {
+        return false;
+    };
+    let flows = cx.model().flows.read(cx);
+    let unread = |id: &SharedString| flows.summary(id).is_some() && flows.doc(id).is_none();
+    unread(id) || flows.run_shown(id).is_some_and(unread)
 }
 
 /// What the window calls the chat `chat`, or the new one without one, where a workflow's graph shows

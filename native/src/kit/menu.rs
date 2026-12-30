@@ -3,6 +3,7 @@
 //! to the next that begins with it. One menu is open at a time.
 use super::{Child, Press, afloat, el, icon};
 use crate::model::HasModel;
+use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Point, Render,
@@ -165,6 +166,7 @@ pub fn close_menu(window: &mut Window, cx: &mut App) {
     if focus.contains_focused(window, cx)
         && let Some(before) = before
     {
+        stays_out_of_view(&before, window, cx);
         before.focus(window, cx);
     }
 }
@@ -313,8 +315,18 @@ impl Item {
 
 impl From<Item> for Child {
     fn from(item: Item) -> Self {
+        let mut key = format!("menu/{}", item.key.as_ref().unwrap_or(&item.name));
         let place = BUILDING.with_borrow_mut(|building| {
             let building = building.as_mut()?;
+            // Two may be called the same, as an agent's accounts on two computers are.
+            let before = building
+                .names
+                .iter()
+                .filter(|(name, ..)| item.key.is_none() && *name == item.name);
+            match before.count() {
+                0 => {}
+                before => key = format!("{key}/{before}"),
+            }
             let own = (item.name.clone(), !item.off, item.on == Some(true));
             building.names.push(own);
             building.acts.push((item.press.clone(), item.stays));
@@ -323,8 +335,7 @@ impl From<Item> for Child {
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
-        let key = item.key.as_ref().unwrap_or(&item.name);
-        let own = own.key(SharedString::from(format!("menu/{key}")));
+        let own = own.key(SharedString::from(key));
         let own = item.class.iter().fold(own, |own, class| own.class(class));
         let own = match item.on {
             None => own.role("menuitem"),

@@ -1,12 +1,12 @@
 //! What the window's keys do, whatever shows. Each can be given another key in Customize, which the
 //! device keeps with the look (`Arranged::keys`); every place that names a key asks for it here.
-use super::{Fit, on_mac, toggle_panel};
+use super::{on_mac, toggle_panel};
 use crate::{
-    composer, kit,
+    composer, customize, kit,
     look::{self, HasLook},
     menu_bar,
     model::{HasModel, Place, Start},
-    sidebar, ui, window as app_window,
+    panel, sidebar, ui, window as app_window,
 };
 use gpui_kit::{
     Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, KeystrokeEvent, SharedString, Unbind,
@@ -337,10 +337,13 @@ fn escaped(window: &mut Window, cx: &mut App) -> bool {
     if model.nav.read(cx).over().next().is_some() {
         return false;
     }
-    let lies_over = {
-        let frame = model.frame.read(cx);
-        frame.sheet && Fit::of(window).slim() || frame.drawer
-    };
+    // It lies over all of the window, and has the keyboard only until its reader takes that elsewhere.
+    if model.frame.read(cx).edit.is_some() {
+        customize::close(cx);
+        return true;
+    }
+    let panel_lies_over = panel::stands(window, cx).is_some_and(|(_, over)| over);
+    let lies_over = panel_lies_over || model.frame.read(cx).drawer;
     if lies_over {
         model.frame.update(cx, |frame, cx| {
             // The panel lies over the list.

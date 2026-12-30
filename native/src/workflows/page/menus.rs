@@ -153,7 +153,9 @@ pub fn of_step(
                     }
                     going::show_tab(&flow, crate::workflows::Tab::Step, cx);
                     going::show_beside(true, window, cx);
-                    tries.update(cx, |side, cx| side.try_step(&tried, cx));
+                    tries
+                        .update(cx, |side, cx| side.try_step(&tried, cx))
+                        .detach();
                 })
         });
         let copy = item("Duplicate").icon("copy").press(move |_, cx| {

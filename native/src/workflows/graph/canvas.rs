@@ -928,6 +928,7 @@ impl Canvas {
             .then(|| button("layers", "Arrange").press(does(|_, cx| cx.emit(Told::Arrange))));
         el("div.cv-tools")
             .key("graph/tools")
+            .may_cover("The graph beneath is moved from under it")
             .occlude()
             .child(button("minus", "Smaller").press(does(|canvas, cx| canvas.zoom(0.85, None, cx))))
             .child(
@@ -1048,6 +1049,7 @@ impl Field {
         // The whole graph is as large as this, its letters as well.
         let world = el("div.w-world")
             .key(SharedString::from(format!("world/{}", card.id)))
+            .may_stand_out("Each step of a workflow stands where its lines lead")
             .style(format!("zoom:{z};position:relative"))
             .own("--magnified", 1)
             .adjust(move |style| {

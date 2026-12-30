@@ -958,10 +958,12 @@ impl Web {
                 button("minus", "Smaller", "web/smaller").press(does(|web, cx| web.zooms(0.8, cx))),
             )
             .child(
-                button("maximize", "Show all of it", "web/all").press(does(|web, cx| {
-                    (web.view, web.close) = (None, None);
-                    cx.notify();
-                })),
+                button("maximize", "Show all of it", "web/all")
+                    .disabled(self.view.is_none() && self.close.is_none())
+                    .press(does(|web, cx| {
+                        (web.view, web.close) = (None, None);
+                        cx.notify();
+                    })),
             )
             .child(
                 button("plus", "Larger", "web/larger").press(does(|web, cx| web.zooms(1.25, cx))),

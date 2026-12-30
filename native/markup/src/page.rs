@@ -282,6 +282,7 @@ impl Placed {
     }
 
     /// The path of the one it stands in.
+    #[cfg(feature = "rules")]
     pub(crate) fn around(&self) -> Option<u64> {
         self.parent.as_ref().map(|parent| parent.path)
     }

@@ -191,6 +191,11 @@ impl Restart {
         self.state
     }
 
+    /// Whether it was called off here and the core has yet to say so.
+    pub(super) fn is_called_off(&self) -> bool {
+        matches!(self.state, State::Ending { .. })
+    }
+
     /// Since when the chat `id` is at the step it is at.
     pub(super) fn since(&self, id: &str) -> Option<Millis> {
         let mut steps = self.steps.iter();

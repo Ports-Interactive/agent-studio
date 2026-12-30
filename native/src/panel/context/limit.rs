@@ -162,6 +162,7 @@ pub fn handle(
         .role("slider")
         .says(format!("Compacts at {}", tokens(at)))
         .title(format!("Compacts at {}", tokens(at)))
+        .may_cover("It stands on the chart at the size it is of, and is dragged there")
         .tab(true)
         .aria_numeric_value(at)
         .on_key_down(move |event: &KeyDownEvent, _, cx| {

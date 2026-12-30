@@ -223,7 +223,7 @@ pub fn num(
     let (id, put) = (id.into(), Rc::new(put));
     let step = |glyph: &str, says: &'static str, to: f64| {
         let put = put.clone();
-        let button = el("button").key(says).says(says).disabled(to == value);
+        let button = el("button").key(says).title(says).disabled(to == value);
         button
             .child(icon(glyph, 12.))
             .press(move |_, _, cx| put(to, cx))

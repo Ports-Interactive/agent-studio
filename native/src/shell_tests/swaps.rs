@@ -2,11 +2,13 @@
 //! wherever that is known by then (docs/standards/performance.md). Each frame drawn is noted,
 //! and nothing that has a name, nor any letter or mark, may lie elsewhere, come or go in those after the
 //! first. Nor may anything with a name in those before it, in which the place before stands with what is
-//! beside it.
+//! beside it. What may all the same says so where it is drawn (`rules/`): `may_move`, or `may_come_later`.
 use super::{go, open, workspace};
 use crate::{
     model::{HasModel, Place},
+    rules::seen::{Excepts, OPENS},
     testing::{place, settle},
+    ui::SCROLLS,
     usage::many_files,
     web::tests::Browsing,
 };
@@ -33,15 +35,28 @@ struct Drawn {
     parts: BTreeMap<String, Bounds<Pixels>>,
     /// The words, letters and marks beside the sidebar, and where they lie, whatever their color.
     marks: BTreeMap<String, usize>,
+    /// Where something may move or come later.
+    excepts: Vec<Excepts>,
 }
 
 impl Drawn {
     fn of(window: &Window, pass: usize) -> Self {
-        let parts: BTreeMap<_, _> = window
+        let (mut parts, mut excepts) = (BTreeMap::new(), Vec::new());
+        // Which boxes scroll is noted for the owner's rules alone.
+        let named = window
             .debug_bounds()
             .iter()
-            .map(|(name, place)| (name.clone(), *place))
-            .collect();
+            .filter(|(name, _)| !name.starts_with(SCROLLS));
+        for (name, place) in named {
+            match Excepts::read(name, place) {
+                Some(own) => excepts.push(own),
+                None => {
+                    parts.insert(name.clone(), *place);
+                }
+            }
+        }
+        let may = |place: &Bounds<Pixels>| excepts.iter().any(|own| own.is_of(&OPENS, place));
+        let scale = window.scale_factor();
         let shown = parts.iter().find(|(name, _)| name.starts_with("shown "));
         let left = shown.map_or(0., |(_, place)| place.left().as_f32()) * window.scale_factor();
         let scene = window.rendered_scene();
@@ -51,21 +66,24 @@ impl Drawn {
         let signs = signs.map(|it| (it.bounds, &it.tile, it.content_mask));
         let mut marks = BTreeMap::new();
         for (bounds, tile, mask) in letters.chain(signs) {
-            if bounds.origin.x.as_f32() >= left {
+            let place = bounds.map(|side| px(side.as_f32() / scale));
+            if bounds.origin.x.as_f32() >= left && !may(&place) {
                 let mark = format!("{:?} at {:?} in {:?}", tile.tile_id, bounds, mask.bounds);
                 *marks.entry(mark).or_default() += 1;
             }
         }
         // The tests' own text system draws no letter.
         for (text, bounds) in window.drawn_texts() {
-            // An account is asked again as its page shows, which says so.
-            let news = ["Updating…", "Checking…"];
-            let is_news = news.contains(&&*text) || text.starts_with("Checked ");
-            if !is_news && bounds.origin.x.as_f32() * window.scale_factor() >= left {
+            if bounds.origin.x.as_f32() * scale >= left && !may(&bounds) {
                 *marks.entry(format!("{text:?} at {bounds:?}")).or_default() += 1;
             }
         }
-        Self { pass, parts, marks }
+        Self {
+            pass,
+            parts,
+            marks,
+            excepts,
+        }
     }
 
     /// The place that shows.
@@ -86,14 +104,13 @@ impl Drawn {
             place.left() >= corner.x - px(1.) && place.top() >= corner.y - px(1.)
         };
         parts
-            .filter(|(name, place)| within(place) && !moves(name))
+            .filter(|(_, place)| within(place) && !self.may_move(place))
             .collect()
     }
-}
 
-/// What moves by itself in a place that stays as it is: the keyboard's ring comes with a frame of its own.
-fn moves(name: &str) -> bool {
-    name.starts_with(RISES) || name.starts_with("focus on ")
+    fn may_move(&self, place: &Bounds<Pixels>) -> bool {
+        self.excepts.iter().any(|own| own.is_of(&OPENS, place))
+    }
 }
 
 type Film = Rc<RefCell<Vec<Drawn>>>;
@@ -149,9 +166,6 @@ fn told(place: Option<&Bounds<Pixels>>) -> String {
     format!("{width:.1} x {height:.1} at {x:.1}, {y:.1}")
 }
 
-/// What a new chat welcomes with rises into place, as 1.x's does.
-const RISES: &str = "welcome";
-
 /// What of `film` was not there at once: its parts by their names, and its letters and marks. And what of the
 /// place that showed `before` did not stay until the next one came.
 fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
@@ -195,7 +209,11 @@ fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
         let names: BTreeSet<&String> = first.parts.keys().chain(after.parts.keys()).collect();
         for name in names {
             let (was, is) = (first.parts.get(name), after.parts.get(name));
-            if was != is && !moves(name) && moved.insert(name.clone()) {
+            let may = |frame: &Drawn, place: Option<&Bounds<Pixels>>| {
+                place.is_some_and(|place| frame.may_move(place))
+            };
+            let may = may(first, was) || may(after, is);
+            if was != is && !may && moved.insert(name.clone()) {
                 let at = at + 2;
                 faults.push(format!(
                     "{name}: {} by frame {at}, {} at first",
@@ -212,8 +230,7 @@ fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
         a.marks.iter().map(left).sum()
     };
     let (lost, new) = (beyond(first, last), beyond(last, first));
-    let rises = last.parts.keys().any(|name| name.starts_with(RISES));
-    if !rises && lost + new > 0 {
+    if lost + new > 0 {
         let names = |a: &Drawn, b: &Drawn| -> Vec<String> {
             let only = a.marks.keys().filter(|mark| !b.marks.contains_key(*mark));
             only.take(4).cloned().collect()

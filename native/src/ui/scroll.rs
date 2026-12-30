@@ -873,6 +873,10 @@ pub fn show_within(
     scroll_to(bounds, within, cx)
 }
 
+/// The beginning of the name a box that scrolls has in a frame: the axes follow, and what tells it from others.
+#[cfg(test)]
+pub const SCROLLS: &str = "scrolls ";
+
 /// Hears the wheel over what `handle` scrolls. What is painted after it hears it before. Where
 /// `shown` says which scrollbars were drawn, they come and go with what fits.
 fn wheel(
@@ -902,6 +906,13 @@ fn wheel(
             window.insert_hitbox(measured.viewport_bounds(), HitboxBehavior::Normal)
         },
         move |_, hitbox: Hitbox, window, _| {
+            #[cfg(test)]
+            {
+                let along = [(axes[0], "x"), (axes[1], "y")]
+                    .map(|(is_one, axis)| if is_one { axis } else { "" });
+                let name = format!("{SCROLLS}{} {}", along.concat(), kept.entity_id());
+                window.record_debug_bounds(name, hitbox.bounds);
+            }
             let (pressed, panned, over) = (kept.clone(), scrolled.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 let is_own = event.button == MouseButton::Middle && over.is_hovered(window);

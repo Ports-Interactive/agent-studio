@@ -46,6 +46,17 @@ macro_rules! read {
     };
 }
 
+/// A token with its name, if it is a color.
+#[cfg(test)]
+macro_rules! named {
+    (color $name:literal $value:expr) => {
+        Some(($name, $value))
+    };
+    ($kind:ident $name:literal $value:expr) => {
+        None
+    };
+}
+
 macro_rules! tokens {
     ($($field:ident: $kind:ident = $name:literal,)*) => {
         #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +83,13 @@ macro_rules! tokens {
         pub const NAMES: &[&str] = &[$($name),*];
 
         impl Tokens {
+            /// Every color by the name the sheets have for it.
+            #[cfg(test)]
+            pub fn colors(&self) -> Vec<(&'static str, Hsla)> {
+                let all: Vec<Option<(&'static str, Hsla)>> = vec![$(named!($kind $name self.$field)),*];
+                all.into_iter().flatten().collect()
+            }
+
             fn read(look: Look, faces: [Face; 4], zoom: f32) -> Result<Self, String> {
                 let [interface, chat, code, brand] = faces;
                 Ok(Self {

@@ -28,7 +28,7 @@ use agent_studio_core::workflows::{
     model::{Activation, Definition, Edge, Graph, MessageRef, Node, Run, Stage, Summary},
     templates::{placeholders, value_text},
 };
-use gpui_kit::{App, Context, IntoElement as _, SharedString, Window};
+use gpui_kit::{App, Context, IntoElement as _, SharedString, Task, Window};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -202,18 +202,15 @@ impl Side {
     }
 
     /// Runs a step alone, with what the steps before it gave last time.
-    pub fn try_step(&mut self, node: &str, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor().cloned() else {
-            return;
-        };
-        if self.tries(node, cx) {
-            return;
-        }
-        let Some(draft) = editor.read(cx).draft().cloned() else {
-            return;
+    pub fn try_step(&mut self, node: &str, cx: &mut Context<Self>) -> Task<()> {
+        let editor = self.editor().cloned().filter(|_| !self.tries(node, cx));
+        let Some((editor, draft)) =
+            editor.and_then(|own| Some((own.clone(), own.read(cx).draft()?.clone())))
+        else {
+            return Task::ready(());
         };
         let Some(own) = draft.graph.node(node) else {
-            return;
+            return Task::ready(());
         };
         // One that writes to the chat of a step does it in the one that step had last.
         let chat = match chat_step(own, &draft.graph) {
@@ -223,7 +220,8 @@ impl Side {
                 let had = had.and_then(|came| came.step().conversation_id.clone());
                 if had.is_none() {
                     let says = format!("“{}” has no chat yet.", step.name());
-                    return editor.update(cx, |editor, cx| editor.tell(Some(says.into()), cx));
+                    editor.update(cx, |editor, cx| editor.tell(Some(says.into()), cx));
+                    return Task::ready(());
                 }
                 had
             }
@@ -238,6 +236,7 @@ impl Side {
         };
         let flows = cx.model().flows.clone();
         let started = flows.update(cx, |flows, cx| flows.start_try(start, cx));
+        cx.notify();
         cx.spawn(async move |side, cx| {
             let started = started.await;
             let _ = side.update(cx, |_, cx| {
@@ -247,8 +246,6 @@ impl Side {
                 cx.notify();
             });
         })
-        .detach();
-        cx.notify();
     }
 }
 

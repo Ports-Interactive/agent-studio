@@ -149,7 +149,8 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
     const entry = (kind, name, scope, more = {}) => ({ name, path: `C:\\Users\\me\\.claude\\${kind}\\${name}`, kind, scope, status: 'reported', detail: '', ...more });
     const sized = (size) => ({ bytes: bytes(size), chars: bytes(size) });
     return [
-      ...world.READS.Instructions.map(([name, scope, size]) => entry('instructions', name, scope, sized(size))),
+      // A project's stand in it, or two of one name would be one file.
+      ...world.READS.Instructions.map(([name, scope, size]) => entry('instructions', name, scope, { ...sized(size), ...(scope === 'Project' && { path: `C:\\Projects\\tidepool\\${name}` }) })),
       ...world.SKILLS.map(([name, scope, about, on]) => entry('skills', name, scope, { detail: about, status: on ? 'reported' : 'disabled' })),
       ...world.SERVERS.map(([name, scope, state]) => entry('mcps', name, scope, { status: state === 'Connected' ? 'connected' : 'needsAuth' })),
       ...world.READS.Memories.map(([name, about, size]) => entry('memories', name, 'Project', { detail: about, ...sized(size) })),

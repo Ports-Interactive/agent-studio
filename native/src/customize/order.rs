@@ -167,6 +167,7 @@ impl Bench {
                 .key(key(id, "/move"))
                 .says(format!("Move {name}"))
                 .title("Drag, or use the arrows")
+                .may_answer_later("It is held and dragged, or moved by the arrows")
                 .on_mouse_down(MouseButton::Left, holds)
                 .on_key_down(steps)
                 .press(|_, _, _| {})

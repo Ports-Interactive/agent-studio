@@ -8,7 +8,7 @@ use super::{
 use crate::{
     format::{self, Look},
     kit::{self, El, danger, el, go, icon, opt, soft},
-    model::{HasModel, Link, fleet},
+    model::{HasModel, Link, fleet, nav::Awaited},
     settings::looks_again,
 };
 use gpui_kit::{App, AsyncApp, Context, IntoElement, Render, SharedString, Task, Window};
@@ -27,6 +27,8 @@ pub struct Sync {
     error: Option<SharedString>,
     /// The phones and browsers signed in, once the relay told of them.
     devices: Option<Devices>,
+    /// The page shows with the first answer.
+    first: Option<Awaited>,
     _looks: Task<()>,
 }
 
@@ -118,6 +120,7 @@ impl Sync {
             busy: false,
             error: None,
             devices: None,
+            first: Some(model.nav.update(cx, |nav, _| nav.awaits_first())),
             _looks: looks,
         };
         own.look(cx);
@@ -127,9 +130,15 @@ impl Sync {
     /// Asks the relay who is signed in. Until it answers, or where it knows nothing of them, only the
     /// computers show.
     fn look(&mut self, cx: &mut Context<Self>) {
+        let (nav, first) = (cx.model().nav.clone(), self.first.take());
+        let shows = move |cx: &mut App| {
+            if let Some(first) = first {
+                nav.update(cx, |nav, cx| nav.arrived(first, cx));
+            }
+        };
         if !cx.model().link.read(cx).is_paired() {
             self.devices = None;
-            return;
+            return shows(cx);
         }
         let read = devices::read(&cx.model().client);
         cx.spawn(async move |own, cx| {
@@ -139,6 +148,7 @@ impl Sync {
                     cx.notify();
                 });
             }
+            cx.update(shows);
         })
         .detach();
     }

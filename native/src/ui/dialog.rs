@@ -1,5 +1,6 @@
 //! What the dialogs of the window share: which is on top, and who has the keyboard in it.
 use crate::web;
+use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{App, Context, ElementId, FocusHandle, Global, Window};
 
 /// The dialogs open now by their places for the keyboard, the last over the others.
@@ -79,6 +80,8 @@ impl Shown {
             if (now.is_none() || now == this.last)
                 && let Some(before) = &before
             {
+                // What lies behind the dialog is as its reader left it, and stays so.
+                stays_out_of_view(before, window, cx);
                 before.focus(window, cx);
             }
             web::look_behind(window, cx);

@@ -195,7 +195,7 @@ pub fn of_chat(
     );
     all.push(
         entry("Make a workflow", "workflow")
-            .off(workflows::convertible(id, cx).is_none())
+            .off(!workflows::can_convert(id, cx))
             .press(shows(|_, window, cx| workflows::make_of_shown(window, cx)))
             .into(),
     );

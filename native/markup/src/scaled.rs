@@ -148,6 +148,8 @@ impl Element for Scaled {
         if times <= 0. {
             return;
         }
+        #[cfg(feature = "rules")]
+        let _picture = crate::rules::Picture::begins(mask, window);
         let before = move |at: Point<Pixels>| from + (at - to).map(|far| far / times);
         window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
             window.with_scale_between(from, to, times, |window| {

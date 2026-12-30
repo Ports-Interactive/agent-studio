@@ -21,7 +21,7 @@ use super::{
 use crate::{
     chat::Of,
     frame::At as Shows,
-    kit::{Child, El, el, ib, ib_of},
+    kit::{self, Child, El, el, ib, ib_of},
     model::{FileKind, HasModel, Place, SentFiles},
     panel::{PageWhere, page_view},
     panels::SidePanels,
@@ -31,7 +31,7 @@ use crate::{
 use gpui_kit::{
     App, AppContext as _, Context, ElementId, Entity, EntityId, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement, Pixels, Render, SharedString, Size,
-    StatefulInteractiveElement as _, Styled, Subscription, Window, div, px, size,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px, size,
 };
 use std::rc::Rc;
 
@@ -222,7 +222,7 @@ pub fn open_place(of: &Of, group: &str, place: usize, cx: &mut App) {
 }
 
 /// Saves the file `shown` as `name` where a browser would.
-fn save(of: &Of, shown: &Shown, name: SharedString, cx: &mut App) {
+fn save(of: &Of, shown: &Shown, name: SharedString, cx: &mut App) -> Task<()> {
     let kept = Kept::of_shown(of, shown, cx);
     let call = match super::shown::kind(&kept.file) {
         FileKind::Model => "read_tool_output_model",
@@ -232,13 +232,12 @@ fn save(of: &Of, shown: &Shown, name: SharedString, cx: &mut App) {
     let read = kept.bytes(call, cx);
     cx.spawn(async move |cx| {
         let read = read.await.map(|(bytes, _)| bytes);
-        cx.update(|cx| save_file(name, read, cx));
+        cx.update(|cx| save_file(name, read, cx)).await;
     })
-    .detach();
 }
 
 /// The same for the file at `place` of the group `group` of a message.
-pub fn save_place(of: &Of, group: &str, place: usize, cx: &mut App) {
+pub fn save_place(of: &Of, group: &str, place: usize, cx: &mut App) -> Task<()> {
     let held = of.read(cx).and_then(|message| {
         let groups = message.files().into_iter();
         groups
@@ -246,13 +245,15 @@ pub fn save_place(of: &Of, group: &str, place: usize, cx: &mut App) {
             .find(|own| own.id == group)
             .cloned()
     });
-    if let Some(shown) = held.map(|group| Shown {
+    let Some(group) = held else {
+        return Task::ready(());
+    };
+    let shown = Shown {
         group: Rc::new(group),
         at: place,
-    }) {
-        let name = shown.file().name.clone();
-        save(of, &shown, name, cx);
-    }
+    };
+    let name = shown.file().name.clone();
+    save(of, &shown, name, cx)
 }
 
 /// Opens the image `at` of `images` large, which are stepped through alone.
@@ -453,16 +454,16 @@ impl FileViewer {
     }
 
     /// Saves what it shows where a browser would.
-    fn save(&self, cx: &mut App) {
+    fn save(&self, cx: &mut App) -> Task<()> {
         let name = self.file.name(cx);
         if let Some(picture) = &self.picture {
             let kept = picture.read(cx).kept().clone();
             return picture_menu::save_to_downloads(&kept, &name, cx);
         }
-        let At::File(of, shown) = &self.shown.at else {
-            return;
-        };
-        save(of, shown, name, cx);
+        match &self.shown.at {
+            At::File(of, shown) => save(of, shown, name, cx),
+            _ => Task::ready(()),
+        }
     }
 
     /// What can be done with a picture: to see more or less of it, and all of it again.
@@ -470,9 +471,16 @@ impl FileViewer {
         let Some(picture) = &self.picture else {
             return Vec::new();
         };
-        let (share, fitted) = {
+        let (share, fitted, smallest) = {
             let picture = picture.read(cx);
-            (zoom::label(picture.scale()), picture.is_fitted())
+            let scale = picture.scale();
+            // How large it shows is not known before it does.
+            let label = if picture.is_ready() {
+                zoom::label(scale)
+            } else {
+                "…".to_owned()
+            };
+            (label, picture.is_fitted(), picture.is_smallest())
         };
         // Whole already, it shows in its own size.
         let title = if fitted { "Actual size" } else { "Fit" };
@@ -486,11 +494,13 @@ impl FileViewer {
         vec![
             ib("minus", "Smaller")
                 .key("viewer/smaller")
+                .disabled(smallest)
                 .press(by(0.8))
                 .into(),
             el("button.v-zoom")
                 .key("viewer/fit")
                 .title(title)
+                .may_come_later("How large a picture shows is known once it is read")
                 .says(format!("{title}, now {share}"))
                 .child(share.clone())
                 .press(move |_, _, cx| {
@@ -765,15 +775,12 @@ impl Render for FileViewer {
         let mut acts = self.zooms(cx);
         if !matches!(self.shown.at, At::Compared(..)) {
             let own = cx.entity();
-            acts.push(
-                ib("download", "Save")
-                    .key("viewer/save")
-                    .press(move |_, _, cx| {
-                        let own = own.clone();
-                        own.update(cx, |this, cx| this.save(cx));
-                    })
-                    .into(),
-            );
+            let button = ib("download", "Save").key("viewer/save");
+            let id = format!("save/{}", cx.entity_id());
+            let saves = kit::asks(button, id, cx, move |_, cx| {
+                own.update(cx, |this, cx| this.save(cx))
+            });
+            acts.push(saves.into());
         }
         let own = cx.entity();
         let keys: Keys = Box::new(move |event, cx| own.update(cx, |this, cx| this.key(event, cx)));

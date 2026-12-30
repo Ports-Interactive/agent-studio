@@ -1,5 +1,10 @@
 //! Agent Studio's native window (docs/decisions/native-window.md): GPUI draws it over the app's
 //! core, which does everything the app does (src-tauri/core).
+
+// The pictures and the tests stand the same sample world up, by the name it has outside.
+#[cfg(test)]
+extern crate self as agent_studio_native;
+
 pub mod administration;
 pub mod alerts;
 pub mod assets;
@@ -34,6 +39,8 @@ pub mod pictures;
 pub mod questions;
 pub mod reservations;
 pub mod resources;
+#[cfg(test)]
+mod rules;
 pub mod screens;
 pub mod settings;
 pub mod shell;

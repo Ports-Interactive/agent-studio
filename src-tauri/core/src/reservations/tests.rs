@@ -889,27 +889,44 @@ async fn ends_within(child: &mut tokio::process::Child, time: Duration) -> bool 
     tokio::time::timeout(time, child.wait()).await.is_ok()
 }
 
+/// How long what comes or ends by itself may take here: on a full computer a program of a second took more
+/// than ten.
+const IN_TIME: Duration = Duration::from_secs(60);
+
+/// Waits until `there`, and fails with what `missing` says where that never comes.
+async fn comes(there: impl Fn() -> bool, missing: impl Fn() -> String) {
+    let asked = Instant::now();
+    while !there() {
+        assert!(asked.elapsed() < IN_TIME, "{}", missing());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// What work a chat that no longer replies began before the window opened starts while another
 /// chat measures waits, frozen at birth, until the measurement ends.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_process_a_chat_s_work_starts_while_another_measures_waits_for_the_measurement() {
     let broker = broker_with(vec![], None);
-    let mut cli = cli_running(BACKGROUND);
+    let folder = tempfile::tempdir().unwrap();
+    let (runs, stop) = (folder.path().join("runs"), folder.path().join("stop"));
+    // Ping after ping until it is told to stop, so that one begins beside the window however late that opens.
+    let mut cli = cli_running(&format!(
+        "type NUL > \"{}\" & for /L %i in (1,1,60) do @if not exist \"{}\" ping -n 2 127.0.0.1 >NUL",
+        runs.display(),
+        stop.display()
+    ));
     broker.jobs.adopt("ui", &cli, None);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    comes(|| runs.exists(), || "it never ran".into()).await;
     broker.run_started("run-bench", "bench");
     broker.reserve("run-bench", "bench", "Benchmark", None);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
-    // Three seconds of pings, held past six.
-    assert!(!ends_within(&mut cli, Duration::from_secs(6)).await);
-    let status = broker.status("bench", None);
-    assert!(
-        status.to_lowercase().contains(
-            "processes other chats' programs started while your window is open wait for it to end: ping.exe (the chat \"fix inventory ui\")"
-        ),
-        "{status}"
-    );
+    let status = || broker.status("bench", None).to_lowercase();
+    let waits = "processes other chats' programs started while your window is open wait for it to end: ping.exe (the chat \"fix inventory ui\")";
+    comes(|| status().contains(waits), status).await;
+    // It takes a second, and is held past three.
+    std::fs::write(&stop, "").unwrap();
+    assert!(!ends_within(&mut cli, Duration::from_secs(3)).await);
     let report = broker.release("bench").unwrap();
     assert!(
         report.text.to_lowercase().contains(
@@ -921,7 +938,7 @@ async fn a_process_a_chat_s_work_starts_while_another_measures_waits_for_the_mea
     assert_eq!(report.record["frozen"][0]["conversationId"], "ui");
     assert_eq!(report.record["frozen"][0]["processes"], 1);
     // Released, the ping finishes.
-    assert!(ends_within(&mut cli, Duration::from_secs(10)).await);
+    assert!(ends_within(&mut cli, IN_TIME).await);
 }
 
 /// A replying chat's commands are its gate's to hold, and what a chat's CLI starts itself while
@@ -939,8 +956,8 @@ async fn what_a_chat_s_cli_starts_runs_while_another_measures() {
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
     let mut started = cli_running("ping -n 2 127.0.0.1 >NUL");
     broker.jobs.adopt("srv", &started, None);
-    assert!(ends_within(&mut replying, Duration::from_secs(10)).await);
-    assert!(ends_within(&mut started, Duration::from_secs(10)).await);
+    assert!(ends_within(&mut replying, IN_TIME).await);
+    assert!(ends_within(&mut started, IN_TIME).await);
     let report = broker.release("bench").unwrap();
     assert_eq!(report.record["frozen"].as_array().map(Vec::len), Some(0));
 }
@@ -984,7 +1001,7 @@ async fn what_a_replying_chat_runs_in_git_bash_goes_on_while_another_measures() 
     broker.run_started("run-bench", "bench");
     broker.reserve("run-bench", "bench", "Benchmark", None);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
-    assert!(ends_within(&mut cli, Duration::from_secs(20)).await);
+    assert!(ends_within(&mut cli, IN_TIME).await);
     let report = broker.release("bench").unwrap();
     assert_eq!(report.record["frozen"].as_array().map(Vec::len), Some(0));
 }
@@ -4539,8 +4556,14 @@ async fn a_merge_train_lands_the_branches_queued_and_gives_back_the_one_it_left_
     assert!(broker
         .status("art", None)
         .contains("Landed on github.com/simpx-tech/bluevox"));
-    // The history keeps the train, its turn and its wait for a slot.
-    let records = read_history(&history);
+    // The history keeps the train, its turn and its wait for a slot, once the train has written that.
+    let written = || read_history(&history);
+    comes(
+        || written().iter().any(|r| r["kind"] == "train"),
+        || std::fs::read_to_string(&history).unwrap_or_default(),
+    )
+    .await;
+    let records = written();
     let train = records.iter().find(|r| r["kind"] == "train").unwrap();
     assert_eq!(train["repository"], "github.com/simpx-tech/bluevox");
     assert_eq!(train["cars"][0]["outcome"], "landed");

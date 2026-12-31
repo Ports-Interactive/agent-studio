@@ -676,6 +676,7 @@ impl Closing {
 #[cfg(windows)]
 mod platform {
     use std::collections::HashSet;
+    use std::time::{Duration, Instant};
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{
         CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WAIT_OBJECT_0,
@@ -791,23 +792,27 @@ mod platform {
             .count()
     }
 
+    /// For how long `end` waits for processes to be gone: a full computer took more than five seconds.
+    const GONE: Duration = Duration::from_secs(30);
+
     /// Ends `processes`. Returns whether all of them ended.
     pub fn end(processes: &[(u32, u64)]) -> bool {
-        let mut ended = true;
+        let mut ending = vec![];
         for (pid, began) in processes {
             // One that cannot be opened as itself is gone already, or another took its id.
             if let Some((handle, _)) = open(*pid, *began, PROCESS_TERMINATE | PROCESS_SYNCHRONIZE) {
-                unsafe {
-                    if WaitForSingleObject(handle.0, 0) != WAIT_OBJECT_0
-                        && (TerminateProcess(handle.0, 1) == 0
-                            || WaitForSingleObject(handle.0, 5_000) != WAIT_OBJECT_0)
-                    {
-                        ended = false;
-                    }
-                }
+                // Windows refuses to end one on its way out by itself, as after its window closed: whether it is
+                // gone in the end tells, and no refusal.
+                unsafe { TerminateProcess(handle.0, 1) };
+                ending.push(handle);
             }
         }
-        ended
+        let until = Instant::now() + GONE;
+        let is_gone = |handle: &Opened| {
+            let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+            (unsafe { WaitForSingleObject(handle.0, left) }) == WAIT_OBJECT_0
+        };
+        ending.iter().all(is_gone)
     }
 }
 
@@ -1152,17 +1157,19 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn a_program_with_a_window_is_asked_to_close_and_closes() {
-        use std::os::windows::process::CommandExt;
         let script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.ShowInTaskbar = $false; $f.StartPosition = 'Manual'; $f.Location = New-Object System.Drawing.Point(-3000, -3000); $f.Text = 'agent-studio-test'; [System.Windows.Forms.Application]::Run($f)";
-        let mut child = std::process::Command::new("powershell.exe")
+        // It ends with the test, also where that fails: such a window stood out of sight for hours.
+        let mut child = tokio::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .stdout(std::process::Stdio::null())
             .creation_flags(0x08000000)
+            .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let pid = child.id();
+        let pid = child.id().unwrap();
         let mut shown = false;
-        for _ in 0..150 {
+        // A full computer takes more than 15 seconds to show it.
+        for _ in 0..600 {
             if windows().contains(&pid) {
                 shown = true;
                 break;
@@ -1189,7 +1196,7 @@ mod tests {
         .await;
         assert_eq!(stopped[0].outcome, Outcome::Closed);
         assert_eq!(stopped[0].text(), "powershell.exe closed");
-        let _ = child.wait();
+        let _ = child.wait().await;
     }
 
     #[cfg(windows)]

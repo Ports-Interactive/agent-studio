@@ -1067,12 +1067,13 @@ mod tests {
         Some((jobs, cli))
     }
 
-    /// Waits until `found` tells something of a reading of the computer.
+    /// Waits until `found` tells something of a reading of the computer, of which a full one takes long to
+    /// start a program.
     async fn eventually<T>(
         jobs: &Jobs,
         mut found: impl FnMut(&machine::Reading, &Members) -> Option<T>,
     ) -> T {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(60);
         loop {
             let (reading, members) = (machine::read().unwrap(), jobs.members());
             if let Some(found) = found(&reading, &members) {
@@ -1113,7 +1114,7 @@ mod tests {
         std::fs::write(
             folder.path().join("script.sh"),
             // Ends by itself when a failure leaves it running.
-            "#!/usr/bin/env bash\npowershell.exe -NoProfile -NonInteractive -Command '$end = (Get-Date).AddSeconds(40); while ((Get-Date) -lt $end -and -not (Test-Path done)) { }'\ntrue\n",
+            "#!/usr/bin/env bash\npowershell.exe -NoProfile -NonInteractive -Command '$end = (Get-Date).AddSeconds(120); while ((Get-Date) -lt $end -and -not (Test-Path done)) { }'\ntrue\n",
         )
         .unwrap();
         let Some((jobs, mut cli)) = cli_in_git_bash(
@@ -1129,17 +1130,24 @@ mod tests {
             named(reading, "powershell.exe", |pid| ours(members, pid))
         })
         .await;
-        let first = (machine::read().unwrap(), jobs.members());
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let second = (machine::read().unwrap(), jobs.members());
-        let owners = Owners::new(&second.0, &second.1, std::process::id());
-        assert_eq!(owners.of(busy), Owner::Chat("chat-a".into()));
-        // What its loop used is the chat's work, however much of a core the computer gave it, and
-        // nothing was left running. The two are read one after the other.
         let cpu_ms = |reading: &machine::Reading| {
             let process = reading.processes.iter().find(|p| p.pid == busy).unwrap();
             process.cpu_ms as f64
         };
+        let first = (machine::read().unwrap(), jobs.members());
+        // Until it was given some of a core, of which a full computer had none for two seconds.
+        let mut second = (machine::read().unwrap(), jobs.members());
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            second = (machine::read().unwrap(), jobs.members());
+            if cpu_ms(&second.0) > cpu_ms(&first.0) {
+                break;
+            }
+        }
+        let owners = Owners::new(&second.0, &second.1, std::process::id());
+        assert_eq!(owners.of(busy), Owner::Chat("chat-a".into()));
+        // What its loop used is the chat's work, however much of a core the computer gave it, and
+        // nothing was left running. The two are read one after the other.
         let seconds = (second.0.at - first.0.at).as_secs_f64();
         let used = (cpu_ms(&second.0) - cpu_ms(&first.0)) / 1000.0 / seconds;
         let work = machine::work((&first.0, &first.1), (&second.0, &second.1));
@@ -1234,9 +1242,9 @@ mod tests {
             .unwrap();
         let jobs = Jobs::default();
         jobs.adopt("chat-a", &child, None);
-        // The ping cmd.exe started joins the job too.
+        // The ping cmd.exe started joins the job too, on a full computer after more than five seconds.
         let mut members = jobs.members();
-        for _ in 0..50 {
+        for _ in 0..600 {
             if members.chats.len() >= 2 {
                 break;
             }
@@ -1249,7 +1257,7 @@ mod tests {
         assert!(members.chats.len() >= 2, "{members:?}");
         crate::runner::kill_tree(&mut child).await;
         // Once nothing of the chat runs, it is no longer followed.
-        for _ in 0..50 {
+        for _ in 0..600 {
             if jobs.members().roots.is_empty() {
                 break;
             }

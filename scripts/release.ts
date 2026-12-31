@@ -445,12 +445,22 @@ function today(): string {
 const run = (root: string, command: string, ...args: string[]) =>
   execFileSync(command, args, { cwd: root, encoding: 'utf8' }).trim();
 
+/** GitHub's CLI as it is signed in here: this system's own or, where Windows has none, that of its WSL. */
+function gh(root: string, ...args: string[]): string {
+  try {
+    return run(root, 'gh', ...args);
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw error;
+    return run(root, 'wsl.exe', '--exec', 'bash', '-lc', 'exec gh "$@"', 'gh', ...args);
+  }
+}
+
 /** Every release of `repo` on GitHub, drafts only for a token that can push. */
 function publishedReleases(root: string, repo: string): PublishedRelease[] {
   checkRepo(repo);
-  const lines = run(
+  const lines = gh(
     root,
-    'gh',
     'api',
     '--paginate',
     `repos/${repo}/releases?per_page=100`,
@@ -523,14 +533,7 @@ async function main(argv: string[]) {
     const existing = releases.find((release) => release.tag === `v${version}`);
     // A beta becomes the stable release only from the very files it was built from.
     const betaFiles = () =>
-      run(
-        root,
-        'gh',
-        'api',
-        `repos/${values.repo}/commits/v${version}`,
-        '--jq',
-        '.commit.tree.sha',
-      );
+      gh(root, 'api', `repos/${values.repo}/commits/v${version}`, '--jq', '.commit.tree.sha');
     const sameFiles =
       !!existing?.prerelease &&
       !existing.draft &&

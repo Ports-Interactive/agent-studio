@@ -60,7 +60,14 @@ export type Views = {
   count: number;
   side: number;
 };
-export type Media = { kind: 'video' | 'audio'; name: string; url: string; time: number };
+/** A video or a sound from `time` on, which had `ended` there or not. */
+export type Media = {
+  kind: 'video' | 'audio';
+  name: string;
+  url: string;
+  time: number;
+  ended: boolean;
+};
 
 export type FromApp =
   /** Shows a page in the place of the last one, `turn` counting them. */
@@ -123,6 +130,7 @@ export type ToApp =
       time: number;
       length: number;
       playing: boolean;
+      ended: boolean;
       muted: boolean;
       width: number;
       height: number;

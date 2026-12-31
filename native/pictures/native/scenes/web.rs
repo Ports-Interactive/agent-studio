@@ -100,6 +100,7 @@ impl State {
                     name: "clip.webm".into(),
                     url: format!("http://studio-file.localhost/{RUN}/0/{TOOL}"),
                     time: 0.,
+                    ended: false,
                 },
             ),
         ];

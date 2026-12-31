@@ -464,6 +464,7 @@ fn a_page_gets_ready_beside_the_view(cx: &mut TestAppContext) {
             name: "A video".into(),
             url: "http://studio-file.localhost/run/0/tool".into(),
             time: 0.,
+            ended: false,
         },
         at => visual(at),
     };
@@ -519,6 +520,7 @@ fn a_press_on_what_stands_for_a_page_is_the_pages(cx: &mut TestAppContext) {
             name: "A video".into(),
             url: "http://studio-file.localhost/run/0/tool".into(),
             time: 0.,
+            ended: false,
         },
         at => visual(at),
     };
@@ -611,6 +613,7 @@ fn pressed(cx: &mut TestAppContext) -> Pressed<'_> {
             name: "A video".into(),
             url: "http://studio-file.localhost/run/0/tool".into(),
             time: 0.,
+            ended: false,
         },
         at => visual(at),
     };
@@ -1049,6 +1052,7 @@ fn a_player_goes_on_out_of_sight(cx: &mut TestAppContext) {
             name: "A video".into(),
             url: "http://studio-file.localhost/run/0/tool".into(),
             time: 0.,
+            ended: false,
         },
         at => visual(at),
     };
@@ -1056,14 +1060,15 @@ fn a_player_goes_on_out_of_sight(cx: &mut TestAppContext) {
     let player = browsing.of("A video");
     player.load(cx);
     let media = |playing: bool, time: f64| {
-        Told::Said(json!({ "type": "media", "playing": playing, "time": time }))
+        let ended = !playing;
+        Told::Said(json!({ "type": "media", "playing": playing, "time": time, "ended": ended }))
     };
     player.say(media(true, 1.5), cx);
     for at in [3, 6, 9, 12, 15] {
         scroll_to(at, &chat, &view, cx);
     }
     assert!(player.visible.get() && player.shows() == "A video");
-    // Once it ends it rests like any other, and opens where it was.
+    // Once it ends it rests like any other, and opens where it was, to begin again at a press.
     player.say(media(false, 42.), cx);
     for at in [12, 9] {
         scroll_to(at, &chat, &view, cx);
@@ -1072,7 +1077,8 @@ fn a_player_goes_on_out_of_sight(cx: &mut TestAppContext) {
     scroll_to(0, &chat, &view, cx);
     let again = browsing.of("A video");
     again.load(cx);
-    assert_eq!(again.heard("show")[0]["page"]["time"], 42.);
+    let page = again.heard("show")[0]["page"].clone();
+    assert_eq!((&page["time"], &page["ended"]), (&json!(42.), &json!(true)));
 }
 
 #[gpui_kit::test]
@@ -1142,6 +1148,7 @@ fn the_keyboard_goes_past_the_page_of_a_sound(cx: &mut TestAppContext) {
         name: "A sound".into(),
         url: "http://studio-file.localhost/run/0/tool".into(),
         time: 0.,
+        ended: false,
     };
     let (_, _, _, cx) = chat(1, sound, cx);
     keys("tab tab", cx);

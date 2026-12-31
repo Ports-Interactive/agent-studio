@@ -112,6 +112,7 @@ impl Video {
             name: self.name().to_string(),
             url,
             time: 0.,
+            ended: false,
         };
         let page = WebPage::new(Source::App(content), cx);
         cx.subscribe(&page, |video, _, event: &PageEvent, cx| {

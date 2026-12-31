@@ -1,5 +1,5 @@
 //! What the tour finds and does not go to or press, each with why: a test never passes on something it did not look at, so
-//! one more fails, and so does one that is come to by now.
+//! one more fails.
 use super::tour::plain;
 use std::{collections::BTreeMap, fmt::Write as _};
 
@@ -35,12 +35,12 @@ pub const ELSEWHERE: &[(&str, &str, &str)] = &[
 /// it, and why.
 const UNREACHED: &[(&str, &str)] = &[
     (
-        "passing > the other button",
-        "what passes there is gone by then",
-    ),
-    (
         "that are gone, #K in # folders > The context of",
         "what an agent proposes takes its place a moment later",
+    ),
+    (
+        "passing > the other button",
+        "what passes there may be gone by then",
     ),
     // A second walk does not come to these, and nobody has looked into why.
     (
@@ -58,9 +58,18 @@ const UNREACHED: &[(&str, &str)] = &[
     ("longruns > Run the · npx", "found once and not again"),
     ("Browse > old", "found once and not again"),
     ("sides > #s $#.# > ", "found once and not again"),
+    (
+        "the other button > Fit, now",
+        "how far a picture can get smaller is told a moment after its menu opened",
+    ),
+    (
+        "the other button > Smaller",
+        "how far a picture can get smaller is told a moment after its menu opened",
+    ),
 ];
 
-/// What of `lost` is not known to be, and what of that is not lost any more.
+/// What of `lost` is not known to be. Which of those are lost in a run goes by where the tour meets each first, so one that is
+/// not is no fault.
 pub fn told(lost: &BTreeMap<String, String>) -> String {
     let is_known = |place: &str| {
         UNREACHED
@@ -78,15 +87,6 @@ pub fn told(lost: &BTreeMap<String, String>) -> String {
         );
         for (place, why) in unknown {
             let _ = writeln!(told, "  {}: {why}", plain_of(place));
-        }
-    }
-    if std::env::var_os("RULES_AT").is_none() {
-        let is_lost = |own: &str| lost.keys().any(|place| plain_of(place).contains(own));
-        for (own, _) in UNREACHED.iter().filter(|(own, _)| !is_lost(own)) {
-            let _ = writeln!(
-                told,
-                "The tour comes to {own:?} by now. Take it out of rules/lost.rs."
-            );
         }
     }
     told

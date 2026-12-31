@@ -168,6 +168,36 @@ pub fn changes(was: &Drawn, is: &Drawn) -> Vec<Moved> {
     found
 }
 
+/// `all` that changed as a place opened, but for a text that comes on the line of another in the same part: its last known
+/// value, or that it is on its way, stood there until then.
+pub fn refreshed(all: Vec<Moved>) -> Vec<Moved> {
+    let is_text = |own: &Moved| own.breaks.alike.starts_with('"') || own.breaks.alike == A_TIME;
+    let takes_its_place = |one: &Moved, other: &Moved| {
+        let (Some(was), Some(is)) = (one.was.or(one.is), other.was.or(other.is)) else {
+            return false;
+        };
+        let is_near = |one: Pixels, other: Pixels| (one - other).abs() <= px(0.5);
+        let comes_as_it_goes =
+            one.was.is_some() == other.is.is_some() && one.is.is_some() == other.was.is_some();
+        let on_its_line = is_near(was.top(), is.top()) && is_near(was.bottom(), is.bottom());
+        let at_its_edge = is_near(was.left(), is.left())
+            || is_near(was.right(), is.right())
+            || is_near(was.center().x, is.center().x);
+        one.within == other.within && comes_as_it_goes && on_its_line && at_its_edge
+    };
+    let is_only_new = |own: &Moved| own.was.is_some() != own.is.is_some() && is_text(own);
+    let is_refreshed = |own: &Moved| {
+        is_only_new(own)
+            && (all.iter().filter(|other| is_only_new(other)))
+                .any(|other| takes_its_place(own, other))
+    };
+    let stays: Vec<bool> = all.iter().map(|own| !is_refreshed(own)).collect();
+    let mut stays = stays.into_iter();
+    let mut all = all;
+    all.retain(|_| stays.next().unwrap_or(true));
+    all
+}
+
 /// Finds what became of each of one name.
 fn between(
     [was, is]: [&Drawn; 2],

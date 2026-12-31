@@ -781,3 +781,31 @@ impl Look {
         veils.map(|(order, ..)| *order).max().unwrap_or(0)
     }
 }
+
+/// How `all` looks on a page of its own, in a window whose letters nobody draws.
+pub fn look_of(
+    all: impl Fn() -> Vec<crate::kit::El> + 'static,
+    cx: &mut gpui_kit::TestAppContext,
+) -> Look {
+    use agent_studio_markup::rules::{seen, watch};
+    use gpui_kit::IntoElement as _;
+    let look: std::rc::Rc<std::cell::RefCell<Option<Look>>> = std::rc::Rc::default();
+    let (_, cx) = crate::testing::stage(cx, move |_, cx| {
+        crate::kit::page(cx).children(all()).into_any_element()
+    });
+    watch();
+    let taken = look.clone();
+    cx.update(|window, _| {
+        window.observe_passes(move |window, _| {
+            let parts = seen();
+            if !parts.is_empty() {
+                let look = Look::of(window, parts, Vec::new(), "a page");
+                taken.borrow_mut().get_or_insert(look);
+            }
+            watch();
+        });
+        window.refresh();
+    });
+    cx.run_until_parked();
+    look.take().expect("it was drawn")
+}

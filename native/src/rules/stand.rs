@@ -1,6 +1,6 @@
 //! A window that is never shown over a sample world, in the letters of the app's own fonts, and all it drew.
 use super::{
-    seen::{Drawn, Look},
+    seen::{Drawn, Look, What},
     tour::clocked,
     worlds::World,
 };
@@ -51,7 +51,7 @@ struct NoPages;
 
 impl Browser for NoPages {
     fn open(&self, _: Opening, _: &mut Window, _: &mut App) -> anyhow::Result<Rc<dyn Live>> {
-        anyhow::bail!("no pages in this check")
+        anyhow::bail!(NO_PAGES)
     }
 }
 
@@ -163,6 +163,9 @@ fn letters() -> Arc<dyn PlatformTextSystem> {
     });
     LETTERS.clone()
 }
+
+/// What stands in the place of a page of the web, which is none of the app's own words.
+pub const NO_PAGES: &str = "no pages in this check";
 
 /// What of the window is no place and stays as one goes elsewhere: the page of Settings and of Usage, what each chat's
 /// panel shows, and how the window is arranged.
@@ -283,7 +286,32 @@ fn answers(staged: &Staged, world: &World, changed: Arc<AtomicBool>) {
         answer.ok_or_else(|| "The relay does not know that.".to_owned())
     });
     staged.answers("import_chat", |_| Err("That chat is gone.".into()));
+    keeps_trees(staged, kept["manage_worktrees"].clone(), changed.clone());
     keeps_flows(staged, kept["workflow_store"].clone(), changed);
+}
+
+/// Has a worktree that is taken away be told of no more, and says so by `changed`.
+fn keeps_trees(staged: &Staged, told: Value, changed: Arc<AtomicBool>) {
+    fn drops(told: &mut Value, slot: &Value) {
+        if let Some(all) = told.as_array_mut() {
+            all.retain(|own| own["slot"] != *slot);
+        }
+        let within: Vec<&mut Value> = match told {
+            Value::Array(all) => all.iter_mut().collect(),
+            Value::Object(all) => all.values_mut().collect(),
+            _ => Vec::new(),
+        };
+        within.into_iter().for_each(|own| drops(own, slot));
+    }
+    let told = Mutex::new(told);
+    staged.answers("manage_worktrees", move |asked| {
+        let mut told = told.lock().unwrap();
+        if asked["request"]["op"] == "remove" {
+            changed.store(true, Ordering::Relaxed);
+            drops(&mut told, &asked["request"]["slot"]);
+        }
+        Ok(told.clone())
+    });
 }
 
 /// Has the app keep what is changed of a workflow it holds, and says so by `changed`.
@@ -561,7 +589,12 @@ impl Stand {
 
     /// Nothing of the window has the keyboard any more.
     pub fn blurs(&mut self) {
-        self.cx.update(|window, cx| window.blur(cx));
+        self.cx.update(|window, cx| {
+            window.blur(cx);
+            // One that has the menu of its field open would go on.
+            let frame = cx.model().frame.clone();
+            frame.update(cx, |frame, _| frame.naming = false);
+        });
         self.rests();
     }
 
@@ -741,6 +774,11 @@ impl Stand {
         Ok(())
     }
 
+    /// What this device keeps by the name `key`.
+    pub fn device(&mut self, key: &str) -> Option<String> {
+        self.app(|cx| cx.model().device.read(cx).get(key).map(str::to_owned))
+    }
+
     /// Goes to the place the pictures name so.
     pub fn goes(&mut self, place: Option<&str>) {
         self.app(|cx| super::scenes::world::go(place, cx));
@@ -751,6 +789,11 @@ impl Stand {
         let shown = self.shows();
         let shows = |key: &str| shown.keyed(key).is_some();
         let (finds, offers) = (shows("find-close"), shows("offers"));
+        // One that waits for what it opens with is not to be seen, and nothing is in it.
+        let is_empty = |id: &str| {
+            let at = (shown.things.iter()).position(|own| own.what == What::Part(id.to_owned()));
+            at.is_some_and(|at| !shown.things.iter().any(|own| own.around == Some(at)))
+        };
         self.cx.update(|window, cx| {
             let model = cx.model();
             let frame = model.frame.read(cx);
@@ -762,6 +805,7 @@ impl Stand {
             open.extend(frame.drawer.then(|| "drawer".to_owned()));
             open.extend(frame.edit.is_some().then(|| "customize".to_owned()));
             open.extend(model.nav.read(cx).over().map(|(id, _)| id.to_string()));
+            open.pop_if(|id| is_empty(id));
             open.extend(shown.menus.iter().cloned());
             open
         })

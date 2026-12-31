@@ -1,6 +1,7 @@
 //! The sample worlds the rules are held in, and where in them a tour of the window begins: at the places the pictures
 //! have (`pictures/workspaces/places.json`, which `node native/pictures/mock/window.mjs --list` writes), and at every
 //! place the app itself names.
+use super::stand::{Stand, USUAL};
 use crate::{format, identity::VERSION};
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
@@ -70,8 +71,26 @@ impl World {
 
     /// The design's sample world, which has something of everything.
     pub fn sample() -> Self {
-        static SAMPLE: LazyLock<World> = LazyLock::new(|| World::new(read("world")));
+        static SAMPLE: LazyLock<World> = LazyLock::new(|| World::new(read("world")).lived_in());
         SAMPLE.clone()
+    }
+
+    /// As its user left it the last time: this device knows the branch of each folder and the pull requests of each chat,
+    /// which it reads for the first time but once.
+    fn lived_in(self) -> Self {
+        let mut stand = Stand::new(&self, None, None, USUAL);
+        let chats = self.held["conversations"].as_array().into_iter().flatten();
+        for id in chats.filter_map(|chat| chat["id"].as_str()) {
+            stand.goes(Some(id));
+            stand.rests();
+        }
+        self.with(|held| {
+            for key in [crate::panel::pulls::KEPT, crate::worktrees::kept::KEPT] {
+                if let Some(kept) = stand.device(key) {
+                    held["device"][key] = kept.into();
+                }
+            }
+        })
     }
 
     /// An app that was just installed, on a computer with its two agents signed in.

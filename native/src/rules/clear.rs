@@ -391,34 +391,15 @@ fn is_part(look: &Look, one: &Part, other: &Part) -> bool {
 mod tests {
     use super::*;
     use crate::{
-        kit::{El, el, page},
-        testing::stage,
+        kit::{El, el},
+        rules::seen::look_of,
     };
-    use agent_studio_markup::rules::{seen, watch};
-    use gpui_kit::{IntoElement as _, TestAppContext};
-    use std::{cell::RefCell, rc::Rc};
+    use gpui_kit::TestAppContext;
 
     /// What lies on what of `all`, in a window of their own.
     fn found(all: impl Fn() -> Vec<El> + 'static, cx: &mut TestAppContext) -> Vec<String> {
-        let look: Rc<RefCell<Option<Look>>> = Rc::default();
-        let (_, cx) = stage(cx, move |_, cx| page(cx).children(all()).into_any_element());
-        watch();
-        let taken = look.clone();
-        cx.update(|window, _| {
-            window.observe_passes(move |window, _| {
-                let parts = seen();
-                if !parts.is_empty() {
-                    let look = Look::of(window, parts, Vec::new(), "a page");
-                    taken.borrow_mut().get_or_insert(look);
-                }
-                watch();
-            });
-            window.refresh();
-        });
-        cx.run_until_parked();
-        let look = look.borrow();
-        let look = look.as_ref().expect("it was drawn");
-        let all = covers(look).into_iter();
+        let look = look_of(all, cx);
+        let all = covers(&look).into_iter();
         all.map(|own| own.breaks.alike).collect()
     }
 

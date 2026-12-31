@@ -711,7 +711,16 @@ impl<'a> Walker<'a> {
         }
         let answer = match (answered, late, shows) {
             (true, 0, _) => None,
+            // The wheel glides on for a while.
+            (_, _, _) if control.by == By::Wheel => None,
             (true, late, _) => Some(format!("it shows only {late} frames after the press")),
+            // What the pointer brought up went meanwhile, beside which it says itself that it is on.
+            (false, _, true)
+                if look.at.get(&path).map(|at| &look.parts[*at].sign)
+                    != part.as_ref().map(|part| &part.sign) =>
+            {
+                None
+            }
             (false, _, true) => {
                 Some("nothing shows of the press until the app answered it".to_owned())
             }
@@ -721,7 +730,7 @@ impl<'a> Walker<'a> {
             (false, _, false) if part.as_ref().is_some_and(|part| !named::is_worked(part)) => None,
             (false, _, false) => {
                 // What it leads to is there already, it shows in a picture of the window, or outside of that.
-                let is_done = is_there(&was, path)
+                let is_done = is_there(&was, path, at)
                     || before.pictured != after.pictured
                     || self.stand.went_out() > outside;
                 let answers = is_done || {
@@ -871,17 +880,26 @@ impl<'a> Walker<'a> {
         self.came
             .tally
             .holds_frames(Rule::Found, called, [before, &after], changed);
-        // What it holds was read once, and is known.
+        // What it holds was read once, and is known. A dialog that reads it each time waits for that, as a place does.
         self.stand.staged.is_silent();
         control.acts(at, &mut self.stand);
         self.stand.frame();
+        if self.stand.open() == open {
+            self.stand.staged.speaks();
+            for _ in 0..80 {
+                self.stand.frame();
+                if self.stand.open() != open {
+                    break;
+                }
+            }
+        }
         let first = self.stand.shows();
         let opened = self.stand.open();
         self.stand.staged.speaks();
         self.stand.rests();
         let last = self.stand.shows();
         if opened == now_open {
-            let changed = films::changes(&first, &last);
+            let changed = films::refreshed(films::changes(&first, &last));
             self.came
                 .tally
                 .holds_frames(Rule::Whole, called, [&first, &last], changed);
@@ -990,16 +1008,22 @@ fn said(panic: &(dyn std::any::Any + Send)) -> String {
     text.unwrap_or_else(|| "it panicked".into())
 }
 
-/// Whether what the control `path` leads to or chooses is there already, as it or what it is in says itself: a press of it
-/// changes nothing.
-fn is_there(look: &Look, path: u64) -> bool {
+/// Whether what the control `path` leads to or chooses is there already, as it, what it is in, or the mark on it where it is
+/// pressed says itself: a press of it changes nothing.
+fn is_there(look: &Look, path: u64, at: Point<Pixels>) -> bool {
     let Some(part) = look.at.get(&path).map(|at| &look.parts[*at]) else {
         return false;
     };
-    look.stands(part).any(|own| {
-        let is_current = own.sign.contains("[aria-current=");
-        own.chosen || is_current || bare(own).split('.').any(|class| class == "on")
-    })
+    let is_current = |own: &Part| own.sign.contains("[aria-current=");
+    let mut marks = look.parts.iter().filter(|own| {
+        is_current(own)
+            && own
+                .bounds
+                .is_some_and(|own| own.left() <= at.x && at.x <= own.right())
+    });
+    look.stands(part)
+        .any(|own| own.chosen || is_current(own) || bare(own).split('.').any(|class| class == "on"))
+        || marks.any(|own| look.stands(own).any(|own| own.path == path))
 }
 
 /// Whether `control` is one of those that are not pressed here, as `lost.rs` has them with why.
@@ -1591,7 +1615,7 @@ fn opens() -> Tally {
             Rule::Whole,
             &called,
             [first, last],
-            films::changes(first, last),
+            films::refreshed(films::changes(first, last)),
         );
         tally
     });

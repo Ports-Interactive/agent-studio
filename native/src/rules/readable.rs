@@ -4,6 +4,7 @@ use super::{
     clear::is_in_sight,
     named::is_control,
     seen::Look,
+    stand::NO_PAGES,
     tour::{kind, sign},
 };
 use crate::look::colors::{Rgb, contrast};
@@ -75,7 +76,7 @@ pub fn breaks<'a>(look: &'a Look, theme: &str, colors: &[(&str, Hsla)]) -> Vec<(
         .map(|own| own.bounds.top().as_f32())
         .collect();
     for (text, at) in &look.texts {
-        if !text.contains(char::is_alphanumeric) {
+        if !text.contains(char::is_alphanumeric) || text == NO_PAGES {
             continue;
         }
         let from = tops.partition_point(|top| *top < at.top().as_f32() - 4.);

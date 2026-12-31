@@ -104,3 +104,25 @@ pub fn breaks(look: &Look) -> Vec<(&Part, Breaks)> {
     }
     found
 }
+
+/// In a dialog as anywhere else.
+#[gpui_kit::test]
+fn what_is_less_high_than_what_is_beside_it_is_seen(cx: &mut gpui_kit::TestAppContext) {
+    use crate::kit::el;
+    for (high, count) in [(28, 1), (32, 0)] {
+        let look = super::seen::look_of(
+            move || {
+                let button = |sign: &'static str, name: &'static str, high: u32| {
+                    let own = format!("width:60px;height:{high}px;background:#338844");
+                    el(sign).key(name).says(name).style(own).press(|_, _, _| {})
+                };
+                let row = el("div").style("display:flex;align-items:center;gap:8px;margin:40px");
+                let row = row.child(button("button.go", "Go", 32));
+                let row = row.child(button("button.ib", "More", high));
+                vec![el("section.dialog").key("asks").child(row)]
+            },
+            cx,
+        );
+        assert_eq!(breaks(&look).len(), count, "{high} beside 32");
+    }
+}

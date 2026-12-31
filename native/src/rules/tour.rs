@@ -1525,7 +1525,8 @@ fn looks_at<'a>(
                 let look = walker.stand.look();
                 judge(&mut walker, &look, &mut came);
                 let is_apart = walker.is_apart;
-                window = Some(came.takes(walker)).filter(|_| !is_apart);
+                let taken = came.takes(walker);
+                window = (!is_apart).then_some(taken);
             }
             Err(why) => {
                 came.lost.insert(called(places, state), why);

@@ -423,7 +423,10 @@ fn one_deleted_while_its_reader_was_elsewhere_is_gone(cx: &mut TestAppContext) {
     assert!(shown.has("flow-name"));
     shown.leaves();
     let id = shown.id("Ship a change").to_string();
-    let read = shown.store.read(&[id.clone()], &BTreeMap::new()).unwrap();
+    let read = shown
+        .store
+        .read(std::slice::from_ref(&id), &BTreeMap::new())
+        .unwrap();
     let revision = read["docs"][0]["revision"].as_u64().unwrap();
     assert_eq!(shown.store.remove(&id, revision).unwrap()["ok"], true);
     shown.cx.update(|_, cx| {

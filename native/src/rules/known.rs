@@ -527,8 +527,11 @@ const FAULTS: &[Known] = &[
     ),
 ];
 
-/// The colors a text is written in that fall short on some ground, by whose that is, and how little they reach there.
-const INKS: &[(&str, &str, &[(&str, f64)])] = &[
+/// A color, why it falls short, and on which grounds, with how little it reaches on each.
+type Ink = (&'static str, &'static str, &'static [(&'static str, f64)]);
+
+/// The colors a text is written in that fall short on some ground.
+const INKS: &[Ink] = &[
     (
         "--accent",
         "The accent as the color of text, on a soft ground or in a line of a diff.",

@@ -160,6 +160,7 @@ fn made(
     let read = viewer.read(cx);
     let (shows, page, name) = (read.shows, read.page.clone(), read.title().clone());
     let visual = read.is_visual();
+    let version = read.version().cloned().unwrap_or_default();
     let own = viewer.clone();
     let list = vec![
         (Shows::Preview, "Preview".into(), None),
@@ -184,7 +185,7 @@ fn made(
         )
         .child(kit::asks(
             ib_of("download", 14., "Save").key("page/save"),
-            format!("save/{}", viewer.entity_id()),
+            format!("save/{}/{version}", viewer.entity_id()),
             cx,
             move |_, cx| saves.update(cx, |viewer, cx| viewer.save(cx)),
         ));

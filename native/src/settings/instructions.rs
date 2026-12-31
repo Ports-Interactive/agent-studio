@@ -4,7 +4,7 @@ use super::parts::{alert, keep, section, then_in};
 use crate::{
     format,
     kit::{El, el, go, soft, tabs, tell, typed_area},
-    model::HasModel,
+    model::{HasModel, Told},
 };
 use agent_studio_core::sends::CLAUDE_INSTRUCTIONS as CLAUDE_DEFAULT;
 use gpui_kit::{
@@ -140,13 +140,20 @@ impl Instructions {
                 }
             })
             .detach();
-            cx.observe_in(&workspace, window, |card: &mut Self, _, window, cx| {
-                let kept = card.of.kept(cx);
-                if card.busy || kept == card.base || card.is_dirty(cx) {
-                    return;
-                }
-                card.show(kept, window, cx);
-            })
+            cx.subscribe_in(
+                &workspace,
+                window,
+                |card: &mut Self, _, told, window, cx| {
+                    if !matches!(told, Told::Settings | Told::Opened) {
+                        return;
+                    }
+                    let kept = card.of.kept(cx);
+                    if card.busy || kept == card.base || card.is_dirty(cx) {
+                        return;
+                    }
+                    card.show(kept, window, cx);
+                },
+            )
             .detach();
             Self {
                 of,

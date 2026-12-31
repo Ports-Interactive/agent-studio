@@ -315,8 +315,10 @@ fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf 
     let changes = of.read(cx).map_or(0, |message| message.changes);
     let generation = work::generation(&of.message, cx);
     let more = beside(of, cx);
+    // Its plan leads to Work, which may show already.
+    let is_there = crate::frame::is_in_panel(crate::look::arranged::Tab::Work, cx);
     let version = made_of((
-        &does.verb, &does.what, does.since, changes, generation, &more,
+        &does.verb, &does.what, does.since, changes, generation, &more, is_there,
     ));
     let (of, lane) = (of.clone(), lane.clone());
     let sign: fn() -> El = match line {
@@ -344,8 +346,12 @@ fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf 
             let now = steps.iter().find(|step| step.status == StepStatus::Running);
             let segs =
                 (!steps.is_empty()).then(|| el("span.segs").children(parts.collect::<Vec<_>>()));
-            el("button.plan")
-                .key(of.key("now/plan"))
+            let button = el("button.plan").key(of.key("now/plan"));
+            let button = match is_there {
+                true => button.attr("aria-current", "true"),
+                false => button,
+            };
+            button
                 .children(segs)
                 .children(now.map(|now| el("span").child(now.title.clone())))
                 .children(more.clone().map(|more| el("span.more").child(more)))

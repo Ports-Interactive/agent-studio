@@ -194,7 +194,7 @@ fn modes(comparison: &Entity<Comparison>, cx: &App) -> Option<El> {
 fn controls(comparison: &Entity<Comparison>, place: Where, expand: Option<Act>, cx: &App) -> El {
     let state = comparison.read(cx);
     let id = part(&element(state, "compare-bar"), format!("{place:?}"));
-    let whole = state.is_whole(place);
+    let (whole, smallest) = (state.is_whole(place), state.is_smallest(place));
     let act = |name: &'static str, glyph: &'static str, act: Act| {
         ib_of(glyph, 14., name)
             .key(part(&id, name))
@@ -224,7 +224,7 @@ fn controls(comparison: &Entity<Comparison>, place: Where, expand: Option<Act>, 
                 "minus",
                 acts(comparison, move |this, cx| this.zoom(place, SMALLER, cx)),
             )
-            .disabled(whole),
+            .disabled(smallest),
         )
         .child(act(
             "Larger",

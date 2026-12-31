@@ -114,6 +114,43 @@ fn a_menu_goes_by_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     }
 }
 
+/// Entries of one name are told apart, whatever the others are called.
+#[gpui_kit::test]
+fn entries_of_one_name_have_places_of_their_own(cx: &mut TestAppContext) {
+    let (told, cx) = window(
+        |told, _, _| {
+            let told = told.clone();
+            let opens = move |press: &Press, window: &mut gpui_kit::Window, cx: &mut App| {
+                let told = told.clone();
+                menu("chat", press).label("Chats").open(
+                    move |_, _| {
+                        let all = ["Alice", "Alice", "Alice/1", "Alice"]
+                            .into_iter()
+                            .enumerate();
+                        let all = all.map(|(at, name)| {
+                            item(name).press(tells(&told, &format!("{at}"))).into()
+                        });
+                        all.collect()
+                    },
+                    window,
+                    cx,
+                );
+            };
+            vec![
+                el("div")
+                    .child(soft("More").key("more").press(opens))
+                    .into(),
+            ]
+        },
+        cx,
+    );
+    click("more", cx);
+    let all = crate::testing::places("menu/", cx);
+    let names: std::collections::BTreeSet<&str> = all.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names.len(), 4, "{all:#?}");
+    let _ = told;
+}
+
 /// Text is read as it stands, once: that of a button as its name, that of a line as one, and what is in a
 /// box of others by itself. Nothing lies elsewhere for being listened to.
 #[gpui_kit::test]

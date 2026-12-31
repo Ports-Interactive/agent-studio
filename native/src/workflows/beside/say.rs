@@ -330,7 +330,8 @@ impl RenderOnce for Field {
             hint.text_color(look.text_faint)
         });
         let marks = self.marks.clone();
-        let (step, held) = (self.step, self.text.clone());
+        // The field keeps this for as long as it is there, so nothing in it may keep the field.
+        let (step, held) = (self.step, self.text.downgrade());
         let typed = Textarea::new(&self.text)
             .token(move |context, _, _| {
                 let named = values::named(&marks.borrow(), context.token().id());
@@ -339,9 +340,10 @@ impl RenderOnce for Field {
                     .into_any_element()
             })
             .on_token_click(move |event, window, cx| {
+                let Some(held) = held.upgrade() else { return };
                 let (place, path) = (event.range(), event.token().id().clone());
                 let at = menu_at("value", event.bounds());
-                let (text, gone, away) = (held.clone(), held.clone(), place.clone());
+                let (text, gone, away) = (held.clone(), held, place.clone());
                 let choose = move |path: &str, window: &mut Window, cx: &mut App| {
                     let own = InlineToken::new(path.to_owned(), written(path));
                     text.update(cx, |text, cx| {

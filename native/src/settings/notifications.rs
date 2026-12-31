@@ -86,8 +86,14 @@ pub(super) struct Notifications {
     error: Option<SharedString>,
     /// Moves on with each change, so that a reading begun before it is not taken.
     revision: u64,
-    /// The phones and browsers signed in to the relay, where that tells of them.
+    /// The phones and browsers signed in to the relay, where that tells of them, as it said last.
     phones: Option<Devices>,
+    /// Whether they are to be told, until the relay said that they are or that it cannot. It is asked for one thing at
+    /// a time: what is wanted by then follows.
+    wanted: Option<bool>,
+    telling: bool,
+    /// Moves on with each it is asked for, so that a reading begun before is not taken.
+    told: u64,
     _rounds: [Task<()>; 2],
 }
 
@@ -106,6 +112,9 @@ impl Notifications {
                 error: None,
                 revision: 0,
                 phones: None,
+                wanted: None,
+                telling: false,
+                told: 0,
                 _rounds: rounds,
             };
             own.looks_first(cx);
@@ -119,40 +128,57 @@ impl Notifications {
             self.phones = None;
             return;
         }
-        let read = devices::read(&cx.model().client);
-        then(cx, read, Self::knows);
+        let (read, told) = (devices::read(&cx.model().client), self.told);
+        then(cx, read, move |card, read, _| card.knows(told, read));
     }
 
     /// The same as the page opens, which shows once it is known.
     fn looks_first(&mut self, cx: &mut Context<Self>) {
         if cx.model().link.read(cx).is_paired() {
             let read = devices::read(&cx.model().client);
-            first(cx, read, Self::knows);
+            first(cx, read, |card, read, _| card.knows(0, read));
         }
     }
 
-    fn knows(&mut self, read: Result<Option<Devices>, String>, _: &mut Context<Self>) {
-        if let Ok(phones) = read {
+    /// Takes a reading begun as so much had been `told`.
+    fn knows(&mut self, told: u64, read: Result<Option<Devices>, String>) {
+        if let Ok(phones) = read
+            && self.told == told
+            && !self.telling
+        {
             self.phones = phones;
         }
     }
 
-    /// Has the relay tell the phones that take alerts of chats, or none of them.
+    /// Has the relay tell the phones that take alerts of chats, or none of them. It shows as it was pressed.
     fn tell_phones(&mut self, on: bool, cx: &mut Context<Self>) {
-        let told = devices::tell(&cx.model().client, on);
-        // It shows as it was pressed, and is taken back where the relay does not take it.
-        if let Some(phones) = &mut self.phones {
-            phones.alerts = on;
-        }
+        self.wanted = Some(on);
+        self.error = None;
+        self.tells(cx);
         cx.notify();
-        then(cx, told, move |card, told, _| match told {
-            Ok(phones) => card.phones = phones,
-            Err(error) => {
-                if let Some(phones) = &mut card.phones {
-                    phones.alerts = !on;
-                }
-                card.error = Some(error.into());
+    }
+
+    /// Asks the relay for what is wanted, unless it is that way already.
+    fn tells(&mut self, cx: &mut Context<Self>) {
+        if self.telling {
+            return;
+        }
+        let is = self.phones.as_ref().map(|phones| phones.alerts);
+        let Some(on) = self.wanted.filter(|on| is != Some(*on)) else {
+            self.wanted = None;
+            return;
+        };
+        (self.telling, self.told) = (true, self.told + 1);
+        let told = devices::tell(&cx.model().client, on);
+        then(cx, told, move |card, told, cx| {
+            card.telling = false;
+            // What was asked for meanwhile is still wanted.
+            card.wanted.take_if(|wanted| *wanted == on);
+            match told {
+                Ok(phones) => card.phones = phones,
+                Err(error) => card.error = Some(error.into()),
             }
+            card.tells(cx);
         });
     }
 
@@ -165,7 +191,8 @@ impl Notifications {
         let set = move |on: bool, _: &mut Window, cx: &mut App| {
             let _ = own.update(cx, |card, cx| card.tell_phones(on, cx));
         };
-        Some(switch("Tell my phone", note, takes && phones.alerts, takes, set).key("phone"))
+        let on = takes && self.wanted.unwrap_or(phones.alerts);
+        Some(switch("Tell my phone", note, on, takes, set).key("phone"))
     }
 
     fn read(cx: &App) -> impl Future<Output = Result<Settings, String>> + use<> {

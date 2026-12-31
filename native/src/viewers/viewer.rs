@@ -353,7 +353,7 @@ impl FileViewer {
                 let hears = cx.subscribe(&picture, |this, _, told, cx| match told {
                     Told::Swiped { next } => this.step(if *next { 1 } else { -1 }, cx),
                     Told::Beside => cx.defer(close),
-                    Told::Moved(_) | Told::Drawn | Told::Opened => {}
+                    Told::Moved(_) | Told::Drawn | Told::Laid | Told::Opened => {}
                 });
                 self.picture = Some(picture);
                 Some(hears)
@@ -500,9 +500,12 @@ impl FileViewer {
             el("button.v-zoom")
                 .key("viewer/fit")
                 .title(title)
-                .may_come_later("How large a picture shows is known once it is read")
                 .says(format!("{title}, now {share}"))
-                .child(share.clone())
+                .child(
+                    el("span")
+                        .may_come_later("How large a picture shows is known once it is read")
+                        .child(share.clone()),
+                )
                 .press(move |_, _, cx| {
                     fits.update(cx, |picture, cx| match fitted {
                         true => picture.own_size(cx),
@@ -776,7 +779,7 @@ impl Render for FileViewer {
         if !matches!(self.shown.at, At::Compared(..)) {
             let own = cx.entity();
             let button = ib("download", "Save").key("viewer/save");
-            let id = format!("save/{}", cx.entity_id());
+            let id = format!("save/{}", self.shown.key);
             let saves = kit::asks(button, id, cx, move |_, cx| {
                 own.update(cx, |this, cx| this.save(cx))
             });

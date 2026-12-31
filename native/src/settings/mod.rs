@@ -26,7 +26,7 @@ pub use notifications::{Tells, tells_of};
 #[cfg(test)]
 pub use own::Own;
 pub use own::own_window;
-pub use parts::looks_again;
+pub use parts::{looks_again, shows};
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 pub use played::Played;
 
@@ -65,6 +65,13 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Settings::new(window, cx)).into()
 }
 
+/// The window goes to a page of it again: what that shows is asked for before it does, as when it is made.
+pub fn comes_back(page: &AnyView, window: &mut Window, cx: &mut App) {
+    if let Ok(page) = page.clone().downcast::<Settings>() {
+        page.update(cx, |page, cx| drop(page.page(window, cx)));
+    }
+}
+
 /// The parts of the page `id`.
 fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
     match id {
@@ -92,7 +99,7 @@ fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
             ),
         ],
         "about" => vec![
-            ("updates", AppUpdates::new(cx).into()),
+            ("updates", AppUpdates::new(window, cx).into()),
             ("about", about::About::new(cx).into()),
         ],
         _ => vec![("accounts", connections::accounts(window, cx))],

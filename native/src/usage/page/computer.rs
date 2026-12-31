@@ -49,6 +49,7 @@ impl ComputerView {
         if std::mem::replace(&mut self.looks, looks) == looks {
             return;
         }
+        self.kept.update(cx, |kept, cx| kept.shows(looks, cx));
         let resources = cx.model().resources.clone();
         resources.update(cx, |resources, cx| match looks {
             true => resources.shows_details(cx),

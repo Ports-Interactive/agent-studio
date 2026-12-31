@@ -110,6 +110,13 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| UsagePage::new(window, cx)).into()
 }
 
+/// The window goes to a page of it again: what that shows is asked for before it does, as when it is made.
+pub fn comes_back(page: &AnyView, window: &mut Window, cx: &mut App) {
+    if let Ok(page) = page.clone().downcast::<UsagePage>() {
+        page.update(cx, |page, cx| drop(page.view(window, cx)));
+    }
+}
+
 impl UsagePage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let frame = cx.model().frame.clone();

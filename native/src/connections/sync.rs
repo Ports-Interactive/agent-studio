@@ -9,7 +9,7 @@ use crate::{
     format::{self, Look},
     kit::{self, El, danger, el, go, icon, opt, soft},
     model::{HasModel, Link, fleet, nav::Awaited},
-    settings::looks_again,
+    settings::{looks_again, shows},
 };
 use gpui_kit::{App, AsyncApp, Context, IntoElement, Render, SharedString, Task, Window};
 use serde::Deserialize;
@@ -108,7 +108,8 @@ impl Sync {
         let mut paired = model.link.read(cx).is_paired();
         cx.observe(&model.link, move |own, link, cx| {
             let was = std::mem::replace(&mut paired, link.read(cx).is_paired());
-            if paired != was {
+            // As Settings shows again it looks by itself.
+            if paired != was && shows(cx) {
                 own.look(cx);
             }
             cx.notify();

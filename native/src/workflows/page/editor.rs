@@ -74,7 +74,48 @@ pub struct Editor {
     cards: Option<Rc<Cards>>,
     /// The cards it drew last, which stay the same ones where they come out as they were.
     drew: Option<Rc<Cards>>,
+    /// The graph as its reader left it, until the workflow is read again.
+    left: Option<Arc<Graph>>,
     _hears: [Subscription; 3],
+}
+
+/// What stays of one that is let go of (`left.rs`).
+pub struct Kept {
+    /// Its graph as it was left: what another device made of it since can be undone.
+    graph: Arc<Graph>,
+    selected: Option<SharedString>,
+    before: Vec<Arc<Graph>>,
+    ahead: Vec<Arc<Graph>>,
+    fails: HashSet<SharedString>,
+    unsaved: Option<Unsaved>,
+}
+
+/// What was written and the store has yet to take.
+#[derive(Clone)]
+pub struct Unsaved {
+    draft: Arc<Definition>,
+    base: Arc<Definition>,
+    revision: u64,
+    body: Arc<Definition>,
+}
+
+impl Kept {
+    pub fn unsaved(&self) -> Option<&Unsaved> {
+        self.unsaved.as_ref()
+    }
+
+    /// The store took `own`.
+    pub fn saved(&mut self, own: &Unsaved) {
+        self.unsaved
+            .take_if(|now| Arc::ptr_eq(&now.draft, &own.draft));
+    }
+}
+
+impl Unsaved {
+    /// What the store is sent of it: over which revision, what that was, and what it is now.
+    pub fn sends(&self) -> (u64, Arc<Definition>, Arc<Definition>) {
+        (self.revision, self.base.clone(), self.body.clone())
+    }
 }
 
 fn short_id() -> String {
@@ -174,7 +215,8 @@ fn take_out(graph: &mut Graph, id: &str) {
 }
 
 impl Editor {
-    pub fn new(id: &SharedString, cx: &mut App) -> Entity<Self> {
+    /// The workflow `id`, with what was `kept` of it.
+    pub fn new(id: &SharedString, kept: Option<Kept>, cx: &mut App) -> Entity<Self> {
         let model = cx.model();
         let (flows, workspace) = (model.flows.clone(), model.workspace.clone());
         let accounts = model.accounts.clone();
@@ -227,11 +269,48 @@ impl Editor {
                 graph: Arc::default(),
                 cards: None,
                 drew: None,
+                left: None,
                 _hears: hears,
             };
+            if let Some(kept) = kept {
+                editor.selected = kept.selected;
+                (editor.before, editor.ahead) = (kept.before, kept.ahead);
+                (editor.fails, editor.left) = (kept.fails, Some(kept.graph));
+                if let Some(unsaved) = kept.unsaved {
+                    (editor.base, editor.revision) = (unsaved.base, unsaved.revision);
+                    (editor.dirty, editor.left) = (true, None);
+                    editor.show(unsaved.draft, cx);
+                    editor.save_in(SAVES, cx);
+                }
+            }
             editor.take(cx);
             editor
         })
+    }
+
+    /// Lets go of it, with what stays of it. What is not saved is its keeper's to save.
+    pub fn leaves(&mut self, cx: &mut Context<Self>) -> Kept {
+        let body = self.dirty.then(|| self.body(cx)).flatten();
+        let unsaved = body.zip(self.draft.clone()).map(|(body, draft)| Unsaved {
+            draft,
+            base: self.base.clone(),
+            revision: self.revision,
+            body,
+        });
+        (self.dirty, self.timer) = (false, None);
+        Kept {
+            graph: self.graph.clone(),
+            selected: self.selected.take(),
+            before: std::mem::take(&mut self.before),
+            ahead: std::mem::take(&mut self.ahead),
+            fails: std::mem::take(&mut self.fails),
+            unsaved,
+        }
+    }
+
+    /// Whether something was written that the store has yet to take.
+    pub fn is_unsaved(&self) -> bool {
+        self.dirty || self.saving
     }
 
     pub fn id(&self) -> &SharedString {
@@ -347,11 +426,12 @@ impl Editor {
                 }
             }
         }
-        // What its chat changed can be undone as anything else.
-        if let Some(own) = &self.draft
-            && own.graph != draft.graph
+        // What its chat changed can be undone as anything else, also while its reader was elsewhere.
+        let own = self.draft.as_ref().map(|own| Arc::new(own.graph.clone()));
+        if let Some(own) = own.or(self.left.take())
+            && *own != draft.graph
         {
-            self.before.push(Arc::new(own.graph.clone()));
+            self.before.push(own);
             self.ahead.clear();
         }
         self.show(draft, cx);

@@ -70,6 +70,15 @@ pub(super) fn last_part(cx: &App) -> &'static str {
         .unwrap_or("row")
 }
 
+/// The look the app came with, by one who does what they do in the window as `own` has it.
+fn original(own: &Arranged) -> Arranged {
+    Arranged {
+        acts: own.acts.clone(),
+        keys: own.keys.clone(),
+        ..Arranged::default()
+    }
+}
+
 /// How high the sample stands above its choices in a window too low for both (desk.css).
 pub(super) const SAMPLE: f32 = 196.;
 
@@ -349,12 +358,7 @@ impl Bench {
     fn wears(&self, part: &'static str, window: &Window, cx: &App) -> Worn {
         let own = look::chosen(cx);
         if self.original {
-            let first = Arranged {
-                acts: own.acts.clone(),
-                keys: own.keys.clone(),
-                ..Arranged::default()
-            };
-            return Worn::of(&first, cx);
+            return Worn::of(&original(&own), cx);
         }
         let tried = self.hovers.clone().or_else(|| {
             let by_keys = window.last_input_was_keyboard();
@@ -418,9 +422,8 @@ impl Bench {
         // A key or assistive technology holds nothing down: for them it shows until the next press, or until they go
         // elsewhere.
         let turns = holds(!self.original);
-        let original = el("button.soft.small")
+        let button = el("button.soft.small")
             .key("customize/original")
-            .may_answer_later("It shows the original for as long as it is held")
             .occlude()
             .focused_by(&self.eye)
             .pressed(self.original)
@@ -439,10 +442,17 @@ impl Bench {
             .child(icon("eye", 14.))
             .child(el("span").child(ORIGINAL))
             .says(ORIGINAL);
+        // Until something is chosen it is what shows.
+        let own = look::chosen(cx);
+        let is_shown = original(&own) == *own;
+        let button = match is_shown {
+            true => button.disabled(true).title("Nothing is changed yet"),
+            false => button,
+        };
         // Its words have no room in a window as small as a phone.
-        let original = match Fit::of(window).phone() {
-            true => original.title(ORIGINAL),
-            false => original,
+        let button = match Fit::of(window).phone() && !is_shown {
+            true => button.title(ORIGINAL),
+            false => button,
         };
         // Nor have its other words where the largest letters leave none for them, and its own in the smallest one at three
         // times its size.
@@ -480,7 +490,7 @@ impl Bench {
                     .disabled(!redoes)
                     .press(|_, _, cx| look::redo(cx)),
             )
-            .child(original)
+            .child(button)
             .child(
                 done.says(DONE)
                     .class("small")

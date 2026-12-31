@@ -16,7 +16,7 @@ use futures::{FutureExt, channel::oneshot};
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 use std::rc::Rc;
 
-/// The approval being answered, and why the last could not be.
+/// The approval being answered, and why the last could not be. The answer may come once its reader is elsewhere.
 #[derive(Default)]
 pub struct Deciding {
     question: Option<SharedString>,
@@ -169,18 +169,21 @@ impl Side {
             id: "answer".into(),
             values: vec![said],
         }];
-        self.deciding = Deciding {
-            question: Some(question.to_owned().into()),
-            error: None,
-        };
-        cx.notify();
+        let deciding = self.deciding.clone();
+        deciding.update(cx, |own, cx| {
+            *own = Deciding {
+                question: Some(question.to_owned().into()),
+                error: None,
+            };
+            cx.notify();
+        });
         let taken = flows.update(cx, |flows, cx| {
             flows.answer(run, question, answers, false, cx)
         });
-        cx.spawn(async move |side, cx| {
+        cx.spawn(async move |_, cx| {
             let taken = taken.await;
-            let _ = side.update(cx, |side, cx| {
-                side.deciding = Deciding {
+            deciding.update(cx, |own, cx| {
+                *own = Deciding {
                     question: None,
                     error: taken.err().map(Into::into),
                 };
@@ -193,7 +196,7 @@ impl Side {
 
 /// An approval: what it asks, and its two buttons.
 fn confirm(side: &Entity<Side>, run: &SharedString, asked: &Asked, cx: &App) -> El {
-    let deciding = &side.read(cx).deciding;
+    let deciding = side.read(cx).deciding.read(cx);
     let busy = deciding.question.as_deref() == Some(asked.id.as_str());
     let first = asked.questions.first();
     let header = first.filter(|first| !first.header.is_empty());

@@ -194,6 +194,32 @@ fn a_screen_shows_until_the_next_place_does(cx: &mut TestAppContext) {
     tour.ends();
 }
 
+/// A page that was kept is shown on another of its pages only once that has what it shows, as one that is made is.
+#[gpui_kit::test]
+fn a_kept_page_opens_whole_on_another_of_its_pages(cx: &mut TestAppContext) {
+    let answers = json!({ "desktop_notification_settings": { "enabled": true, "sound": true } });
+    let (staged, cx) = open(
+        chats_of(plain(), json!({ "answers": answers })),
+        at("one"),
+        cx,
+    );
+    cx.update(|_, cx| frame::go_setting("accounts", cx));
+    settle(cx);
+    cx.update(|_, cx| frame::go_usage("limits", cx));
+    settle(cx);
+    staged.holds("desktop_notification_settings");
+    cx.update(|_, cx| frame::go_setting("alerts", cx));
+    cx.run_until_parked();
+    assert!(
+        place("find-setting", cx).is_none(),
+        "it shows before it has all"
+    );
+    let known = json!({ "enabled": true, "sound": true });
+    staged.release("desktop_notification_settings", Ok(known));
+    cx.run_until_parked();
+    assert!(place("find-setting", cx).is_some() && place("chime", cx).is_some());
+}
+
 /// A page is as it was left once one comes back to it from a chat, and looks after nothing meanwhile.
 #[gpui_kit::test]
 fn a_page_rests_while_another_place_shows(cx: &mut TestAppContext) {

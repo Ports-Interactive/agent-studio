@@ -385,14 +385,13 @@ fn names_of(nodes: &[Node]) -> SharedString {
 impl Web {
     pub fn new(files: &Entity<Files>, cx: &mut Context<Self>) -> Self {
         cx.observe(files, |web: &mut Self, _, cx| {
-            web.reads(cx);
-            web.follows(cx);
+            web.looks(cx);
             cx.notify();
         })
         .detach();
         let (nav, frame) = (cx.model().nav.clone(), cx.model().frame.clone());
-        cx.observe(&nav, |web, _, cx| web.follows(cx)).detach();
-        cx.observe(&frame, |web, _, cx| web.follows(cx)).detach();
+        cx.observe(&nav, |web, _, cx| web.looks(cx)).detach();
+        cx.observe(&frame, |web, _, cx| web.looks(cx)).detach();
         let mut own = Self {
             files: files.clone(),
             of: None,
@@ -428,6 +427,14 @@ impl Web {
             cx.set_global(own);
         }
         own
+    }
+
+    /// What is new is worked out while the page shows, and as it shows again.
+    fn looks(&mut self, cx: &mut Context<Self>) {
+        if shows("context", cx) {
+            self.reads(cx);
+        }
+        self.follows(cx);
     }
 
     /// Whoever goes elsewhere lets go of what they hold here, which nothing here hears of.

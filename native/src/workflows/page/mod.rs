@@ -4,9 +4,11 @@
 //! its chat is asked for it.
 pub mod dialogs;
 mod editor;
+mod left;
 pub mod menus;
 
 pub use editor::{Editor, Failure, Place, start_with_agent};
+pub use left::Left;
 
 use super::{
     Tab,
@@ -41,11 +43,8 @@ use gpui_kit::{
     Subscription, Window,
     base::input::{InputEvent, InputState},
 };
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-    sync::Arc,
-};
+use left::{Behind, Kept};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 
 const NAME: &str = "New workflow";
 
@@ -59,6 +58,13 @@ enum Shows {
 }
 
 impl Shows {
+    fn id(&self) -> Option<&SharedString> {
+        match self {
+            Self::New { .. } => None,
+            Self::Workflow { id, .. } => Some(id),
+        }
+    }
+
     /// What the page of `place` shows, or none where a chat shows alone.
     fn of(place: &At, cx: &App) -> Option<Self> {
         if let At::Workflow(id) = place {
@@ -85,6 +91,8 @@ struct Flow {
     id: SharedString,
     _following: Following,
     editor: Option<Entity<Editor>>,
+    /// What was left of it, until it is read again.
+    left: Option<editor::Kept>,
     /// The run that shows, followed while it does.
     run: Option<(SharedString, Following)>,
     side: Entity<Side>,
@@ -104,57 +112,14 @@ struct Seen {
 pub struct Page {
     chat: Entity<ChatPage>,
     shows: Shows,
+    behind: Behind,
     flow: Option<Flow>,
     canvas: Option<(SharedString, Entity<Canvas>, Subscription)>,
     seen: Option<Seen>,
-    /// The graph a workflow about to be made starts with.
-    draft: Option<(bool, Rc<Cards>)>,
+    /// The graph a workflow about to be made starts with, which is the same one as its reader comes back.
+    draft: Rc<RefCell<Option<(bool, Rc<Cards>)>>>,
     /// The panel of one, which has nothing of its own yet.
     blank: Option<Entity<Side>>,
-}
-
-/// The pages of the workflows and runs one was at, each as it was left: what was chosen and opened, where its graph and
-/// its panel stand, and what can be undone.
-#[derive(Default)]
-pub struct Left {
-    pages: HashMap<SharedString, Entity<Page>>,
-    /// That of a workflow about to be made.
-    new: Option<Entity<Page>>,
-}
-
-impl Left {
-    fn page(&mut self, chat: &Entity<ChatPage>, shows: &Shows, cx: &mut App) -> Entity<Page> {
-        let known = match shows {
-            Shows::New { .. } => self.new.clone(),
-            // One goes on in the page it was asked for in, as its chat makes it.
-            Shows::Workflow { id, chat } => {
-                let known = self.pages.get(id).cloned();
-                known.or_else(|| self.new.take_if(|_| *chat))
-            }
-        };
-        let page = known.unwrap_or_else(|| {
-            let (chat, shows) = (chat.clone(), shows.clone());
-            cx.new(|_| Page {
-                chat,
-                shows,
-                flow: None,
-                canvas: None,
-                seen: None,
-                draft: None,
-                blank: None,
-            })
-        });
-        match shows {
-            Shows::New { .. } => self.new = Some(page.clone()),
-            Shows::Workflow { id, .. } if !self.pages.contains_key(id) => {
-                let flows = cx.model().flows.read(cx);
-                self.pages.retain(|id, _| flows.summary(id).is_some());
-                self.pages.insert(id.clone(), page.clone());
-            }
-            Shows::Workflow { .. } => {}
-        }
-        page
-    }
 }
 
 /// See `workflows::reads`.
@@ -212,9 +177,11 @@ impl Page {
         if self.flow.as_ref().is_some_and(|flow| flow.id == *id) {
             return;
         }
+        self.leaves(cx);
         let flows = cx.model().flows.clone();
         let following = flows.update(cx, |flows, cx| flows.follow(id, cx));
-        let side = Side::new(id, cx);
+        let kept = self.behind.take(id, cx);
+        let side = Side::new(id, kept.side, cx);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let heard = cx.subscribe_in(&name, window, |page: &mut Self, name, event, _, cx| {
             if !matches!(event, InputEvent::Change) {
@@ -233,20 +200,36 @@ impl Page {
             id: id.clone(),
             _following: following,
             editor: None,
+            left: kept.editor,
             run: None,
             _hears: [heard, cx.observe(&side, |_, _, cx| cx.notify())],
             side,
             name,
             named: SharedString::default(),
         });
-        self.canvas = None;
-        self.seen = None;
+    }
+
+    /// Goes from the window, or on to another workflow. What its reader left of this one is kept, and nothing of it is
+    /// followed or drawn any more.
+    fn leaves(&mut self, cx: &mut Context<Self>) {
+        (self.canvas, self.seen, self.blank) = (None, None, None);
+        let Some(flow) = self.flow.take() else {
+            return;
+        };
+        let editor = flow
+            .editor
+            .map(|editor| editor.update(cx, |editor, cx| editor.leaves(cx)));
+        let kept = Kept {
+            editor: editor.or(flow.left),
+            side: Some(flow.side.update(cx, |side, _| side.leaves())),
+        };
+        self.behind.keep(flow.id, kept, cx);
     }
 
     /// What of the workflow `id` can be shown now.
     fn stage(&mut self, id: &SharedString, cx: &mut Context<Self>) -> Stage {
         let flows = cx.model().flows.clone();
-        let (kind, read, shown) = {
+        let (kind, read, shown, gone) = {
             let flows = flows.read(cx);
             let doc = flows.doc(id);
             let kind = doc.and_then(|doc| match doc.body {
@@ -256,19 +239,24 @@ impl Page {
             });
             let read = kind.is_some();
             let listed = flows.summary(id).map(|summary| summary.kind);
-            (kind.or(listed), read, flows.run_shown(id).cloned())
+            let gone = kind.or(listed).is_none() && flows.settled();
+            (kind.or(listed), read, flows.run_shown(id).cloned(), gone)
         };
         let Some(flow) = &mut self.flow else {
             return Stage::Nothing("");
         };
         let is_run = kind == Some(DocKind::Run);
+        // One that was deleted goes with its graph. What was written and could not be saved stays to be seen.
+        if gone {
+            flow.editor.take_if(|own| !own.read(cx).is_unsaved());
+        }
         // What is typed may not read as a workflow yet: it is edited on.
         let edits = flow
             .editor
             .as_ref()
             .is_some_and(|own| own.read(cx).draft().is_some());
         if kind == Some(DocKind::Definition) && (read || edits) && flow.editor.is_none() {
-            let editor = Editor::new(id, cx);
+            let editor = Editor::new(id, flow.left.take(), cx);
             cx.observe(&editor, |_, _, cx| cx.notify()).detach();
             flow.editor = Some(editor);
         }
@@ -342,7 +330,8 @@ impl Page {
 
     /// The graph a workflow about to be made starts with.
     fn draft(&mut self, dynamic: bool, cx: &App) -> Rc<Cards> {
-        if !dynamic && let Some((false, cards)) = &self.draft {
+        let mut draft = self.draft.borrow_mut();
+        if !dynamic && let Some((false, cards)) = &*draft {
             // It keeps the one it was given first, whose step has an id of its own.
             return cards.clone();
         }
@@ -367,9 +356,9 @@ impl Page {
                 definition_cards(&definition, &[], &HashSet::new(), &Live(cx))
             }
         };
-        let known = self.draft.as_ref().filter(|(_, own)| **own == cards);
+        let known = draft.as_ref().filter(|(_, own)| **own == cards);
         let cards = known.map_or_else(|| Rc::new(cards), |(_, own)| own.clone());
-        self.draft = Some((dynamic, cards.clone()));
+        *draft = Some((dynamic, cards.clone()));
         cards
     }
 
@@ -692,7 +681,9 @@ impl Page {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.flow = None;
+        if self.flow.is_some() {
+            self.leaves(cx);
+        }
         let shows = Drawn {
             graph: self.draft(dynamic, cx),
             ..Drawn::default()
@@ -708,7 +699,7 @@ impl Page {
         let chat = self.chat(cx);
         let side = self
             .blank
-            .get_or_insert_with(|| Side::new(&SharedString::default(), cx))
+            .get_or_insert_with(|| Side::new(&SharedString::default(), None, cx))
             .clone();
         let stands = Stands {
             wide,

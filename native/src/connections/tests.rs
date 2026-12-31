@@ -877,6 +877,52 @@ fn settings_changed_on_both_devices_are_taken_from_the_relay(cx: &mut TestAppCon
     page.is_read("last at");
 }
 
+/// Pressed faster than the relay answers, the switch asks for one thing after the other. It shows what was asked for
+/// last, and once the relay took none of it what that had before.
+#[gpui_kit::test]
+fn the_alerts_of_the_phones_come_to_what_was_asked_for_last(cx: &mut TestAppContext) {
+    let answers = json!({
+        "relay_resume": "https://relay.example.com", "relay_sync": { "left": 0, "notice": "" },
+        "desktop_notification_settings": { "enabled": true, "sound": true },
+    });
+    let mut page = open(desktop(json!({ "answers": answers })), cx);
+    let devices = |alerts: bool| {
+        json!({ "status": 200, "body": { "alerts": alerts, "devices": [
+            { "id": "a", "kind": "phone", "name": "iPhone", "alerts": true },
+        ] } })
+    };
+    page.staged
+        .answers("relay_request", move |_| Ok(devices(true)));
+    page.does(|cx| frame::go_setting("alerts", cx));
+    let asked = |page: &Page| -> Vec<bool> {
+        let asked = page.staged.asked("relay_request").into_iter();
+        let asked = asked.filter(|asked| asked["method"] == "PUT");
+        asked.map(|asked| asked["body"]["on"] == true).collect()
+    };
+    page.staged.holds("relay_request");
+    // Off and on again: only the first is on its way.
+    page.click("phone");
+    page.click("phone");
+    assert_eq!(asked(&page), [false]);
+    let refuse = |page: &mut Page| {
+        let why = json!({ "status": 503, "body": { "error": "The relay is busy." } });
+        page.staged.release("relay_request", Ok(why));
+        settle(page.cx);
+    };
+    // What is wanted now is what the relay has, so nothing more is asked of it.
+    refuse(&mut page);
+    assert_eq!(asked(&page), [false]);
+    page.click("phone");
+    assert_eq!(asked(&page), [false, false], "it was on");
+    refuse(&mut page);
+    page.click("phone");
+    assert_eq!(asked(&page), [false, false, false], "it is on still");
+    page.staged.release("relay_request", Ok(devices(false)));
+    settle(page.cx);
+    page.click("phone");
+    assert_eq!(asked(&page).last(), Some(&true));
+}
+
 /// The relay alone knows of the phones and browsers signed in to it, and whether they are told.
 #[gpui_kit::test]
 fn phones_and_browsers_are_listed_and_their_alerts_held_back(cx: &mut TestAppContext) {

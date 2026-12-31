@@ -51,6 +51,8 @@ pub enum Told {
     Moved(Shared),
     /// It shows for the first time, and takes what the panes beside it show.
     Drawn,
+    /// It was laid out in another size.
+    Laid,
     /// A swipe across the whole picture steps to the next file, or the one before.
     Swiped { next: bool },
     /// A click beside it.
@@ -258,9 +260,10 @@ impl Zoomable {
             None if self.fitted => self.zoom.fit(image, stage),
             None => self.zoom.clamp(self.view, image, stage),
         };
-        if !std::mem::replace(&mut self.is_drawn, true) {
-            cx.emit(Told::Drawn);
-        }
+        cx.emit(match std::mem::replace(&mut self.is_drawn, true) {
+            false => Told::Drawn,
+            true => Told::Laid,
+        });
     }
 
     /// Where the picture lies in the window.

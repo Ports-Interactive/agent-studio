@@ -34,6 +34,28 @@ fn a_chat_is_renamed_in_its_head(cx: &mut TestAppContext) {
     assert_eq!(shown.app.chat("one").unwrap()["title"], "The tide");
 }
 
+/// Whatever leads elsewhere while a name is written, as a key does with the keyboard in its field still.
+#[gpui_kit::test]
+fn a_name_is_saved_as_its_writer_goes_elsewhere(cx: &mut TestAppContext) {
+    let mut shown = open(
+        json!({ "conversations": [long("one", 1), long("two", 1)] }),
+        Place::Chat("one".into()),
+        cx,
+    );
+    click("name", shown.cx);
+    choose_all(shown.cx);
+    shown.cx.simulate_input("The tide");
+    shown.cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(Place::Chat("two".into()), cx));
+    });
+    settle(shown.cx);
+    assert!(shown.place("naming").is_none());
+    let title = |id: &str| shown.app.chat(id).unwrap()["title"].clone();
+    assert_eq!(title("one"), "The tide");
+    assert_ne!(title("two"), "The tide");
+}
+
 #[gpui_kit::test]
 fn the_head_has_the_pieces_its_user_put_there(cx: &mut TestAppContext) {
     let mut shown = open(

@@ -137,6 +137,7 @@ impl Shown {
                 chat.as_ref().is_none_or(is_read)
                     && !cx.model().nav.read(cx).awaits()
                     && !workflows::awaits(place, cx)
+                    && !goes.page.as_ref().is_some_and(|page| now::awaits(page, cx))
                     && !chat
                         .filter(|_| goes.place.is_chat())
                         .is_some_and(|chat| chat::awaits(&chat, cx))
@@ -153,6 +154,7 @@ impl Shown {
                 self.pages.retain(|(own, _)| own != place && stays(own));
                 self.pages.push((place.clone(), page));
             }
+            self.flows.rests(place, cx);
             let nav = cx.model().nav.clone();
             nav.update(cx, |nav, cx| nav.came(cx));
         }
@@ -163,9 +165,16 @@ impl Shown {
         own.next().map(|(_, page)| page)
     }
 
-    /// The page of `place`, unless that shows a chat: the one that was left there, where there is one.
+    /// The page of `place`, unless that shows a chat: the one that was left there, where there is one. Either way it
+    /// asks for all it shows from now on, which the window waits for.
     fn page(&self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
         if let Some(page) = self.known(place) {
+            match place {
+                Place::Now => now::comes_back(page, cx),
+                Place::Settings => settings::comes_back(page, window, cx),
+                Place::Usage => usage::comes_back(page, window, cx),
+                _ => {}
+            }
             return Some(page.clone());
         }
         Some(match place {

@@ -11,7 +11,7 @@ mod tests;
 use crate::{
     format, kit,
     model::{HasModel, Place},
-    settings::looks_again,
+    settings::{looks_again, shows},
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, SharedString, Task, Window,
@@ -88,7 +88,10 @@ impl Administration {
             if (session, paired) != (this.session, this.paired) {
                 (this.session, this.paired) = (session, paired);
                 this.forget(cx);
-                this.refresh(cx);
+                // As Settings shows again it is asked anew by itself.
+                if shows(cx) {
+                    this.refresh(cx);
+                }
             }
         })
         .detach();

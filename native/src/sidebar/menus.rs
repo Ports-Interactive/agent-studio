@@ -287,6 +287,7 @@ fn past_chat(id: &SharedString, cx: &App) -> Option<Child> {
     let used = super::rows::used(row, row, cx);
     let opened = id.clone();
     let entry = item(row.title.clone())
+        .keyed(id.clone())
         .note(groups::called(row.project().as_ref()))
         .before(crate::kit::print(&used.mark, 16., used.account));
     Some(entry.press(move |_, cx| actions::open(&opened, cx)).into())

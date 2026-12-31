@@ -90,6 +90,12 @@ fn named(kept: bool, cx: &mut App) {
     });
 }
 
+/// The window goes elsewhere: a name that is being changed is saved as it is written by then, also where the keyboard
+/// led there and never left its field.
+pub fn ends_naming(cx: &mut App) {
+    named(true, cx);
+}
+
 /// The field its name is changed in, while it is.
 pub(super) fn naming(
     kept: &mut Option<Naming>,

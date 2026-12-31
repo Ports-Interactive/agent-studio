@@ -184,7 +184,10 @@ pub fn draw(own: Pages, does: &impl Does, last: El, window: &mut Window, cx: &mu
                 .child(
                     el("span.ct-sheet")
                         .child(el("span.ct-tiny").child(text))
-                        .child(el("i.ct-fade"))
+                        .child(
+                            el("i.ct-fade")
+                                .may_cover("It fades out a page that goes on below its sheet"),
+                        )
                         .child(el("i.ct-badge").child(icon(glyph, 12.))),
                 )
                 .child(el("b").child(name))

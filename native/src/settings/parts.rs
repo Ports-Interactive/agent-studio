@@ -33,6 +33,11 @@ pub(super) fn follow_settings<T: 'static>(
     .detach();
 }
 
+/// Whether Settings shows: its page is kept while another place does, and asks for nothing then.
+pub fn shows(cx: &App) -> bool {
+    *cx.model().nav.read(cx).place() == Place::Settings
+}
+
 /// Has the card do `act` each `every` while Settings shows in a window that can be seen, and at once as
 /// it shows again or its window comes to the front. Its page is kept while a chat shows, and looks after
 /// nothing then.
@@ -42,7 +47,6 @@ pub fn looks_again<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> Task<()> {
-    let shows = |cx: &App| *cx.model().nav.read(cx).place() == Place::Settings;
     let (nav, mut shown) = (cx.model().nav.clone(), shows(cx));
     cx.observe(&nav, move |card, _, cx| {
         let was = std::mem::replace(&mut shown, shows(cx));

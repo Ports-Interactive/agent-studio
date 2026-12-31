@@ -168,6 +168,12 @@ impl Frame {
         cx.observe(nav, move |nav, cx| {
             let tabs = nav.read(cx).write_tabs();
             let _ = kept.update(cx, |device, cx| device.set(TABS, Some(tabs), cx));
+            let goes = |frame: &Self, cx: &App| {
+                frame.naming && frame.last.as_ref() != Some(nav.read(cx).place())
+            };
+            if own.read_with(cx, goes).unwrap_or_default() {
+                crate::chat::ends_naming(cx);
+            }
             // Going somewhere puts away what lay over the page.
             let _ = own.update(cx, |frame, cx| {
                 let place = nav.read(cx).place();
@@ -400,6 +406,19 @@ pub fn tabbed(window: &Window, cx: &App) -> bool {
 pub fn led_to(tab: Tab, at: Option<At>, cx: &App) -> Option<At> {
     let is_away = tab == Tab::Context && !cx.own().tabs.contains(&tab);
     at.or_else(|| is_away.then(|| At::new("reply")))
+}
+
+/// Whether the side panel of the chat that shows is on `tab` already, with nothing inside that.
+pub fn is_in_panel(tab: Tab, cx: &App) -> bool {
+    let model = cx.model();
+    let Some(chat) = model.nav.read(cx).of_chat() else {
+        return false;
+    };
+    let frame = model.frame.read(cx);
+    let panel = frame.panel(chat, cx);
+    let slim = crate::panels::SidePanels::get(cx).is_some_and(|sides| sides.read(cx).slim);
+    let shows = if slim { frame.sheet } else { panel.open };
+    shows && panel.tab == tab && panel.at.is_none()
 }
 
 /// Opens the side panel of the chat that shows on one of its tabs, or on something inside that.

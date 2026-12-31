@@ -2,7 +2,7 @@
 //! waits. The window holds where it stands (updates/), whatever page shows.
 use super::{
     own::{Own, own},
-    parts::{alert, section, then},
+    parts::{alert, looks_again, section, shows, then},
 };
 use crate::{
     format::{self, Look, Millis},
@@ -11,7 +11,9 @@ use crate::{
     sidebar::brand,
     updates::{Channel, Phase, Status},
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window,
+};
 use std::time::Duration;
 
 /// How often it is looked whether replies still run while an update waits for them, which nothing
@@ -27,23 +29,15 @@ pub struct AppUpdates {
     /// It was asked to restart, and what was written and changed is being saved.
     restarting: bool,
     error: Option<SharedString>,
+    _looks: Option<Task<()>>,
 }
 
 impl AppUpdates {
-    pub(super) fn new(cx: &mut App) -> Entity<Self> {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         let status = own(cx).updates(cx);
         let card = Self::of(status, own(cx).replies_running(cx), cx);
-        card.update(cx, |_, cx| {
-            cx.spawn(async move |card, cx| {
-                loop {
-                    cx.background_executor().timer(AGAIN).await;
-                    let looked = card.update(cx, |card, cx| card.look_again(cx));
-                    if looked.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
+        card.update(cx, |card, cx| {
+            card._looks = Some(looks_again(AGAIN, Self::look_again, window, cx));
         });
         card
     }
@@ -52,7 +46,9 @@ impl AppUpdates {
     pub fn of(status: Entity<Status>, replies_running: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| {
             cx.observe(&status, |card, _, cx| {
-                card.look_again(cx);
+                if shows(cx) {
+                    card.look_again(cx);
+                }
                 cx.notify();
             })
             .detach();
@@ -63,6 +59,7 @@ impl AppUpdates {
                 busy: false,
                 restarting: false,
                 error: None,
+                _looks: None,
             }
         })
     }

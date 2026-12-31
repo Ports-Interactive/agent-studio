@@ -53,6 +53,8 @@ pub struct Comparison {
     syncs: [Sync; 2],
     /// Its reader looks closer at a picture, or from farther away, in each place.
     zoomed: [bool; 2],
+    /// They all show as small as they get, in each place.
+    smallest: [bool; 2],
     /// The viewer shows it, and its models' places in the chat stand empty.
     large: bool,
     /// The comparison in the chat has the keyboard, from a press on one of its panes or controls.
@@ -93,13 +95,16 @@ impl Comparison {
             }
             Pane::Image { image, views }
         });
-        let panes = panes.collect();
+        let panes: Vec<Pane> = panes.collect();
+        let has_no_model = !panes.iter().any(|pane| matches!(pane, Pane::Model(_)));
         Self {
             of: of.clone(),
             group,
             panes,
             syncs: Default::default(),
             zoomed: [false; 2],
+            // Photos are, as they fit: what only small pictures change is drawn again for those alone.
+            smallest: [has_no_model; 2],
             large: false,
             focus: cx.focus_handle(),
         }
@@ -225,11 +230,24 @@ impl Comparison {
         if self.syncs[place as usize].moved(pane, view.kind()) {
             self.follow(pane, place, view, cx);
         }
-        let zoomed = self.panes.iter().any(|pane| match pane {
-            Pane::Image { views, .. } => !views[place as usize].read(cx).is_fitted(),
-            Pane::Model(_) => false,
-        });
-        if std::mem::replace(&mut self.zoomed[place as usize], zoomed) != zoomed {
+        self.stands(place, cx);
+    }
+
+    /// Takes how large its pictures show, by which what can be done with them all is told.
+    fn stands(&mut self, place: Where, cx: &mut Context<Self>) {
+        let at = place as usize;
+        let views = || {
+            self.panes.iter().filter_map(|pane| match pane {
+                Pane::Image { views, .. } => Some(views[at].read(cx)),
+                Pane::Model(_) => None,
+            })
+        };
+        let zoomed = views().any(|view| !view.is_fitted());
+        // One that is not there yet gets no smaller either.
+        let is_smallest = |view: &Zoomable| !view.is_ready() || view.is_smallest();
+        let smallest = views().count() == self.panes.len() && views().all(is_smallest);
+        if (self.zoomed[at], self.smallest[at]) != (zoomed, smallest) {
+            (self.zoomed[at], self.smallest[at]) = (zoomed, smallest);
             cx.notify();
         }
     }
@@ -246,7 +264,9 @@ impl Comparison {
                 {
                     views[place as usize].update(cx, |view, cx| view.take(shared, cx));
                 }
+                self.stands(place, cx);
             }
+            Told::Laid => self.stands(place, cx),
             // A click on an image in the chat, or Enter, opens all of them large.
             Told::Opened => {
                 let (of, key) = (self.of.clone(), comparison_key(&self.group));
@@ -299,6 +319,11 @@ impl Comparison {
     pub fn is_whole(&self, place: Where) -> bool {
         let has_model = self.panes.iter().any(|pane| matches!(pane, Pane::Model(_)));
         !has_model && !self.zoomed[place as usize]
+    }
+
+    /// Whether none of its pictures gets any smaller. How far a model's camera goes nobody here knows.
+    pub fn is_smallest(&self, place: Where) -> bool {
+        self.smallest[place as usize]
     }
 
     pub fn reset(&mut self, place: Where, cx: &mut Context<Self>) {

@@ -344,7 +344,7 @@ pub fn around(
     page::around(left, chat, place, cx)
 }
 
-/// Has the workflow or run `place` is read, before its page shows.
+/// Has the workflow or run `place` is read, before its page shows. As `place` shows `Left::rests` lets go of the others.
 pub fn reads(
     left: &mut Left,
     chat: &Entity<ChatPage>,

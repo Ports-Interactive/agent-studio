@@ -346,8 +346,12 @@ impl LimitsView {
     }
 
     fn read_new(&mut self, cx: &mut Context<Self>) {
+        // As it shows again all are read.
+        if !shows("limits", cx) {
+            return;
+        }
         let ready = Self::can_be_read(cx);
-        if ready != std::mem::replace(&mut self.ready, ready) && shows("limits", cx) {
+        if ready != std::mem::replace(&mut self.ready, ready) {
             read_all(false, cx);
         }
     }

@@ -527,21 +527,9 @@ fn the_rail_has_what_leads_history_before_its_last_days(cx: &mut TestAppContext)
     let mut entries = testing::places("menu/", cx);
     entries.sort_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap());
     let entries: Vec<&str> = entries.iter().map(|(name, _)| &name[5..]).collect();
-    let snoozed = [
-        "Voice of the guide",
-        "Sound of the rain",
-        "Roadmap",
-        "Old idea",
-    ];
-    assert_eq!(entries[..4], snoozed);
-    let others = [
-        "Word list",
-        "Release notes",
-        "Used again",
-        "Maps",
-        "Old plan",
-    ];
-    assert_eq!(entries[4..], others);
+    // Each by the id of its chat, since two may have one name.
+    assert_eq!(entries[..4], ["voice", "rain", "roadmap", "idea"]);
+    assert_eq!(entries[4..], ["words", "notes", "used", "maps", "plan"]);
 }
 
 /// Three chats snoozed before the app started last, the last of them first.

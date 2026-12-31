@@ -48,8 +48,12 @@ pub fn window_keys(window: &Window) -> Option<El> {
         true => ("Restore window", "Restore"),
         false => ("Maximize window", "Maximize"),
     };
-    // Windows shows its snap layouts there.
-    let title = (!cfg!(windows)).then_some(title);
+    let maximize = match cfg!(windows) {
+        true => button("maximize", says, None, WindowControlArea::Max).may_be_nameless(
+            "Windows shows its snap layouts there, where another name would lie over them",
+        ),
+        false => button("maximize", says, Some(title), WindowControlArea::Max),
+    };
     Some(
         el("span.winkeys.real")
             .role("group")
@@ -60,10 +64,7 @@ pub fn window_keys(window: &Window) -> Option<El> {
                 Some("Minimize"),
                 WindowControlArea::Min,
             ))
-            .child(
-                button("maximize", says, title, WindowControlArea::Max)
-                    .may_be_nameless("Windows shows its snap layouts there"),
-            )
+            .child(maximize)
             .child(button(
                 "close",
                 "Close window",

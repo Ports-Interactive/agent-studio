@@ -65,10 +65,22 @@ pub struct Side {
     wants: Option<SharedString>,
     /// The step just added that has had the keyboard.
     began: Option<SharedString>,
-    deciding: waiting::Deciding,
+    deciding: Entity<waiting::Deciding>,
     editing: Option<notes::Editing>,
     scroll: ScrollHandle,
-    _hears: [Subscription; 2],
+    _hears: [Subscription; 3],
+}
+
+/// What stays of one that is let go of (`page/left.rs`): what is chosen and open, how far it is scrolled, a note that is
+/// being written, and an approval that is being answered.
+pub struct Kept {
+    deciding: Option<Entity<waiting::Deciding>>,
+    run: Option<SharedString>,
+    selected: Option<SharedString>,
+    open: HashSet<SharedString>,
+    back: usize,
+    editing: Option<notes::Editing>,
+    scroll: ScrollHandle,
 }
 
 /// A question another workflow asks for: its key, its name, and what it is filled in with at first.
@@ -92,29 +104,55 @@ fn asks_in(definition: &Definition) -> Asks {
 }
 
 impl Side {
-    pub fn new(id: &SharedString, cx: &mut App) -> Entity<Self> {
+    /// That of the workflow or run `id`, with what was `kept` of it.
+    pub fn new(id: &SharedString, kept: Option<Kept>, cx: &mut App) -> Entity<Self> {
         let flows = cx.model().flows.clone();
         let replies = replies(cx);
-        cx.new(|cx| Self {
-            id: id.clone(),
-            editor: None,
+        let kept = kept.unwrap_or_else(|| Kept {
+            deciding: None,
             run: None,
             selected: None,
             open: HashSet::new(),
-            held: Vec::new(),
             back: 0,
+            editing: None,
+            scroll: ScrollHandle::new(),
+        });
+        let deciding = kept.deciding;
+        let deciding = deciding.unwrap_or_else(|| cx.new(|_| waiting::Deciding::default()));
+        cx.new(|cx| Self {
+            id: id.clone(),
+            editor: None,
+            run: kept.run,
+            selected: kept.selected,
+            open: kept.open,
+            held: Vec::new(),
+            back: kept.back,
             asked: Vec::new(),
             log: None,
             wants: None,
             began: None,
-            deciding: waiting::Deciding::default(),
-            editing: None,
-            scroll: ScrollHandle::new(),
             _hears: [
                 cx.observe(&flows, |_, _, cx| cx.notify()),
                 cx.observe(&replies, |_, _, cx| cx.notify()),
+                cx.observe(&deciding, |_, _, cx| cx.notify()),
             ],
+            deciding,
+            editing: kept.editing,
+            scroll: kept.scroll,
         })
+    }
+
+    /// Lets go of it, with what stays of it.
+    pub fn leaves(&mut self) -> Kept {
+        Kept {
+            deciding: Some(self.deciding.clone()),
+            run: self.run.take(),
+            selected: self.selected.take(),
+            open: std::mem::take(&mut self.open),
+            back: self.back,
+            editing: self.editing.take(),
+            scroll: self.scroll.clone(),
+        }
     }
 
     pub fn id(&self) -> &SharedString {
@@ -485,7 +523,9 @@ fn step_tab(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         let (side, id) = (step.side.clone(), step.id.clone());
         let own = el("button.soft.small").key("try").disabled(trying);
         let own = own.child(icon("play", 12.)).child("Try it");
-        kit::asks(own, format!("try/{id}"), cx, move |_, cx| {
+        // A copy of a workflow has steps of the same ids.
+        let of = step.side.read(cx).id.clone();
+        kit::asks(own, format!("try/{of}/{id}"), cx, move |_, cx| {
             side.update(cx, |side, cx| side.try_step(&id, cx))
         })
     });

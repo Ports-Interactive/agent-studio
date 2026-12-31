@@ -417,7 +417,7 @@ impl List {
     }
 
     /// Whether they do something in it now, or did a moment ago.
-    fn is_used(&self, now: Instant) -> bool {
+    pub(super) fn is_used(&self, now: Instant) -> bool {
         self.is_held() || self.keeps.until.is_some_and(|until| now < until)
     }
 

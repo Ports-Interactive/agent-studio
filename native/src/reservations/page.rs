@@ -55,6 +55,9 @@ pub struct Kept {
     all: HashSet<List>,
     /// What is reserved or held now: once one of these ends, it joins the history.
     held: Vec<SharedString>,
+    /// Whether its page shows, and whether something ended since the history was read while it did not.
+    shown: bool,
+    is_old: bool,
     /// Its page shows with the first reading.
     first: Option<Awaited>,
 }
@@ -392,7 +395,10 @@ impl Kept {
         cx.observe(&standing, |this, standing, cx| {
             let held = held(&standing, cx);
             if held != this.held && !std::mem::replace(&mut this.held, held).is_empty() {
-                this.load(cx);
+                match this.shown {
+                    true => this.load(cx),
+                    false => this.is_old = true,
+                }
             }
             cx.notify();
         })
@@ -404,6 +410,8 @@ impl Kept {
             read_at: 0,
             all: HashSet::new(),
             held: held(&standing, cx),
+            shown: true,
+            is_old: false,
             first: Some(
                 cx.model()
                     .nav
@@ -415,9 +423,18 @@ impl Kept {
         this
     }
 
+    /// Its page shows, or shows no more. What ended meanwhile is read as it shows again.
+    pub fn shows(&mut self, shows: bool, cx: &mut Context<Self>) {
+        self.shown = shows;
+        if shows && self.is_old {
+            self.load(cx);
+        }
+    }
+
     /// Reads the history this computer kept.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.read_at = cx.now();
+        self.is_old = false;
         let client = cx.model().client.clone();
         let lines = client.call::<Vec<Box<RawValue>>>("pc_history", json!({}));
         let (nav, first) = (cx.model().nav.clone(), self.first.take());

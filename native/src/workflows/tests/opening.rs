@@ -406,6 +406,96 @@ fn what_is_gone_says_so(cx: &mut TestAppContext) {
     assert!(shown.reads("This workflow is gone."));
 }
 
+impl Shown<'_> {
+    /// The window goes to Now.
+    fn leaves(&mut self) {
+        self.cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(Place::Now, cx));
+        });
+        settle(self.cx);
+    }
+}
+
+#[gpui_kit::test]
+fn one_deleted_while_its_reader_was_elsewhere_is_gone(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    assert!(shown.has("flow-name"));
+    shown.leaves();
+    let id = shown.id("Ship a change").to_string();
+    let read = shown.store.read(&[id.clone()], &BTreeMap::new()).unwrap();
+    let revision = read["docs"][0]["revision"].as_u64().unwrap();
+    assert_eq!(shown.store.remove(&id, revision).unwrap()["ok"], true);
+    shown.cx.update(|_, cx| {
+        let flows = cx.model().flows.clone();
+        flows.update(cx, |flows, cx| flows.refresh(cx));
+    });
+    settle(shown.cx);
+    shown.go("Ship a change");
+    assert!(shown.reads("This workflow is gone."));
+    assert!(!shown.has("flow-name") && !shown.has("card/draft"));
+}
+
+/// Only what shows is followed. What its reader left of the others is found again all the same, and what they did
+/// there can still be undone, also over what another device did to it meanwhile.
+#[gpui_kit::test]
+fn a_workflow_out_of_sight_is_read_no_more_and_found_as_it_was_left(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    let ship = shown.id("Ship a change");
+    shown.click("card/check");
+    shown.write("name", "Look at it closely");
+    let title = |shown: &Shown| {
+        let ship = shown.definition("Ship a change");
+        let mut nodes = ship.graph.nodes.iter();
+        nodes.find(|node| node.id == "check").unwrap().title.clone()
+    };
+    assert_eq!(title(&shown), "Look at it closely");
+    shown.go("Check a change");
+    shown.leaves();
+    let reads = |shown: &Shown| {
+        let asked = shown.app.asked("workflow_store");
+        let asked = asked.iter().map(|asked| &asked["request"]);
+        asked.filter(|request| request["op"] == "read").count()
+    };
+    let before = reads(&shown);
+    shown.changes(&ship, |body| body["description"] = "From the phone.".into());
+    assert_eq!(reads(&shown), before, "nobody sees it");
+    shown.go("Ship a change");
+    assert!(reads(&shown) > before);
+    assert!(shown.has("name"), "the step that was chosen still is");
+    shown.click("The graph");
+    shown.keys("ctrl-z");
+    assert_ne!(title(&shown), "Look at it closely");
+    let ship = shown.definition("Ship a change");
+    assert_eq!(ship.description, "From the phone.");
+}
+
+/// Two workflows may have a step of one id, as a copy of one has: what is tried in the first holds nothing in the other.
+#[gpui_kit::test]
+fn a_try_holds_the_button_of_its_own_workflow_alone(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    shown.click("card/test");
+    let is_held = |shown: &mut Shown| {
+        let off = crate::testing::disabled(shown.cx);
+        off.iter().any(|line| line == "Button Try it")
+    };
+    assert!(shown.has("try") && !is_held(&mut shown));
+    let store = shown.store.clone();
+    shown.app.answers_in_time("workflow_store", move |asked| {
+        use futures::FutureExt as _;
+        match asked["request"]["op"] == "put" {
+            true => futures::future::pending().boxed(),
+            false => futures::future::ready(answer(&store, asked)).boxed(),
+        }
+    });
+    shown.click("try");
+    assert!(is_held(&mut shown));
+    shown.go("Check a change, running");
+    shown.click("back");
+    shown.click("card/test");
+    assert!(shown.has("try") && !is_held(&mut shown));
+}
+
 #[gpui_kit::test]
 fn a_new_workflow_is_asked_for_and_made_by_its_chat(cx: &mut TestAppContext) {
     let ready = |held: &mut Value| {

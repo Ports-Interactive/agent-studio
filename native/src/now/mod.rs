@@ -13,8 +13,8 @@ use crate::{
     frame,
     kit::{El, Tone, el, icon, item, menu_here, meter, scrolled_by, slides_but_for, switch, time},
     look::{HasLook, arranged::NowKind},
-    model::{Chat, HasModel, Place, Resources, resources::Split},
-    sidebar::{self, Standing},
+    model::{Chat, HasModel, Place, Reading, Resources, resources::Split},
+    sidebar::{self, LightState, Standing},
     ui::{draws, made_of},
     usage, work, workflows,
 };
@@ -61,6 +61,21 @@ pub struct Now {
 /// The page, as the window goes to it.
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Now::new(window, cx)).into()
+}
+
+/// The window goes to it again: the chats it shows more of than the lists hold are read before it shows.
+pub fn comes_back(page: &AnyView, cx: &mut App) {
+    if let Ok(now) = page.clone().downcast::<Now>() {
+        now.update(cx, Now::expects);
+    }
+}
+
+/// Whether some of those are on their way, where `page` is it.
+pub fn awaits(page: &AnyView, cx: &App) -> bool {
+    page.clone().downcast::<Now>().is_ok_and(|now| {
+        let mut held = now.read(cx).held.values();
+        held.any(|held| held.chat.read(cx).reading == Reading::Reading)
+    })
 }
 
 fn shows(cx: &App) -> bool {
@@ -112,10 +127,17 @@ impl Now {
             }
         };
         let rounds = usage::while_shown(shows, AGAIN, read, window, cx);
+        // Out of sight it holds no chat whole and follows none.
+        cx.observe(&model.nav, |now, _, cx| {
+            if !shows(cx) {
+                now.held.clear();
+            }
+        })
+        .detach();
         if cx.own().now.accounts {
             usage::read_all(false, cx);
         }
-        Self {
+        let mut now = Self {
             scroll: ScrollHandle::new(),
             held: HashMap::new(),
             needed: HashSet::new(),
@@ -123,6 +145,26 @@ impl Now {
             away: Vec::new(),
             places: HashMap::new(),
             _rounds: rounds,
+        };
+        now.expects(cx);
+        now
+    }
+
+    /// Has the chats read that the board shows more of than the lists hold: what they ask or do.
+    fn expects(&mut self, cx: &mut Context<Self>) {
+        for (_, id, light) in sidebar::standings(cx) {
+            if matches!(
+                light.state,
+                Some(
+                    LightState::Asks | LightState::Failed | LightState::CutOff | LightState::Works
+                )
+            ) {
+                let of = match light.state {
+                    Some(LightState::Asks) => id,
+                    _ => light.by.unwrap_or(id),
+                };
+                self.hold(&of, cx);
+            }
         }
     }
 

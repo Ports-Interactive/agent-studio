@@ -183,6 +183,58 @@ fn a_comparison_opens_from_one_of_its_pictures_and_moves_them_together(cx: &mut 
     );
 }
 
+/// What is larger than it is to begin with can still get smaller.
+#[gpui_kit::test]
+fn small_pictures_side_by_side_get_smaller(cx: &mut TestAppContext) {
+    let small = |index: u64, name: &str| {
+        let mut own = image(index, name);
+        (own["width"], own["height"]) = (64.into(), 32.into());
+        own
+    };
+    let mut compared = group("c", vec![small(0, "one.png"), small(1, "two.png")]);
+    compared["compare"] = true.into();
+    let answers = |staged: &Staged| {
+        staged.answers("read_tool_output_image", |_| Ok(picture(64, 32)));
+    };
+    let (_, _, cx) = show_with(vec![reply("only", "", vec![compared])], answers, cx);
+    let scale = |cx: &mut VisualTestContext| -> f64 {
+        cx.update(|_, cx| {
+            let comparison = shelf::all::<compare::Comparison>(cx).pop().unwrap();
+            match &comparison.read(cx).panes[0] {
+                compare::Pane::Image { views, .. } => views[0].read(cx).scale(),
+                compare::Pane::Model(_) => panic!("it holds images"),
+            }
+        })
+    };
+    let fits = scale(cx);
+    assert!(fits > 1., "{fits}");
+    click("compare-bar", "Smaller", cx);
+    assert!(scale(cx) < fits, "{} is {fits} still", scale(cx));
+}
+
+/// A file being saved holds the button of that file alone.
+#[gpui_kit::test]
+fn a_save_holds_the_button_of_its_own_file(cx: &mut TestAppContext) {
+    let document = |index: u64, name: &str| file(index, name, "text/markdown");
+    let files = group("a", vec![document(0, "one.md"), document(1, "two.md")]);
+    let messages = vec![reply("only", "<!-- files:a -->", vec![files])];
+    let (staged, _, cx) = show_with(messages, answer_files, cx);
+    click("document/", "/0", cx);
+    let is_held = |cx: &mut VisualTestContext| {
+        let off = crate::testing::disabled(cx);
+        off.iter().any(|line| line == "Button Save")
+    };
+    staged.holds("read_tool_output_file");
+    crate::testing::click("viewer/save", cx);
+    assert_eq!(name(cx), "one.md");
+    assert!(is_held(cx));
+    keys("right", cx);
+    assert_eq!(name(cx), "two.md");
+    assert!(!is_held(cx));
+    keys("left", cx);
+    assert!(is_held(cx), "it is not saved yet");
+}
+
 #[gpui_kit::test]
 fn images_sent_one_call_at_a_time_stand_in_one_gallery(cx: &mut TestAppContext) {
     let groups = ["a", "b", "c"].map(|id| {

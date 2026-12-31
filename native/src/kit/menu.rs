@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -198,6 +199,22 @@ struct Building {
     names: Vec<(SharedString, bool, bool)>,
     /// What each does, and whether the menu stays open as it does.
     acts: Vec<(Option<Act>, bool)>,
+    /// What each is known by, with how many others went by that before it.
+    known: HashMap<SharedString, usize>,
+}
+
+impl Building {
+    /// What the next entry is known by, which `name` is or is called: no two by the same, though an agent's accounts on
+    /// two computers have one name.
+    fn known_as(&mut self, name: &SharedString) -> SharedString {
+        let mut key = name.clone();
+        while let Some(before) = self.known.get_mut(&key) {
+            *before += 1;
+            key = format!("{name}/{before}").into();
+        }
+        self.known.insert(key.clone(), 0);
+        key
+    }
 }
 
 thread_local!(static BUILDING: RefCell<Option<Building>> = const { RefCell::new(None) });
@@ -315,18 +332,10 @@ impl Item {
 
 impl From<Item> for Child {
     fn from(item: Item) -> Self {
-        let mut key = format!("menu/{}", item.key.as_ref().unwrap_or(&item.name));
+        let mut key = item.key.as_ref().unwrap_or(&item.name).clone();
         let place = BUILDING.with_borrow_mut(|building| {
             let building = building.as_mut()?;
-            // Two may be called the same, as an agent's accounts on two computers are.
-            let before = building
-                .names
-                .iter()
-                .filter(|(name, ..)| item.key.is_none() && *name == item.name);
-            match before.count() {
-                0 => {}
-                before => key = format!("{key}/{before}"),
-            }
+            key = building.known_as(&key);
             let own = (item.name.clone(), !item.off, item.on == Some(true));
             building.names.push(own);
             building.acts.push((item.press.clone(), item.stays));
@@ -335,7 +344,7 @@ impl From<Item> for Child {
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
-        let own = own.key(SharedString::from(key));
+        let own = own.key(SharedString::from(format!("menu/{key}")));
         let own = item.class.iter().fold(own, |own, class| own.class(class));
         let own = match item.on {
             None => own.role("menuitem"),

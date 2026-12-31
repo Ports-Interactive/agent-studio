@@ -201,7 +201,16 @@ impl Element for Measured {
         window.record_debug_bounds(self.name.to_string(), bounds);
         #[cfg(not(any(test, feature = "pictures")))]
         let _ = bounds;
+        #[cfg(test)]
+        let is_noted = {
+            use agent_studio_markup::rules::begins;
+            begins(&self.name, 0, false, &[], bounds, window)
+        };
         self.child.paint(window, cx);
+        #[cfg(test)]
+        if is_noted {
+            agent_studio_markup::rules::ends(bounds, window);
+        }
     }
 }
 

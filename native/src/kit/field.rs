@@ -27,6 +27,20 @@ pub fn field(state: &Entity<InputState>, label: impl Into<SharedString>) -> El {
         .child(typed(state, label))
 }
 
+/// A name while it is changed, called `label`: the field has the place of its text and grows with that, so
+/// that it stands to the pixel where it stood, with all of it in sight, and its box is drawn around it. It has
+/// the letters of what it is in, or of the class it is given.
+pub fn renames(state: &Entity<InputState>, label: impl Into<SharedString>, cx: &App) -> El {
+    let focuses = state.clone();
+    el("div.renames")
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            focuses.focus_handle(cx).focus(window, cx);
+            window.prevent_default();
+        })
+        .child(el("span.room").child(state.read(cx).value()))
+        .child(el("div.types").child(typed(state, label)))
+}
+
 /// How high an area grows with what is written in it before that scrolls.
 const MOST: f32 = 320.;
 

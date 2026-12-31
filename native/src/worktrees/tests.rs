@@ -66,6 +66,16 @@ struct Opened<'a> {
 }
 
 fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
+    open_with(chats, json!({}), |staged| answers(staged, json!({})), cx)
+}
+
+/// The same on a device that keeps `device`, whose app `answers` so.
+fn open_with(
+    chats: Vec<Value>,
+    device: Value,
+    answers: impl FnOnce(&Staged),
+    cx: &mut TestAppContext,
+) -> Opened<'_> {
     let status = json!({ "installed": true, "auth": "ready" });
     let runs = chats
         .iter()
@@ -92,19 +102,20 @@ fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
             "recentLocations": [{ "computerId": "pc", "environmentId": "win", "path": STUDIO }],
         },
         "answers": { "live_runs": live },
+        "device": device,
         "conversations": chats,
         "accounts": { "statuses": { "c1": status } },
     });
     let staged = cx.update(|cx| {
         let staged = Model::stage(workspace, 0, cx);
         staged.answers("release_conversation", |_| Ok(Value::Null));
+        answers(&staged);
         cx.model()
             .next
             .clone()
             .update(cx, |next, cx| next.start(Start::default(), cx));
         staged
     });
-    answers(&staged, json!({}));
     let (_, cx) = stage(cx, |_, cx| {
         let over: Vec<AnyView> = {
             let over = cx.model().nav.read(cx).over();
@@ -957,6 +968,59 @@ fn a_mention_s_file_is_the_worktree_s() {
     };
     let moved = moved_mentions(&[mention], STUDIO, r"C:\data\read-1a2b3c");
     assert_eq!(moved[0].path, r"C:\data\read-1a2b3c\src\other.ts");
+}
+
+/// What the device keeps of the folder every chat here works in, once that was read.
+const LAST: &str = r#"{"pc/win/win/C:\\Projects\\studio":{"repository":true,"current":"develop","default":"main","branches":[{"name":"develop"},{"name":"main"}]}}"#;
+
+/// The place shown before stands until the branch is read, but only the first time ever.
+#[gpui_kit::test]
+fn a_branch_read_once_is_kept_for_the_next_start(cx: &mut TestAppContext) {
+    let held = |staged: &Staged| staged.holds("manage_repository");
+    let app = open_with(vec![chat("one", STUDIO, None, false)], json!({}), held, cx);
+    let one = Place::Chat("one".into());
+    let mut awaited = |place: &Place| app.cx.update(|_, cx| super::awaits(place, cx));
+    assert!(awaited(&one) && awaited(&Place::NewChat));
+    let mut read = repository();
+    read["current"] = "develop".into();
+    // The chat asks, and the new one.
+    for _ in 0..2 {
+        app.staged.release("manage_repository", Ok(read.clone()));
+    }
+    settle(app.cx);
+    let mut awaited = |place: &Place| app.cx.update(|_, cx| super::awaits(place, cx));
+    assert!(!awaited(&one) && !awaited(&Place::NewChat));
+    let last: Value = serde_json::from_str(LAST).unwrap();
+    let key = last.as_object().unwrap().keys().next().unwrap().clone();
+    let kept = app.cx.update(|_, cx| {
+        let device = cx.model().device.read(cx);
+        serde_json::from_str::<Value>(device.get(kept::KEPT).unwrap()).unwrap()
+    });
+    assert_eq!(kept[&key]["current"], "develop");
+}
+
+#[gpui_kit::test]
+fn a_branch_kept_shows_before_the_folder_is_read(cx: &mut TestAppContext) {
+    let held = |staged: &Staged| staged.holds("manage_repository");
+    let device = json!({ kept::KEPT: LAST });
+    let mut app = open_with(vec![chat("one", STUDIO, None, false)], device, held, cx);
+    let one = Place::Chat("one".into());
+    let awaited = app
+        .cx
+        .update(|_, cx| super::awaits(&one, cx) || super::awaits(&Place::NewChat, cx));
+    assert!(!awaited);
+    assert!(app.shows("start/branch"));
+    app.cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(one, cx));
+    });
+    settle(app.cx);
+    assert!(app.shows("branch"));
+    // One that cannot be read now shows as it was.
+    app.staged
+        .release("manage_repository", Err("The computer is offline.".into()));
+    settle(app.cx);
+    assert!(app.shows("branch"));
 }
 
 #[gpui_kit::test]

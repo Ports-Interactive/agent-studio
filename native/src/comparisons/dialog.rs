@@ -3,7 +3,7 @@
 use super::list;
 use crate::{
     format,
-    kit::{El, cancel, dialog, el, go},
+    kit::{El, Opens, cancel, dialog, el, go},
     model::{HasModel, folder_name, settings::Comparison},
 };
 use gpui_kit::{App, AppContext as _, Context, IntoElement, Render, SharedString, Window};
@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 /// What the dialog is called among what lies over the window.
 const DIALOG: &str = "comparison-dialog";
+/// How high the files of a run have room that are not read as it shows.
+const ROOM: f32 = 240.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Doing {
@@ -40,6 +42,7 @@ pub(super) struct ComparisonDialog {
     checking: bool,
     busy: bool,
     error: Option<SharedString>,
+    opens: Opens,
 }
 
 pub(super) fn open(doing: Doing, comparison: &Comparison, cx: &mut App) {
@@ -51,20 +54,22 @@ pub(super) fn open(doing: Doing, comparison: &Comparison, cx: &mut App) {
     let folder = comparison.location.as_ref().filter(|it| it.has_folder());
     let folder = folder.map_or("the folder", |folder| folder_name(&folder.path));
     let runs = comparison.runs.iter();
-    let dialog = ComparisonDialog {
-        doing,
-        comparison: comparison.id.clone(),
-        run: picked.and_then(|run| run.worktree).unwrap_or_default(),
-        folder: folder.to_owned().into(),
-        runs: runs.map(|run| run.conversation_id.clone()).collect(),
-        files: Vec::new(),
-        checking: doing == Doing::Apply,
-        busy: false,
-        error: None,
-    };
     let dialog = cx.new(|cx| {
-        if doing == Doing::Apply {
-            dialog.check(cx);
+        let mut dialog = ComparisonDialog {
+            doing,
+            comparison: comparison.id.clone(),
+            run: picked.and_then(|run| run.worktree).unwrap_or_default(),
+            folder: folder.to_owned().into(),
+            runs: runs.map(|run| run.conversation_id.clone()).collect(),
+            files: Vec::new(),
+            checking: doing == Doing::Apply,
+            busy: false,
+            error: None,
+            opens: Opens::new(cx, |dialog: &mut ComparisonDialog| &mut dialog.opens),
+        };
+        match doing {
+            Doing::Apply => dialog.check(cx),
+            Doing::Remove => dialog.opens.came(),
         }
         dialog
     });
@@ -94,6 +99,7 @@ impl ComparisonDialog {
             let changes = changes.await;
             let _ = dialog.update(cx, |dialog, cx| {
                 dialog.checking = false;
+                dialog.opens.came();
                 match changes {
                     Ok(files) => dialog.files = files,
                     Err(error) => dialog.error = Some(error.into()),
@@ -223,6 +229,8 @@ impl Render for ComparisonDialog {
                 let _ = own.update(cx, |dialog, cx| dialog.confirm(cx));
             });
         let whole = dialog(DIALOG, title)
+            .opens(&self.opens)
+            .with_room(ROOM)
             .busy(self.busy)
             .on_close(|_, cx| close(cx));
         let whole = if apply { whole } else { whole.size("small") };

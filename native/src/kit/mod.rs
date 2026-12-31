@@ -31,16 +31,18 @@ pub use agent_studio_markup::{
     leave_rooms, rooms_changed, scaled, standing, stands_as, svg, watch_rooms,
 };
 pub use asks::{asks, told};
-pub use dialog::{Dialog, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
+pub use dialog::{
+    Dialog, Opens, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure,
+};
 pub use drawings::{Sign, folder_icon, has_icon, icon, print, signed};
-pub use field::{area, field, typed, typed_area};
+pub use field::{area, field, renames, typed, typed_area};
 pub use grip::{grip, grip_held};
 pub use kept::{
     apart, fills, keeps, keeps_in, kept, kept_but_for, slides, slides_but_for, slides_in, sliding,
     sliding_but_for, tells_shown,
 };
 pub use marks::{
-    Tab, Tone, css, danger, dot, error, figure, ib, ib_of, in_sight, meter, nums, opt, soft,
+    Tab, Tone, css, danger, dot, error, figure, ib, ib_of, in_sight, meter, nums, opt, row, soft,
     state_dot, stepper, switch, tabs, tabs_marked, tabs_within, tone,
 };
 pub use menu::{Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};

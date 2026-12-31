@@ -436,6 +436,28 @@ fn the_edits_of_the_whole_chat_are_taken_back_together(cx: &mut TestAppContext) 
     assert_eq!(staged.asked("undo_files"), asked);
 }
 
+/// The dialog shows once it has what it is about, or a moment later in the size it stays.
+#[gpui_kit::test]
+fn the_files_come_with_the_dialog_or_into_its_room(cx: &mut TestAppContext) {
+    let staged = staged(edited(), cx);
+    staged.holds("undo_files");
+    let cx = stage_over(cx);
+    cx.update(|_, cx| undo_files(&chat(), None, cx));
+    assert!(place("comes", cx).is_some(), "nothing of it shows yet");
+    settle(cx);
+    assert!(place("comes", cx).is_none());
+    let late = place("undo-files", cx).expect("it shows without them");
+    let files = json!({ "files": ["a.rs"], "undone": false });
+    staged.release("undo_files", Ok(files.clone()));
+    settle(cx);
+    assert_eq!(place("undo-files", cx), Some(late));
+    keys("escape", cx);
+    // Read within that moment they are in it as it shows, and it is as high as they are.
+    staged.answers("undo_files", move |_| Ok(files.clone()));
+    open_undo(cx);
+    assert!(place("undo-files", cx).unwrap().size.height < late.size.height);
+}
+
 #[gpui_kit::test]
 fn a_check_can_be_left_but_not_files_being_restored(cx: &mut TestAppContext) {
     let staged = staged(edited(), cx);

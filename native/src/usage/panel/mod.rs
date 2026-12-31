@@ -8,7 +8,7 @@ mod limits;
 mod tests;
 mod tiles;
 
-pub use context::{Fill, Line, compact_at};
+pub use context::{Fill, Line, Typed, compact_at};
 pub use limits::limits;
 pub use tiles::{context as context_tile, limits as limits_tile};
 

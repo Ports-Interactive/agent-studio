@@ -2,6 +2,7 @@
 //! where that is not the repository's main one. Its menu puts the folder on another branch or a new one,
 //! and has the chat go on in a worktree of its own.
 use super::{
+    kept,
     repository::{self, Repository, Switched, worktree_name},
     switch::SwitchBranch,
 };
@@ -19,7 +20,9 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 /// A folder's repository, as it was after which message of which chat.
+#[derive(Default)]
 struct Known {
+    /// None before it was read, and one that is none where the folder lies in no repository or cannot be read.
     repository: Option<Repository>,
     /// What the folder was looked at for, and whether that is under way.
     after: Stamp,
@@ -64,19 +67,20 @@ impl Folders {
     /// Reads the repository of `folder` anew, for `after`.
     fn read(&mut self, folder: Location, after: Stamp, cx: &mut Context<Self>) {
         let key = SharedString::from(folder.key());
-        let known = self.0.entry(key.clone()).or_insert(Known {
-            repository: None,
-            after: Stamp::default(),
-            reads: false,
-        });
+        let known = self.0.entry(key.clone()).or_default();
         (known.after, known.reads) = (after, true);
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
         cx.spawn(async move |this, cx| {
-            // One that cannot be read shows no branch.
-            let read = asked.await.ok().filter(|read| read.repository);
+            let read = asked.await;
             let _ = this.update(cx, |folders, cx| {
+                if let Ok(read) = &read {
+                    kept::keep(&folder, read, cx);
+                }
                 if let Some(known) = folders.0.get_mut(&key) {
                     known.reads = false;
+                    // One that cannot be read shows as it was, and no branch where that is not known.
+                    let before = || known.repository.clone().unwrap_or_default();
+                    let read = Some(read.unwrap_or_else(|_| before()));
                     if known.repository != read {
                         known.repository = read;
                         cx.notify();
@@ -133,15 +137,35 @@ pub fn keep(environment: &str, id: &SharedString, kept: bool, cx: &mut App) {
 
 /// Looks at the folder of the chat that shows, once for each message and as its reply ends.
 fn look_at(row: &Row, cx: &mut App) -> Option<Repository> {
+    known_at(row, cx)?.filter(|known| known.repository)
+}
+
+/// The same, whether the folder lies in a repository or not: nothing for a chat without a folder, and nothing in that
+/// before it was read for the first time.
+fn known_at(row: &Row, cx: &mut App) -> Option<Option<Repository>> {
     let folder = folder(row)?;
     let after: Stamp = (row.id.clone(), row.messages, row.running().is_some());
     let own = folders(cx);
-    let known = own.read(cx).0.get(folder.key().as_str());
-    let repository = known.and_then(|known| known.repository.clone());
-    if known.is_none_or(|known| known.after != after && !known.reads) {
+    let key = SharedString::from(folder.key());
+    if !own.read(cx).0.contains_key(&key) {
+        let known = Known {
+            repository: kept::last(&key, cx),
+            ..Known::default()
+        };
+        own.update(cx, |folders, _| folders.0.insert(key.clone(), known));
+    }
+    let known = &own.read(cx).0[&key];
+    let repository = known.repository.clone();
+    if known.after != after && !known.reads {
         cx.defer(move |cx| own.update(cx, |folders, cx| folders.read(folder, after, cx)));
     }
-    repository
+    Some(repository)
+}
+
+/// Whether the branch of the chat `id` is read for the first time.
+pub(super) fn awaits(id: &str, cx: &mut App) -> bool {
+    let row = cx.model().workspace.read(cx).row(id).cloned();
+    row.is_some_and(|row| known_at(&row, cx) == Some(None))
 }
 
 /// The branch of the chat's head, and a press on it opens what can be done with it. Nothing on the
@@ -169,6 +193,7 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
     Some(
         el("button.branch-chip")
             .key("branch")
+            .may_move("It goes with the name it stands behind")
             .title(title)
             .child(icon(if apart { "folder-git-2" } else { "git-branch" }, 13.))
             .child(el("span").child(branch))

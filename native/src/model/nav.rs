@@ -3,6 +3,7 @@
 use crate::look::{self, arranged::Row};
 use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, EventEmitter, SharedString};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// What the window's main part shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -197,6 +198,10 @@ pub struct Nav {
     went: u64,
     awaited: usize,
 }
+
+/// How long at most what was there stands while the next place, or a dialog, waits for what it shows first. What takes
+/// longer comes with what says that it loads.
+pub const STANDS: Duration = Duration::from_millis(250);
 
 /// Something the place that is gone to asked for and shows from the first (`Nav::awaits_first`).
 pub struct Awaited(u64);

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 /// A branch a new chat can start from.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Branch {
     pub name: SharedString,
     /// The remote that has it, when the repository has no branch of its own by that name.
@@ -25,7 +25,7 @@ pub struct Branch {
 }
 
 /// A folder's repository, its branches the most recently committed first.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Repository {
     /// Whether a chat can start from a branch or a worktree here.
     #[serde(default)]
@@ -47,7 +47,7 @@ pub struct Repository {
 }
 
 /// What a chat's worktree is called stands between the two, which makes the folder the chat works in.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Apart {
     pub before: String,
     pub after: String,

@@ -11,10 +11,10 @@ use crate::{
     model::{ActivityStatus, Chat, FilePatch, HasModel, Location, Message, ReplyTold, Row},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
@@ -24,7 +24,11 @@ const CHECKS_RUN: Duration = Duration::from_secs(12);
 const SHOWN: Duration = Duration::from_secs(45);
 const BESIDE: Duration = Duration::from_secs(180);
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq)]
+/// What this device keeps of them for its next start, by their chats: without that they came once GitHub had answered,
+/// a second or two after the chat showed.
+pub const KEPT: &str = "agent-studio.pull-requests";
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum State {
     #[default]
@@ -59,7 +63,7 @@ impl State {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Standing {
     Passed,
@@ -69,7 +73,7 @@ pub enum Standing {
     Skipped,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Check {
     pub name: SharedString,
     pub standing: Standing,
@@ -93,13 +97,13 @@ impl Check {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Commit {
     pub id: SharedString,
     pub title: SharedString,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Note {
     pub by: SharedString,
     pub text: SharedString,
@@ -107,7 +111,7 @@ pub struct Note {
 }
 
 /// A pull request.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Pull {
     pub url: SharedString,
@@ -222,6 +226,32 @@ struct Known {
     trouble: Option<SharedString>,
     read: bool,
     reading: Option<Task<()>>,
+    /// The chat showed already as they were told for the first time ever.
+    late: bool,
+}
+
+/// What is kept of a chat's between two starts: what its lists show of them.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+struct Last {
+    #[serde(default)]
+    branch: Option<SharedString>,
+    #[serde(default)]
+    pulls: Vec<Pull>,
+}
+
+impl Last {
+    fn of(known: &Known) -> Self {
+        let pulls = known.pulls.iter().map(|pull| Pull {
+            body: SharedString::default(),
+            commits: Vec::new(),
+            notes: Vec::new(),
+            ..Pull::clone(pull)
+        });
+        Self {
+            branch: known.branch.clone(),
+            pulls: pulls.collect(),
+        }
+    }
 }
 
 /// How a pull request's commits come onto the branch it is for.
@@ -250,6 +280,7 @@ impl How {
 
 pub struct Pulls {
     chats: HashMap<SharedString, Known>,
+    kept: BTreeMap<SharedString, Last>,
     files: HashMap<SharedString, Result<Rc<Vec<Changed>>, SharedString>>,
     asked: HashSet<SharedString>,
     /// Those something is done to now.
@@ -348,6 +379,11 @@ impl Pulls {
             cx.observe(&model.nav, |own, nav, cx| {
                 let shown = nav.read(cx).of_chat().cloned();
                 if own.shown != shown {
+                    // They have their place as one comes back.
+                    if let Some(known) = own.shown.as_ref().and_then(|own_| own.chats.get_mut(own_))
+                    {
+                        known.late = false;
+                    }
                     own.shown = shown;
                     own.look(cx);
                 }
@@ -370,6 +406,7 @@ impl Pulls {
             .detach();
             Self {
                 chats: HashMap::new(),
+                kept: model.device.read(cx).read(KEPT).unwrap_or_default(),
                 files: HashMap::new(),
                 asked: HashSet::new(),
                 busy: HashSet::new(),
@@ -399,6 +436,12 @@ impl Pulls {
 
     pub fn of_chat(&self, chat: &str) -> &[Rc<Pull>] {
         self.chats.get(chat).map_or(&[], |known| &known.pulls)
+    }
+
+    /// Whether those of the chat came after it showed, for the first time ever: they stand below what shows until one
+    /// comes back, and move none of it.
+    pub fn came_late(&self, chat: &str) -> bool {
+        self.chats.get(chat).is_some_and(|known| known.late)
     }
 
     pub fn pull(&self, chat: &str, url: &str) -> Option<&Rc<Pull>> {
@@ -468,7 +511,15 @@ impl Pulls {
         let Some((host, location)) = place(chat, cx) else {
             return;
         };
-        let known = self.chats.entry(chat.clone()).or_default();
+        let kept = &self.kept;
+        let known = self.chats.entry(chat.clone()).or_insert_with(|| {
+            let last = kept.get(chat).cloned().unwrap_or_default();
+            Known {
+                branch: last.branch,
+                pulls: last.pulls.into_iter().map(Rc::new).collect(),
+                ..Known::default()
+            }
+        });
         // Another computer is asked through the relay: once by itself, and then for whoever looks.
         if known.reading.is_some() || quiet && known.read && host != Host::Here {
             return;
@@ -506,7 +557,8 @@ impl Pulls {
     ) {
         let known = self.chats.entry(chat.clone()).or_default();
         known.reading = None;
-        known.read = true;
+        let is_first = !std::mem::replace(&mut known.read, true) && known.pulls.is_empty();
+        let shows = cx.model().nav.read(cx).on_screen().of_chat() == Some(chat);
         let Ok(listed) = answer else {
             // What was read before stays, and an app that does not know the question says nothing.
             return;
@@ -530,6 +582,7 @@ impl Pulls {
                     self.asked.remove(&pull.url);
                 }
             }
+            known.late = is_first && shows;
             known.pulls = listed.pulls.into_iter().map(Rc::new).collect();
         }
         known.trouble = listed.trouble;
@@ -544,7 +597,26 @@ impl Pulls {
                 let _ = own.update(cx, |own, cx| own.again(cx));
             });
         }
+        self.keep(chat, cx);
         cx.notify();
+    }
+
+    /// Keeps those of `chat` for the next start.
+    fn keep(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
+        let Some(last) = self.chats.get(chat).map(Last::of) else {
+            return;
+        };
+        if *self.kept.get(chat).unwrap_or(&Last::default()) == last {
+            return;
+        }
+        let model = cx.model().clone();
+        let workspace = model.workspace.read(cx);
+        self.kept.retain(|chat, _| workspace.row(chat).is_some());
+        self.kept.insert(chat.clone(), last);
+        let kept = &self.kept;
+        model
+            .device
+            .update(cx, |device, cx| device.write(KEPT, kept, cx));
     }
 
     /// What `url` changes, file by file, read as it is first asked for.

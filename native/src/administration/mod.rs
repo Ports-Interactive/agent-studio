@@ -10,12 +10,11 @@ mod tests;
 
 use crate::{
     format, kit,
-    model::{HasModel, Place},
+    model::{Awaited, HasModel, Place},
     settings::{looks_again, shows},
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, SharedString, Task, Window,
-    base::input::InputState,
+    App, AppContext as _, Context, Entity, SharedString, Task, Window, base::input::InputState,
 };
 use relay::{Access, Change, Changed, Failure, Role, Workspace};
 use std::time::Duration;
@@ -27,12 +26,10 @@ const NAME: &str = "workspace-administration";
 /// The workspace a relay begins with, whose key its own configuration holds.
 const OWNER: &str = "owner";
 
-/// The card of the relay's private workspaces for the settings page, or none where this computer's
-/// workspace is no administrator's. Call it as the page is drawn: it lives for as long as it is asked
-/// for, and forgets everything after.
-pub fn card(window: &mut Window, cx: &mut App) -> Option<AnyView> {
-    let card = window.use_keyed_state("administration", cx, Administration::new);
-    card.read(cx).shows().then(|| card.into())
+/// The card of the relay's private workspaces for the settings page, which holds it and shows it only where it `shows`:
+/// this computer's workspace is its administrator's. A new key is forgotten as the dialog that shows it closes.
+pub fn card(window: &mut Window, cx: &mut App) -> Entity<Administration> {
+    cx.new(|cx| Administration::new(window, cx))
 }
 
 /// Where the administrator is in the dialog.
@@ -53,8 +50,10 @@ struct Issued {
     key: SharedString,
 }
 
-struct Administration {
+pub struct Administration {
     access: Option<Access>,
+    /// What the page waits for before it shows.
+    first: Option<Awaited>,
     /// The relay confirmed the access with its last answer.
     verified: bool,
     refreshing: bool,
@@ -105,6 +104,7 @@ impl Administration {
         let link = model.link.read(cx);
         let mut this = Self {
             access: None,
+            first: None,
             verified: false,
             refreshing: false,
             warning: None,
@@ -125,6 +125,9 @@ impl Administration {
             _refreshes: refreshes,
         };
         this.refresh(cx);
+        if this.refreshing {
+            this.first = Some(model.nav.update(cx, |nav, _| nav.awaits_first()));
+        }
         this
     }
 
@@ -133,7 +136,8 @@ impl Administration {
         access.is_some_and(|access| access.role == Role::Admin)
     }
 
-    fn shows(&self) -> bool {
+    /// Whether there is anything to show.
+    pub fn shows(&self) -> bool {
         self.paired && (self.is_admin() || self.feedback.is_some())
     }
 
@@ -203,6 +207,10 @@ impl Administration {
         cx.spawn(async move |this, cx| {
             let access = access.await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(first) = this.first.take() {
+                    let nav = cx.model().nav.clone();
+                    nav.update(cx, |nav, cx| nav.arrived(first, cx));
+                }
                 if asked == (this.lifetime, this.revision) {
                     this.refreshing = false;
                     this.take(access, cx);

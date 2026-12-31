@@ -4,7 +4,7 @@
 use super::{acts, rewinds::Marked};
 use crate::{
     client::Host,
-    kit::{self, El, cancel, dialog, el, error, go, many, nums},
+    kit::{self, El, Opens, cancel, dialog, el, error, go, many, nums},
     model::{HasModel, Message},
     work::changes::{Undone, path_key},
 };
@@ -17,6 +17,8 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
 const NAME: &str = "undo-files";
+/// How high the files have room that are not known as it shows.
+const ROOM: f32 = 240.;
 
 /// What the computer answered (`Preview` in the core's undo.rs).
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -86,6 +88,7 @@ struct UndoDialog {
     busy: bool,
     error: Option<SharedString>,
     first: FocusHandle,
+    opens: Opens,
     _checks: Option<Task<()>>,
 }
 
@@ -119,6 +122,7 @@ pub fn open(chat: &SharedString, run: SharedString, whole: bool, cx: &mut App) {
             busy: false,
             error: None,
             first: cx.focus_handle().tab_stop(true),
+            opens: Opens::new(cx, |dialog| &mut dialog.opens),
             _checks: None,
         };
         dialog.check(cx);
@@ -303,6 +307,7 @@ impl UndoDialog {
             let marked = marked.await;
             let _ = dialog.update(cx, |dialog, cx| {
                 dialog.checking = false;
+                dialog.opens.came();
                 dialog.error = match found {
                     Ok(found) => {
                         dialog.take(found);
@@ -470,6 +475,8 @@ impl Render for UndoDialog {
         let note = "What commands did is not undone.";
         let close = |_: &mut Window, cx: &mut App| super::close(NAME, cx);
         dialog(NAME, "Undo edits")
+            .opens(&self.opens)
+            .with_room(ROOM)
             .busy(busy)
             .first(&self.first)
             .on_close(close)

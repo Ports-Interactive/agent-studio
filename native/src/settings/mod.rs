@@ -31,7 +31,8 @@ pub use parts::{looks_again, shows};
 pub use played::Played;
 
 use crate::{
-    administration, connections, frame,
+    administration::{self, Administration},
+    connections, frame,
     kit::{Child, El, el, icon, scrolled_by, standing, typed},
     model::HasModel,
     palette::{SETTINGS, single},
@@ -58,6 +59,8 @@ pub struct Settings {
     find: Entity<InputState>,
     /// The pages that were shown, each with how far it is scrolled.
     pages: HashMap<&'static str, (Vec<Part>, ScrollHandle)>,
+    /// The card of the relay's private workspaces, once the page it is on was shown.
+    administration: Option<Entity<Administration>>,
 }
 
 /// The page, as the window goes to it.
@@ -147,6 +150,7 @@ impl Settings {
         let mut page = Self {
             find,
             pages: HashMap::new(),
+            administration: None,
         };
         // What it shows first asks for that at once.
         page.page(window, cx);
@@ -162,6 +166,11 @@ impl Settings {
     /// The page that shows, made as it does for the first time.
     fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<Part>, ScrollHandle) {
         let now = Self::now(cx);
+        if now == "data" && self.administration.is_none() {
+            let card = administration::card(window, cx);
+            cx.observe(&card, |_, _, cx| cx.notify()).detach();
+            self.administration = Some(card);
+        }
         let made = self
             .pages
             .entry(now)
@@ -210,10 +219,9 @@ impl Render for Settings {
         draws("settings");
         let now = Self::now(cx);
         let (mut parts, scroll) = self.page(window, cx);
-        if now == "data"
-            && let Some(card) = administration::card(window, cx)
-        {
-            parts.push(("administration", card));
+        let card = self.administration.as_ref();
+        if let Some(card) = card.filter(|card| now == "data" && card.read(cx).shows()) {
+            parts.push(("administration", card.clone().into()));
         }
         // Beside the list of pages, or under it on a phone.
         let phone = frame::Fit::of(window).phone();

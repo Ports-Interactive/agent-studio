@@ -270,6 +270,7 @@ impl Render for ImportDialog {
         let finds = self.finds(window, cx);
         let search = self.query(window, cx).focus_handle(cx);
         let shell = dialog(NAME, "Bring chats in")
+            .opens(&self.opens)
             .first(&search)
             .busy(self.progress.is_some())
             .on_close(|_, cx| close(NAME, cx))

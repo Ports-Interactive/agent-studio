@@ -2,10 +2,14 @@
 mod drawn;
 
 use super::{Entry, FolderAsk, Listing, NAME, Place, paths};
-use crate::model::{HasModel, Location, settings::Environment};
+use crate::{
+    kit::Opens,
+    model::{HasModel, Location, settings::Environment},
+};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ListAlignment,
-    ListState, ScrollHandle, SharedString, Task, Window, base::input::InputState, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent,
+    ListAlignment, ListState, ScrollHandle, SharedString, Task, Window, base::input::InputState,
+    px,
 };
 use serde_json::json;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
@@ -14,6 +18,13 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 const HIDDEN: &str = "studio-folder-browser-hidden";
 /// How much more of a long list than shows is laid out.
 const OVERDRAW: f32 = 200.;
+
+/// The folders as they were listed last in this window, by their environment and the path that was asked for: they show
+/// at once as one opens them again, and are read anew meanwhile.
+#[derive(Default)]
+struct Listed(HashMap<(SharedString, SharedString), Listing>);
+
+impl Global for Listed {}
 
 /// A row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +52,8 @@ pub struct FolderDialog {
     /// Where one goes to most, by environment.
     places: HashMap<SharedString, Vec<Place>>,
     loading: Option<Task<()>>,
+    /// The folder that shows is read again.
+    reading: Option<Task<()>>,
     saving: Option<Task<()>>,
     error: Option<SharedString>,
     hidden: bool,
@@ -51,6 +64,7 @@ pub struct FolderDialog {
     list: FocusHandle,
     /// The line the keyboard is at.
     at: usize,
+    opens: Opens,
 }
 
 fn close(cx: &mut App) {
@@ -93,6 +107,7 @@ impl FolderDialog {
             listing: None,
             places: HashMap::new(),
             loading: None,
+            reading: None,
             saving: None,
             error: None,
             hidden,
@@ -102,9 +117,11 @@ impl FolderDialog {
             rows: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             list: cx.focus_handle(),
             at: 0,
+            opens: Opens::new(cx, |own: &mut Self| &mut own.opens),
         };
-        if !this.environment.is_empty() {
-            this.load(start, window, cx);
+        match this.environment.is_empty() {
+            true => this.opens.came(),
+            false => this.load(start, window, cx),
         }
         this.relist();
         this
@@ -146,14 +163,48 @@ impl FolderDialog {
             "list_folders",
             json!({ "environmentId": environment, "path": path }),
         );
-        self.go(path);
+        let of = (environment, path.clone());
         self.error = None;
+        let known = cx.try_global::<Listed>();
+        let known = known.and_then(|listed| listed.0.get(&of).cloned());
+        let shows = known.is_some();
+        match known {
+            Some(known) => self.loaded(Ok(known), window, cx),
+            None => self.go(path),
+        }
         // One opened after it takes its place.
-        self.loading = Some(cx.spawn_in(window, async move |this, cx| {
+        let reading = cx.spawn_in(window, async move |this, cx| {
             let found = asked.await;
-            let _ = this.update_in(cx, |this, window, cx| this.loaded(found, window, cx));
-        }));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Ok(found) = &found {
+                    let listed = &mut cx.default_global::<Listed>().0;
+                    listed.insert(of, found.clone());
+                }
+                match found {
+                    // What was typed since, and the line the keyboard is at, stay.
+                    Ok(found) if shows => this.anew(found, cx),
+                    found => this.loaded(found, window, cx),
+                }
+            });
+        });
+        match shows {
+            true => self.reading = Some(reading),
+            false => self.loading = Some(reading),
+        }
         self.relist();
+        cx.notify();
+    }
+
+    /// The folder that shows was read again.
+    fn anew(&mut self, found: Listing, cx: &mut Context<Self>) {
+        self.reading = None;
+        if self.listing.as_ref() == Some(&found) {
+            return;
+        }
+        let at = self.at;
+        self.listing = Some(found);
+        self.relist();
+        self.at = at.min(self.lines.len().saturating_sub(1));
         cx.notify();
     }
 
@@ -169,7 +220,8 @@ impl FolderDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.loading = None;
+        (self.loading, self.reading) = (None, None);
+        self.opens.came();
         match found {
             Ok(listing) => {
                 self.go(listing.path.clone());

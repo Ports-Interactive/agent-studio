@@ -1,8 +1,11 @@
 //! The small controls: buttons with an icon, bars, tabs, switches and what stands beside them.
 use super::{Child, El, Press, el, icon, minus, sideways_by};
 use crate::ui;
-use gpui_kit::{App, Bounds, Hsla, Pixels, Rgba, ScrollHandle, SharedString, Window, px};
-use std::{cell::Cell, rc::Rc};
+use gpui_kit::{
+    App, Bounds, Global, Hsla, Pixels, Point, Rgba, ScrollHandle, SharedString, Window, WindowId,
+    px,
+};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 /// A color as the sheets write one.
 pub fn css(color: Hsla) -> String {
@@ -142,11 +145,32 @@ pub fn tabs_marked<T: Clone + PartialEq + 'static>(
     row_of(label, value, list, choose, None)
 }
 
+/// A row that scrolls sideways: what it is called among the elements, and whose it is where one stands for several, as
+/// that of the side panel does for each chat.
+pub struct RowId {
+    id: &'static str,
+    of: SharedString,
+}
+
+impl From<&'static str> for RowId {
+    fn from(id: &'static str) -> Self {
+        Self {
+            id,
+            of: SharedString::default(),
+        }
+    }
+}
+
+/// The row `id` of what `of` names, which finds its own as it was left.
+pub fn row(id: &'static str, of: impl Into<SharedString>) -> RowId {
+    RowId { id, of: of.into() }
+}
+
 /// As `tabs_marked`, in a head that can have too little room for them: they scroll sideways then. The one
 /// chosen comes into view as it is chosen, and as it lies elsewhere among them or the head leaves them more or
-/// less room. Where its reader scrolls them otherwise they stay.
+/// less room. Where its reader scrolls them otherwise they stay, also while they are elsewhere.
 pub fn tabs_within<T: Clone + PartialEq + 'static>(
-    id: &'static str,
+    row: impl Into<RowId>,
     label: &'static str,
     value: &T,
     list: Vec<Tab<T>>,
@@ -155,16 +179,18 @@ pub fn tabs_within<T: Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> El {
     let at = list.iter().position(|own| own.of == *value);
-    let (handle, shows) = in_sight(id, at, window, cx);
+    let row = row.into();
+    let id = row.id;
+    let (handle, shows) = in_sight(row, at, window, cx);
     let own = row_of(label, value, list, choose, Some(Box::new(shows))).key(id);
     sideways_by(id, &handle, own, window, cx)
 }
 
-/// What scrolls the row `id` sideways, and what the one of it at `at`, which is to be seen, tells of where it lies: it
+/// What scrolls the row `row` sideways, and what the one of it at `at`, which is to be seen, tells of where it lies: it
 /// comes into view as another is that one, and as it lies elsewhere in the row or that has more or less room. Where
 /// its reader scrolls the row otherwise it stays.
 pub fn in_sight(
-    id: &'static str,
+    row: impl Into<RowId>,
     at: Option<usize>,
     window: &mut Window,
     cx: &mut App,
@@ -172,8 +198,10 @@ pub fn in_sight(
     ScrollHandle,
     impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) {
-    let kept = window.use_keyed_state(id, cx, |_, _| Shown::default());
-    let Shown { row, last } = kept.read(cx).clone();
+    let RowId { id, of } = row.into();
+    let key = (window.window_handle().window_id(), id);
+    let kept = cx.default_global::<Rows>().0.entry(key).or_default();
+    let (row, last) = kept.shows(of);
     let handle = row.clone();
     let shows = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
         // Where the row lies is known before what is in it, and how far that is scrolled, which is drawn by
@@ -194,11 +222,37 @@ pub fn in_sight(
     (handle, shows)
 }
 
-/// What a row of tabs is scrolled by, and the one that came into view last.
-#[derive(Clone, Default)]
-struct Shown {
+/// The rows of each window, whether they show or not.
+#[derive(Default)]
+struct Rows(HashMap<(WindowId, &'static str), Kept>);
+
+impl Global for Rows {}
+
+/// What a row of tabs is scrolled by, and the one that came into view last. One that stands for several has the same
+/// for all of them: that it is longer than its room is known as another's shows for the first time, whose scrollbar is
+/// there at once and not with a frame of its own.
+#[derive(Default)]
+struct Kept {
     row: ScrollHandle,
     last: Rc<Cell<Option<Came>>>,
+    of: Option<SharedString>,
+    /// How far those of the others were scrolled as they were left, and which of them came into view last.
+    left: HashMap<SharedString, (Point<Pixels>, Option<Came>)>,
+}
+
+impl Kept {
+    /// The row of what `of` names, as it was left.
+    fn shows(&mut self, of: SharedString) -> (ScrollHandle, Rc<Cell<Option<Came>>>) {
+        if self.of.as_ref() != Some(&of) {
+            let (offset, last) = self.left.remove(&of).unwrap_or_default();
+            if let Some(was) = self.of.replace(of) {
+                self.left.insert(was, (self.row.offset(), self.last.get()));
+            }
+            self.row.set_offset(offset);
+            self.last.set(last);
+        }
+        (self.row.clone(), self.last.clone())
+    }
 }
 
 /// Which tab came into view, where it began in the row, how wide it was and how wide the row.
@@ -288,6 +342,7 @@ pub fn stepper(
     ) -> El {
         el("button")
             .key(SharedString::from(format!("{label}/{says}")))
+            .title(says.to_owned())
             .says(format!("{says}, {label}"))
             .child(icon(glyph, 13.))
             .disabled(act.is_none())

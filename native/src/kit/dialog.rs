@@ -3,16 +3,61 @@
 //! a press beside it, and is back where it was then.
 use super::{Child, El, el, ib, scrolled};
 use crate::{
-    model::HasModel,
+    model::{HasModel, STANDS},
     ui::{self, Standing},
     web,
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle, HitboxBehavior,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Render, SharedString, Styled as _, Window, canvas,
+    Render, SharedString, Styled as _, Task, Window, canvas,
 };
 use std::{cell::Cell, rc::Rc};
+
+/// What a dialog opens with, while that is on its way: the window is dimmed from the press on, and the dialog shows
+/// once it `came`, or without it after a moment.
+pub struct Opens {
+    stands: Opening,
+    _late: Task<()>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Opening {
+    /// Nothing of it is awaited.
+    #[default]
+    Whole,
+    Waits,
+    Came,
+    /// It shows without what it waited for.
+    Late,
+}
+
+impl Opens {
+    /// For the view that is being made, which has it as `own`.
+    pub fn new<T: 'static>(cx: &mut Context<T>, own: fn(&mut T) -> &mut Self) -> Self {
+        let late = cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(STANDS).await;
+            let _ = view.update(cx, |view, cx| {
+                let opens = own(view);
+                if opens.stands == Opening::Waits {
+                    opens.stands = Opening::Late;
+                    cx.notify();
+                }
+            });
+        });
+        Self {
+            stands: Opening::Waits,
+            _late: late,
+        }
+    }
+
+    /// It is there, or why it will not be.
+    pub fn came(&mut self) {
+        if self.stands == Opening::Waits {
+            self.stands = Opening::Came;
+        }
+    }
+}
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -68,6 +113,8 @@ pub struct Dialog {
     /// It has no button to close it, nor does a press beside it.
     quiet: bool,
     busy: bool,
+    opening: Opening,
+    room: Option<f32>,
     first: Option<FocusHandle>,
     close: Option<Act>,
     head: Vec<Child>,
@@ -85,6 +132,8 @@ pub fn dialog(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Dialo
         back: None,
         quiet: false,
         busy: false,
+        opening: Opening::default(),
+        room: None,
         first: None,
         close: None,
         head: Vec::new(),
@@ -115,6 +164,19 @@ impl Dialog {
     /// Nothing closes it while it works.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
+        self
+    }
+
+    /// It shows as `opens` says.
+    pub fn opens(mut self, opens: &Opens) -> Self {
+        self.opening = opens.stands;
+        self
+    }
+
+    /// It is as high as this holds from the first, where it shows before what it opens with is there and that may be of
+    /// any length.
+    pub fn with_room(mut self, room: f32) -> Self {
+        self.room = Some(room);
         self
     }
 
@@ -183,6 +245,10 @@ impl Dialog {
             }));
         let scroll = SharedString::from(format!("{}/scroll", ui::name_of(&self.id)));
         let body = el("div.d-body.scroll").children(self.body);
+        let body = match self.room.filter(|_| self.opening == Opening::Late) {
+            Some(room) => body.style(format!("flex:0 1 {room}px")),
+            None => body,
+        };
         let body = scrolled(scroll, body, window, cx);
         let foot = (!self.foot.is_empty()).then(|| el("footer.d-foot").children(self.foot));
         let panel = el("section.dialog");
@@ -194,6 +260,12 @@ impl Dialog {
             Some(class) => panel.class(class),
             None => panel,
         };
+        // It has the keyboard already, so that Escape closes it and what is typed meanwhile is written.
+        let panel = match self.opening {
+            Opening::Waits => panel.class("comes"),
+            Opening::Came | Opening::Late => panel.class("came"),
+            Opening::Whole => panel,
+        };
         let panel = holds_tab(panel, &focus, cx)
             .key(self.id.clone())
             .role("dialog")
@@ -201,6 +273,8 @@ impl Dialog {
             .track_focus(&focus)
             .on_key_down(keys)
             .lies(move |bounds, _, _| own.set(bounds))
+            // A test sees by it that nobody sees the dialog yet.
+            .children((cfg!(test) && self.opening == Opening::Waits).then(|| el("i").key("comes")))
             .child(header)
             .child(body)
             .children(foot);

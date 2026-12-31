@@ -224,6 +224,52 @@ fn without_gh_one_line_says_so(cx: &mut TestAppContext) {
     desk.is_told("why there are none");
 }
 
+/// Told for the first time ever after their chat showed, they stand under what shows until one comes back. The next
+/// start has them from the first frame.
+#[gpui_kit::test]
+fn those_told_late_move_nothing_and_are_kept(cx: &mut TestAppContext) {
+    let plan = json!({ "plan": { "revision": 1, "steps": [{ "id": "1", "title": "Draw it", "status": "pending" }] } });
+    let chats = || vec![chat("first", "First", json!([reply("one", plan.clone())]))];
+    let nothing = || -> Rc<Main> { Rc::new(|_, _, _| Vec::new()) };
+    let held = |staged: &Staged| staged.holds("manage_pulls");
+    let mut desk = open_with(workspace(chats(), json!({})), "first", held, nothing(), cx);
+    let at = |text: &str, desk: &mut Desk<'_>| {
+        let drawn = desk.cx.update(|window, _| window.drawn_texts());
+        let found = drawn.into_iter().find(|(own, _)| own.contains(text));
+        found.map(|(_, at)| at)
+    };
+    let before = at("Plan", &mut desk).expect("the plan");
+    let listed = json!({ "branch": "wind", "pulls": [pull(json!({}))] });
+    desk.staged.release("manage_pulls", Ok(listed));
+    settle(desk.cx);
+    assert_eq!(at("Plan", &mut desk), Some(before));
+    assert!(at("Show the wind", &mut desk).unwrap().top() > before.top());
+    desk.goes(Place::Now);
+    desk.goes_to("first");
+    assert!(at("Show the wind", &mut desk).unwrap().top() < at("Plan", &mut desk).unwrap().top());
+    let kept = desk.cx.update(|_, cx| {
+        let device = cx.model().device.read(cx);
+        device.get("agent-studio.pull-requests").map(str::to_owned)
+    });
+    let kept: Value = serde_json::from_str(&kept.unwrap()).unwrap();
+    assert_eq!(kept["first"]["pulls"][0]["number"], 214);
+    assert_eq!(
+        kept["first"]["pulls"][0]["body"], "",
+        "what only its own page shows"
+    );
+}
+
+#[gpui_kit::test]
+fn those_kept_stand_there_before_github_answered(cx: &mut TestAppContext) {
+    let kept = json!({ "first": { "branch": "wind", "pulls": [pull(json!({}))] } });
+    let device = json!({ "device": { "agent-studio.pull-requests": kept.to_string() } });
+    let chats = vec![chat("first", "First", json!([reply("one", json!({}))]))];
+    let held = |staged: &Staged| staged.holds("manage_pulls");
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let mut desk = open_with(workspace(chats, device), "first", held, nothing, cx);
+    desk.is_seen("Show the wind");
+}
+
 /// They are read again after a reply, and as a check runs.
 #[gpui_kit::test]
 fn they_are_read_again(cx: &mut TestAppContext) {

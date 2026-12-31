@@ -82,7 +82,9 @@ fn staged<'a>(
         let nav = cx.model().nav.read(cx);
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let shown = *nav.place() == Place::Settings;
-        let card = shown.then(|| super::card(window, cx)).flatten();
+        let card =
+            shown.then(|| window.use_keyed_state("administration", cx, super::Administration::new));
+        let card = card.filter(|card| card.read(cx).shows());
         let page = card
             .into_iter()
             .fold(kit::page(cx), |page, card| page.put(card));

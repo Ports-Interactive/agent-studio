@@ -144,6 +144,30 @@ fn the_chats_of_every_place_are_listed_the_newest_first(cx: &mut TestAppContext)
     assert!(place("import/codex/chosen", cx).is_none());
 }
 
+/// Opened again it has what it listed last, until all places are read anew.
+#[gpui_kit::test]
+fn what_was_listed_shows_at_once_the_next_time(cx: &mut TestAppContext) {
+    let one = |key: &str| chat(key, key, "2026-09-02T10:00:00Z", json!({}));
+    let (staged, cx) = open([json!([one("a"), one("b")]), json!([])], cx);
+    assert_eq!(listed(cx), 2);
+    keys("escape", cx);
+    assert!(place("chat at 1", cx).is_none());
+    staged.holds("list_importable_chats");
+    cx.update(|_, cx| crate::history::import(cx));
+    assert!(place("comes", cx).is_none());
+    assert_eq!(listed(cx), 2);
+    let anew = json!({ "source": "one", "chats": [one("c")] });
+    staged.release("list_importable_chats", Ok(anew));
+    settle(cx);
+    assert_eq!(listed(cx), 2, "the other place is yet to be read");
+    staged.release(
+        "list_importable_chats",
+        Ok(json!({ "source": "other", "chats": [] })),
+    );
+    settle(cx);
+    assert_eq!(listed(cx), 1);
+}
+
 #[gpui_kit::test]
 fn chosen_chats_go_into_history_and_a_failed_one_can_be_tried_again(cx: &mut TestAppContext) {
     let day = |day: u32| format!("2026-09-0{day}T10:00:00Z");

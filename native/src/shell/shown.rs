@@ -9,21 +9,17 @@ use crate::{
     chat::{self, ChatPage},
     kit::{El, el, ib, icon, soft},
     look::HasLook,
-    model::{Chat, HasModel, Phase as Opened, Place, Reading},
+    model::{Chat, HasModel, Phase as Opened, Place, Reading, STANDS},
     motion::entering,
     now, panel, screens, settings, sidebar,
     ui::{TextStyles as _, faded, layered, measured},
-    usage, workflows,
+    usage, workflows, worktrees,
 };
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Render, SharedString, StyleRefinement, Styled, Task, Window, div,
     px,
 };
-use std::time::Duration;
-
-/// How long the place before stands at most. What takes longer comes with what says that it loads.
-const STANDS: Duration = Duration::from_millis(250);
 
 pub struct Shown {
     chat: Entity<ChatPage>,
@@ -136,6 +132,7 @@ impl Shown {
                 let is_read = |chat: &Entity<Chat>| chat.read(cx).reading != Reading::Reading;
                 chat.as_ref().is_none_or(is_read)
                     && !cx.model().nav.read(cx).awaits()
+                    && !worktrees::awaits(place, cx)
                     && !workflows::awaits(place, cx)
                     && !goes.page.as_ref().is_some_and(|page| now::awaits(page, cx))
                     && !chat

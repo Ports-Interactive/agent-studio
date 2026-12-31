@@ -73,23 +73,18 @@ const fn known(
 
 const NOW: &str = "On Now a chat that ends, asks or gets another name takes its place among the others at once, and moves those below it. The owner is asked whether the page keeps still while somebody uses it, as the list of chats does.";
 const WORK: &str = "In Work what goes on stands above what is over, so a row goes down as its work ends and the others move up. The owner is asked whether it keeps still while somebody uses it.";
-const ENDS: &str = "As a reply ends whose reader went up in it, the line of its work history comes above what they read, and steps that were folded open: it goes down by 26 pixels. It could stay as it is until they are back at the end.";
+const ENDS: &str = "As a reply ends whose reader went up in it, the line of its work history comes above what they read, and steps that were folded open: it goes down by 26 pixels, and what is below such a step by as much as that shows. It could stay as it is until they are back at the end.";
 const WEB: &str = "A page an agent made and a screen say that they load until they are there. How long that shows in a real window nobody has measured: here no page of the web is drawn.";
 const LAMPS: &str = "The lamps beside Now stand in the order of what they tell, so they change places as a reply ends.";
-const BRANCH: &str = "The branch in the head of a chat stands right behind the name, and moves as the name is another.";
 const CHANNEL: &str = "The channel in About moves by 6 pixels as the button beside it gets another word. The button could have the room of its longest word.";
 const BACK: &str = "The way back to the end of a chat stands over the line that tells how long its reply takes, and comes down by 27 pixels as that goes.";
-const GIT: &str = "The branch, and the switch for a worktree, come once Git has answered. They could show what was known last at once.";
-const PULLS: &str = "The pull requests of a chat come to Work once GitHub has answered, and move what the chat started, below them, down. They could show as they were known last, or stand below it.";
-const EMPTY: &str = "The dialogs that bring chats in, look for a folder, undo edits and apply a run open empty and fill, two of them growing by it. They could open once the first answer is there, a quarter of a second at most, as a page does.";
-const CARD: &str = "The card of the private workspaces comes to the page of data once the relay has answered. It is made only as the page is drawn; made with the page, it could be awaited as the rest of it is.";
 const ALONE: &str = "A run of a comparison that was opened alone shows all of them side by side again once one was elsewhere.";
 const SIZE: &str = "The field for another size a chat compacts at is closed again as one goes elsewhere, with what was written in it. What the panel shows of the chat could keep it.";
 const BROUGHT: &str = "What a reply brought comes beside it once it is looked up, and takes room from the question. It could have its room from the first.";
-const ROOM: &str = "What its reader closed near the end of a chat leaves its room there, which is gone as they come back: the chat stands lower by it.";
 const TABS: &str = "How far a row of tabs that is too long for its panel was scrolled is forgotten as one goes elsewhere.";
 const FREE: &str =
     "Whether two pictures of a comparison move together is forgotten as one goes elsewhere.";
+const ROOM: &str = "What its reader closed near the end of a chat whose reply works leaves its room there, which is gone as they come back: the chat stands lower by it.";
 const BEGUN: &str = "What a tidy-up of the context proposes is told a moment after its chat is begun, here within the look.";
 const TRACK: &str = "The first track of what a chat used lies 3 pixels over the button above it. The heading is as high as its text, not as that button.";
 const TABLE: &str = "The table of accounts and computers has room for about eight computers: with more the names give way to nothing, and in a small window it leaves that. It could scroll sideways beside the names.";
@@ -122,22 +117,6 @@ const FAULTS: &[Known] = &[
     ),
     known(
         Rule::Stays,
-        "as another chat gets another name",
-        "chat/head",
-        "",
-        Most(113.9),
-        BRANCH,
-    ),
-    known(
-        Rule::Found,
-        "0005 > · > the other button",
-        "chat/head",
-        "",
-        Most(238.7),
-        BRANCH,
-    ),
-    known(
-        Rule::Stays,
         "settings/about as an update is ready",
         "heading",
         "",
@@ -148,16 +127,8 @@ const FAULTS: &[Known] = &[
         Rule::Stays,
         "further up as a reply ends",
         "messages",
-        "a reply ends an icon",
-        Most(130.6),
-        ENDS,
-    ),
-    known(
-        Rule::Stays,
-        "further up as a reply ends",
-        "messages",
         "",
-        Most(27.4),
+        Most(130.6),
         ENDS,
     ),
     known(
@@ -167,88 +138,6 @@ const FAULTS: &[Known] = &[
         "",
         Most(27.0),
         BACK,
-    ),
-    known(
-        Rule::Whole,
-        "as it is gone to",
-        "branch",
-        "",
-        Most(0.0),
-        GIT,
-    ),
-    known(
-        Rule::Whole,
-        "new chat as it is gone to",
-        "start/",
-        "",
-        Most(0.0),
-        GIT,
-    ),
-    known(
-        Rule::Whole,
-        "as it is gone to",
-        "panel/in",
-        "light/",
-        Most(84.2),
-        PULLS,
-    ),
-    known(
-        Rule::Whole,
-        "as it is gone to",
-        "panel/tabs",
-        "",
-        Most(0.0),
-        PULLS,
-    ),
-    known(
-        Rule::Whole,
-        "as it is gone to",
-        "panel/in",
-        "",
-        Most(42.5),
-        PULLS,
-    ),
-    known(
-        Rule::Whole,
-        "> Undo edits",
-        "undo-files",
-        "",
-        Most(40.1),
-        EMPTY,
-    ),
-    known(Rule::Whole, "> Browse", "folders", "", Most(0.0), EMPTY),
-    known(Rule::Whole, "> Change", "folders", "", Most(0.0), EMPTY),
-    known(
-        Rule::Whole,
-        "runs > Apply to ·",
-        "comparison-dialog",
-        "",
-        Most(10.0),
-        EMPTY,
-    ),
-    known(
-        Rule::Whole,
-        "settings/data > Choose",
-        "import-chats",
-        "",
-        Most(0.0),
-        EMPTY,
-    ),
-    known(
-        Rule::Whole,
-        "settings/data as it is gone to",
-        "administration",
-        "",
-        Most(0.0),
-        CARD,
-    ),
-    known(
-        Rule::Whole,
-        "settings/data as it is gone to",
-        "settings",
-        "setting/data/page",
-        Most(0.0),
-        CARD,
     ),
     known(Rule::Whole, "result:", "result", "", Most(0.0), WEB),
     known(Rule::Whole, "screen:", "", "", Most(0.0), WEB),
@@ -287,14 +176,6 @@ const FAULTS: &[Known] = &[
     ),
     known(
         Rule::Found,
-        "> Checked Git and edited # file",
-        "messages",
-        "",
-        Most(22.0),
-        ROOM,
-    ),
-    known(
-        Rule::Found,
         "other > #/#",
         "panel/tabs",
         "",
@@ -308,6 +189,14 @@ const FAULTS: &[Known] = &[
         "",
         Most(1.0),
         FREE,
+    ),
+    known(
+        Rule::Found,
+        "> Checked Git and edited # file",
+        "messages",
+        "",
+        Most(22.0),
+        ROOM,
     ),
     known(
         Rule::Found,

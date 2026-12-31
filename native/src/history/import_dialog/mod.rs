@@ -7,13 +7,15 @@ mod view;
 use super::imports::{self, Found, Imported, Listed, Source};
 use crate::{
     format::{self, Millis},
+    kit::Opens,
     model::{HasModel, Place, Provider, new_id, settings::Fleet},
     sidebar,
     ui::{Choice, Rows},
 };
 use agent_studio_core::relay_sync::schema::conversation_problem;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, SharedString, Task, Window, base::input::InputState,
+    App, AppContext as _, Context, Entity, Global, SharedString, Task, Window,
+    base::input::InputState,
 };
 use serde_json::json;
 use std::{
@@ -32,8 +34,18 @@ struct Progress {
     of: usize,
 }
 
+/// The chats as they were listed last in this window, which show as it is opened again until all are read anew.
+struct Last {
+    chats: Vec<Listed>,
+    truncated: bool,
+}
+
+impl Global for Last {}
+
 struct ImportDialog {
     chats: Vec<Listed>,
+    /// Those read so far, where the ones of last time show until all of them are.
+    anew: Option<Vec<Listed>>,
     /// How many places are still being read.
     reading: usize,
     loading: bool,
@@ -57,6 +69,7 @@ struct ImportDialog {
     shown: Rc<Vec<usize>>,
     accounts: Rc<Vec<Choice>>,
     rows: Rows,
+    opens: Opens,
     reads: Vec<Task<()>>,
 }
 
@@ -66,11 +79,19 @@ pub fn open(cx: &mut App) {
         return;
     }
     let view = cx.new(|cx| {
+        let last = cx.try_global::<Last>();
+        let last = last.map(|last| (last.chats.clone(), last.truncated));
+        let (known, (chats, truncated)) = (last.is_some(), last.unwrap_or_default());
+        let mut opens = Opens::new(cx, |dialog: &mut ImportDialog| &mut dialog.opens);
+        if known {
+            opens.came();
+        }
         let mut dialog = ImportDialog {
-            chats: Vec::new(),
+            chats,
+            anew: known.then(Vec::new),
             reading: 0,
             loading: true,
-            truncated: false,
+            truncated,
             failures: Vec::new(),
             query: None,
             agent: None,
@@ -85,9 +106,10 @@ pub fn open(cx: &mut App) {
             shown: Rc::default(),
             accounts: Rc::default(),
             rows: Rows::new(44.),
+            opens,
             reads: Vec::new(),
         };
-        dialog.load(cx);
+        dialog.read_all(cx);
         dialog
     });
     let nav = cx.model().nav.clone();
@@ -163,14 +185,19 @@ impl ImportDialog {
         self.shows_studio || !own || chat.imported || self.imported.contains_key(&chat.key)
     }
 
-    /// Reads every place again. Each is read on its own: Claude's files are quick, and Codex lists its
-    /// own through its CLI.
+    /// Reads every place again, for whoever asks for it.
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.loading = true;
         self.chats.clear();
-        self.failures.clear();
+        self.anew = None;
         self.truncated = false;
         self.selected.clear();
+        self.read_all(cx);
+    }
+
+    /// Reads every place, each on its own: Claude's files are quick, and Codex lists its own through its CLI.
+    fn read_all(&mut self, cx: &mut Context<Self>) {
+        self.loading = true;
+        self.failures.clear();
         self.arrange(cx);
         let client = cx.model().client.clone();
         let sources = client.call::<Vec<Source>>("list_import_sources", json!({}));
@@ -179,14 +206,18 @@ impl ImportDialog {
             let _ = dialog.update(cx, |dialog, cx| match sources {
                 Ok(sources) => {
                     dialog.reading = sources.len();
-                    dialog.loading = !sources.is_empty();
+                    let none = sources.is_empty();
                     for source in sources {
                         dialog.read(source, cx);
+                    }
+                    if none {
+                        dialog.is_read(cx);
                     }
                     cx.notify();
                 }
                 Err(error) => {
                     dialog.loading = false;
+                    dialog.opens.came();
                     dialog.failures = vec![cause(&error).to_owned().into()];
                     cx.notify();
                 }
@@ -208,7 +239,8 @@ impl ImportDialog {
                     Ok(found) => {
                         dialog.truncated |= found.truncated;
                         // What was chosen of a copy is chosen of the one that replaced it.
-                        for (was, is) in imports::merge(&mut dialog.chats, found.chats) {
+                        let into = dialog.anew.as_mut().unwrap_or(&mut dialog.chats);
+                        for (was, is) in imports::merge(into, found.chats) {
                             if dialog.selected.remove(&was) {
                                 dialog.selected.insert(is.clone());
                             }
@@ -226,10 +258,27 @@ impl ImportDialog {
                     }
                 }
                 dialog.reading = dialog.reading.saturating_sub(1);
-                dialog.loading = dialog.reading > 0;
+                if dialog.reading == 0 {
+                    dialog.is_read(cx);
+                }
                 dialog.arrange(cx);
             });
         }));
+    }
+
+    /// Every place was read.
+    fn is_read(&mut self, cx: &mut Context<Self>) {
+        self.loading = false;
+        if let Some(anew) = self.anew.take() {
+            self.chats = anew;
+            let there: HashSet<&SharedString> = self.chats.iter().map(|chat| &chat.key).collect();
+            self.selected.retain(|key| there.contains(key));
+        }
+        self.opens.came();
+        cx.set_global(Last {
+            chats: self.chats.clone(),
+            truncated: self.truncated,
+        });
     }
 
     /// Lists the chats again after what they are chosen by changed.

@@ -6,6 +6,7 @@
 //! its line while something is prepared, and `prepare` before a new chat's first message goes. The head
 //! of a chat has the `chip` of its branch. The lists call `removable` and `ask_to_remove` for a chat's
 //! menu, and `held_by` and `deleting` as one is deleted.
+pub mod kept;
 mod of_chat;
 mod removal;
 mod repository;
@@ -20,8 +21,18 @@ pub use repository::{Held, moved_mentions};
 pub use starts::{Prepared, Preparing};
 pub use tool::{apart, begin_in, branches, choose_apart, has_branches, look_again, starts};
 
+use crate::model::Place;
 use gpui_kit::{App, SharedString, Task};
 use starts::Starts;
+
+/// Whether the branch `place` shows is read for the first time, which is asked for: it is known from then on.
+pub fn awaits(place: &Place, cx: &mut App) -> bool {
+    match place {
+        Place::NewChat => Starts::of(cx).read(cx).awaits(cx),
+        Place::Chat(id) => of_chat::awaits(id, cx),
+        _ => false,
+    }
+}
 
 /// Prepares where the chat the window shows starts, as its composer shows, before the first message
 /// `text` goes: its worktree is made, or its folder put on the branch chosen. Answers where it then

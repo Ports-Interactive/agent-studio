@@ -269,6 +269,7 @@ impl Render for FolderDialog {
             .chain([self.entries(cx)])
             .collect();
         let whole = dialog(NAME, "Choose a folder")
+            .opens(&self.opens)
             .busy(saving)
             .first(&self.filter.focus_handle(cx))
             .on_close(|_, cx| close(cx))

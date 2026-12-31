@@ -4,6 +4,7 @@
 //! src/routes/+page.svelte). A chat in a worktree of its own goes at once: it works where that will be,
 //! which its computer makes as the chat's first reply begins.
 use super::{
+    kept,
     removal::Leaving,
     repository::{self, Changes, Held, Repository, Switched, worktree_name},
     switch::SwitchBranch,
@@ -24,7 +25,7 @@ use gpui_kit::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::Arc,
 };
 
@@ -55,7 +56,8 @@ type Outcome = Result<Option<Prepared>, String>;
 #[derive(Clone)]
 pub(super) struct Known {
     pub repository: Arc<Repository>,
-    /// Worktrees go elsewhere since: it still shows, and is read again before a chat starts in one.
+    /// Worktrees go elsewhere since, or it was read before this start of the app: it still shows, and is read again before
+    /// a chat starts in one.
     is_old: bool,
 }
 
@@ -289,9 +291,24 @@ impl Starts {
         }
         self.shown = key;
         if let Some(folder) = folder {
+            // As it was read last, it may start on another branch by now.
+            if let Entry::Vacant(known) = self.known.entry(folder.key())
+                && let Some(last) = kept::last(known.key(), cx)
+            {
+                known.insert(Known {
+                    repository: Arc::new(last),
+                    is_old: true,
+                });
+            }
             drop(self.read(&folder, cx));
         }
         cx.notify();
+    }
+
+    /// Whether the folder of the new chat is read for the first time.
+    pub fn awaits(&self, cx: &App) -> bool {
+        let key = Self::folder(cx).map(|folder| folder.key());
+        key.is_some_and(|key| !self.known.contains_key(&key) && self.readings.contains_key(&key))
     }
 
     /// Reads the repository of the folder shown again: its branches are being listed, or the user
@@ -322,7 +339,7 @@ impl Starts {
             return reading.clone();
         }
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
-        let (of, moved) = (key.clone(), self.moved);
+        let (of, moved, place) = (key.clone(), self.moved, folder.clone());
         let reading = cx.spawn(async move |starts, cx| {
             let read = asked.await;
             let taken = starts.update(cx, |starts, cx| {
@@ -336,6 +353,7 @@ impl Starts {
                     known.is_none_or(|known| known.is_old || *known.repository != *read)
                 };
                 if let Some(read) = read.ok().filter(is_new) {
+                    kept::keep(&place, &read, cx);
                     let known = Known {
                         repository: Arc::new(read),
                         is_old: false,

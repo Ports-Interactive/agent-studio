@@ -542,7 +542,8 @@ impl Side {
         let list = list.collect();
         let id = of.id.clone();
         let show = move |tab, _: &mut Window, cx: &mut App| panels::show(&id, tab, None, cx);
-        tabs_within("panel/tabs", "Side panel", &now, list, show, window, cx)
+        let row = kit::row("panel/tabs", of.id.clone());
+        tabs_within(row, "Side panel", &now, list, show, window, cx)
     }
 }
 

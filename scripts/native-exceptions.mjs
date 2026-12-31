@@ -15,14 +15,24 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const folders = ['native/src', 'native/markup/src'];
 const rulesFile = 'native/markup/src/rules.rs';
 
-/** The rules by what writes an exception to each: `may_move` is "Everything else stays where it is". */
+/** @typedef {{ rule: string, may: string, why: string, file: string, line: number, element: string }} Exception */
+
+/**
+ * The rules by what writes an exception to each: `may_move` is "Everything else stays where it is".
+ * @param {string} text
+ */
 export function rulesOf(text) {
+  /** @type {Record<string, string>} */
   const rules = {};
   for (const [, may, name] of text.matchAll(/^\s*[A-Z]\w+ (may_\w+) "([^"]+)",/gm)) rules[may] = name;
   return rules;
 }
 
-/** The text of the string literal Rust reads at `at` in `text`, and where that ends, or none where there is no literal. */
+/**
+ * The text of the string literal Rust reads at `at` in `text`, and where that ends, or none where there is no literal.
+ * @param {string} text
+ * @param {number} at
+ */
 function literal(text, at) {
   const raw = /^b?r(#*)"/.exec(text.slice(at, at + 40));
   if (raw) {
@@ -32,6 +42,7 @@ function literal(text, at) {
     return { says: text.slice(from, end), end: end + 1 + raw[1].length };
   }
   if (text[at] !== '"') return null;
+  /** @type {Record<string, string>} */
   const short = { n: '\n', r: '\r', t: '\t', 0: '\0', '\\': '\\', '"': '"', "'": "'" };
   let says = '';
   let i = at + 1;
@@ -41,6 +52,7 @@ function literal(text, at) {
       continue;
     }
     const own = /^\\(?:x([0-7][\da-fA-F])|u\{([\da-fA-F_]+)\}|\r?\n\s*|([\s\S]))/.exec(text.slice(i, i + 200));
+    if (!own) return null;
     if (own[1] ?? own[2]) says += String.fromCodePoint(parseInt((own[1] ?? own[2]).replaceAll('_', ''), 16));
     else if (own[3]) says += short[own[3]] ?? own[3];
     i += own[0].length;
@@ -48,10 +60,15 @@ function literal(text, at) {
   return { says, end: i + 1 };
 }
 
-/** Where each bracket of `text` that closes was opened, and which of it is code rather than a string or a comment. */
+/**
+ * Where each bracket of `text` that closes was opened, and which of it is code rather than a string or a comment.
+ * @param {string} text
+ */
 function brackets(text) {
+  /** @type {Map<number, number>} */
   const opened = new Map();
   const code = new Uint8Array(text.length);
+  /** @type {number[]} */
   const open = [];
   const aside = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^'\\\n]|\\[^\n]{1,10}?)'/y;
   for (let i = 0; i < text.length; ) {
@@ -59,21 +76,26 @@ function brackets(text) {
     const own = "/'".includes(text[i]) ? aside.exec(text) : null;
     const begins = text[i] === '"' || ('br'.includes(text[i]) && !/\w/.test(text[i - 1] ?? ''));
     const string = begins ? literal(text, i) : null;
-    if (own ?? string) {
-      i = own ? i + own[0].length : string.end;
+    if (own || string) {
+      i = own ? i + own[0].length : (string?.end ?? i);
       continue;
     }
     code[i] = 1;
     if ('([{'.includes(text[i])) open.push(i);
-    else if (')]}'.includes(text[i])) opened.set(i, open.pop());
+    else if (')]}'.includes(text[i])) opened.set(i, open.pop() ?? 0);
     i++;
   }
   return { opened, code };
 }
 
-/** What the call at `at`, the dot before its name, is made on: how its element is written, with its key. */
+/**
+ * What the call at `at`, the dot before its name, is made on: how its element is written, with its key.
+ * @param {string} text
+ * @param {number} at
+ * @param {Map<number, number>} opened
+ */
 function elementOf(text, at, opened) {
-  const back = (i) => {
+  const back = (/** @type {number} */ i) => {
     while (i > 0 && /\s/.test(text[i - 1])) i--;
     return i;
   };
@@ -81,12 +103,12 @@ function elementOf(text, at, opened) {
   let key = null;
   for (let i = back(at); i > 0; ) {
     const closes = i - 1;
-    let from = opened.has(closes) ? opened.get(closes) : i;
+    let from = opened.get(closes) ?? i;
     while (from > 0 && /[\w:!]/.test(text[from - 1])) from--;
     const before = back(from);
     if (text[before - 1] === '.') {
       const called = text.slice(from, opened.get(closes) ?? from).trim();
-      if (called === 'key') key = text.slice(opened.get(closes) + 1, closes).replace(/\s+/g, ' ').trim();
+      if (called === 'key') key = text.slice((opened.get(closes) ?? 0) + 1, closes).replace(/\s+/g, ' ').trim();
       end = before - 1;
       i = back(end);
       continue;
@@ -104,8 +126,12 @@ function elementOf(text, at, opened) {
 /**
  * Every exception `text` writes: its rule, its reason as Rust reads it, the element it is written on, and its line. One
  * without a reason in place has none here.
+ * @param {string} text
+ * @param {string} file
+ * @param {Record<string, string>} rules
  */
 export function exceptionsOf(text, file, rules) {
+  /** @type {Exception[]} */
   const found = [];
   if (!/\.\s*may_/.test(text)) return found;
   const { opened, code } = brackets(text);
@@ -120,6 +146,10 @@ export function exceptionsOf(text, file, rules) {
   return found;
 }
 
+/**
+ * @param {string} folder
+ * @returns {string[]}
+ */
 function files(folder) {
   return readdirSync(folder, { withFileTypes: true }).flatMap((own) => {
     const path = join(folder, own.name);
@@ -139,10 +169,15 @@ export function exceptions() {
     .flatMap(([name, path]) => exceptionsOf(readFileSync(path, 'utf8').replaceAll('\r\n', '\n'), name, rules));
 }
 
-/** Those of them `since` had not on the same element of the same file, whatever line they stand at now. */
+/**
+ * Those of them `since` had not on the same element of the same file, whatever line they stand at now.
+ * @param {string} since
+ * @param {Exception[]} all
+ */
 function broughtSince(since, all) {
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const git = (/** @type {string[]} */ ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   const rules = rulesOf(readFileSync(join(root, rulesFile), 'utf8'));
+  /** @type {Map<string, Exception[]>} */
   const known = new Map();
   return all.filter((own) => {
     if (!known.has(own.file)) {
@@ -154,8 +189,8 @@ function broughtSince(since, all) {
       }
       known.set(own.file, exceptionsOf(before, own.file, rules));
     }
-    const before = known.get(own.file);
-    const at = before.findIndex((one) => ['may', 'why', 'element'].every((part) => one[part] === own[part]));
+    const before = known.get(own.file) ?? [];
+    const at = before.findIndex((one) => one.may === own.may && one.why === own.why && one.element === own.element);
     if (at < 0) return true;
     before.splice(at, 1);
     return false;

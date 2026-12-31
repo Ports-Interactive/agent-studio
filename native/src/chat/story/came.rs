@@ -230,6 +230,42 @@ pub fn came(
     parts
 }
 
+/// Whether more came of the call than `came` shows of it closed.
+pub fn folds(lane: &Lane, told: &Told, cx: &App) -> bool {
+    let tool = &told.tool;
+    match told.sort {
+        Sort::Edit => lane.message(cx).is_some_and(|message| {
+            let work = lane.work.borrow();
+            let files = work.edit(message, &tool.id).into_iter();
+            let mut hunks = files
+                .flat_map(|edit| &edit.files)
+                .filter_map(|file| file.hunks.as_ref());
+            hunks.any(|hunks| {
+                let (all, shown) = code::folds(hunks, Some(CHANGED));
+                shown < all
+            })
+        }),
+        Sort::Web => tool.sources.len() > PAGES,
+        // What was found is in what it returned, which `inside` shows.
+        _ => false,
+    }
+}
+
+/// Whether anything came of the call that stands there only once its row is open.
+pub fn brings(lane: &Lane, told: &Told, cx: &App) -> bool {
+    let tool = &told.tool;
+    let changed = |message| {
+        let work = lane.work.borrow();
+        let edit = work.edit(message, &tool.id);
+        let files = edit.into_iter().flat_map(|edit| &edit.files);
+        let mut hunks = files.filter_map(|file| file.hunks.as_ref());
+        hunks.any(|hunks| !hunks.is_empty())
+    };
+    !tool.sources.is_empty()
+        || !tool.agents.is_empty()
+        || told.sort == Sort::Edit && lane.message(cx).is_some_and(changed)
+}
+
 /// What was seen of a command as it ran, for as long as its result is on its way.
 pub fn seen(lane: &Lane, tool: &Tool, back: &Returned, cx: &App) -> Option<Rc<Code>> {
     let waits = back.shown.is_none() && back.failed.is_none();

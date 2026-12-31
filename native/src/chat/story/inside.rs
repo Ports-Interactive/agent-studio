@@ -170,6 +170,20 @@ fn goes_on(told: &Told) -> bool {
     told.tool.command.is_some() && (told.runs() || beside)
 }
 
+/// Whether there is anything of the step `told` beside its line and what came of it.
+pub fn holds(lane: &Lane, told: &Told, cx: &App) -> bool {
+    let tool = &told.tool;
+    let own = |message| {
+        let own = Holds::of(lane, message, told, false, cx);
+        own.detail.is_some() || !own.facts.is_empty() || !own.notes.is_empty()
+    };
+    // What it prints and what it returned has a command or an output, also where that is nothing.
+    tool.command.is_some()
+        || tool.input.is_some()
+        || tool.output.is_some()
+        || lane.message(cx).is_some_and(own)
+}
+
 /// All there is of the step `told`.
 pub fn inside(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> Vec<El> {
     let tool = &told.tool;

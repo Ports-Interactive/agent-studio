@@ -330,7 +330,12 @@ fn steps(
         return section;
     };
     let name = opened(&first.tool);
-    let open = lane.is_open(&name, cx);
+    // The lines a change is about are all there is of most.
+    let tells_all = |own: &Told| own.sort == Sort::Edit && own.outcome == Outcome::Complete;
+    let mut each = told.iter();
+    let opens = each
+        .any(|own| came::folds(lane, own, cx) || !tells_all(own) && inside::holds(lane, own, cx));
+    let open = opens && lane.is_open(&name, cx);
     let runs = told.iter().any(Told::runs);
     let bad = told.iter().any(|own| own.is_bad());
     // Those who work for it are listed themselves.
@@ -347,8 +352,12 @@ fn steps(
             let Some(message) = lane.message(cx) else {
                 return section;
             };
-            let head = step::line(last, &all, lane, message, open);
-            head.key(lane.key(&name)).press(flips(lane, &name))
+            let head = step::line(last, &all, lane, message, opens.then_some(open));
+            let head = head.key(lane.key(&name));
+            match opens {
+                true => head.press(flips(lane, &name)),
+                false => head,
+            }
         }
     };
     let mut parts = vec![head];
@@ -356,12 +365,8 @@ fn steps(
         parts.extend(came::came(lane, own, open, window, cx));
     }
     if open {
-        for own in &told {
-            // The lines a change is about are all there is of most.
-            let whole = own.sort != Sort::Edit || own.outcome != Outcome::Complete;
-            if whole {
-                parts.extend(inside::inside(lane, own, window, cx));
-            }
+        for own in told.iter().filter(|own| !tells_all(own)) {
+            parts.extend(inside::inside(lane, own, window, cx));
         }
     }
     let waits = told.iter().any(|own| own.waits) && !runs;
@@ -502,7 +507,8 @@ fn began(lane: &Lane, all: &[&Tool], cx: &App) -> Option<(&'static str, String)>
 /// A call of an open group.
 fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
     let name = opened(&told.tool);
-    let open = lane.is_open(&name, cx);
+    let opens = came::brings(lane, told, cx) || inside::holds(lane, told, cx);
+    let open = opens && lane.is_open(&name, cx);
     let changed = lane.message(cx).and_then(|message| {
         let work = lane.work.borrow();
         let edit = work.edit(message, &told.tool.id)?;
@@ -528,9 +534,12 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
         Some(failed) => Some(many(failed, "failure", "failures")),
         None => told.is_bad().then(|| "Failed".to_owned()),
     };
-    let button = el("button")
+    let line = match opens {
+        true => el("button").expanded(open).press(flips(lane, &name)),
+        false => el("div.call-line"),
+    };
+    let line = line
         .key(lane.key(&name))
-        .expanded(open)
         .child(icon(told.icon(), 14.))
         .child(el("span").child(verb))
         .children(what.map(|what: SharedString| el("code").child(what)))
@@ -539,8 +548,7 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
             bad.clone()
                 .map(|bad| el("span.nums.how").child(el("b.del").child(bad))),
         )
-        .child(el("time").child(time(took.max(1.))))
-        .press(flips(lane, &name));
+        .child(el("time").child(time(took.max(1.))));
     let mut holds = Vec::new();
     if open {
         holds.extend(came::came(lane, told, true, window, cx));
@@ -548,7 +556,7 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
     }
     el("li.call")
         .class_if(bad.is_some(), "bad")
-        .child(button)
+        .child(line)
         .children((!holds.is_empty()).then(|| el("div.call-in").children(holds)))
 }
 

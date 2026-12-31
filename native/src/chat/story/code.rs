@@ -86,11 +86,17 @@ fn paints(runs: Vec<Run>) -> Vec<(Range<usize>, Paint)> {
         .collect()
 }
 
+/// How many lines `hunks` have, and how many of them show where `most` do: one more than those is no
+/// use to fold away.
+pub fn folds(hunks: &[Hunk], most: Option<usize>) -> (usize, usize) {
+    let count = hunks.iter().map(|hunk| hunk.lines.len()).sum();
+    (count, most.filter(|most| count > most + 1).unwrap_or(count))
+}
+
 impl Changed {
-    /// The first `most` lines of `hunks`, or all of them. One more than those is no use to fold away.
+    /// The first `most` lines of `hunks`, or all of them.
     pub fn new(hunks: &[Hunk], path: &str, most: Option<usize>, look: &Tokens) -> Self {
-        let count: usize = hunks.iter().map(|hunk| hunk.lines.len()).sum();
-        let shown = most.filter(|most| count > most + 1).unwrap_or(count);
+        let (count, shown) = folds(hunks, most);
         let language = language(path).filter(|_| shown <= COLORED);
         let rows = hunks.iter().flat_map(diff_lines).take(shown).map(|line| {
             let sign = line.text.as_bytes().first().copied().unwrap_or(b' ');

@@ -249,8 +249,9 @@ fn is_new(lane: &Lane, message: &Message, tool: &Tool) -> bool {
     edit.is_some_and(|edit| edit.files.len() == 1 && edit.files[0].kind == "added")
 }
 
-/// The line of a step, a button that opens it. `all` are the calls it stands for, whose last is `told`.
-pub fn line(told: &Told, all: &[&Tool], lane: &Lane, message: &Message, open: bool) -> El {
+/// The line of a step, a button where it opens to something, as `open` tells of. `all` are the calls it
+/// stands for, whose last is `told`.
+pub fn line(told: &Told, all: &[&Tool], lane: &Lane, message: &Message, open: Option<bool>) -> El {
     let what = el("span.st-what");
     let what = match (&told.why, &told.what) {
         (Some(why), Some(_)) if told.reads.is_some() => {
@@ -297,7 +298,15 @@ pub fn line(told: &Told, all: &[&Tool], lane: &Lane, message: &Message, open: bo
         .children(changed.map(|(add, del)| nums(add, del)))
         .children(failed)
         .children((took >= 1.).then(|| el("time").child(time(took))));
-    el("button.st-head").expanded(open).child(what).child(meta)
+    match open {
+        Some(open) => el("button.st-head").expanded(open).child(what).child(meta),
+        // Read as one line, as the button is.
+        None => {
+            let own = el("div.st-head").role("label").child(what).child(meta);
+            let says = own.words(true);
+            own.says(says)
+        }
+    }
 }
 
 /// How many lines some files gained and lost.

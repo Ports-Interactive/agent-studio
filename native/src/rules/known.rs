@@ -78,7 +78,6 @@ const WEB: &str = "A page an agent made and a screen say that they load until th
 const BACK: &str = "The way back to the end of a chat stands over the line that tells how long its reply takes, and comes down by 27 pixels as that goes.";
 const ROOM: &str = "What its reader closed near the end of a chat whose reply works leaves its room there, which is gone as they come back: the chat stands lower by it.";
 const BEGUN: &str = "What a tidy-up of the context proposes is told a moment after its chat is begun, here within the look.";
-const STEP: &str = "The line of a step that holds nothing more, such as an edit whose lines show already, is a button like the others, and nothing opens. It could be plain text.";
 
 const FAULTS: &[Known] = &[
     known(Rule::Stays, "now", "now/tile/#", "", Most(541.5), NOW),
@@ -124,54 +123,6 @@ const FAULTS: &[Known] = &[
         "",
         Most(0.0),
         BEGUN,
-    ),
-    known(
-        Rule::Answers,
-        "> ·ed · +# −# #s",
-        "",
-        "button.st-head<section.en<div.trail ·ed · +# −# #s",
-        Most(8.0),
-        STEP,
-    ),
-    known(
-        Rule::Answers,
-        "> Used skill ·",
-        "",
-        "button.st-head<section.en<div.trail Used skill ·",
-        Most(8.0),
-        STEP,
-    ),
-    known(
-        Rule::Answers,
-        "> ·ed · +# −#",
-        "",
-        "button.st-head<section.en<div.trail ·ed · +# −#",
-        Most(8.0),
-        STEP,
-    ),
-    known(
-        Rule::Answers,
-        "> ·ed …/memory/· +#",
-        "",
-        "button.st-head<section.en<div.trail ·ed …/memory/· +#",
-        Most(8.0),
-        STEP,
-    ),
-    known(
-        Rule::Answers,
-        "> ·ed …/memory/· +# −#",
-        "",
-        "button.st-head<section.en<div.trail ·ed …/memory/· +# −#",
-        Most(8.0),
-        STEP,
-    ),
-    known(
-        Rule::Answers,
-        "> Searched the web for open sea charts #s",
-        "",
-        "button.st-head<section.en<div.trail Searched the web for open sea charts #s",
-        Most(8.0),
-        STEP,
     ),
     known(
         Rule::Reads,

@@ -44,7 +44,7 @@ use gpui_kit::{
     base::input::{InputEvent, InputState},
 };
 use left::{Behind, Kept};
-use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
+use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 const NAME: &str = "New workflow";
 

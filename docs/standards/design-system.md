@@ -123,4 +123,7 @@ What motion costs, and why an icon never turns by itself, is in [performance.md]
   whole app.
 - In 2.0 the pictures beside the design ([native-window.md](native-window.md)), `every_choice_changes_what_the_window_draws` in
   `native/src/customize/tests`, and `shell_tests/names.rs` for long names.
+- In 2.0 `cargo test --lib rules::`: ten of the owner's rules of a good interface, over every place, dialog and menu the window has. Its head
+  (`native/src/rules/mod.rs`) says what holds which rule and how an exception is written: on the element, with its reason.
+  `node scripts/native-exceptions.mjs` lists them.
 - `node scripts/appearance-native-smoke.mjs` for what only 1.x's real window shows: its color as it opens, zoom, this computer's fonts.

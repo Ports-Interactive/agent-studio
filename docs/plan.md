@@ -179,8 +179,9 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 ### Windows, looks and the rest
 
 - 2.0's Find covers the chat alone, where 1.x's browser also found in Settings, Connections, Costs, workflows, screens, files and sub-agents.
-- With 2.0's sidebar hidden, its Chats button opens a list 52 pixels wide, without names. In a window under 640 pixels the pages of Settings past Look
-  and behavior are out of the mouse's reach.
+- Where 2.0 breaks one of the owner's rules of a good interface and nobody has mended it yet stands in `native/src/rules/known.rs`, each with how bad
+  it is. What its tests cannot come to stands in `native/src/rules/lost.rs`.
+- In a window under 640 pixels the pages of Settings past Look and behavior are out of the mouse's reach.
 - A window whose own thread stands still for good gets a report and no way out: the tray's menu, Ctrl+R and Quit are all answered by that very thread.
   The watch has a thread of its own and could offer to end the app in good order. On a Mac a window that stopped drawing is never built again.
 - **Taking out or turning off a plugin says less than it does.** On an account that shares this computer's Claude or Codex it goes for all of them and
@@ -235,6 +236,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - `tests/screens.spec.ts`: a click that misses once in 300, in WebKit.
 - `a_command_past_its_time_is_stopped_with_what_it_printed` (`screens/run.rs`) gives PowerShell two seconds to start, which it does not keep beside
   hundreds of tests. Count from its first output.
+- `changes_reach_the_app_and_the_other_window` and `a_rewound_chat_changes_with_all_its_rewind_took_out` (`native/src/model/workspace.rs`), on a
+  full computer. Both passed each time they ran by themselves.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card. On a full computer a
   page takes seconds to come at all, and the check says so ("its page was not there"): run it with nothing else at work.
 - `scripts/native-web-smoke.mjs pages` on Windows: none of the letters typed into a page's field came, twice in some 130 runs, both on a full

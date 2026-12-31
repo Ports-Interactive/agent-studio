@@ -11,7 +11,7 @@ paths:
 
 # Checking the native window, and its GPUI fork
 
-- `native/README.md`, Checks, has the commands, and `scripts/release/checks.sh` all of them as parts. Before a push that changes `native/`: formatting, Clippy in its three ways (`--all-targets --features pictures,checks`, `--bins --features speed`, and `native-macos-check.mjs` for what only a Mac builds), `cargo test --lib`, the pictures of what the change can affect, and the checks in real windows that cover it.
+- `native/README.md`, Checks, has the commands, and `scripts/release/checks.sh` all of them as parts. Before a push that changes `native/`: formatting, Clippy in its three ways (`--all-targets --features pictures,checks`, `--bins --features speed`, and `native-macos-check.mjs` for what only a Mac builds), `cargo test --lib -- --skip rules::`, the owner's rules at the places the change touches (`RULES_AT=<place> cargo test --lib rules::`; the whole of them is for a release), the pictures of what it can affect, and the checks in real windows that cover it.
 - **Real windows open on a desktop nobody sees** (`scripts/hidden-desktop.mjs`), never on the owner's screen, and nothing copies the screen for a picture. No build with an identity of its own alerts or chimes, unless alerts are what is checked (`notifications.md`).
 - **Every build is called `agent-studio.exe`,** as the owner's running app is: end only a process you started, by its id and path.
 - An app these checks start asks Windows for the elevation that sharing Claude's and Codex's files takes, which a hidden desktop cannot show: Windows then puts a box over the middle of the window, which takes clicks and the wheel there until its OK is pressed.

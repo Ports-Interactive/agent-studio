@@ -96,6 +96,7 @@ RELEASE_BUILDS=<a folder with 60 GB free> bash scripts/release/checks.sh <part> 
 - **First** `page_build native_web`. Others need both, and a window built without the second shows no web content, with only a warning.
 - **`release_app` as early as it goes:** 25 minutes warm, 46 cold. At most five builds at once: five left 5 GB of the memory. `native_lint`,
   `pictures_build`, `web_build` and `web_smoke` share a folder and wait for one another.
+- `native_tests` holds the owner's rules over the whole window as well, which no push does: a fault there is mended before the beta goes out.
 - `source_tar` before `linux_page` and `linux_server`. They do what the VPS does with the commit (`HEAD`), so it has to be made.
 - `web_build` before `web_smoke`, and `update_packages` before `updates`. Those update an installed 1.x to 2.0, 2.0 to the next, and install 1.x over
   it again, all under a name of their own. They need `artifacts/updates-qa` with a package of 1.x and throwaway keys: copy it from the owner's

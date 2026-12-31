@@ -144,7 +144,7 @@ On a Mac (`src/web/webkit/`):
 cd native
 cargo fmt --check && cargo clippy --all-targets --features pictures,checks -- -D warnings
 cargo clippy --bins --features speed -- -D warnings
-cargo test --lib
+cargo test --lib -- --skip rules::                             # and RULES_AT=<place> cargo test --lib rules::, see below
 REAL_CHATS=<copy of the app's data> cargo test --lib every_chat_opens -- --ignored --nocapture
 cd ..
 # The core's own tests, built as the window has it: GPUI's crates change how JSON is written.
@@ -184,6 +184,12 @@ control that says neither what it is nor what it is called, or takes the keyboar
 `testing::silent` names
 the texts a window draws that are told nowhere: hold an area to having none in each of its states, as
 `viewers/tests/aloud.rs` and `panel/tests` do.
+
+**The owner's rules of a good interface** (`src/rules`, whose head says how an exception is written). `cargo test --lib rules::`
+goes to every place and state of the window and presses each control. Beside other chats' builds that took 12 to 17 minutes, and
+all the other tests together 3 to 18. So it is no part of a push: run the others with `--skip rules::`, and, once what the window
+shows has changed, the rules at the places that are touched, as `RULES_AT=settings,now cargo test --lib rules::`, one to three
+minutes. The whole of it runs before a beta (`native_tests` of `scripts/release/checks.sh`).
 
 **Speed.** What a frame costs is held by checks that count and need no quiet computer.
 `src/drawn_tests.rs` names the parts of the window each action draws anew: one more fails it. In every

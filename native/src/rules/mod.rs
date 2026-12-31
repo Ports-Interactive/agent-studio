@@ -6,11 +6,11 @@
 //! next. So a new screen, dialog or menu comes under the rules as soon as something leads to it, and
 //! `everything_the_app_opens_is_reached` fails for one nothing does: give the sample world what it needs.
 //!
-//! All of it takes five minutes or more on 16 threads, which `RULES_THREADS` changes, and up to twenty while other chats
-//! build. For the screen you work on set `RULES_AT` to the names of places, or to the beginnings of some:
-//! `RULES_AT=settings,now` goes to those alone and to what opens from them, within a minute or two. The sidebar is
-//! pressed with `RULES_AT="new chat"`. `RULES_TOLD=1` tells what each fault is known
-//! by, and those that are known, too.
+//! All of it takes some 12 to 17 minutes beside other chats that build, on 16 threads, which `RULES_THREADS` changes, so it
+//! runs before a beta and not before a push. There set `RULES_AT` to the names of the places your change touches, or to the
+//! beginnings of some: `RULES_AT=settings,now` goes to those alone and to what opens from them, within one to three minutes.
+//! The sidebar is pressed with `RULES_AT="new chat"`. `RULES_TOLD=1` tells what each fault is known by, and those that are
+//! known, too.
 //!
 //! **A test failed.** Each fault says its rule, the place, the part and by how much. Mend it. Where it has to be so, write
 //! the exception on the element itself, with its reason, name it at the end of your reply, and hold the change until the

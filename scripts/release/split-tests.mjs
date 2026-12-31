@@ -1,15 +1,16 @@
-// node scripts/release/split-tests.mjs <test program> <parts>: the arguments for each part of a Rust test program run side by
-// side, a line each, so that every test runs in exactly one. A filter matches anywhere in a test's name, so a
+// node scripts/release/split-tests.mjs <test program> <parts> [filter]: the arguments for each part of a Rust test program run
+// side by side, a line each, so that every test runs in exactly one. What the filter finds makes one more part by itself. A filter matches anywhere in a test's name, so a
 // part skips what the parts before it match, and the last takes all that is left.
 import { execFileSync } from 'node:child_process';
-const [program, parts] = process.argv.slice(2);
-const names = execFileSync(program, ['--list', '--format', 'terse'], {
+const [program, parts, apart] = process.argv.slice(2);
+const all = execFileSync(program, ['--list', '--format', 'terse'], {
   encoding: 'utf8',
   maxBuffer: 1 << 28,
 })
   .split(/\r?\n/)
   .filter((line) => line.endsWith(': test'))
   .map((line) => line.slice(0, -6));
+const names = all.filter((name) => !apart || !name.includes(apart));
 const counts = new Map();
 for (const name of names) {
   const top = `${name.split('::')[0]}::`;
@@ -36,7 +37,9 @@ const lines = [...sets, []].map((set, index) => {
   seen += names.filter(
     (name) => (set.length ? matches(name, set) : true) && !matches(name, before),
   ).length;
-  return [...set, ...before.flatMap((one) => ['--skip', one])].join(' ');
+  const skipped = apart ? [...before, apart] : before;
+  return [...set, ...skipped.flatMap((one) => ['--skip', one])].join(' ');
 });
 if (seen !== names.length) throw new Error(`${seen} of ${names.length} tests would run`);
+if (apart) lines.push(apart);
 console.log(lines.join('\n'));

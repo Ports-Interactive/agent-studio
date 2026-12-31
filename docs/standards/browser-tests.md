@@ -43,7 +43,7 @@ found yet. What helps to tell:
   watches, and every open page reloads.
 - Whether the page can be installed shows only in a profile that stays (`launchPersistentContext`): in Playwright's usual one Chromium says
   `in-incognito` of a good page too.
-- Take each part of a change out once and see its test fail.
+- See a test fail before you write what it is for. Never take that out again afterwards to see it.
 
 ## WebKit
 

@@ -50,6 +50,7 @@ The sixth beta of 2.0, for Windows alone.
 - Files can be dropped anywhere on a chat, its message box as well, on a new chat and on the first
   message of a workflow, and it shows where they go
 - A file that is saved never takes the place of another that comes at the same moment
+- A video pressed before it is there plays also after the window was built again under an open dialog
 - A video or a sound that was over plays from its beginning at the first press, also once its chat was
   out of sight
 - A page opened as large as the window is no longer blank, and Escape closes it wherever the keyboard is

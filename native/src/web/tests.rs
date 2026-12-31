@@ -700,6 +700,28 @@ fn a_dialog_over_it_ends_the_press(cx: &mut TestAppContext) {
     assert_eq!(video.comes(), (false, false));
 }
 
+/// A window with a dialog open, which goes away with it, as Ctrl R has it, or stays.
+fn window_with_a_dialog(goes: bool, cx: &mut TestAppContext) {
+    let (_, chat, view, cx) = chat(1, visual, cx);
+    change(&chat, &view, cx, |chat| chat.dialog = true);
+    if goes {
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn a_dialog_whose_window_is_gone_keeps_no_press(cx: &mut TestAppContext) {
+    window_with_a_dialog(true, cx);
+    assert_eq!(pressed(cx).comes(), (true, false));
+}
+
+#[gpui_kit::test]
+fn a_dialog_of_another_window_keeps_no_press(cx: &mut TestAppContext) {
+    window_with_a_dialog(false, cx);
+    assert_eq!(pressed(cx).comes(), (true, false));
+}
+
 #[gpui_kit::test]
 fn another_place_ends_the_press(cx: &mut TestAppContext) {
     let mut video = pressed(cx);

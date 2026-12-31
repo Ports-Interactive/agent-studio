@@ -309,11 +309,13 @@ mod tests {
         file(&plugin.join("hooks/hooks.json"), hooks);
         file(&profile.join("plugins/installed_plugins.json"), &json!({"plugins":{"demo":[{"installPath":plugin,"projectPath":project}],"disabled":[{"installPath":home}]}}).to_string());
         let scan = inventory(scanner("claude", &project), home, profile);
+        // The folders above may have some of their own on this computer.
+        let here = |path: &str| Path::new(path).starts_with(root.path());
         let hooks: Vec<_> = scan
             .snapshot
             .entries
             .iter()
-            .filter(|e| e.kind == "hooks")
+            .filter(|e| e.kind == "hooks" && here(&e.path))
             .collect();
         assert_eq!(hooks.len(), 6);
         assert!(hooks.iter().all(|e| e.status == "disabled"));

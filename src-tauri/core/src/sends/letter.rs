@@ -5,6 +5,7 @@
 //! another computer runs.
 use super::{
     places::{self, Place},
+    queue,
     request::{self, UNREADABLE},
 };
 use crate::{
@@ -48,6 +49,9 @@ pub struct Letter {
     /// window held them when the message was sent; none takes the chat's as they are saved. A choice
     /// made after the message, or not yet saved as it goes, changes only the next reply.
     pub settings: Option<Value>,
+    /// When those were chosen, for a message that waited in the queue: they give way to what was
+    /// chosen for the chat since. None for one just sent, whose settings stand.
+    pub chosen_at: Option<String>,
 }
 
 /// Why a letter with no message goes nowhere: its chat does not end in one it could answer.
@@ -163,9 +167,14 @@ pub fn compose(
         return Err(NO_MESSAGE.into());
     }
 
+    let chosen = parsed(field("chosenAt"));
+    let chosen = chosen.as_ref().and_then(Value::as_str).unwrap_or("");
+    let stands = |_: &&Value| letter.chosen_at.as_deref().is_none_or(|at| at >= chosen);
     let mut settings = letter
         .settings
-        .clone()
+        .as_ref()
+        .filter(stands)
+        .cloned()
         .or_else(|| parsed(field("settings")))
         .filter(Value::is_object)
         .ok_or(UNREADABLE)?;
@@ -406,6 +415,8 @@ pub struct Standing {
     /// A rewind of it can still be undone.
     pub rewound: bool,
     pub settings: Value,
+    /// When those were chosen (`queue::choice`).
+    pub chosen_at: String,
     pub place: Option<Place>,
     /// Its last message, without its blocks and file changes, which a long reply holds thousands of.
     pub last: Value,
@@ -464,6 +475,9 @@ impl Standing {
             archived: truthy(field("archived").as_ref()),
             rewound: field("rewind").is_some(),
             settings: field("settings")?,
+            chosen_at: field("chosenAt")
+                .and_then(|at| at.as_str().map(str::to_owned))
+                .unwrap_or_default(),
             place: field("location").and_then(|place| serde_json::from_value(place).ok()),
             running: end
                 .iter()
@@ -474,6 +488,14 @@ impl Standing {
         })
     }
 
+    /// The chat as this queued message goes with it (`queue::goes_with`).
+    pub fn with(&self, message: &Value) -> Self {
+        let settings = queue::goes_with(message, &self.settings, &self.chosen_at).clone();
+        Self {
+            settings,
+            ..self.clone()
+        }
+    }
     pub fn provider(&self) -> &str {
         text(&self.settings, "provider").unwrap_or_default()
     }
@@ -624,6 +646,16 @@ mod tests {
         assert_eq!(planned.reply["settings"], chosen);
         assert_eq!(planned.request.agent.reasoning, "low");
         assert_eq!(planned.written["agent"], chosen);
+        // Those of one that waited in the queue give way to what was chosen for the chat since.
+        chat["chosenAt"] = "2".into();
+        for (chosen_at, goes) in [("1", &settings()), ("2", &chosen), ("3", &chosen)] {
+            let chosen_at = Some(chosen_at.to_owned());
+            let waited = Letter {
+                chosen_at,
+                ..sent.clone()
+            };
+            assert_eq!(&composed(&chat, &waited).reply["settings"], goes);
+        }
         // A Standalone chat names no folder.
         chat["location"]["path"] = "".into();
         assert!(composed(&chat, &letter(Some(said(3, "x"))))

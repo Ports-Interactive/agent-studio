@@ -57,7 +57,8 @@ reply shows in [replies.md](replies.md).
 - What a message goes with is what was chosen as it was sent. A later choice is the next message's.
 - **While a reply runs, messages wait behind it,** as many as one likes, in the order they were written, on every device.
 - The computer that runs the chat sends the first of them once the reply has completed, whichever device wrote it and even while that one sleeps, and
-  each later one after the reply before it. Each goes with what the chat is set to by then.
+  each later one after the reply before it. Each goes with the account and the model that its writer saw chosen in the chat, or with what was chosen
+  there since, on whichever device.
 - A Claude reply that only waits for work in the background gives way to the next message at once.
 - After a reply that was stopped or failed nothing goes by itself: what waited is marked Not sent, and comes back into the box of the device that
   wrote it as the chat is opened there, the oldest first, ahead of what stands there, with its images. So does one that names files or apps chosen on

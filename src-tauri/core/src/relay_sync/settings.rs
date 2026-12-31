@@ -4,7 +4,7 @@
 use super::json::{
     compare, get, id, list, list_of, object, precedes, same, same_opt, text, time, truthy,
 };
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The settings that travel apart from the conversations, in the order the shared schema lists
@@ -54,13 +54,28 @@ fn keyed(lists: [&[Value]; 3]) -> (Vec<&str>, [HashMap<&str, &Value>; 3]) {
     (order, maps)
 }
 
-/// The fleet's lists and the named ones: each item as the side that changed it has it, a named
-/// item changed on both sides kept twice, the other side's as a conflict copy.
+/// What becomes of an item both sides changed.
+#[derive(Clone, Copy)]
+enum Both {
+    /// Both stay, the one from here as a conflict copy: a named item.
+    Copy,
+    /// The merge fails: a computer or an account.
+    Refuse,
+    /// The one from here stands, where it changed last.
+    Here,
+}
+
+/// What each of these items has in `field`.
+fn texts<'a>(items: &'a [Value], field: &str) -> Vec<&'a str> {
+    items.iter().filter_map(|item| text(item, field)).collect()
+}
+
+/// The fleet's lists and the named ones: each item as the side that changed it has it.
 fn merge_items(
     base: &[Value],
     local: &[Value],
     remote: &[Value],
-    named: bool,
+    both: Both,
 ) -> Result<Vec<Value>, String> {
     let (order, [b, l, r]) = keyed([base, local, remote]);
     let mut result = Vec::new();
@@ -74,17 +89,21 @@ fn merge_items(
             result.extend(left.cloned());
         } else if same_opt(before, left) {
             result.extend(right.cloned());
-        } else if named {
-            result.extend(right.cloned());
-            if let Some(left) = left {
-                let mut copy = object(left);
-                copy.insert("id".into(), uuid::Uuid::new_v4().to_string().into());
-                let name = text(left, "name").unwrap_or("");
-                copy.insert("name".into(), format!("{name} (conflict copy)").into());
-                result.push(Value::Object(copy));
-            }
         } else {
-            return Err(FLEET_CONFLICT.into());
+            match both {
+                Both::Copy => {
+                    result.extend(right.cloned());
+                    if let Some(left) = left {
+                        let mut copy = object(left);
+                        copy.insert("id".into(), uuid::Uuid::new_v4().to_string().into());
+                        let name = text(left, "name").unwrap_or("");
+                        copy.insert("name".into(), format!("{name} (conflict copy)").into());
+                        result.push(Value::Object(copy));
+                    }
+                }
+                Both::Refuse => return Err(FLEET_CONFLICT.into()),
+                Both::Here => result.extend(left.cloned()),
+            }
         }
     }
     Ok(result)
@@ -602,27 +621,56 @@ fn account_colors(
 /// The replicated settings of three copies of a workspace merged (`mergeShared` but for the
 /// conversations). Fails when a computer's or an account's settings changed on both sides.
 pub fn merge(base: &Value, local: &Value, remote: &Value) -> Result<Map<String, Value>, String> {
+    merge_with(base, local, remote, Both::Refuse)
+}
+
+/// What a poll merged of the settings (`merged`), merged again with what changed in them here since it
+/// read them (`mergeSince`). Of a computer or an account both changed, the one from here stands: as a
+/// conflict, all that came would be lost, and a message sent elsewhere meanwhile would pass for one
+/// queued here since.
+pub fn merge_since(
+    read: &Value,
+    now: &Value,
+    merged: &Value,
+) -> Result<Map<String, Value>, String> {
+    merge_with(read, now, merged, Both::Here)
+}
+
+/// `merge`, where `fleet_both` says what becomes of a computer or an account both sides changed.
+fn merge_with(
+    base: &Value,
+    local: &Value,
+    remote: &Value,
+    fleet_both: Both,
+) -> Result<Map<String, Value>, String> {
     let fleet = |value: &Value, part: &str| -> Vec<Value> {
         value
             .get("fleet")
             .map(|fleet| list(fleet, part).to_vec())
             .unwrap_or_default()
     };
-    let mut merged_fleet = Map::new();
-    for part in FLEET {
-        let items = merge_items(
-            &fleet(base, part),
-            &fleet(local, part),
-            &fleet(remote, part),
-            false,
-        )?;
-        merged_fleet.insert(part.into(), Value::Array(items));
-    }
+    // A computer or an account that one side let go of stays where the other connected it since:
+    // `needed` are those that the connections and their computers name.
+    let merge_fleet = |part: &str, needed: Vec<&str>| -> Result<Vec<Value>, String> {
+        let (ours, theirs) = (fleet(local, part), fleet(remote, part));
+        let mut kept = merge_items(&fleet(base, part), &ours, &theirs, fleet_both)?;
+        for name in needed {
+            if !kept.iter().any(|item| id(item) == Some(name)) {
+                let mut sides = theirs.iter().chain(&ours);
+                kept.extend(sides.find(|item| id(item) == Some(name)).cloned());
+            }
+        }
+        Ok(kept)
+    };
+    let connections = merge_fleet("connections", vec![])?;
+    let accounts = merge_fleet("accounts", texts(&connections, "accountId"))?;
+    let environments = merge_fleet("environments", texts(&connections, "environmentId"))?;
+    let computers = merge_fleet("computers", texts(&environments, "computerId"))?;
     let mut merged = Map::new();
     for key in ["workflows", "inputTemplates"] {
         let (b, l, r) = (field(base, key), field(local, key), field(remote, key));
         if b.is_some() || l.is_some() || r.is_some() {
-            let items = merge_items(list_of(b), list_of(l), list_of(r), true)?;
+            let items = merge_items(list_of(b), list_of(l), list_of(r), Both::Copy)?;
             merged.insert(key.into(), Value::Array(items));
         }
     }
@@ -645,14 +693,6 @@ pub fn merge(base: &Value, local: &Value, remote: &Value) -> Result<Map<String, 
         merged.insert("folderIcons".into(), list);
     }
     let (b, l, r) = three("accountColors");
-    let accounts = merged_fleet
-        .get("accounts")
-        .map(|a| list_of(Some(a)).to_vec())
-        .unwrap_or_default();
-    let connections = merged_fleet
-        .get("connections")
-        .map(|c| list_of(Some(c)).to_vec())
-        .unwrap_or_default();
     if let Some(value) = account_colors(b, l, r, &accounts, &connections) {
         merged.insert("accountColors".into(), value);
     }
@@ -677,7 +717,10 @@ pub fn merge(base: &Value, local: &Value, remote: &Value) -> Result<Map<String, 
         merged.insert("queuedMessages".into(), value);
     }
     let mut result = Map::new();
-    result.insert("fleet".into(), Value::Object(merged_fleet));
+    result.insert(
+        "fleet".into(),
+        json!({"computers": computers, "environments": environments, "accounts": accounts, "connections": connections}),
+    );
     for key in FIELDS.iter().skip(1) {
         if let Some(value) = merged.remove(*key) {
             result.insert((*key).into(), value);
@@ -785,10 +828,78 @@ pub fn same_meta(a: &Value, b: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn uuid(n: u8) -> String {
         format!("{n:08x}-0000-4000-8000-000000000000")
+    }
+
+    #[test]
+    fn what_changed_here_during_a_poll_merges_over_what_it_read() {
+        let item = |n: u8, name: &str| json!({"id": uuid(n), "name": name});
+        let with = |computers: &[Value], accounts: &[Value], queue: &[u8]| {
+            let messages = queue
+                .iter()
+                .map(|n| json!({"id": uuid(*n), "conversationId": uuid(9), "at": n.to_string()}));
+            json!({
+                "fleet": {"computers": computers, "environments": [], "accounts": accounts, "connections": []},
+                "queuedMessages": messages.collect::<Vec<_>>(),
+            })
+        };
+        let merge = |read, now, merged| Value::Object(merge_since(&read, &now, &merged).unwrap());
+        // One message was sent elsewhere, and another queued here meanwhile.
+        let there = merge(
+            with(&[item(1, "a")], &[], &[1]),
+            with(&[item(1, "a")], &[], &[1, 2]),
+            with(&[item(1, "b")], &[], &[]),
+        );
+        assert_eq!(there, with(&[item(1, "b")], &[], &[2]));
+        // So it is where a computer got another name on both sides, which then stands as here. What
+        // else either side added or let go of the computers and accounts stands as well.
+        let both = merge(
+            with(
+                &[item(1, "a"), item(3, "gone here")],
+                &[item(6, "gone there")],
+                &[1],
+            ),
+            with(
+                &[item(1, "c"), item(4, "new here")],
+                &[item(6, "gone there")],
+                &[1, 2],
+            ),
+            with(
+                &[item(1, "b"), item(3, "gone here")],
+                &[item(5, "new there")],
+                &[],
+            ),
+        );
+        let computers = [item(1, "c"), item(4, "new here")];
+        assert_eq!(both, with(&computers, &[item(5, "new there")], &[2]));
+    }
+
+    #[test]
+    fn an_account_removed_on_one_side_stays_where_the_other_connected_it() {
+        let fleet = |held: bool, name: &str, connected: bool| {
+            let some = |item: Value, here: bool| if here { json!([item]) } else { json!([]) };
+            json!({"fleet": {
+                "computers": some(json!({"id": uuid(1), "name": "Laptop"}), held),
+                "environments": some(json!({"id": uuid(2), "computerId": uuid(1)}), held),
+                "accounts": some(json!({"id": uuid(3), "name": name}), held),
+                "connections": some(json!({"id": uuid(4), "environmentId": uuid(2), "accountId": uuid(3)}), connected),
+            }})
+        };
+        let (base, removed) = (fleet(true, "a", false), fleet(false, "a", false));
+        let connected = fleet(true, "a", true);
+        for (local, remote) in [(&removed, &connected), (&connected, &removed)] {
+            let merged = merge(&base, local, remote).unwrap();
+            assert_eq!(merged["fleet"], connected["fleet"]);
+        }
+        // Also with another name there, as a poll is under way that reads both.
+        let renamed = fleet(true, "b", true);
+        let merged = merge_since(&base, &removed, &renamed).unwrap();
+        assert_eq!(merged["fleet"], renamed["fleet"]);
+        // Without a connection it goes.
+        let merged = merge(&base, &removed, &base).unwrap();
+        assert_eq!(merged["fleet"], removed["fleet"]);
     }
 
     #[test]

@@ -37,8 +37,8 @@ import { mergeSnoozes, sameSnoozes } from './snoozes.ts';
 import { mergePins, samePins } from './pins.ts';
 import { mergeSidebarOrder, sameSidebarOrder } from './sidebar-order.ts';
 import { mergeComparisons, sameComparisons } from './comparisons.ts';
-import { mergeQueued, sameQueued } from './queue.ts';
-import { jsonEqual } from './json-equal.ts';
+import { choiceTime, mergeQueued, sameQueued } from './queue.ts';
+import { sameData } from './json-equal.ts';
 
 export type SharedWorkspace = Pick<
   Workspace,
@@ -106,6 +106,15 @@ export function applySharedMeta(workspace: Workspace, meta: SharedMeta | SharedW
   for (const key of Object.keys(sharedMetaSchema.shape) as (keyof SharedMeta)[])
     (workspace as Record<string, unknown>)[key] = meta[key];
 }
+/**
+ * What a sync merged of the settings (`merged`), merged again with what changed in them here since it
+ * read them. Of a computer or an account both changed, the one from here stands: as a conflict, all
+ * that came would be lost, and a message sent elsewhere meanwhile would pass for one queued here since.
+ */
+export function mergeSince(read: SharedMeta, now: SharedMeta, merged: SharedMeta): SharedMeta {
+  const whole = (meta: SharedMeta): SharedWorkspace => ({ ...meta, conversations: [] });
+  return metaOf(mergeShared(whole(read), whole(now), whole(merged), { newerHere: true }));
+}
 export type MergeOptions = {
   /**
    * Reports whether this device is the execution host of the run that produced `message`
@@ -121,6 +130,11 @@ export type MergeOptions = {
    * (src/lib/change-marks.ts).
    */
   received?: (id: string) => boolean;
+  /**
+   * Whether the other side is what a sync merged, over what changed here since it read this device. A
+   * computer or an account both changed then stands as here, and is no conflict.
+   */
+  newerHere?: boolean;
 };
 export const emptyShared = (): SharedWorkspace => ({ fleet: emptyFleet(), conversations: [] });
 /**
@@ -133,9 +147,9 @@ export function replaceFields<T extends object>(target: T, source: T): T {
     if (!(key in source)) delete (target as Record<string, unknown>)[key];
   return Object.assign(target, source);
 }
-// As comparing their JSON texts tells, without writing them: copies of a conversation share what
-// did not change, and a merge compared megabytes of text several times a poll.
-const equal = jsonEqual;
+// Without writing their JSON texts: copies of a conversation share what did not change, and a merge
+// compared megabytes of text several times a poll.
+const equal = sameData;
 const byId = <T extends { id: string }>(items: T[] = []) =>
   [...items].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
 const same = <T extends { id: string }>(x?: T[], y?: T[]) => equal(byId(x), byId(y));
@@ -409,7 +423,7 @@ function sameRun(
   base?: Conversation,
   options?: MergeOptions,
 ): Conversation | undefined {
-  let settings = left.settings;
+  let { settings, chosenAt } = left;
   let archived = left.archived;
   if (
     (left.historyRevision ?? 0) !== (right.historyRevision ?? 0) ||
@@ -444,7 +458,7 @@ function sameRun(
     // A response checkpoint and a one-sided edit for the next request, such as the account
     // switched to after a usage limit, are independent. Conflicting settings edits still
     // produce the existing conflict copy.
-    if (before && equal(left.settings, before.settings)) settings = right.settings;
+    if (before && equal(left.settings, before.settings)) ({ settings, chosenAt } = right);
     else if (!before || !equal(right.settings, before.settings)) return;
   }
   const messages = [];
@@ -552,6 +566,7 @@ function sameRun(
     ...left,
     archived,
     settings,
+    chosenAt,
     title: title.title,
     titleStatus: title.titleStatus,
     titleSource: title.titleSource,
@@ -647,6 +662,30 @@ export function sameOrigin(copies: (Conversation | undefined)[]): (Conversation 
   return copies;
 }
 
+/**
+ * Copies of one conversation, each with when the settings it has were chosen: the latest time any of
+ * them names for the same ones, so that a copy does not count as edited for that alone. Where the
+ * others came from the first (`fromFirst`), settings that differ from its and come with no later time
+ * went through an app or a relay that does not know of it, and were chosen after all that is known:
+ * those of the copies, and those the messages that wait in it carry (`waiting`).
+ */
+export function sameChoice(
+  copies: (Conversation | undefined)[],
+  fromFirst = true,
+  waiting: readonly (string | undefined)[] = [],
+): (Conversation | undefined)[] {
+  const [first] = copies;
+  const times = [...copies.map((copy) => copy?.chosenAt), ...waiting];
+  return copies.map((copy) => {
+    if (!copy) return copy;
+    const alike = copies.filter((other) => other && equal(other.settings, copy.settings));
+    let chosenAt = alike.map((other) => other!.chosenAt ?? '').reduce((a, b) => (a < b ? b : a));
+    if (fromFirst && first && !alike.includes(first) && chosenAt <= (first.chosenAt ?? ''))
+      chosenAt = choiceTime(times, new Date(1));
+    return (copy.chosenAt ?? '') === chosenAt ? copy : { ...copy, chosenAt };
+  });
+}
+
 // A stopped host can publish its last checkpoint after another device deletes
 // the chat. Only background reply/title updates yield to that deletion; retain
 // conflict copies for new messages or deliberate settings/location/title edits.
@@ -698,8 +737,11 @@ export function mergeShared(
         left = l.get(id),
         right = r.get(id);
       if (chats === true)
-        [before, left, right] = samePersistence(
-          sameOrigin([before, left, right] as unknown as (Conversation | undefined)[]),
+        [before, left, right] = sameChoice(
+          samePersistence(
+            sameOrigin([before, left, right] as unknown as (Conversation | undefined)[]),
+          ),
+          !options?.newerHere,
         ) as unknown as (T | undefined)[];
       // A conversation this device only received follows the relay, whatever the baseline holds,
       // and goes once the relay no longer has it.
@@ -787,6 +829,8 @@ export function mergeShared(
         }
         if (right) result.push(right);
         if (left) result.push(conflictCopy(left as unknown as Conversation) as unknown as T);
+      } else if (options?.newerHere) {
+        if (left) result.push(left);
       } else
         throw new Error(
           'Computer or account settings changed on both devices. Export this workspace before resolving the conflicting settings.',
@@ -797,23 +841,31 @@ export function mergeShared(
       ? result.map((item) => settledReplies(item as unknown as Conversation) as unknown as T)
       : result;
   };
-  const accounts = merge(base.fleet.accounts, local.fleet.accounts, remote.fleet.accounts);
-  const connections = merge(
-    base.fleet.connections,
-    local.fleet.connections,
-    remote.fleet.connections,
-  );
+  // A computer or an account that one side let go of stays where the other connected it since: `needed`
+  // are those that the connections and their computers name.
+  const mergeFleet = <T extends { id: string }>(
+    old: T[],
+    ours: T[],
+    theirs: T[],
+    needed: string[],
+  ) => {
+    const kept = merge(old, ours, theirs);
+    for (const id of needed) {
+      const named = [...theirs, ...ours].find((item) => item.id === id);
+      if (named && !kept.some((item) => item.id === id)) kept.push(named);
+    }
+    return kept;
+  };
+  const [b, l, r] = [base.fleet, local.fleet, remote.fleet];
+  const connections = merge(b.connections, l.connections, r.connections);
+  const uses = connections.map((c) => c.accountId);
+  const accounts = mergeFleet(b.accounts, l.accounts, r.accounts, uses);
+  const runsIn = connections.map((c) => c.environmentId);
+  const environments = mergeFleet(b.environments, l.environments, r.environments, runsIn);
+  const isOn = environments.map((e) => e.computerId);
+  const computers = mergeFleet(b.computers, l.computers, r.computers, isOn);
   return {
-    fleet: {
-      computers: merge(base.fleet.computers, local.fleet.computers, remote.fleet.computers),
-      environments: merge(
-        base.fleet.environments,
-        local.fleet.environments,
-        remote.fleet.environments,
-      ),
-      accounts,
-      connections,
-    },
+    fleet: { computers, environments, accounts, connections },
     conversations: merge(base.conversations, local.conversations, remote.conversations, true),
     ...(local.workflows || remote.workflows || base.workflows
       ? {

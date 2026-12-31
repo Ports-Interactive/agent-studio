@@ -17,6 +17,7 @@ import {
   type SharedMeta,
   type SharedWorkspace,
 } from './sync';
+import { choiceTime, goesWith } from './queue';
 import { modelViewsRenderer } from './tool-output';
 
 // What changed on this device since the last sync, tracked as the page tracks it. Like a
@@ -87,6 +88,14 @@ vi.mock('./saved-parts', async (original) => {
     ) => actual.readChats(chats, read, take, parts.budget),
   };
 });
+// A sync sends conversations in uploads of some 48 MB, which the tests of several have hold one each.
+const uploads = vi.hoisted(() => ({ single: false }));
+vi.mock('./incremental-sync', async (original) => {
+  const actual = await original<typeof import('./incremental-sync')>();
+  const uploadBatches: typeof actual.uploadBatches = (send, sizes, budget) =>
+    actual.uploadBatches(send, sizes, uploads.single ? 0 : budget);
+  return { ...actual, uploadBatches };
+});
 // Views of a model are drawn with WebGL in a real window; here the drawing is counted.
 const scene = vi.hoisted(() => ({ renderModelViews: vi.fn() }));
 vi.mock('./model-scene', () => ({ renderModelViews: scene.renderModelViews }));
@@ -94,6 +103,7 @@ vi.mock('./model-scene', () => ({ renderModelViews: scene.renderModelViews }));
 beforeEach(() => {
   vi.resetModules();
   parts.budget = undefined;
+  uploads.single = false;
   native.invoke.mockReset();
   vi.unstubAllGlobals();
 });
@@ -1920,6 +1930,79 @@ it('keeps account colors that an older relay drops, and sends them to a relay th
   await transport.disconnectRelay();
 });
 
+/** What a relay is asked as an older one takes it in: without when settings were chosen. */
+const withoutChoices = (command: string, args: any) => {
+  if (command !== 'relay_request' || args.path !== 'v1/state' || args.method !== 'PUT') return args;
+  const bare = ({ chosenAt: _, ...conversation }: Conversation) => conversation;
+  const conversations = args.body.workspace.conversations.map(bare);
+  return { ...args, body: { ...args.body, workspace: { ...args.body.workspace, conversations } } };
+};
+const chosenAt = '2026-12-20T14:00:00.000Z';
+/** The first conversation gets another model for its next message. */
+const choosesNext = ({ conversations }: Workspace) => {
+  const [chat] = conversations;
+  const settings = { ...chat.settings, model: 'next-model' };
+  conversations[0] = { ...chat, settings, chosenAt };
+};
+
+it('sends a choice once to an older relay that drops when it was made', async () => {
+  const { transport, workspace, relay, local, apply, polls } = await settledRelay();
+  const keeps = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) =>
+    keeps(command, withoutChoices(command, args)),
+  );
+  choosesNext(workspace);
+  local.changes++;
+  later();
+  const once = ['GET v1/state/revision', 'PUT v1/state', 'save_sync_state'];
+  expect((await polls(1)).state).toEqual(once);
+  expect(relay.workspace.conversations[0].settings.model).toBe('next-model');
+  // Then both are equal: nothing is read or applied here either.
+  const rests = { state: Array(2).fill('GET v1/state/revision'), reads: 0 };
+  expect(await polls(2)).toEqual(rests);
+  expect(apply).not.toHaveBeenCalled();
+  expect(workspace.conversations[0].chosenAt).toBe(chosenAt);
+  // Nor is it sent again as another device writes there.
+  relay.workspace = structuredClone(relay.workspace);
+  relay.workspace.conversations[0].title = 'Goes on there';
+  relay.revision++;
+  later();
+  expect((await polls(1)).state).not.toContain('PUT v1/state');
+  const [now] = workspace.conversations;
+  expect([now.title, now.chosenAt]).toEqual(['Goes on there', chosenAt]);
+  later();
+  await polls(1);
+  expect(await polls(2)).toEqual(rests);
+  expect(apply).toHaveBeenCalledOnce();
+  await transport.disconnectRelay();
+});
+
+it('sends it once also where the window was paired with a relay that keeps it before', async () => {
+  const { transport, workspace, local, apply, polls } = await settledRelay();
+  const keeps = native.invoke.getMockImplementation()!;
+  let older = false;
+  native.invoke.mockImplementation(async (command, args) => {
+    const probes = command === 'relay_request' && args.path === 'v1/state/revision';
+    if (probes && older) return { status: 404, body: { error: 'Unknown relay operation.' } };
+    const answer = await keeps(command, older ? withoutChoices(command, args) : args);
+    return probes ? { ...answer, body: { ...answer.body, choices: 1 } } : answer;
+  });
+  await polls(1);
+  await transport.disconnectRelay();
+  // The next one has no route for its revision either.
+  older = true;
+  expect(await transport.resumeRelay()).toBe(true);
+  await polls(1);
+  apply.mockClear();
+  choosesNext(workspace);
+  local.changes++;
+  later();
+  expect((await polls(1)).state).toContain('PUT v1/state');
+  expect(await polls(3)).toEqual({ state: Array(3).fill('GET v1/state'), reads: 0 });
+  expect(apply).not.toHaveBeenCalled();
+  await transport.disconnectRelay();
+});
+
 it('keeps snoozes that an older relay drops, and sends them to a relay that keeps them', async () => {
   const { transport, workspace, relay, local, apply, polls } = await settledRelay();
   const keeps = native.invoke.getMockImplementation()!;
@@ -2325,6 +2408,8 @@ async function incrementalRelay(
     // to upload the relay still lacks afterwards.
     images?: boolean;
     upload?: (hashes: string[]) => string[];
+    // An older relay, which drops when a conversation's settings were chosen.
+    dropsChoices?: boolean;
     // Changes this device makes before its first sync, which the relay does not have.
     prepare?: (workspace: Workspace) => void;
   } = {},
@@ -2448,7 +2533,9 @@ async function incrementalRelay(
         (c) => !(args.body.remove ?? []).includes(c.id),
       );
       for (const id of args.body.remove ?? []) delete relay.chats[id];
-      for (const incoming of args.body.upsert ?? []) {
+      for (const sent of args.body.upsert ?? []) {
+        const { chosenAt, ...rest } = sent;
+        const incoming = options.dropsChoices || !chosenAt ? rest : sent;
         const at = conversations.findIndex((c) => c.id === incoming.id);
         if (at >= 0) conversations[at] = incoming;
         else conversations.push(incoming);
@@ -2467,6 +2554,7 @@ async function incrementalRelay(
           instanceId: 'same-relay',
           revision: relay.revision,
           ...(options.images ? { images: 1 } : {}),
+          ...(options.dropsChoices ? {} : { choices: 1 }),
         },
       };
     if (args.path === 'v1/state')
@@ -2945,7 +3033,7 @@ it('publishes a conversation at once though another device wrote something else 
 });
 
 it('never writes over a conversation of a later upload that another device wrote to', async () => {
-  parts.budget = Number.MAX_SAFE_INTEGER;
+  uploads.single = true;
   const { transport, workspace, relay, local, polls, marks } = await incrementalRelay();
   const [first, second] = workspace.conversations.map((c) => c.id);
   // Both take an upload each, and as the first goes out another device renames the second.
@@ -2956,7 +3044,7 @@ it('never writes over a conversation of a later upload that another device wrote
       {
         id: crypto.randomUUID(),
         role: 'user' as const,
-        blocks: [{ type: 'markdown' as const, text: 'text '.repeat(5_000_000) }],
+        blocks: [{ type: 'markdown' as const, text: 'Do it' }],
         status: 'complete' as const,
         createdAt: '2026-12-29',
       },
@@ -3071,6 +3159,458 @@ it('leaves settings the relay refused for the next poll, with what changed with 
   expect(there()).toEqual([0, 'last-model']);
   await transport.disconnectRelay();
 });
+/** A relay two conversations are settled with, and what its messages run with. */
+async function queueing(options: Parameters<typeof incrementalRelay>[0] = {}) {
+  const settled = await incrementalRelay(options);
+  const { workspace, relay, local, marks } = settled;
+  const [asked, other] = workspace.conversations.map((c) => c.id);
+  /** The model the relay has of a conversation. */
+  const model = (id: string) =>
+    relay.workspace.conversations.find((c) => c.id === id)!.settings.model;
+  /** The conversation gets this model for its next message. */
+  const choose = (model: string, id = asked) => {
+    workspace.conversations = workspace.conversations.map((c) =>
+      c.id === id
+        ? { ...c, chosenAt: choiceTime([c.chosenAt]), settings: { ...c.settings, model } }
+        : c,
+    );
+    local.changes++;
+    marks.mark(id);
+  };
+  return {
+    ...settled,
+    asked,
+    other,
+    model,
+    choose,
+    // The one it has of each queued message's conversation.
+    there: () => (relay.workspace.queuedMessages ?? []).map((m) => model(m.conversationId)),
+    /** The conversation gets this model for its next message, and one is queued in it. */
+    queue(model: string, id = asked) {
+      choose(model, id);
+      const { settings, chosenAt } = workspace.conversations.find((c) => c.id === id)!;
+      const [from, at] = [crypto.randomUUID(), new Date().toISOString()];
+      const own = { conversationId: id, settings, chosenAt, text: 'Next', from, at };
+      const message = { ...own, id: crypto.randomUUID() };
+      workspace.queuedMessages = [...(workspace.queuedMessages ?? []), message];
+      marks.changes.meta();
+    },
+    /** Runs `act` once, as the relay is asked for `path`, before or after it answered. */
+    during(path: string, act: () => void, after = false) {
+      const original = native.invoke.getMockImplementation()!;
+      let due = true;
+      native.invoke.mockImplementation(async (command, args) => {
+        const now = due && command === 'relay_request' && args.path === path;
+        if (now) due = false;
+        if (now && !after) act();
+        const answer = await original(command, args);
+        if (now && after) act();
+        return answer;
+      });
+    },
+  };
+}
+
+it('keeps a message queued while an upload was on its way as another device changed the settings', async () => {
+  const { transport, workspace, relay, local, polls, marks, ...more } = await queueing();
+  const { other, there, queue, during } = more;
+  queue('');
+  await polls(1);
+  // The poll reads settings changed there and uploads a conversation, as another one is queued.
+  relay.metaRevision = ++relay.revision;
+  relay.workspace = { ...relay.workspace, claudeInstructions: 'Be brief.' };
+  workspace.conversations.find((c) => c.id === other)!.title = 'Renamed';
+  local.changes++;
+  marks.mark(other);
+  during('v1/state/patch', () => queue('next-model'));
+  await polls(1);
+  expect(workspace.claudeInstructions).toBe('Be brief.');
+  expect(workspace.queuedMessages).toHaveLength(2);
+  await polls(1);
+  expect(there()).toEqual(['next-model', 'next-model']);
+  expect(relay.workspace.claudeInstructions).toBe('Be brief.');
+  await transport.disconnectRelay();
+});
+
+it('sends a message with the first model where its writer went back to it', async () => {
+  for (const dropsChoices of [false, true]) {
+    vi.resetModules();
+    const { transport, workspace, relay, polls, ...more } = await queueing({ dropsChoices });
+    const { queue, choose, asked } = more;
+    const before = relay.chats[asked];
+    // Another model, a message, and the first one again, all before the next sync.
+    queue('next-model');
+    choose('');
+    expect((await polls(1)).state).toContain('POST v1/state/patch');
+    const [message] = relay.workspace.queuedMessages!;
+    const chat = relay.workspace.conversations.find((c) => c.id === message.conversationId)!;
+    // A relay that drops when that was is not told of it, now nor as the conversation goes on there.
+    expect([!chat.chosenAt, relay.chats[asked] === before]).toEqual([dropsChoices, dropsChoices]);
+    if (!dropsChoices) expect(goesWith(message, chat).model).toBe('');
+    relay.chats[chat.id] = ++relay.revision;
+    const conversations = relay.workspace.conversations.map((c) =>
+      c === chat ? { ...c, title: 'Goes on' } : c,
+    );
+    relay.workspace = { ...relay.workspace, conversations };
+    expect((await polls(1)).state).not.toContain('POST v1/state/patch');
+    expect(titles(workspace)).toEqual(['Goes on', 'Second']);
+    await transport.disconnectRelay();
+  }
+});
+
+/** Changes every conversation, each of which takes an upload of its own. */
+const changeEach = (workspace: Workspace) => {
+  uploads.single = true;
+  for (const conversation of workspace.conversations) conversation.title += ', changed';
+};
+
+it('records what the relay took before an upload that failed', async () => {
+  const { transport, workspace, relay, marks, other, there, queue } = await queueing();
+  changeEach(workspace);
+  queue('next-model');
+  marks.mark(other);
+  const original = native.invoke.getMockImplementation()!;
+  let uploads = 0;
+  native.invoke.mockImplementation(async (command, args) =>
+    command === 'relay_request' && args.path === 'v1/state/patch' && ++uploads === 2
+      ? { status: 500, body: { error: 'Broken.' } }
+      : original(command, args),
+  );
+  await expect(transport.pollRelay()).rejects.toThrow('Broken.');
+  expect(there()).toEqual(['next-model']);
+  // The computer that runs the conversation sends the message, and the user goes back to the model
+  // before and queues another.
+  relay.metaRevision = ++relay.revision;
+  relay.workspace = { ...relay.workspace, queuedMessages: [] };
+  queue('');
+  const [, second] = workspace.queuedMessages!;
+  for (let poll = 0; poll < 2; poll++) expect(await transport.pollRelayNow()).not.toBeNull();
+  expect(there()).toEqual(['']);
+  expect(relay.workspace.queuedMessages).toEqual([second]);
+  expect(workspace.queuedMessages).toEqual([second]);
+  expect(relay.workspace.conversations).toHaveLength(2);
+  await transport.disconnectRelay();
+});
+
+it('keeps all that came as a computer gets another name on both sides', async () => {
+  const { transport, workspace, relay, polls, there, queue, during } = await queueing();
+  const renamed = (fleet: Workspace['fleet'], name: string) => ({
+    ...fleet,
+    computers: fleet.computers.map((computer) => ({ ...computer, name })),
+  });
+  // The poll reads a computer's other name there, with another computer, and sends a message, as its
+  // user renames the first one too.
+  relay.metaRevision = ++relay.revision;
+  const fleet = renamed(relay.workspace.fleet, 'Work');
+  fleet.computers.push({ id: crypto.randomUUID(), name: 'Laptop' });
+  relay.workspace = { ...relay.workspace, fleet };
+  queue('next-model');
+  during('v1/state/patch', () => (workspace.fleet = renamed(workspace.fleet, 'Personal')));
+  await polls(1);
+  expect(there()).toEqual(['next-model']);
+  // The computer that runs the conversation sends the message, which does not come back.
+  relay.metaRevision = ++relay.revision;
+  relay.workspace = { ...relay.workspace, queuedMessages: [] };
+  await polls(2);
+  expect(there()).toEqual([]);
+  expect(workspace.queuedMessages).toEqual([]);
+  for (const { fleet } of [workspace, relay.workspace])
+    expect(fleet.computers.map((computer) => computer.name)).toEqual(['Personal', 'Laptop']);
+  await transport.disconnectRelay();
+});
+
+const chancesOf = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+/**
+ * Syncs three conversations while their user and another device act at random before, between and
+ * during the requests, and says which promise of a queued message an upload broke, if any. A sync
+ * sends what it read at its start, so what its user did since is held against the next one. Who chose
+ * which model, by which clock, and what the writer of each message saw is written down here as it
+ * happens, and once all is at rest each message still queued goes with the last choice. The core has
+ * the same (src-tauri/core/src/relay_sync/tests/random.rs).
+ */
+async function randomSyncs(seed: number, syncs = 8) {
+  const chance = chancesOf(seed);
+  const pick = <T>(items: readonly T[]) => items[Math.floor(chance() * items.length)];
+  uploads.single = chance() < 0.7;
+  const busy = 0.15 + chance() * 0.45;
+  /** The seconds the clock of the other device is ahead of this one. */
+  const ahead = Math.floor(chance() * 81) - 40;
+  const settled = await incrementalRelay({
+    prepare: ({ conversations }) => {
+      conversations.push({ ...conversations[0], id: crypto.randomUUID(), title: 'Third' });
+    },
+  });
+  const { transport, workspace, relay, local, marks } = settled;
+  const ids = workspace.conversations.map((c) => c.id);
+  const broken: string[] = [];
+  const story: string[] = [];
+  const name = (id: string) => 'ABC'[ids.indexOf(id)];
+  // Each act has a moment, by the clock of the device it is done on. The choices made in each
+  // conversation one after the other, which may come back to a model, here and there, and those in which
+  // one was made without knowing of the last.
+  let moment = 0;
+  const now = (seconds: number) => new Date(1_798_000_000_000 + (++moment + seconds) * 1000);
+  type Choice = { at: string; model: string };
+  const made = (c: Conversation): Choice => ({ at: c.chosenAt ?? '', model: c.settings.model });
+  const same = (a: Choice, b: Choice) => a.at === b.at && a.model === b.model;
+  const choices = new Map<string, Choice[]>(workspace.conversations.map((c) => [c.id, [made(c)]]));
+  const apart = new Set<string>();
+  const last = (id: string) => choices.get(id)!.at(-1)!;
+  /** The choice a copy has, whose time a merge may have moved past that of one it replaced. */
+  const choiceOf = (id: string, { at, model }: Choice) =>
+    choices
+      .get(id)!
+      .filter((choice) => choice.model === model && choice.at <= at)
+      .reduce<Choice | undefined>((a, b) => (a && a.at > b.at ? a : b), undefined);
+  /** A model chosen on a device that has the conversation so, with these messages queued. */
+  const chooses = (c: Conversation, shared: SharedMeta, seconds: number) => {
+    if (!same(made(c), last(c.id))) apart.add(c.id);
+    const model = pick(['opus', 'sonnet', 'haiku']);
+    const waiting = (shared.queuedMessages ?? []).filter((m) => m.conversationId === c.id);
+    const chosenAt = choiceTime(
+      [c, ...waiting].map((of) => of.chosenAt),
+      now(seconds),
+    );
+    choices.get(c.id)!.push({ at: chosenAt, model });
+    return { settings: { ...c.settings, model }, chosenAt };
+  };
+  // The messages queued here and there, with what their writer saw, which an older app does not say.
+  type Queued = { chat: string; name: string; saw?: Choice; back?: number };
+  const own = new Map<string, Queued & { saw: Choice }>();
+  const theirs = new Map<string, Queued>();
+  const sentOn = new Set<string>();
+  const of = (side: SharedWorkspace, id: string) => side.conversations.find((c) => c.id === id)!;
+  const there = (id: string) => of(relay.workspace, id).settings.model;
+  const change = (id: string, change: (c: Conversation) => Partial<Conversation>) => {
+    workspace.conversations = workspace.conversations.map((c) =>
+      c.id === id ? { ...c, ...change(c) } : c,
+    );
+    local.changes++;
+    marks.mark(id);
+  };
+  const settings = () => {
+    local.changes++;
+    marks.changes.meta();
+  };
+  const message = (c: Conversation, seconds: number, older = false) => ({
+    id: crypto.randomUUID(),
+    conversationId: c.id,
+    text: 'Next',
+    ...(older ? {} : { settings: c.settings, chosenAt: c.chosenAt }),
+    from: crypto.randomUUID(),
+    at: now(seconds).toISOString(),
+  });
+  const user = [
+    () => {
+      const id = pick(ids);
+      change(id, (c) => chooses(c, workspace, 0));
+      story.push(`${name(id)} gets ${last(id).model}`);
+    },
+    () => {
+      const id = pick(ids);
+      const next = message(of(workspace, id), 0);
+      const label = `q${own.size}`;
+      own.set(next.id, { chat: id, name: label, saw: made(of(workspace, id)) });
+      workspace.queuedMessages = [...(workspace.queuedMessages ?? []), next];
+      settings();
+      story.push(`${label} queued in ${name(id)}`);
+    },
+    () => {
+      const open = (workspace.queuedMessages ?? []).filter((m) => own.has(m.id));
+      if (!open.length) return;
+      const { id } = pick(open);
+      own.get(id)!.back = ++moment;
+      workspace.queuedMessages = workspace.queuedMessages!.filter((m) => m.id !== id);
+      settings();
+      story.push(`${own.get(id)!.name} taken back`);
+    },
+    () => {
+      const id = pick(ids);
+      moment++;
+      change(id, () => ({ title: `Title ${moment}` }));
+      story.push(`${name(id)} renamed`);
+    },
+    () => {
+      workspace.claudeInstructions = `Words ${++moment}`;
+      settings();
+      story.push('a setting changed');
+    },
+  ];
+  const other = [
+    () => {
+      const id = pick(ids);
+      const conversations = relay.workspace.conversations.map((c) =>
+        c.id === id ? { ...c, ...chooses(c, relay.workspace, ahead) } : c,
+      );
+      relay.workspace = { ...relay.workspace, conversations };
+      relay.chats[id] = ++relay.revision;
+      story.push(`(${name(id)} gets ${last(id).model} there)`);
+    },
+    () => {
+      const id = pick(ids);
+      relay.chats[id] = ++relay.revision;
+      story.push(`(${name(id)} goes on there)`);
+    },
+    () => {
+      const id = pick(ids);
+      const older = chance() < 0.5;
+      const next = message(of(relay.workspace, id), ahead, older);
+      const saw = older ? undefined : made(of(relay.workspace, id));
+      const label = `t${theirs.size}`;
+      theirs.set(next.id, { chat: id, name: label, saw });
+      const queuedMessages = [...(relay.workspace.queuedMessages ?? []), next];
+      relay.workspace = { ...relay.workspace, queuedMessages };
+      relay.metaRevision = ++relay.revision;
+      story.push(`(${label} queued in ${name(id)} there)`);
+    },
+    () => {
+      const queue = relay.workspace.queuedMessages ?? [];
+      if (!queue.length) return;
+      const { id } = pick(queue);
+      sentOn.add(id);
+      theirs.delete(id);
+      const queuedMessages = queue.filter((m) => m.id !== id);
+      relay.workspace = { ...relay.workspace, queuedMessages };
+      relay.metaRevision = ++relay.revision;
+      story.push(`(${own.get(id)?.name ?? 'one of theirs'} sent on there)`);
+    },
+  ];
+  let acting = true;
+  const acts = (share: number, whose: (() => void)[]) => {
+    while (acting && chance() < share) pick(whose)();
+  };
+  const everyone = [...user, ...user, ...other];
+  let begun = 0;
+  let uploadsNow = 0;
+  const stats = { refused: 0, later: 0, published: 0, early: 0, outdone: 0 };
+  /** A copy of a conversation has a choice made before, and never names the time of another one. */
+  const chosenSo = (c: Conversation) => {
+    const then = choices.get(c.id)!.filter(({ at }) => at === (c.chosenAt ?? ''));
+    if (!choiceOf(c.id, made(c)) || (then.length && !then.some((choice) => same(choice, made(c)))))
+      broken.push(`${name(c.id)} has ${JSON.stringify(made(c))}, not chosen then`);
+  };
+  const original = native.invoke.getMockImplementation()!;
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command !== 'relay_request') return original(command, args);
+    const upload = args.path === 'v1/state/patch';
+    acts(upload ? busy : busy / 2, upload ? everyone : user);
+    const queueBefore = new Set((relay.workspace.queuedMessages ?? []).map((m) => m.id));
+    const modelsBefore = new Map(ids.map((id) => [id, there(id)]));
+    const answer = await original(command, args);
+    if (upload) {
+      const first = !uploadsNow++;
+      if (answer.status !== 200) stats.refused++;
+      else {
+        if (!first) stats.later++;
+        const holds = args.body.upsert?.map(
+          (c: Conversation) => `${name(c.id)}=${c.settings.model}`,
+        );
+        const queue = (relay.workspace.queuedMessages ?? []).map((m) => m.id);
+        const named = queue.map((id) => (own.get(id) ?? theirs.get(id))?.name ?? '?');
+        story.push(`UPLOAD ${uploadsNow}: ${holds ?? ''}${args.body.meta ? ` [${named}]` : ''}`);
+        const breaks = (what: string) => broken.push(what);
+        for (const [id, m] of own) {
+          const held = queue.includes(id);
+          const model = there(m.chat);
+          const came = held && !queueBefore.has(id);
+          const changed = modelsBefore.get(m.chat) !== model;
+          // Whether a model was chosen for its conversation before the one its writer saw: the one that
+          // has there, and the one the computer that runs it would send the message with.
+          const item = relay.workspace.queuedMessages?.find((other) => other.id === id);
+          const saw = choiceOf(m.chat, m.saw)!;
+          const since = choices.get(m.chat)!.filter((choice) => choice.at >= saw.at);
+          const older = (model: string) => !since.some((choice) => choice.model === model);
+          const late = held && older(model);
+          // Of two choices made apart, the one that stands over one of a clock ahead of its own has a
+          // time after both. What is chosen here before that time came passes for the earlier until the
+          // conversation itself is there, which is left so (docs/plan.md).
+          const stands = made(of(relay.workspace, m.chat));
+          const moved = ahead > 0 && !choices.get(m.chat)!.some(({ at }) => at === stands.at);
+          const goes = held && goesWith(item!, of(relay.workspace, m.chat)).model;
+          const wrong = goes !== false && !moved && older(goes);
+          const back = m.back !== undefined && m.back <= begun;
+          if (came) stats.published++;
+          if (late) stats.early++;
+          if (wrong) breaks(`${m.name} goes with an older model than its writer saw`);
+          if (came && back) breaks(`${m.name} came though taken back`);
+          if (came && sentOn.has(id)) breaks(`${m.name} came back after it was sent`);
+          if (held && changed && back) breaks(`${m.name}, taken back, got another model`);
+          if (!held && queueBefore.has(id) && m.back === undefined)
+            breaks(`${m.name} was withdrawn`);
+        }
+        for (const [id, m] of theirs) if (!queue.includes(id)) breaks(`${m.name} was lost`);
+        for (const id of ids) chosenSo(of(relay.workspace, id));
+      }
+    }
+    acts(upload ? busy : busy / 2, user);
+    return answer;
+  });
+  for (let n = 0; n < syncs + 5 && !broken.length; n++) {
+    acting = n < syncs;
+    acts(0.6, everyone);
+    begun = moment;
+    uploadsNow = 0;
+    story.push('SYNC');
+    await (chance() < 0.7 ? transport.pollRelayNow() : transport.pollRelay());
+    later();
+  }
+  if (!broken.length) {
+    const texts = (shared: Pick<SharedWorkspace, 'queuedMessages'>) =>
+      (shared.queuedMessages ?? []).map((m) => m.id).sort();
+    const due = [...own].filter(([id, m]) => m.back === undefined && !sentOn.has(id));
+    const expected = [...due.map(([id]) => id), ...theirs.keys()].sort();
+    if (`${texts(relay.workspace)}` !== `${expected}`)
+      broken.push('another queue there in the end');
+    if (`${texts(workspace)}` !== `${expected}`) broken.push('another queue here in the end');
+    // Both hold the same choice of each conversation, which is the last one where each was made knowing
+    // of the one before. Of two made apart one stands, and the other in a conflict copy.
+    for (const id of ids) {
+      const [here, there] = [workspace, relay.workspace].map((side) => made(of(side, id)));
+      chosenSo(of(relay.workspace, id));
+      if (!same(here, there) || (!apart.has(id) && !same(here, last(id))))
+        broken.push(
+          `${name(id)} has ${JSON.stringify([here, there, last(id)])} here, there and last`,
+        );
+    }
+    // Each message goes with that one, or with what its writer saw if that was chosen later.
+    for (const message of relay.workspace.queuedMessages ?? []) {
+      const { chat, name, saw } = (own.get(message.id) ?? theirs.get(message.id))!;
+      const stands = made(of(relay.workspace, chat));
+      const due = saw && saw.at >= stands.at ? saw : stands;
+      const goes = goesWith(message, of(relay.workspace, chat)).model;
+      if (goes !== due.model) broken.push(`${name} goes with ${goes}, not ${due.model}`);
+      if (saw && !same(saw, due)) stats.outdone++;
+    }
+    if (relay.workspace.claudeInstructions !== workspace.claudeInstructions)
+      broken.push('another setting there in the end');
+  }
+  await transport.disconnectRelay();
+  return { broken, story, stats };
+}
+
+it('keeps what it promises of queued messages through random syncs', async () => {
+  // After a change to the sync more of them:
+  // RANDOM_SYNCS=5000 npx vitest run src/lib/transport.test.ts -t "random syncs"
+  const runs = Number(process.env.RANDOM_SYNCS ?? 30);
+  const from = Number(process.env.RANDOM_FROM ?? 1);
+  const stats = { refused: 0, later: 0, published: 0, early: 0, outdone: 0 };
+  for (let seed = from; seed < from + runs; seed++) {
+    vi.resetModules();
+    native.invoke.mockReset();
+    const run = await randomSyncs(seed);
+    expect(run.broken, `seed ${seed}:\n${run.story.join('\n')}`).toEqual([]);
+    for (const key of Object.keys(stats) as (keyof typeof stats)[]) stats[key] += run.stats[key];
+  }
+  // They reach what they are for, messages ahead of their conversation most of all.
+  expect(Math.min(...Object.values(stats))).toBeGreaterThan(runs / 4);
+  if (process.env.RANDOM_SYNCS) console.log(`${runs} runs: ${JSON.stringify(stats)}`);
+}, 1_800_000);
+
 it('publishes a change made here while the first sync ran', async () => {
   let ended = false;
   // A reply ends here while the connection's first sync writes its checkpoint.

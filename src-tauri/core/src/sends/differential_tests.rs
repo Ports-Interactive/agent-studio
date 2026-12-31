@@ -116,11 +116,11 @@ fn answer(rule: &str, args: &[Value]) -> Option<Value> {
         }
         "queueStep" => {
             let conversation = arg(0);
-            let connection = text(&conversation["settings"], "connectionId");
             let waiting = arg(1).as_array()?;
             match queue::step(
                 last(conversation),
-                connection,
+                &conversation["settings"],
+                queue::choice(conversation),
                 waiting,
                 truthy(Some(arg(2))),
             ) {

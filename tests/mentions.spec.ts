@@ -176,6 +176,102 @@ test('mentions survive queue restoration and the mobile picker fits the viewport
   ).toBe(1);
 });
 
+test('a mention for another account than its chat has here comes back where the window sends it', async ({
+  page,
+}) => {
+  const input = page.getByLabel('Message', { exact: true });
+  await input.fill('Start');
+  await input.press('Enter');
+  await expect(page.getByRole('button', { name: 'Stop response' })).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).emitCapability({ kind: 'text', text: 'Done' });
+    (window as any).finishCapabilities('complete');
+  });
+  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  // Another window of this device queued a message on another account, which this one has yet to hear
+  // of its chat: it would send it on the chat's own.
+  await page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+    const [{ id: conversationId, settings }] = workspace.conversations;
+    const other = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const token = '@src/other.ts';
+    workspace.queuedMessages = [
+      {
+        id: crypto.randomUUID(),
+        conversationId,
+        text: `Then ${token}`,
+        mentions: [
+          { kind: 'file', name: 'src/other.ts', path: 'C:\\Projects\\studio/src/other.ts', token },
+        ],
+        mentionConnectionId: other,
+        settings: { ...settings, connectionId: other },
+        chosenAt: now,
+        from: workspace.fleet.environments[0].id,
+        at: now,
+      },
+    ];
+    localStorage.setItem('test-workspace', JSON.stringify(workspace));
+  });
+  const runs = () => page.evaluate(() => localStorage.getItem('test-run-count'));
+  const before = await runs();
+  await page.reload();
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.locator('.conversation-item').first().click();
+  await expect(input).toHaveValue('Then @src/other.ts');
+  expect(await runs()).toBe(before);
+});
+
+test('a queued mention stays with the account it was chosen on, though its writer switches as an image is kept', async ({
+  page,
+}) => {
+  const connections = page.getByRole('button', { name: 'Connections', exact: true });
+  await connections.click();
+  await page.getByRole('button', { name: 'Add account', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add account', exact: true });
+  await dialog.getByRole('combobox', { name: 'Account provider' }).click();
+  await page.getByRole('option', { name: 'Codex', exact: true }).click();
+  await dialog.getByRole('textbox', { name: 'Account name', exact: true }).fill('Second Codex');
+  await dialog.getByRole('button', { name: 'Add account', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await connections.click();
+  const goesOnWith = async (name: string) => {
+    await page.getByRole('combobox', { name: 'Agent', exact: true }).click();
+    await page.getByRole('option', { name: `Codex · ${name}`, exact: true }).click();
+  };
+  await goesOnWith('Codex CLI login');
+  const input = page.getByLabel('Message', { exact: true });
+  await input.fill('Start');
+  await input.press('Enter');
+  await expect(page.getByRole('button', { name: 'Stop response' })).toBeVisible();
+  const pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const image = { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(pixel, 'base64') };
+  await page.getByLabel('Image files').setInputFiles(image);
+  await input.fill('Then @src');
+  await page.getByRole('option', { name: 'src/my file.ts', exact: true }).click();
+  const saved = () =>
+    page.evaluate(() => {
+      const { conversations, queuedMessages } = JSON.parse(localStorage.getItem('test-workspace')!);
+      const [{ settings, chosenAt }] = conversations;
+      const { mentions, ...queued } = queuedMessages?.[0] ?? {};
+      return { chat: settings.connectionId, chosenAt, queued, mentions: mentions?.length };
+    });
+  const { chat: first } = await saved();
+  await page.evaluate(() => ((window as any).heldCommands = ['store_chat_image']));
+  await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+  await expect(page.getByText('Saving images…')).toBeVisible();
+  await goesOnWith('Second Codex');
+  await page.evaluate(() => (window as any).releaseCommands());
+  await expect(input).toHaveValue('');
+  await expect.poll(async () => (await saved()).mentions).toBe(1);
+  await expect.poll(async () => (await saved()).chat).not.toBe(first);
+  const { queued, chosenAt } = await saved();
+  expect([queued.mentionConnectionId, queued.settings.connectionId]).toEqual([first, first]);
+  // The account chosen since counts, which the mention does not fit: it waits for its writer.
+  expect(chosenAt > (queued.chosenAt ?? '')).toBe(true);
+});
+
 test('a rewound message returns to the composer with its native mention identity', async ({
   page,
 }) => {

@@ -1338,6 +1338,13 @@ test('a chat of yours becomes a static or dynamic workflow from its toolbar', as
   await expect.poll(async () => (await requests(page)).length).toBe(1);
   const [first] = await requests(page);
   expect(first.workflowAssistant).toBeUndefined();
+  /** When a chat's settings were chosen, as it is saved: a message that waits there goes by it. */
+  const chosenAt = (id: string) =>
+    page.evaluate((id) => {
+      const { conversations } = JSON.parse(localStorage.getItem('test-workspace')!);
+      return conversations.find((c: { id: string }) => c.id === id).chosenAt ?? '';
+    }, id);
+  expect(await chosenAt(first.conversationId)).toBe('');
   await reply(page, first.runId, 'Here are three sources to watch.');
   await page.getByRole('button', { name: 'Make a workflow' }).click();
   await page
@@ -1352,6 +1359,7 @@ test('a chat of yours becomes a static or dynamic workflow from its toolbar', as
     /^Turn what we discussed in this conversation into this Agent Studio workflow/,
   );
   expect(assistant.agent.instructions).toMatch(/workflow [0-9a-f-]{36}/);
+  await expect.poll(() => chosenAt(first.conversationId)).toMatch(/^20/);
   expect(assistant.workflowAssistant).toBe(true);
   // Its graph shows with the chat beside it, its earlier messages kept.
   const graph = page.locator('.workflow-main');
@@ -1393,6 +1401,7 @@ test('a chat of yours becomes a static or dynamic workflow from its toolbar', as
   expect(orchestrator.agent.instructions).toMatch(
     /orchestrator of an Agent Studio dynamic workflow/,
   );
+  await expect.poll(() => chosenAt(second.conversationId)).toMatch(/^20/);
   expect(orchestrator.messages.at(-1)?.text).toMatch(/^This conversation is now an Agent Studio/);
   // The orchestrator keeps the chat, as the card beside its graph.
   await expect(graph.locator('.workflow-card.kind-orchestrator')).toBeVisible();

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { jsonEqual } from './json-equal';
+import { jsonEqual, sameData } from './json-equal';
 
 const texts = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** As `texts`, with the fields of each object written in the order of their names. */
+const sortedTexts = (a: unknown, b: unknown) => texts(sorted(a), sorted(b));
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (!value || typeof value !== 'object') return value;
+  const names = Object.keys(value).sort();
+  return Object.fromEntries(names.map((name) => [name, sorted((value as any)[name])]));
+}
 
 // A small generator with a fixed seed, so a failure repeats.
 function random(seed: number) {
@@ -80,6 +88,27 @@ describe('jsonEqual', () => {
     // Both outcomes are well covered.
     expect(equal).toBeGreaterThan(400);
     expect(equal).toBeLessThan(3600);
+  });
+
+  it('reads objects by their fields whatever their order where the data is what counts', () => {
+    const next = random(3);
+    let [equal, reordered] = [0, 0];
+    for (let round = 0; round < 8000; round++) {
+      const a = value(next, 5);
+      const b = round % 2 ? varied(a, next) : value(next, 2);
+      const same = sortedTexts(a, b);
+      if (same) equal++;
+      if (same && !texts(a, b)) reordered++;
+      expect(sameData(a, b), JSON.stringify([a, b])).toBe(same);
+      expect(sameData(b, a)).toBe(same);
+    }
+    expect(Math.min(equal, 8000 - equal)).toBeGreaterThan(400);
+    expect(reordered).toBeGreaterThan(20);
+    expect(sameData({ a: 1, b: { c: 2, d: 3 } }, { b: { d: 3, c: 2 }, a: 1 })).toBe(true);
+    expect(sameData({ a: 1, b: undefined, c: 2 }, { c: 2, a: 1 })).toBe(true);
+    expect(sameData({ a: 1, b: 2 }, { b: 2, c: 1 })).toBe(false);
+    expect(sameData([1, 2], [2, 1])).toBe(false);
+    expect(sameData(undefined, null)).toBe(false);
   });
 
   it('reads what JSON cannot write as JSON does', () => {

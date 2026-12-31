@@ -2,7 +2,7 @@
 //! reply ends, by the rules of src/lib/queue.ts: the window followed them before the app took it
 //! over (docs/decisions/one-core.md), and still lists each chat's queue, adds to it and takes
 //! messages back. Change both together.
-use crate::relay_sync::json::{get, list, same_opt, text, truthy};
+use crate::relay_sync::json::{get, list, same_opt, text, time, truthy};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -87,6 +87,39 @@ pub fn mentions_fit(message: &Value, connection: Option<&str>) -> bool {
         || get(message, "mentionConnectionId").and_then(Value::as_str) == connection
 }
 
+/// When the settings of a chat, or those a queued message carries, were chosen. None is before all.
+pub fn choice(of: &Value) -> &str {
+    text(of, "chosenAt").unwrap_or("")
+}
+
+/// The settings a queued message goes with (`goesWith`): those its writer saw, or its chat's
+/// (`settings`) if chosen later (`chosen_at`).
+pub fn goes_with<'a>(message: &'a Value, settings: &'a Value, chosen_at: &str) -> &'a Value {
+    get(message, "settings")
+        .filter(|_| choice(message) >= chosen_at)
+        .unwrap_or(settings)
+}
+
+/// When a choice of a chat's settings is made at `now`: after all it is `known` to follow
+/// (`choiceTime`).
+pub fn choice_time<'a>(known: impl Iterator<Item = &'a str>, now: i64) -> String {
+    // What names no time is no number, which is never the later one.
+    let known = known.map(|at| time(Some(at)) + 1.0);
+    super::limits::iso(known.fold(now as f64, f64::max) as i64)
+}
+
+/// Gives a chat other settings for its next message, and says when: after its last ones, and after
+/// those of each message that waits in it, which another device may have chosen by a clock that is
+/// ahead. `index` is what the workspace holds beside its chats.
+pub fn choose(chat: &mut Value, settings: Value, index: &Map<String, Value>) {
+    let id = text(chat, "id").unwrap_or_default();
+    let waiting = by_chat(index).remove(id).unwrap_or_default();
+    let known = std::iter::once(&*chat).chain(&waiting).map(choice);
+    let at = choice_time(known, crate::diagnostics::now_ms() as i64);
+    chat["chosenAt"] = at.into();
+    chat["settings"] = settings;
+}
+
 /// What a chat's queue does now.
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -99,10 +132,11 @@ pub enum Step {
 }
 
 /// What a chat's queue does now (`queueStep`), from its oldest message still waiting: `last` is the
-/// chat's last message, `connection` the account its next message goes to.
+/// chat's last message, `settings` its own for the next one, and `chosen_at` when those were chosen.
 pub fn step(
     last: Option<&Value>,
-    connection: Option<&str>,
+    settings: &Value,
+    chosen_at: &str,
     waiting: &[Value],
     running: bool,
 ) -> Step {
@@ -126,7 +160,10 @@ pub fn step(
     let misfit: Vec<&Value> = open
         .iter()
         .copied()
-        .filter(|message| !mentions_fit(message, connection))
+        .filter(|message| {
+            let goes = goes_with(message, settings, chosen_at);
+            !mentions_fit(message, text(goes, "connectionId"))
+        })
         .collect();
     if !misfit.is_empty() {
         return Step::Hold(ids(&misfit));
@@ -210,7 +247,8 @@ mod tests {
     fn the_oldest_message_goes_once_the_reply_it_waited_for_completed() {
         let waiting = [queued("a", "c", "1"), queued("b", "c", "2")];
         let reply = |status: &str| json!({"role": "assistant", "status": status});
-        let next = |last: &Value, running: bool| step(Some(last), None, &waiting, running);
+        let own = json!({});
+        let next = |last: &Value, running: bool| step(Some(last), &own, "", &waiting, running);
         assert_eq!(
             next(&reply("complete"), false),
             Step::Send(Box::new(waiting[0].clone()))
@@ -224,14 +262,17 @@ mod tests {
             Step::Hold(ids(&["a", "b"]))
         );
         assert_eq!(
-            step(None, None, &waiting, false),
+            step(None, &own, "", &waiting, false),
             Step::Hold(ids(&["a", "b"]))
         );
-        assert_eq!(step(Some(&reply("complete")), None, &[], false), Step::Wait);
+        assert_eq!(
+            step(Some(&reply("complete")), &own, "", &[], false),
+            Step::Wait
+        );
         let mut kept = waiting.clone();
         kept[0]["held"] = true.into();
         assert_eq!(
-            step(Some(&reply("complete")), None, &kept, false),
+            step(Some(&reply("complete")), &own, "", &kept, false),
             Step::Send(Box::new(waiting[1].clone()))
         );
     }
@@ -242,15 +283,48 @@ mod tests {
         message["mentions"] = json!([{"kind": "file", "name": "a", "path": "/a", "token": "@a"}]);
         message["mentionConnectionId"] = "one".into();
         let done = json!({"role": "assistant", "status": "complete"});
+        let with = |account: &str| json!({"connectionId": account});
+        let next = |waiting: &[Value], account: &str, chosen_at: &str| {
+            step(Some(&done), &with(account), chosen_at, waiting, false)
+        };
         let waiting = [message.clone(), queued("b", "c", "2")];
+        assert_eq!(next(&waiting, "two", ""), Step::Hold(ids(&["a"])));
         assert_eq!(
-            step(Some(&done), Some("two"), &waiting, false),
-            Step::Hold(ids(&["a"]))
+            next(&waiting, "one", ""),
+            Step::Send(Box::new(message.clone()))
         );
-        assert_eq!(
-            step(Some(&done), Some("one"), &waiting, false),
-            Step::Send(Box::new(message))
-        );
+        // The account its writer saw counts, unless the chat got another one since.
+        message["settings"] = with("one");
+        message["chosenAt"] = "2".into();
+        for earlier in ["", "1", "2"] {
+            let goes = Step::Send(Box::new(message.clone()));
+            assert_eq!(next(std::slice::from_ref(&message), "two", earlier), goes);
+        }
+        let held = Step::Hold(ids(&["a"]));
+        assert_eq!(next(std::slice::from_ref(&message), "two", "3"), held);
+    }
+
+    #[test]
+    fn a_choice_comes_after_all_its_chat_has_whatever_the_clocks_say() {
+        let settings = |model: &str| json!({"model": model});
+        let mut chat = json!({"id": "c", "settings": settings("one")});
+        let mut waits = queued("a", "c", "1");
+        choose(&mut chat, settings("two"), &index(&[waits.clone()]));
+        let first = choice(&chat).to_owned();
+        assert!(first.as_str() > "2026" && chat["settings"] == settings("two"));
+        choose(&mut chat, settings("three"), &Map::new());
+        assert!(choice(&chat) > first.as_str());
+        chat["chosenAt"] = "2998-01-01T00:00:00.000Z".into();
+        choose(&mut chat, settings("four"), &Map::new());
+        assert_eq!(choice(&chat), "2998-01-01T00:00:00.001Z");
+        // Also after those of a message that waits in the chat, though not of another chat's.
+        waits["chosenAt"] = "2999-01-01T00:00:00.000Z".into();
+        choose(&mut chat, settings("five"), &index(&[waits.clone()]));
+        assert_eq!(choice(&chat), "2999-01-01T00:00:00.001Z");
+        waits["conversationId"] = "another".into();
+        waits["chosenAt"] = "3000-01-01T00:00:00.000Z".into();
+        choose(&mut chat, settings("six"), &index(&[waits]));
+        assert_eq!(choice(&chat), "2999-01-01T00:00:00.002Z");
     }
 
     #[test]

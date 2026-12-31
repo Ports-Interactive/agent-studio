@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  choiceTime,
   composerMessage,
   enqueueMessage,
+  goesWith,
   holdQueued,
   mergeQueued,
   queueStep,
@@ -37,6 +39,7 @@ const image = (name: string): DraftImage => ({
 });
 const chat = crypto.randomUUID();
 const device = crypto.randomUUID();
+const at = (second: number) => `2026-12-30T12:00:0${second}.000Z`;
 const add = (
   queue: QueuedMessage[],
   text: string,
@@ -199,6 +202,45 @@ describe('message queue', () => {
     expect(
       add([], 'plain', { mentionConnectionId: device })[0].mentionConnectionId,
     ).toBeUndefined();
+    // The account its writer saw counts, though the chat's own copy still has another one.
+    const done = reply('complete');
+    const [settings, chosenAt] = [{ ...done.settings, connectionId: crypto.randomUUID() }, at(2)];
+    const mention = { mentions: [file], mentionConnectionId: settings.connectionId };
+    const [chosen] = add([], '@a.ts', { ...mention, settings, chosenAt });
+    expect(queueStep(done, [chosen], false)).toEqual({ kind: 'send', message: chosen });
+    expect(queueStep({ ...done, chosenAt: at(3) }, [chosen], false).kind).toBe('hold');
+  });
+
+  it('carry the settings their writer saw, which only a later choice for the chat outdoes', () => {
+    const settings = (model: string): ChatSettings => ({
+      provider: 'claude',
+      model,
+      reasoning: 'high',
+      instructions: '',
+    });
+    const [own] = add([], 'Next', { settings: settings('own'), chosenAt: at(2) });
+    expect(queuedMessagesSchema.parse([own])).toEqual([own]);
+    const model = (message: QueuedMessage, chosenAt?: string) =>
+      goesWith(message, { settings: settings('chat'), chosenAt }).model;
+    expect([undefined, at(1), at(2), at(3)].map((time) => model(own, time))).toEqual([
+      'own',
+      'own',
+      'own',
+      'chat',
+    ]);
+    // One of a chat whose settings nobody chose since the count began goes with its own as well, and
+    // one an older app queued with the chat's.
+    const [plain, older] = [add([], 'Next', { settings: settings('own') })[0], add([], 'Next')[0]];
+    expect([model(plain), model(plain, at(1))]).toEqual(['own', 'chat']);
+    expect(model(older)).toBe('chat');
+    // What a later release may choose keeps no message, and with it no setting, from an older app.
+    const later = { ...own, settings: { ...own.settings, reasoning: 'beyond', more: [1] } };
+    expect(queuedMessagesSchema.parse([later])).toEqual([later]);
+    // A choice comes after all it follows, whatever the clocks say.
+    const now = new Date(at(5));
+    expect(choiceTime([], now)).toBe(at(5));
+    expect(choiceTime([undefined, at(4)], now)).toBe(at(5));
+    expect(choiceTime([at(4), at(6), undefined], now)).toBe('2026-12-30T12:00:06.001Z');
   });
 
   it("merges each side's queued, sent, taken back and held messages", () => {

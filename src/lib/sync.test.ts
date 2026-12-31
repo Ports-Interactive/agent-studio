@@ -13,6 +13,7 @@ import {
   applySharedMeta,
   emptyShared,
   mergeShared,
+  mergeSince,
   metaOf,
   onlyRepliesMoved,
   replaceFields,
@@ -22,6 +23,7 @@ import {
   sharedOf,
   sharedSchema,
   sharedWorkspace,
+  type MergeOptions,
 } from './sync';
 import { registerInstallation } from './fleet';
 import { sameFolderIcons } from './folder-icons';
@@ -1206,7 +1208,7 @@ describe('workspace replication', () => {
     const remote = structuredClone(base);
     remote.conversations[0].settings = { ...conversation.settings, instructions: 'There' };
     const [original, copy] = mergeShared(base, local, remote).conversations;
-    expect(original).toEqual(remote.conversations[0]);
+    expect(original).toMatchObject(remote.conversations[0]);
     expect(original.messages[0].status).toBe('running');
     expect(copy.id).not.toBe(conversation.id);
     expect(copy.title).toBe('Original (conflict copy)');
@@ -1254,6 +1256,155 @@ describe('workspace replication', () => {
     local.fleet.computers[0].name = 'Local name';
     remote.fleet.computers[0].name = 'Remote name';
     expect(() => mergeShared(base, local, remote)).toThrow('changed on both devices');
+  });
+  it('keeps an account one device removed as another connected it, with its computer', () => {
+    const [computerId, environmentId, accountId] = Array.from({ length: 3 }, () =>
+      crypto.randomUUID(),
+    );
+    const removed = emptyShared();
+    const base = structuredClone(removed);
+    base.fleet.computers.push({ id: computerId, name: 'Laptop' });
+    base.fleet.environments.push({
+      id: environmentId,
+      computerId,
+      name: 'Windows',
+      platform: 'windows',
+    });
+    const account = { id: accountId, provider: 'claude' as const, purpose: 'work' as const };
+    base.fleet.accounts.push({ ...account, name: 'Claude' });
+    const connected = structuredClone(base);
+    const connection = { id: crypto.randomUUID(), environmentId, accountId };
+    connected.fleet.connections.push({ ...connection, profile: 'isolated' });
+    for (const [local, remote] of [
+      [removed, connected],
+      [connected, removed],
+    ])
+      expect(mergeShared(base, local, remote).fleet).toEqual(connected.fleet);
+    // Also with another name there, as a sync is under way that reads both.
+    const renamed = structuredClone(connected);
+    renamed.fleet.accounts = [{ ...account, name: 'Claude at work' }];
+    const [read, now, came] = [base, removed, renamed].map(metaOf);
+    expect(mergeSince(read, now, came).fleet).toEqual(renamed.fleet);
+    // Without a connection it goes.
+    expect(mergeShared(base, removed, base).fleet).toEqual(removed.fleet);
+  });
+  it('merges what changed here during a sync over all that came', () => {
+    const computer = (name: string) => ({ id: crypto.randomUUID(), name });
+    const names = ['Before', 'Gone here', 'Gone there', 'New here', 'New there'];
+    const [renamed, goneHere, goneThere, newHere, newThere] = names.map(computer);
+    const meta = (...computers: ReturnType<typeof computer>[]) => {
+      const { fleet, ...rest } = metaOf(emptyShared());
+      return { ...rest, fleet: { ...fleet, computers } };
+    };
+    const [here, there] = ['Here', 'There'].map((name) => ({ ...renamed, name }));
+    const merged = mergeSince(
+      meta(renamed, goneHere, goneThere),
+      meta(here, goneThere, newHere),
+      meta(there, goneHere, newThere),
+    );
+    expect(merged).toEqual(meta(here, newHere, newThere));
+  });
+  it('takes no copy for edited that only lacks what an older app does not know of', () => {
+    const plain = chat();
+    const known: Conversation[] = [
+      { ...plain, startedBy: { chatId: crypto.randomUUID() } },
+      { ...plain, settings: { ...plain.settings, persistent: true } },
+      { ...plain, chosenAt: '2026-12-20T12:00:00.000Z' },
+    ];
+    for (const whole of known) {
+      const read = (conversation: Conversation) =>
+        sharedSchema.parse({ ...emptyShared(), conversations: [conversation] });
+      const renamed = { ...whole, title: 'Renamed' };
+      for (const [local, remote] of [
+        [plain, renamed],
+        [renamed, plain],
+      ]) {
+        const merged = mergeShared(read(whole), read(local), read(remote));
+        expect(merged.conversations).toEqual([renamed]);
+      }
+    }
+  });
+  it('keeps when the settings a merge keeps were chosen', () => {
+    const { conversations, ...rest } = emptyShared();
+    const shared = (...chats: Conversation[]) => ({ ...rest, conversations: chats });
+    const [first, second, third] = [1, 2, 3].map((n) => `2026-12-30T12:00:0${n}.000Z`);
+    const merged = (
+      base: Conversation,
+      local: Conversation,
+      remote: Conversation,
+      options?: MergeOptions,
+    ) => {
+      // Each as it is read: with its fields in the schema's order, whichever it lacks.
+      const [b, l, r] = [base, local, remote].map((c) => sharedSchema.parse(shared(c)));
+      return mergeShared(b, l, r, options).conversations.map((c) => [c.settings.model, c.chosenAt]);
+    };
+    const never = chat();
+    const base: Conversation = { ...never, chosenAt: first };
+    const chosen = (model: string, chosenAt: string, of: Conversation = base) => ({
+      ...of,
+      settings: { ...of.settings, model },
+      chosenAt,
+    });
+    const { model } = base.settings;
+    expect(conversations).toEqual([]);
+    // A choice comes with its time, from either side.
+    expect(merged(base, chosen('later', second), base)).toEqual([['later', second]]);
+    expect(merged(base, base, chosen('later', second))).toEqual([['later', second]]);
+    // The same settings chosen again, or that came through a relay or an app that does not know when,
+    // are no edit beside another one, and keep the latest time.
+    const renamed = { ...never, title: 'Renamed there' };
+    expect(merged(base, { ...base, chosenAt: second }, renamed)).toEqual([[model, second]]);
+    expect(merged(base, base, renamed)).toEqual([[model, first]]);
+    expect(merged(base, { ...renamed, chosenAt: first }, never)).toEqual([[model, first]]);
+    expect(merged(base, never, { ...renamed, chosenAt: second })).toEqual([[model, second]]);
+    // Never does one get the time of another, also where the two sides chose otherwise.
+    const back = { ...base, chosenAt: third };
+    expect(merged(base, back, chosen('later', second))).toEqual([['later', second]]);
+    expect(merged(base, chosen('here', third), chosen('there', second))).toEqual([
+      ['there', second],
+      ['here', third],
+    ]);
+    // Others that come without a later time, as from an app or through a relay that does not know of
+    // it, were chosen after all that is known.
+    for (const untimed of [
+      { ...chosen('later', first), chosenAt: undefined },
+      chosen('later', first),
+    ]) {
+      const after = [['later', '2026-12-30T12:00:01.001Z']];
+      expect(merged(base, base, untimed)).toEqual(after);
+      expect(merged(base, untimed, base)).toEqual(after);
+      expect(merged(base, { ...base, chosenAt: second }, untimed)).toEqual([
+        ['later', '2026-12-30T12:00:02.001Z'],
+      ]);
+    }
+    const settings = { ...never.settings, model: 'later' };
+    expect(merged(never, never, { ...never, settings })).toEqual([
+      ['later', '1970-01-01T00:00:00.001Z'],
+    ]);
+    // Not so what a sync brings over a change made here meanwhile: chosen elsewhere, it is as old as it
+    // says.
+    const [read, now] = [chosen('here', second), chosen('here', third)];
+    const since = { newerHere: true };
+    expect(merged(read, now, chosen('there', first), since)).toEqual([['there', first]]);
+    // So it is where a reply went on beside the choice.
+    const [run, reply] = [crypto.randomUUID(), crypto.randomUUID()];
+    const working = (of: Conversation, text: string): Conversation => ({
+      ...of,
+      messages: [
+        {
+          id: reply,
+          role: 'assistant',
+          runId: run,
+          status: 'running',
+          createdAt: first,
+          blocks: [{ type: 'markdown', text }],
+        },
+      ],
+    });
+    const [one, two] = ['Step 1', 'Step 1 and 2'].map((text) => working(base, text));
+    const elsewhere = chosen('later', second, one);
+    expect(merged(one, two, elsewhere)).toEqual([['later', second]]);
+    expect(merged(one, elsewhere, two)).toEqual([['later', second]]);
   });
   it('merges next-reply settings with an independently completing response on either host', () => {
     const base = emptyShared();

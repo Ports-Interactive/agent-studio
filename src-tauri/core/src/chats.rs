@@ -242,7 +242,7 @@ pub fn change(
             sent = merge_with_sync(view, &saved, &asked, &mut texts, &mut order, &mut told)?;
             if let Some(saved_meta) = &saved_meta {
                 let own = window::shared(&index);
-                let merged = view.settings(&own, saved_meta);
+                let merged = view.settings(&own, saved_meta)?;
                 if !settings::same_meta(&merged, &own) {
                     told.meta = true;
                 }

@@ -135,7 +135,7 @@ pub fn linked_of(kind: &Shared, root: &Path, source: &Path) -> bool {
 }
 
 // A junction counts as a link: Windows marks both as name surrogates.
-fn points_to(link: &Path, target: &Path) -> bool {
+pub(crate) fn points_to(link: &Path, target: &Path) -> bool {
     std::fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink())
         && std::fs::read_link(link).is_ok_and(|t| same_path(&t, target))
 }
@@ -440,7 +440,7 @@ fn set_aside(from: &Path, aside: &Path) -> io::Result<()> {
     std::fs::rename(from, target)
 }
 
-fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+pub(crate) fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     let (ma, mb) = (std::fs::metadata(a)?, std::fs::metadata(b)?);
     if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
         return Ok(false);

@@ -160,7 +160,7 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
         "computer",
         "This computer",
         "laptop",
-        "background tray worktrees reservations start",
+        "background tray worktrees reuse clean up reservations start",
     ),
     (
         "data",
@@ -177,7 +177,7 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
 ];
 
 /// Single settings, by the page they are on.
-pub const SINGLE: [(&str, &str); 21] = [
+pub const SINGLE: [(&str, &str); 23] = [
     ("Builds and tests at once", "computer"),
     ("Memory kept free for you", "computer"),
     ("Compact idle chats", "agents"),
@@ -193,6 +193,8 @@ pub const SINGLE: [(&str, &str); 21] = [
     ("Chime", "alerts"),
     ("Tray", "computer"),
     ("Worktrees folder", "computer"),
+    ("Reuse worktrees", "computer"),
+    ("Clean up worktrees", "computer"),
     ("CLI updates", "computer"),
     ("Import chats", "data"),
     ("Export", "data"),

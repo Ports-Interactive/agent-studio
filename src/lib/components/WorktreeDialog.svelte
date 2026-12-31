@@ -44,7 +44,7 @@
     error = '';
     try {
       await prepare();
-      await removeWorktree(environmentId, id, { discard: !!lost, forget: false });
+      await removeWorktree(environmentId, id, { lost: lost ? held : undefined, forget: false });
       close();
     } catch (e) {
       error = String(e).replace(/^Error: /, '');

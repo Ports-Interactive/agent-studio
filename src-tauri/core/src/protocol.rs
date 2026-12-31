@@ -253,6 +253,20 @@ pub enum RunEvent {
         goal: crate::providers::codex_goals::GoalSnapshot,
     },
 }
+impl RunEvent {
+    /// The same with what its agent writes a few letters at a time, which comes as all of it so far, as `retold`
+    /// has it.
+    pub fn written(mut self, retold: impl FnOnce(String) -> String) -> Self {
+        match &mut self {
+            Self::Text { text }
+            | Self::Progress { text, .. }
+            | Self::Interim { text, .. }
+            | Self::Reasoning { text, .. } => *text = retold(std::mem::take(text)),
+            _ => {}
+        }
+        self
+    }
+}
 /// Codex answered a request with another model than the one the turn named (`model/rerouted`),
 /// as its own app tells it ("Your request was routed to {toModel}."): the reply names the model
 /// that answered, and why, in Codex's words (`highRiskCyberActivity`).

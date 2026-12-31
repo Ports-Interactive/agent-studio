@@ -6,19 +6,36 @@
 //! The host records the worktrees it made, so a window names a comparison and a run, never a path.
 //! The branch or worktree a chat starts in is in `branches` and `chats` (docs/promises/worktrees.md).
 //! On this computer's own system the user can keep new worktrees in a folder of their own instead, on
-//! a disk with room for them (Settings → Worktrees), and none starts that cannot fit (`room`). What
-//! else is known of a chat's folder by its git is here too: its files (`files`) and its pull
+//! a disk with room for them (Settings → Worktrees), and none starts that cannot fit (`room`). Chats
+//! can have worktrees by turns (`slots`), what is a chat's own stays with it as its worktree goes
+//! (`own_files`), and those of finished chats go (`tending`; docs/decisions/worktrees-by-turns.md).
+//! What else is known of a chat's folder by its git is here too: its files (`files`) and its pull
 //! requests on GitHub (`pulls`).
 mod branches;
 pub mod chats;
 pub mod files;
+mod guests;
+mod index;
 pub mod making;
+mod marks;
+pub mod names;
+mod own_files;
 pub mod pulls;
 mod room;
+mod seen;
+mod slots;
+mod submodules;
+pub mod tending;
+#[cfg(windows)]
+mod watchers;
 
+use crate::memories::files::as_written;
+use seen::LOOKING;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 const VERSION: u32 = 1;
 const NOT_A_REPOSITORY: &str = "Compare needs a git repository, or Standalone.";
@@ -88,6 +105,10 @@ pub struct Change {
     pub status: String,
 }
 
+/// Has git take paths longer than Windows takes from most programs: worktrees sit deeper than the
+/// repositories they are of.
+const LONG: [&str; 2] = ["-c", "core.longpaths=true"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Place {
     /// This computer's own system.
@@ -130,7 +151,7 @@ impl Place {
         match self {
             Place::Here => {
                 let fold = |p: &str| {
-                    let p = p.replace('\\', "/");
+                    let p = as_written(p).replace('\\', "/");
                     let p = p.trim_end_matches('/').to_string();
                     if cfg!(windows) {
                         p.to_lowercase()
@@ -173,7 +194,8 @@ fn command(place: &Place, program: &str, env: &[(&str, &str)]) -> tokio::process
     command
 }
 
-/// Runs git in `dir` and returns its output. Git never asks for anything here.
+/// Runs git in `dir` and returns its output. Git never asks for anything here. `env`: what else its environment has, and by a
+/// name with a dot what one of its settings is for just this.
 pub(crate) async fn git(
     place: &Place,
     dir: &str,
@@ -181,12 +203,19 @@ pub(crate) async fn git(
     env: &[(&str, &str)],
     input: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
-    let mut env = env.to_vec();
+    let (settings, mut env): (Vec<_>, Vec<_>) =
+        env.iter().partition(|(name, _)| name.contains('.'));
+    let settings = settings.iter().map(|(name, is)| format!("{name}={is}"));
     env.push(("GIT_TERMINAL_PROMPT", "0"));
     // What git answers is read here, and shown in the app's own language.
     env.push(("LANGUAGE", "en"));
     let mut command = command(place, "git", &env);
     command
+        .args(
+            LONG.iter()
+                .filter(|_| cfg!(windows) && *place == Place::Here),
+        )
+        .args(settings.flat_map(|own| ["-c".to_owned(), own]))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -283,6 +312,26 @@ fn git_error(stderr: &[u8]) -> String {
     }
 }
 
+/// What a script prints that runs in a distribution, which reads each of `over` from its input, with a NUL behind it. None
+/// where it failed, or the distribution did not answer: what is printed then are Windows' own words.
+async fn asks(distribution: &str, script: &str, args: &[&str], over: &[String]) -> Option<String> {
+    let mut command = command(&Place::Wsl(distribution.into()), "bash", &[]);
+    command.args(["-c", script, "bash"]).args(args);
+    command.stdin(Stdio::piped());
+    let mut child = command.spawn().ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let over: String = over.iter().map(|own| format!("{own}\0")).collect();
+        // Written beside the read of what it prints, which a long list could otherwise block.
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let _ = stdin.write_all(over.as_bytes()).await;
+        });
+    }
+    let output = child.wait_with_output().await.ok()?;
+    let said = output.status.success().then_some(output.stdout)?;
+    String::from_utf8(said).ok()
+}
+
 /// Runs a program other than git in a WSL distribution, and tells whether it succeeded.
 async fn wsl_run(distribution: &str, program: &str, args: &[&str]) -> bool {
     let mut command = command(&Place::Wsl(distribution.into()), program, &[]);
@@ -299,6 +348,38 @@ async fn exists(place: &Place, path: &str) -> bool {
         Place::Here => Path::new(path).exists(),
         Place::Wsl(distribution) => wsl_run(distribution, "test", &["-e", path]).await,
     }
+}
+
+/// Whether somebody deleted the folder `path`. One whose whole disk is not there now is another matter.
+async fn is_gone(place: &Place, path: &str) -> bool {
+    if exists(place, path).await {
+        return false;
+    }
+    let mut within = names::within(path);
+    while let Some(folder) = within {
+        if exists(place, &folder).await {
+            return !has_disks(&folder);
+        }
+        // One that is a link leads to somewhere that is not there now, as one in which a disk is mounted does.
+        if slots::is_link(place, &folder).await {
+            return false;
+        }
+        within = names::within(&folder);
+    }
+    false
+}
+
+/// Whether disks have their folders in `folder` on another system than Windows, or it is that of one, which is there without
+/// its disk as well.
+fn has_disks(folder: &str) -> bool {
+    let names: Vec<&str> = folder.split('/').filter(|own| !own.is_empty()).collect();
+    matches!(
+        names[..],
+        ["Volumes" | "media" | "mnt"]
+            | ["media" | "mnt", _]
+            | ["run", "media"]
+            | ["run", "media", _]
+    )
 }
 
 async fn is_file(place: &Place, path: &str) -> bool {
@@ -385,24 +466,44 @@ async fn is_one(place: &Place, one: &str, other: &str) -> bool {
     }
 }
 
-/// Whether a program works in the folder `path` or below it, as far as Linux and macOS tell. Windows moves
-/// no such folder, which tells by itself.
+/// Whether git's name `known` of a worktree is that of the one at `root`, which the app may name by another way there.
+async fn is_that(place: &Place, known: &str, root: &str) -> bool {
+    let called = |path: &str| path.rsplit(['/', '\\']).next().map(str::to_lowercase);
+    called(known) == called(root) && is_one(place, known, root).await
+}
+
+/// Whether somebody has the folder `path` itself open, as a shell of Git for Windows has the one it stands in. Windows moves
+/// that all the same, and only that.
+#[cfg(windows)]
+fn is_open(path: &str) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::{
+        Foundation::ERROR_SHARING_VIOLATION, Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS,
+    };
+    let mut alone = std::fs::OpenOptions::new();
+    alone.read(true).share_mode(0);
+    let opened = alone.custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path);
+    let refused = Some(ERROR_SHARING_VIOLATION as i32);
+    opened.is_err_and(|error| error.raw_os_error() == refused)
+}
+
+/// Whether a program works in the folder `path` or below it, or has a file there open or in its memory or runs from it, as
+/// far as Linux and macOS tell. Windows moves none of these, which tells by itself, but for a folder that only is open.
 async fn is_in_use(place: &Place, path: &str) -> bool {
-    // Both tell of folders by their real paths. Only Linux has /proc, and every Mac comes with lsof.
+    // Both tell of folders by their real paths. Only Linux has /proc, and every Mac comes with lsof. One listing of all
+    // is a moment's work, where a program for each file would take seconds.
     const LOOKS: &str = r#"
 root=$(cd -- "$1" && pwd -P) || exit 1
 if [ -d /proc/self ]; then
-    for own in /proc/[0-9]*/cwd; do readlink "$own"; done
+    ls -l /proc/[0-9]*/cwd /proc/[0-9]*/exe /proc/[0-9]*/fd 2>/dev/null | sed -n 's/^l.* -> \//\//p'
+    sed -n 's/^[^/]*\//\//p' /proc/[0-9]*/maps 2>/dev/null
 else
-    lsof -a -d cwd -F n | sed -n 's/^n//p'
-fi | {
-    while IFS= read -r own; do
-        case "$own/" in "$root"/*) exit 0 ;; esac
-    done
-    exit 1
-}"#;
-    if cfg!(windows) && *place == Place::Here {
-        return false;
+    lsof -nP -F n 2>/dev/null | sed -n 's/^n//p'
+fi | ROOT="$root/" awk 'index($0 "/", ENVIRON["ROOT"]) == 1 { is_in = 1; exit } END { exit !is_in }'"#;
+    #[cfg(windows)]
+    if *place == Place::Here {
+        watchers::end(path).await;
+        return is_open(path);
     }
     let mut command = command(place, "sh", &[]);
     command.args(["-c", LOOKS, "sh", path]).stdin(Stdio::null());
@@ -415,6 +516,316 @@ async fn remove_empty(place: &Place, path: &str) -> bool {
     match place {
         Place::Here => std::fs::remove_dir(path).is_ok(),
         Place::Wsl(distribution) => wsl_run(distribution, "rmdir", &["--", path]).await,
+    }
+}
+
+/// Gives a file or folder another name, where nothing has that yet. Windows moves no folder a program works in.
+async fn rename(place: &Place, from: &str, to: &str) -> bool {
+    match place {
+        Place::Here => std::fs::symlink_metadata(to).is_err() && std::fs::rename(from, to).is_ok(),
+        Place::Wsl(distribution) => {
+            const MOVES: &str = r#"[ ! -e "$2" ] && [ ! -L "$2" ] && mv -T -- "$1" "$2""#;
+            wsl_run(distribution, "sh", &["-c", MOVES, "sh", from, to]).await
+        }
+    }
+}
+
+/// Where a folder is for the moment in which it is looked whether a program works in it.
+fn looking(path: &str) -> String {
+    format!("{path}.looking")
+}
+
+/// Whether the folder `path` is there. The checkout that has this `mark` is put back where it was being looked at as the app
+/// ended. Whatever else is called so is somebody's.
+async fn is_left(place: &Place, path: &str, mark: Option<&str>) -> bool {
+    exists(place, path).await
+        || is_aside(place, path, mark).await && rename(place, &looking(path), path).await
+}
+
+/// Whether the checkout that has this `mark` and belongs at `path` lies aside.
+async fn is_aside(place: &Place, path: &str, mark: Option<&str>) -> bool {
+    let looking = looking(path);
+    match mark {
+        Some(mark) => marks::read(place, &looking).await == marks::Says::Mark(mark.into()),
+        // One an earlier app made has none, but git still has it where it was.
+        None => match marks::place_of(place, &looking).await {
+            Some(own) => is_one(place, &own, path).await,
+            None => false,
+        },
+    }
+}
+
+/// Puts a folder that stepped aside for a moment back. Whoever looked at it in between lets go of it soon.
+async fn comes_back(place: &Place, from: &str, to: &str) -> bool {
+    for _ in 0..300 {
+        if rename(place, from, to).await {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    false
+}
+
+/// Has git tell of the files of a worktree that lies at `at` for a moment, by `kept`, the folder it keeps of
+/// that itself: by the file in the worktree that leads there, it would write down where that is now.
+fn aside_by<'a>(kept: &'a str, at: &'a str) -> Vec<(&'a str, &'a str)> {
+    let it: [(&str, &str); 2] = [("GIT_DIR", kept), ("GIT_WORK_TREE", at)];
+    [&it[..], &LOOKING].concat()
+}
+
+/// Removes the folder at `root`, following no link out of it: git's own removal leaves a folder
+/// that holds a junction, as a chat may make one to share installed packages. Whole or not at
+/// all: one a program still uses cannot be moved aside on Windows, and stays as it is.
+async fn take_away(place: &Place, base: &str, root: &str) -> bool {
+    clears_asides(place, base, root).await
+        && (!exists(place, root).await || takes(place, base, root, root).await)
+}
+
+/// What a folder is called while it is removed, beside where it was: before some letters that tell since when, in
+/// milliseconds since 1970, and others that nobody calls anything by.
+const REMOVING: &str = ".removing-";
+const LETTERS: usize = 32;
+const SINCE: usize = 12;
+
+/// Where the folder at `root` is while it is removed.
+fn removing(root: &str) -> String {
+    let own = uuid::Uuid::new_v4().simple().to_string();
+    let own = &own[..LETTERS - SINCE];
+    format!("{root}{REMOVING}{:0SINCE$x}{own}", slots::now())
+}
+
+/// Since when the folder that is called so is on its way out, where the app called it that: `letters` stand at its end.
+fn since(letters: &str) -> Option<u64> {
+    let is_one = |own: u8| matches!(own, b'0'..=b'9' | b'a'..=b'f');
+    if letters.len() != LETTERS || !letters.bytes().all(is_one) {
+        return None;
+    }
+    let since = u64::from_str_radix(&letters[..SINCE], 16).ok()?;
+    (since <= slots::now()).then_some(since)
+}
+
+/// Whether no file in the folder `path` was made or written after that moment, as far as can be told: whoever came to one
+/// that was on its way out left it there.
+async fn is_untouched(place: &Place, path: &str, since: u64) -> bool {
+    if let Place::Wsl(distribution) = place {
+        const LOOKS: &str =
+            r#"[ -z "$(find "$1" ! -type d -newermt "@$2" -print -quit || echo unread)" ]"#;
+        let since = format!("{}.{:03}", since / 1000, since % 1000);
+        return wsl_run(distribution, "bash", &["-c", LOOKS, "bash", path, &since]).await;
+    }
+    // Of one that was written just before that, the system may tell the same moment.
+    let since = std::time::UNIX_EPOCH + Duration::from_millis(since + 1);
+    let mut left = vec![PathBuf::from(path)];
+    let work = move || -> std::io::Result<bool> {
+        while let Some(folder) = left.pop() {
+            for entry in std::fs::read_dir(folder)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    left.push(entry.path());
+                    continue;
+                }
+                let own = entry.metadata()?;
+                let written = own.modified()?;
+                if written >= since || own.created().is_ok_and(|made| made >= since) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    };
+    let looked = crate::panics::spawn_blocking_tokio(work).await;
+    looked.is_ok_and(|looked| looked.unwrap_or(false))
+}
+
+/// Removes the folder that lies at `from` and belongs at `root`: whole or not at all.
+async fn takes(place: &Place, base: &str, from: &str, root: &str) -> bool {
+    let aside = removing(root);
+    made_here(place, base, from)
+        && rename(place, from, &aside).await
+        && remove_folder(place, base, &aside).await
+}
+
+/// Removes what is left of the folder at `root` where the app ended as it removed that. What somebody came to since stays.
+async fn clears_asides(place: &Place, base: &str, root: &str) -> bool {
+    let begins = format!("{root}{REMOVING}");
+    let left: Vec<String> = match place {
+        Place::Here => {
+            let path = Path::new(&begins);
+            let Some((within, name)) = path.parent().zip(path.file_name()) else {
+                return true;
+            };
+            let name = name.to_string_lossy();
+            let all = std::fs::read_dir(within).into_iter().flatten().flatten();
+            let all = all.map(|own| own.file_name().to_string_lossy().into_owned());
+            let all = all.filter_map(|own| own.strip_prefix(&*name).map(String::from));
+            all.collect()
+        }
+        Place::Wsl(distribution) => {
+            const LISTS: &str = r#"for own in "$1"*; do if [ -d "$own" ]; then printf '%s\0' "${own#"$1"}"; fi; done"#;
+            let Some(said) = asks(distribution, LISTS, &[&begins], &[]).await else {
+                return false;
+            };
+            said.split('\0').map(String::from).collect()
+        }
+    };
+    let mut is_clear = true;
+    for letters in left {
+        let Some(since) = since(&letters) else {
+            continue;
+        };
+        let own = format!("{begins}{letters}");
+        if is_untouched(place, &own, since).await {
+            is_clear &= remove_folder(place, base, &own).await;
+        }
+    }
+    is_clear
+}
+
+/// Has a worktree lie where nobody comes to it any more, and tells where that is. It was looked at before, but whoever
+/// worked in it until then may have written something last, which is found there.
+async fn steps_aside(place: &Place, root: &str) -> Option<String> {
+    let looking = looking(root);
+    rename(place, root, &looking).await.then_some(looking)
+}
+
+/// Removes the worktree at `root` that lies `aside`, where it `goes`, and has it come back otherwise. Whether it went.
+async fn ends(place: &Place, base: &str, (aside, root): (&str, &str), goes: bool) -> bool {
+    let removing = removing(root);
+    if goes && rename(place, aside, &removing).await {
+        return remove_folder(place, base, &removing).await;
+    }
+    comes_back(place, aside, root).await;
+    false
+}
+
+/// The folder the `repository` keeps of the worktree that was at `root`, which is not there any more.
+async fn kept_of(place: &Place, repository: &str, root: &str) -> Option<String> {
+    if let Place::Wsl(distribution) = place {
+        const FINDS: &str = r#"
+root=$(readlink -m -- "$2")
+for own in "$1"/worktrees/*/; do
+    said=$(cat -- "$own"gitdir 2>/dev/null) || continue
+    case $said in /*) ;; *) said=$own$said ;; esac
+    if [ "$(readlink -m -- "$(dirname -- "$said")")" = "$root" ]; then printf '%s' "${own%/}"; exit; fi
+done"#;
+        let kept = asks(distribution, FINDS, &[repository, root], &[]).await;
+        return kept.filter(|kept| !kept.is_empty());
+    }
+    let all = std::fs::read_dir(Path::new(repository).join("worktrees"));
+    for own in all.into_iter().flatten().flatten().map(|own| own.path()) {
+        // It names the file by which the worktree names the repository.
+        let said = std::fs::read_to_string(own.join("gitdir")).unwrap_or_default();
+        let at = own.join(said.trim());
+        let at = at.parent().map(Path::to_string_lossy).unwrap_or_default();
+        if !said.is_empty() && is_one(place, &at, root).await {
+            return Some(own.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// Removes git's own record of the worktree at `root`, whose folder somebody took away, unless that holds what may be nowhere
+/// else: a submodule, a file that is staged, a commit no branch has, what is begun there. It may stand somewhere else by now,
+/// where it needs that record, and git lets go of it by itself later. One git was never through with holds nothing of
+/// anybody's.
+async fn forget_missing(place: &Place, repository: &str, root: &str) {
+    let Some(kept) = kept_of(place, repository, root).await else {
+        return;
+    };
+    let env = [("GIT_DIR", &*kept)];
+    let loose = [
+        "rev-list",
+        "--count",
+        "HEAD",
+        "--not",
+        "--branches",
+        "--tags",
+        "--remotes",
+        "--",
+    ];
+    let holds: Vec<String> = [submodules::KEPT]
+        .iter()
+        .chain(&chats::BEGUN)
+        .map(|own| own.to_string())
+        .collect();
+    let (is_half, filled, is_staged, loose) = tokio::join!(
+        chats::is_begun_by(place, &kept),
+        submodules::filled(place, &kept, &holds),
+        is_staged(place, repository, &kept),
+        text(place, repository, &loose, &env)
+    );
+    let is_empty =
+        filled.is_ok_and(|filled| filled.is_empty()) && !is_staged && loose.as_deref() == Ok("0");
+    if is_half || is_empty {
+        forget_worktree(place, repository, root).await;
+    }
+}
+
+/// Whether something is staged that the commit has not, in the checkout of which git keeps the folder `kept`, or may be. Git is
+/// asked in `dir`, which may have a file called HEAD.
+async fn is_staged(place: &Place, dir: &str, kept: &str) -> bool {
+    // Whoever has git tell nothing of a submodule may have staged one all the same.
+    let asked = [
+        "diff-index",
+        "--cached",
+        "--quiet",
+        "--ignore-submodules=none",
+        "HEAD",
+        "--",
+    ];
+    let env = [&[("GIT_DIR", kept)][..], &LOOKING].concat();
+    git(place, dir, &asked, &env, None).await.is_err()
+}
+
+/// Removes git's own record of the worktree at `root`, whose folder is gone. Never through a link, which would
+/// be to a worktree that is there.
+async fn forget_worktree(place: &Place, repository: &str, root: &str) {
+    if slots::is_link(place, root).await {
+        return;
+    }
+    if !exists(place, root).await {
+        let args = ["worktree", "remove", "--force", "--force", root];
+        let _ = git(place, repository, &args, &[], None).await;
+        return;
+    }
+    // Somebody made one of theirs there since.
+    if is_file(place, &place.join(root, ".git")).await {
+        return;
+    }
+    // What stands there is what stayed of its chat, or somebody else's. Git takes that for a worktree that is broken, and
+    // keeps its record: only that goes, as git removes one itself.
+    match place {
+        Place::Here => {
+            let (repository, root) = (PathBuf::from(repository), PathBuf::from(root));
+            let forgets = move || forget_record(&repository, &root);
+            let _ = crate::panics::spawn_blocking_tokio(forgets).await;
+        }
+        Place::Wsl(distribution) => {
+            const FORGETS: &str = r#"
+for own in "$1"/worktrees/*/; do
+    said=$(cat "$own"gitdir 2>/dev/null) || continue
+    case $said in /*) ;; *) said=$own$said ;; esac
+    if [ "$(readlink -f -- "$(dirname -- "$said")")" = "$(readlink -f -- "$2")" ]; then rm -rf -- "$own"; fi
+done"#;
+            wsl_run(distribution, "sh", &["-c", FORGETS, "sh", repository, root]).await;
+        }
+    }
+}
+
+/// Removes the folder in which the `repository` keeps its record of the worktree at `root`.
+fn forget_record(repository: &Path, root: &Path) {
+    let Ok(real) = std::fs::canonicalize(root) else {
+        return;
+    };
+    let all = std::fs::read_dir(repository.join("worktrees"));
+    for own in all.into_iter().flatten().flatten().map(|own| own.path()) {
+        // It names the file by which the worktree names the repository.
+        let said = std::fs::read_to_string(own.join("gitdir")).unwrap_or_default();
+        let named = own.join(said.trim());
+        let named = named.parent().filter(|_| !said.trim().is_empty());
+        if named.is_some_and(|at| std::fs::canonicalize(at).is_ok_and(|at| at == real)) {
+            let _ = std::fs::remove_dir_all(own);
+        }
     }
 }
 
@@ -499,11 +910,121 @@ fn kept_at(app: &crate::App, location: &crate::folders::ChatLocation) -> Option<
     Some((place, root))
 }
 
-/// Keeps the worktree a reply works in from being removed for as long as this is held.
+/// Keeps the worktree a reply works in from being taken or removed for as long as this is held. Links may lead to others from
+/// its folder: until that was looked at it may work in any (guests.rs).
 pub fn hold(app: &crate::App, request: &crate::providers::RunRequest) -> Option<making::Hold> {
     let location = request.location.as_ref()?;
-    let (place, root) = kept_at(app, location)?;
-    Some(making::Makings::of(app).hold(&location.environment_id, place, root))
+    let place = crate::folders::environment_distribution(app, &location.environment_id).ok()?;
+    let place = place.map_or(Place::Here, Place::Wsl);
+    let named = worktree_of(app, &place, &location.path);
+    let hold = making::Makings::of(app).hold(&location.environment_id, place, named);
+    let chat = request.conversation_id.clone().unwrap_or_default();
+    let noted = guests::notes(app.clone(), chat, location.clone(), hold.weak());
+    crate::runtime::spawn(crate::panics::caught(async move {
+        noted.await;
+        Ok::<(), String>(())
+    }));
+    Some(hold)
+}
+
+/// A path Windows tells of, as its own programs write it.
+fn written(path: &Path) -> String {
+    as_written(&path.to_string_lossy())
+}
+
+/// The path `path` of this computer's own system by its real names, whatever links are on the way. None where nothing is
+/// there.
+fn real(path: &str) -> Option<String> {
+    Some(written(&std::fs::canonicalize(path).ok()?))
+}
+
+/// Where `path` goes on this computer's own system: by each link on the way, and last where it ends, all by their real
+/// names. Also where nothing is there for now, by the links that are. None where that cannot be told. `plain`: folders that
+/// are known to be there and no links.
+fn ways(path: &str, plain: &mut HashSet<PathBuf>) -> Option<Vec<String>> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    use std::path::Component;
+    // The disk a path is on, and the names from there, the first of them last.
+    let parts = |path: &Path| {
+        let (mut from, mut names) = (PathBuf::new(), Vec::new());
+        for part in path.components() {
+            match part {
+                Component::Prefix(_) | Component::RootDir => from.push(part),
+                Component::CurDir => {}
+                Component::ParentDir | Component::Normal(_) => {
+                    names.push(part.as_os_str().to_owned())
+                }
+            }
+        }
+        names.reverse();
+        (from, names)
+    };
+    // By the real names of what is there, and then by these.
+    let real = |there: &Path, names: PathBuf| {
+        let there = std::fs::canonicalize(there).ok()?;
+        Some(written(
+            &there
+                .components()
+                .chain(names.components())
+                .collect::<PathBuf>(),
+        ))
+    };
+    let (mut there, mut left) = parts(&std::path::absolute(as_written(path)).ok()?);
+    // What is not there is told by its names.
+    let (mut absent, mut ways, mut links) = (PathBuf::new(), Vec::new(), 0);
+    if std::fs::symlink_metadata(&there).is_err() {
+        return Some(vec![as_written(path)]);
+    }
+    while let Some(name) = left.pop() {
+        if name == ".." {
+            if !absent.pop() {
+                there.pop();
+            }
+            continue;
+        }
+        let next = there.join(&name);
+        if !absent.as_os_str().is_empty() {
+            absent.push(name);
+            continue;
+        }
+        if plain.contains(&next) {
+            there = next;
+            continue;
+        }
+        let is_link = match std::fs::symlink_metadata(&next) {
+            Ok(own) => own.file_type().is_symlink(),
+            Err(error) if matches!(error.kind(), NotFound | NotADirectory) => {
+                absent.push(name);
+                continue;
+            }
+            Err(_) => return None,
+        };
+        let to = match is_link {
+            true => std::fs::read_link(&next).ok()?,
+            false => PathBuf::new(),
+        };
+        // A disk that is mounted in a folder is no link.
+        if !is_link || to.to_string_lossy().starts_with(r"\\?\Volume{") {
+            plain.insert(next.clone());
+            there = next;
+            continue;
+        }
+        // So many lead to each other in a circle, as systems count.
+        links += 1;
+        if links > 40 {
+            return None;
+        }
+        ways.push(real(
+            &there,
+            [&name].into_iter().chain(left.iter().rev()).collect(),
+        )?);
+        let to = there.join(PathBuf::from(written(&to)));
+        let (from, mut names) = parts(&std::path::absolute(to).ok()?);
+        left.append(&mut names);
+        there = from;
+    }
+    ways.push(real(&there, absent)?);
+    Some(ways)
 }
 
 /// Removes a folder this app made for worktrees, and nothing outside the folders it keeps them in.
@@ -603,28 +1124,27 @@ async fn snapshot(place: &Place, folder: &str) -> Result<Snapshot, String> {
     })
 }
 
+/// The paths of the files `include` copies, each ended by a NUL.
+async fn included(place: &Place, top: &str) -> Result<Vec<u8>, String> {
+    let list = place.join(top, ".worktreeinclude");
+    if !exists(place, &list).await {
+        return Ok(Vec::new());
+    }
+    let asked = [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-from=.worktreeinclude",
+    ];
+    git(place, top, &asked, &[], None).await
+}
+
 /// Files the repository's `.worktreeinclude` names that git leaves out of its commits (such as
 /// `.env`), copied from the checkout at `top` into each new worktree, as Claude Code copies them
 /// into its own. A file a worktree has already stays its own.
 async fn include(place: &Place, top: &str, roots: Vec<String>) -> Result<(), String> {
-    let list = place.join(top, ".worktreeinclude");
-    if !exists(place, &list).await {
-        return Ok(());
-    }
-    let files = git(
-        place,
-        top,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--exclude-from=.worktreeinclude",
-        ],
-        &[],
-        None,
-    )
-    .await?;
+    let files = included(place, top).await?;
     if files.is_empty() {
         return Ok(());
     }
@@ -998,19 +1518,8 @@ async fn create_at(
             // Whatever the attempt leaves, even when it fails half way, is this app's.
             record.worktrees[index].made = true;
             save(&file, &record)?;
-            let mut args = Vec::new();
-            if cfg!(windows) && place == Place::Here {
-                // Worktrees in app data sit deeper than the repository the user chose.
-                args.extend(["-c", "core.longpaths=true"]);
-            }
-            args.extend([
-                "worktree",
-                "add",
-                "-b",
-                &tree.branch,
-                &tree.root,
-                &record.snapshot,
-            ]);
+            let (branch, root) = (&*tree.branch, &*tree.root);
+            let args = ["worktree", "add", "-b", branch, root, &record.snapshot];
             git(&place, &record.top, &args, &[], None).await?;
         }
         let roots = record.worktrees.iter().map(|t| t.root.clone()).collect();
@@ -1222,12 +1731,21 @@ async fn remove_trees(place: &Place, base: &str, record: &mut Record) -> Option<
     failed
 }
 
+/// What a reply learns of the worktree its chat works in, once that is there.
+#[derive(Debug)]
+pub struct Ready {
+    /// What its agent reads about it.
+    pub note: Option<String>,
+    /// The names of its folder, where chats have such worktrees by turns.
+    pub names: Option<std::sync::Arc<names::Names>>,
+}
+
 /// Has the worktree a reply's chat works in there, which is made beside whatever else the reply waits for
 /// first, and answers what the reply learns about it. None for a chat that works in none of the app's.
 pub fn for_reply(
     app: &crate::App,
     request: &crate::providers::RunRequest,
-) -> Option<tokio::task::JoinHandle<Result<Option<String>, String>>> {
+) -> Option<tokio::task::JoinHandle<Result<Ready, String>>> {
     let chat = request.conversation_id.as_deref();
     let chat = chat.filter(|_| request.tools_enabled())?;
     let location = request.location.clone()?;
@@ -1243,14 +1761,47 @@ pub fn for_reply(
             Err(error) => Err(error),
         };
         made.map_err(chats::unmade)?;
-        Ok(note(&data(&app)?, &location))
+        let data = data(&app)?;
+        Ok(Ready {
+            note: note(&data, &location).await,
+            names: chats::names(&data, &location).map(std::sync::Arc::new),
+        })
     })))
+}
+
+/// The folder a chat's programs work in: the worktree its own folder leads to, where it has one of those chats
+/// have by turns, since what is built holds the name of the folder it was built in.
+pub fn works_in(data: &Path, location: &crate::folders::ChatLocation) -> String {
+    let names = chats::names(data, location);
+    names.map_or_else(|| location.path.clone(), |names| names.real(&location.path))
+}
+
+/// The two names of the folder `location` tells of (names.rs), for whoever answers with paths a program found there:
+/// what others keep of them has to name the chat's own.
+pub fn names_of(data: &Path, location: &crate::folders::ChatLocation) -> Option<names::Names> {
+    chats::names(data, location)
+}
+
+/// Where the folder `path` of the environment lies, for whoever kept it and runs a program there now: in the worktree
+/// it leads to, where it is in the folder of a chat that has one of those chats have by turns.
+pub fn lies(data: &Path, environment_id: &str, path: &str) -> String {
+    let lies = chats::lies(data, environment_id, path).unwrap_or_else(|| path.to_owned());
+    let reached = crate::folders::reached(Path::new(&lies));
+    reached.to_string_lossy().into_owned()
+}
+
+/// Whether the folder `path`, as this computer reaches it, is a chat's own that leads to such a worktree now.
+pub fn is_led(data: &Path, path: &str) -> bool {
+    crate::folders::reached(Path::new(path)) != Path::new(path) || chats::is_led(data, path)
 }
 
 /// What a reply learns when it works in a worktree this app made, a comparison's or its chat's
 /// own, read from this computer's record of them, never from the window.
-fn note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
-    comparison_note(data, location).or_else(|| chats::note(data, location))
+async fn note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
+    match comparison_note(data, location) {
+        Some(note) => Some(note),
+        None => chats::note(data, location).await,
+    }
 }
 
 fn comparison_note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
@@ -1284,7 +1835,7 @@ fn run_at(records: &Path, environment_id: &str, path: &str) -> Option<(String, T
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(super) fn git_available() -> bool {
@@ -1292,6 +1843,30 @@ mod tests {
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
+    }
+
+    /// Its folder is there without it on Linux, and on a Mac the one all of them are in.
+    #[test]
+    fn a_folder_that_would_be_a_disk_s_says_nothing_of_what_is_on_that() {
+        for own in [
+            "/Volumes",
+            "/mnt",
+            "/mnt/work/",
+            "/media/me",
+            "/run/media/me",
+        ] {
+            assert!(has_disks(own), "{own}");
+        }
+        for own in [
+            "/",
+            "/Volumes/Work",
+            "/mnt/work/trees",
+            "/home/mnt",
+            "C:",
+            r"C:\mnt",
+        ] {
+            assert!(!has_disks(own), "{own}");
+        }
     }
 
     /// As git is that goes on with a checkout though the app ended.
@@ -1313,6 +1888,11 @@ mod tests {
         assert!(is_used("fix").await && !is_used("fi").await);
         works.kill().unwrap();
         works.wait().unwrap();
+        assert!(!is_used("fix").await);
+        // One that writes there from somewhere else.
+        let log = std::fs::File::create(within.join("active.log")).unwrap();
+        assert!(is_used("fix").await && !is_used("fi").await);
+        drop(log);
         assert!(!is_used("fix").await);
     }
 
@@ -1359,9 +1939,14 @@ mod tests {
 
     /// Makes a hook of the repository's own fail.
     pub(super) fn failing_hook(repo: &Path, name: &str) {
+        hook(repo, name, "exit 1");
+    }
+
+    /// Has a hook of the repository's own run `script`.
+    pub(super) fn hook(repo: &Path, name: &str, script: &str) {
         let hook = repo.join(".git/hooks").join(name);
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1438,12 +2023,14 @@ mod tests {
             records.parent().unwrap(),
             &location(&created.worktrees[1].path),
         )
+        .await
         .unwrap();
         assert!(told.contains(&created.worktrees[1].branch), "{told}");
         assert!(note(
             records.parent().unwrap(),
             &location(&repo.to_string_lossy())
         )
+        .await
         .is_none());
 
         // Run 1 edits, adds and deletes files; nothing changed in run 2.
@@ -1503,6 +2090,7 @@ mod tests {
             records.parent().unwrap(),
             &location(&created.worktrees[0].path)
         )
+        .await
         .is_none());
         // Removing again is nothing to do.
         remove_at(&records, &base, &id).await.unwrap();
@@ -1755,6 +2343,15 @@ mod tests {
         assert!(!wsl.inside("/home/a/w/10", "/home/a/w/1"));
         assert!(Place::Here.inside(&Place::Here.join("/data/w/1", "src/app"), "/data/w/1"));
         assert!(!Place::Here.inside("/data/w/12", "/data/w/1"));
+        // Also by the names Windows has for long ones.
+        let long = [
+            (r"\\?\D:\w\1\app", r"D:\w\1"),
+            (r"D:\w\1", r"\\?\d:\w\1"),
+            (r"\\?\UNC\server\w\1", r"\\server\w"),
+        ];
+        for (path, root) in long.into_iter().filter(|_| cfg!(windows)) {
+            assert!(Place::Here.inside(path, root), "{path}");
+        }
         assert_eq!(
             parse_changes(b"M\0a.txt\0A\0b c.txt\0D\0d.txt\0T\0e\0"),
             [

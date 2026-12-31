@@ -79,7 +79,7 @@ fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
         "computer" => vec![
             ("background", background::Background::new(cx).into()),
             ("reservations", reservations::Reservations::new(cx).into()),
-            ("worktrees", worktrees::Worktrees::new(cx).into()),
+            ("worktrees", worktrees::Worktrees::new(window, cx).into()),
             ("cli-updates", cli_updates::CliUpdates::new(cx).into()),
         ],
         "data" => vec![

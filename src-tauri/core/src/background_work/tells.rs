@@ -1424,9 +1424,11 @@ mod tests {
 
     #[test]
     fn every_step_it_goes_by_is_asked_for() {
-        let asked = crate::reservations::tools::hooks_in(None);
-        for event in ["PostToolUse", "PostToolUseFailure", ENDS] {
-            assert!(asked.get(event).is_some(), "{event}");
+        for has_moved in [false, true] {
+            let asked = crate::reservations::tools::hooks_in(None, has_moved);
+            for event in ["PostToolUse", "PostToolUseFailure", ENDS] {
+                assert!(asked.get(event).is_some(), "{event}");
+            }
         }
     }
 

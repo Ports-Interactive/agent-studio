@@ -159,7 +159,7 @@ impl Removal {
     }
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
-        let Some(held) = self.held.filter(|_| !self.busy) else {
+        let Some(held) = self.held.clone().filter(|_| !self.busy) else {
             return;
         };
         self.busy = true;
@@ -170,9 +170,9 @@ impl Removal {
         cx.spawn(async move |removal, cx| {
             let removed = match released.await {
                 Ok(()) => {
-                    let discard = held.lost().is_some();
+                    let lost = held.lost().map(|_| &held);
                     let asked =
-                        cx.update(|cx| repository::remove(&environment, &id, discard, false, cx));
+                        cx.update(|cx| repository::remove(&environment, &id, lost, false, cx));
                     asked.await
                 }
                 refused => refused,
@@ -197,7 +197,7 @@ impl Removal {
 impl Render for Removal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lost = self.held.as_ref().and_then(Held::lost);
-        let says = match (&lost, self.held) {
+        let says = match (&lost, &self.held) {
             (Some(lost), _) => Some(
                 el("p.error")
                     .key("lost")
@@ -253,9 +253,9 @@ struct Kept {
 #[derive(Default)]
 pub(super) struct Leaving {
     kept: HashMap<SharedString, Kept>,
-    /// The chats the user deletes here, each with whether they agreed to lose what its worktree
-    /// holds.
-    agreed: HashMap<SharedString, bool>,
+    /// The chats the user deletes here, each with what of its worktree they agreed to lose, where
+    /// that holds anything.
+    agreed: HashMap<SharedString, Option<Held>>,
 }
 
 impl Leaving {
@@ -272,8 +272,8 @@ impl Leaving {
         self.kept = kept.collect();
     }
 
-    pub fn agree(&mut self, chat: &SharedString, discard: bool) {
-        self.agreed.insert(chat.clone(), discard);
+    pub fn agree(&mut self, chat: &SharedString, lost: Option<Held>) {
+        self.agreed.insert(chat.clone(), lost);
     }
 
     pub fn stays(&mut self, chat: &SharedString) {
@@ -284,14 +284,17 @@ impl Leaving {
     /// they saw named. One deleted elsewhere leaves a worktree of this computer only where that
     /// holds nothing, since nobody was asked about it.
     pub fn removed(&mut self, chats: &[SharedString], cx: &mut Context<Starts>) {
-        let mut going: HashMap<SharedString, (Kept, Option<bool>)> = HashMap::new();
+        let mut going: HashMap<SharedString, (Kept, Option<Option<Held>>)> = HashMap::new();
         for chat in chats {
             let agreed = self.agreed.remove(chat);
             let Some(kept) = self.kept.remove(chat) else {
                 continue;
             };
-            let known = going.entry(kept.worktree.clone()).or_insert((kept, agreed));
-            known.1 = known.1.max(agreed);
+            let known = going.entry(kept.worktree.clone()).or_insert((kept, None));
+            // What was told of one of them holds for all that work there and go together.
+            if known.1.as_ref().is_none_or(Option::is_none) {
+                known.1 = agreed.or(known.1.take());
+            }
         }
         let model = cx.model().clone();
         for (id, (kept, agreed)) in going {
@@ -303,12 +306,13 @@ impl Leaving {
             if !ours || chats_in(&id, cx).next().is_some() {
                 continue;
             }
-            let discard = agreed == Some(true);
-            let asked = repository::remove(&kept.environment, &id, discard, true, cx);
+            let is_asked = agreed.is_some();
+            let lost = agreed.flatten();
+            let asked = repository::remove(&kept.environment, &id, lost.as_ref(), true, cx);
             let nav = model.nav.clone();
             cx.spawn(async move |_, cx| {
                 if let Err(error) = asked.await
-                    && agreed.is_some()
+                    && is_asked
                 {
                     let title = kept.title;
                     let told = format!("The worktree of “{title}” was kept: {error}");
@@ -328,12 +332,20 @@ pub(super) fn held_by(
     others: &[SharedString],
     cx: &mut App,
 ) -> Option<Task<Option<Held>>> {
+    let (environment, id) = goes_with(chat, others, cx)?;
+    let held = repository::inspect(&environment, &id, cx);
+    Some(cx.background_spawn(async move { held.await.ok() }))
+}
+
+/// The worktree that goes with `chat` as it is deleted along with `others`, by its environment and id.
+pub(super) fn goes_with(
+    chat: &str,
+    others: &[SharedString],
+    cx: &App,
+) -> Option<(SharedString, SharedString)> {
     let row = cx.model().workspace.read(cx).row(chat)?;
     let (id, location) = (id_of(row)?, row.location.as_ref()?);
     let gone: HashSet<&str> = others.iter().map(|id| &**id).chain([chat]).collect();
-    if chats_in(id, cx).any(|row| !gone.contains(&*row.id)) {
-        return None;
-    }
-    let held = repository::inspect(&location.environment_id, id, cx);
-    Some(cx.background_spawn(async move { held.await.ok() }))
+    let stays = chats_in(id, cx).any(|row| !gone.contains(&*row.id));
+    (!stays).then(|| (location.environment_id.clone(), id.clone()))
 }

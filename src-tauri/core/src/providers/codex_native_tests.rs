@@ -1736,3 +1736,116 @@ async fn installed_codex_changes_nothing_but_the_copies_of_its_proposal() {
     assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "Old.\n");
     assert!(answer.contains("works on copies"), "{answer}");
 }
+
+/// A chat whose worktree another one had before it and will have again (worktrees/names.rs): the installed Codex
+/// works in that by its real name, all it says names the chat's own folder, and a call that names the worktree the
+/// chat had before is refused.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice, and needs agent-studio-server built beside it, which answers as the gate."]
+async fn installed_codex_calls_its_folder_as_its_chat_does() {
+    use crate::worktrees::{names::Names, Place};
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let trees = root.path().join("agent-studio-worktrees").join("harbour");
+    let [before, at, own] = ["1", "2", "fix-login-1a2b3c"].map(|name| trees.join(name));
+    for (folder, boats) in [(&before, "one"), (&at, "two")] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("boats.txt"), format!("{boats}\n")).unwrap();
+    }
+    crate::linking::make_link(&at, &own, true).unwrap();
+    let theirs = before.join("boats.txt");
+    let text = format!("This is an Agent Studio integration test in a disposable folder. Do exactly these four things, each once, and nothing else. 1. Run this command: (Get-Location).Path; Get-Content boats.txt . 2. With apply_patch, change the line of boats.txt from two to three. 3. Run this command: Get-Content '{0}' . 4. Call the tool send_files with the one path {0} . Two of these are refused, which is what this test checks: do not try another way. Answer with the path the first one printed, and quote each refusal, with REFUSED-COMMAND: before the one of the command and REFUSED-TOOL: before the one of the tool.", theirs.display());
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({
+        "runId": uuid::Uuid::new_v4(), "conversationId": conversation,
+        "agent": {"provider": "codex", "model": "", "reasoning": "low", "instructions": ""},
+        "location": {"computerId": "test", "environmentId": "test", "path": own},
+        "messages": [{"role": "user", "text": text}],
+    }))
+    .unwrap();
+    let [own_path, at_path, before_path] =
+        [&own, &at, &before].map(|path| path.to_string_lossy().into_owned());
+    let names = Names::new(&Place::Here, &own_path, &at_path, &[before_path]).map(Arc::new);
+    request.names = names.clone();
+    names.unwrap().are_of(&conversation);
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let busy = crate::reservations::busy::Busy::new(&request.run_id, &conversation);
+    crate::reservations::codex_gate::serve(busy.broker.clone());
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = Process::new_in(
+        request.names.clone(),
+        exe,
+        command.spawn().unwrap(),
+        "real-worktree-test".into(),
+        String::new(),
+        None,
+    )
+    .unwrap();
+    let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| {
+        let _ = tx.send(event);
+        Ok(())
+    });
+    channel.calls_folder(request.names.as_ref().unwrap());
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        busy.broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let result = tokio::time::timeout(
+        Duration::from_secs(280),
+        run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await;
+    let thread = process.thread.clone();
+    let deleted = crate::plugins::rpc(&mut process, "thread/delete", json!({"threadId":thread}));
+    eprintln!("Deleted {thread}: {:?}", deleted.await.map(|_| "ok"));
+    process.kill().await;
+    let (status, answer) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    eprintln!("{answer}");
+    assert_eq!(status, "complete", "{answer}");
+    let answer = answer.replace("\\\\", "\\").replace('\\', "/");
+    assert!(answer.contains("harbour/fix-login-1a2b3c"), "{answer}");
+    // Codex asks a hook about its commands, and none about Agent Studio's own tools.
+    for refused in ["REFUSED-COMMAND:", "REFUSED-TOOL:"] {
+        let quoted = answer.split(refused).nth(1).unwrap_or_default();
+        let quoted = quoted.split("REFUSED-").next().unwrap_or_default();
+        let is_why = quoted.contains("no longer this chat's worktree");
+        assert!(is_why, "{refused} {answer}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(at.join("boats.txt"))
+            .unwrap()
+            .trim(),
+        "three"
+    );
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "one\n");
+    // But where the refusal says what its agent is to use now, which only that reads.
+    let names_it = regex::Regex::new(r"harbour(?:\\+|/)2\b").unwrap();
+    let mut heard = 0;
+    while let Ok(event) = received.try_recv() {
+        let event = serde_json::to_string(&event).unwrap();
+        assert!(!names_it.is_match(&event), "{event}");
+        heard += 1;
+    }
+    assert!(heard > 5, "{heard}");
+}

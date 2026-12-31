@@ -24,9 +24,6 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 
 ## Picked by the owner, being built
 
-- **Worktrees that go from chat to chat, already built** (picked on 29 December 2026): turned on for a project in Settings (1B), free once its chat is
-  closed (2C), kept while the disk has 50 GB free and for three days (3A with 3C). No chat ever waits for one, and none with uncommitted files, or
-  with a chat or a program at work in it, is taken.
 - **An agent writes to a chat at rest that it did not start** in 2.0 (picked on 29 December 2026): what needs something of that chat has it go on
   (1E). A note that needs nothing is not sent at all, and the agent hears that.
 
@@ -60,7 +57,8 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 - **Comparing:** in project folders of other computers; the same next message to every run; a command for each folder before the runs start, as
   `npm ci`; the runs' files side by side; a list of all comparisons with who was picked, and tasks kept to run again as a model comes out. On the
   phone every column but the first shows its run without the work it recorded.
-- **Worktrees:** fetching before a start; submodules, which Git leaves empty in a new one; a command before a chat starts. 1.x and the phone have
+- **Worktrees:** fetching before a start; submodules, which Git leaves empty in a new one, and with which one is neither reused nor cleaned up by itself
+  once a chat brought them there; a command before a chat starts. 1.x and the phone have
   neither a new branch to start on nor a way to move a chat that has begun into one.
 - **Which command of a chat works,** as a measurement waits for it. A reading tells of a whole chat. So where one runs two long jobs at once, others may
   wait with long work for half an hour in vain. And a long job may be let in that the measurement then waits for: beside a poll of half an hour whose
@@ -257,7 +255,13 @@ Rare, mostly older than the change whose review found them, and here so that the
   back only while its toast stands; a Gemini chat goes on from its saved messages after a rewind and on a fork.
 - **After a restart:** a reply that begins in the last moment before it is cut off as any other; a chat that saved for it can still be woken by its
   own Monitor, and is told and waited for again.
-- **Worktrees:** one reached by hand through its real path is not known to be in use; two devices that act on one within the same moment.
+- **Worktrees:** two devices that act on one within the same moment.
+- **Worktrees by turns, and the clean-up** (eleven looks, the last on 31 December 2026): a server of tools that its own settings have run in an old
+  worktree still works there; what an agent types into a shell that runs already is not looked at; a disk that is mounted in a folder outside
+  `/mnt`, `/media` and `/Volumes` is not told from a folder somebody emptied; an old file that somebody moves into a folder `….removing-…` between two
+  starts goes with that; a file written within one tick of the clock, with its old time put back, is not noticed; the window of an app before this
+  one says yes to what lies there as it asks; a number that a stream cuts in two stays as it is; a finished chat somebody opened by hand in
+  another's folder does not keep that from a removal its user asks for.
 - **Artifacts and panels in 2.0:** a reply of another computer does not say which publish asked to be opened, nor their order; the panel over a narrow
   page and the one beside a wide one are closed each for itself; where all chats share one panel, a file opened beside one chat keeps another's
   artifact away; on Windows Escape does not close a page of claude.ai that fills the window once the keyboard is in it, since WebView2 does not say
@@ -301,6 +305,8 @@ What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing
   login, a real touchpad, Split View, sleep, 2.0 installed over 1.x, an Intel Mac, an older macOS, chats of Claude and Codex that measure and build
   side by side, a sign-in on claude.ai and a file saved from there.
 - **2.0 on Linux;** on Windows a touchpad, a touch screen, a real screen reader, a second taskbar.
+- **Worktrees by turns** on a disk without folder links, as one with exFAT or a share of another computer, and on a Mac. The core's own tests of them
+  ran on Linux itself on 31 December 2026.
 - **A real iPhone** with most of what reaches the phone since December: WebKit on Windows stood for it. A phone's sign-in on a real server with a
   second person's workspace.
 - **A real restart** of the computer by the app, and what Windows says to an app then. The permission prompt of Windows on a real first start.
@@ -339,6 +345,13 @@ They hold until the owner says otherwise. Ask before you take one for their wish
 - **After a restart:** a hang of PowerShell is known after some 45 seconds, and only there Restart… is offered; what was asked stays answerable; the
   phone has Continue and nothing of the restart.
 - **Worktrees:** Stop leaves one that is being made to the next message; a second chat on its branch joins it.
+- **Worktrees by turns, and the clean-up:** the two limits stand under the projects, so that a switch pressed stays under the pointer; one that is
+  kept has a pin, and no chat gets it but one begun there; a chat that comes back takes the one it had, while that is free; a project is listed once
+  one of its chats had a worktree; a worktree goes a day after its chat was used last; in a repository without a remote what is committed counts as
+  safe; what a build made is told by a tool's own folder, by its tag or by the file beside it, whoever wrote in there, and all else that Git ignores
+  is the chat's; where something is at each free one just as a chat begins, it looks again for about a second before it gets a new one; a deletion
+  asks once more where the worktree holds more than it told; a link that leads out of a worktree goes as its chat lets go of that, so the next one
+  may have to install a package; one that Git was told to lock stays; on a disk without folder links the switch says why it stays off.
 - **The list of 2.0:** three seconds for a pointer that rests; what ends closes up at once; room at the end of a scrolled list stays while the pointer
   is on a row. Folders go by first use, with Standalone last and a new one at the end. Snoozed chats of History hold those that are back as well, and
   pinned ones.

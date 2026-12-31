@@ -573,7 +573,7 @@ fn a_reply_to_a_report_is_called_as_its_answer_is() {
             replies: replies.to_vec(),
             others: others.iter().filter_map(|line| id_of(&id(*line))).collect(),
             is_over,
-            one: None,
+            ..Question::default()
         };
         let own = tell_of(&[file.path()], Provider::Claude, &asked).unwrap();
         own.replies
@@ -713,7 +713,7 @@ fn an_imported_chat_that_went_back_has_what_it_had() {
                 replies: replies.to_vec(),
                 others: others.and_then(|own| id_of(&id(own))).into_iter().collect(),
                 is_over: true,
-                one: None,
+                ..Question::default()
             };
             let own = tell_of(&[file.path()], provider, &asked).unwrap();
             let replies = own.replies.into_iter().map(|own| own.requests);
@@ -1396,7 +1396,7 @@ fn a_reply_of_codex_whose_end_nobody_knows_is_only_its_own() {
         replies: vec![reply(10, None, &[21])],
         others: id_of(&id(22)).into_iter().collect(),
         is_over: true,
-        one: None,
+        ..Question::default()
     };
     let own = tell_of(&[file.path()], Provider::Codex, &asked).unwrap();
     assert_eq!(own.replies[0].requests, 1);
@@ -1448,7 +1448,7 @@ fn a_compaction_that_was_asked_for_stands_where_it_was() {
                 replies,
                 others: others.iter().filter_map(|line| id_of(&id(*line))).collect(),
                 is_over,
-                one: None,
+                ..Question::default()
             };
             let own = tell_of(&[file.path()], provider, &asked).unwrap();
             let replies = own.replies.into_iter();
@@ -2073,7 +2073,7 @@ fn real_chats_tell_what_they_held() {
                         Default::default()
                     },
                     is_over: true,
-                    one: None,
+                    ..Question::default()
                 };
                 let own = tells(records.clone(), provider, &question).unwrap();
                 let own = own.map(|own| own.replies).unwrap_or_default();

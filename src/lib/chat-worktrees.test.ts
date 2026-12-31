@@ -47,8 +47,12 @@ describe('what a window asks about a repository', () => {
       { op: 'switch', path: '/home/me/app', branch: 'feature/login', changes: 'stash' },
       { op: 'create', id: worktree, path: '/home/me/app', branch: 'main', name: 'fix-2' },
       { op: 'create', id: worktree, path: '/home/me/app', name: 'fix' },
+      { op: 'branch', path: '/home/me/app', name: 'night colors' },
       { op: 'inspect', id: worktree },
+      { op: 'own', id: worktree },
+      { op: 'keep', id: worktree, kept: false },
       { op: 'remove', id: worktree, discard: true, forget: false },
+      { op: 'remove', id: worktree, discard: true, forget: true, told: '1a-2b' },
     ])
       expect(repositoryRequestSchema.safeParse(request).success).toBe(true);
     for (const request of [
@@ -60,7 +64,10 @@ describe('what a window asks about a repository', () => {
       { op: 'create', id: worktree, path: '/home/me/app', name: 'Fix' },
       { op: 'create', id: worktree, path: '/home/me/app', name: 'a/b' },
       { op: 'create', id: 'mine', path: '/home/me/app', name: 'fix' },
+      { op: 'branch', path: '/home/me/app' },
       { op: 'inspect', path: '/home/me/app' },
+      { op: 'own', path: '/home/me/app' },
+      { op: 'keep', id: worktree },
       { op: 'remove', id: worktree },
       { op: 'prune' },
     ])

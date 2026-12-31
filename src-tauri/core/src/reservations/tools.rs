@@ -263,6 +263,19 @@ fn codex_wait_seen(value: &Value, wait: &CodexWait) -> (Option<Early>, bool) {
 /// that is more than names is a regular expression to Claude Code, tried anywhere in the name
 /// unless anchored, so `BashOutput` would match `Bash`.
 pub const GATED: &str = "^(Bash|PowerShell|Monitor|mcp__.+)$";
+/// The tools that read and write files, which the gate is asked about too in a chat that worked in another
+/// worktree before, whose files are another chat's by now (`worktrees::names`).
+const FILES: &str = "^(Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob|LSP)$";
+const FILE_TOOLS: [&str; 8] = [
+    "Read",
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+    "Grep",
+    "Glob",
+    "LSP",
+];
 
 /// The `hooks` field of a Claude chat's `initialize` request: the gate before commands and MCP
 /// tool calls, and the delivery of messages after every call. One that fails, as a command does that
@@ -278,12 +291,16 @@ pub fn hooks() -> Value {
 }
 
 /// The same for a chat that works on a proposal (`context_files::keeps`): the gate is asked about the
-/// tools that write files too.
-pub fn hooks_in(folder: Option<&str>) -> Value {
+/// tools that write files too. And in one that `has_moved` to another worktree than before, about all that
+/// reach a file.
+pub fn hooks_in(folder: Option<&str>, has_moved: bool) -> Value {
     let mut hooks = hooks();
+    let asks = |matcher: &str, callback: &str| json!({"matcher":matcher,"hookCallbackIds":[callback],"timeout":GATE_TIMEOUT_SECONDS});
     if folder.is_some_and(context_files::is_proposal) {
-        let asks = |matcher: &str| json!({"matcher":matcher,"hookCallbackIds":[KEPT_GATE],"timeout":GATE_TIMEOUT_SECONDS});
-        hooks["PreToolUse"] = json!([asks(GATED), asks(context_files::WRITES)]);
+        let writes = context_files::WRITES;
+        hooks["PreToolUse"] = json!([asks(GATED, KEPT_GATE), asks(writes, KEPT_GATE)]);
+    } else if has_moved {
+        hooks["PreToolUse"] = json!([asks(GATED, GATE), asks(FILES, GATE)]);
     }
     hooks
 }
@@ -681,10 +698,13 @@ impl Session {
         let input_of = &input["tool_input"];
         let kept = folder
             .and_then(|own| context_files::keeps(&own, input["cwd"].as_str(), tool, input_of));
-        if let Some(reason) = kept {
+        // One that names a worktree the chat worked in before would reach another chat's files.
+        let names = crate::worktrees::names::of(&self.conversation);
+        let refused = kept.or_else(|| names.and_then(|names| names.refuses(input_of, cwd)));
+        if let Some(reason) = refused {
             return answer(deny(&reason));
         }
-        if context_files::is_writing(tool) {
+        if context_files::is_writing(tool) || FILE_TOOLS.contains(&tool) {
             return answer(json!({}));
         }
         if let Some(reason) = crate::powershell::refuses(&self.broker, tool) {
@@ -1527,13 +1547,13 @@ mod tests {
     async fn the_gate_keeps_a_proposal_to_its_copies() {
         context_files::serves(std::path::Path::new("C:/data/gate"));
         let folder = "C:/data/gate/context-proposals/Context";
-        let before = hooks_in(Some(folder))["PreToolUse"].clone();
+        let before = hooks_in(Some(folder), false)["PreToolUse"].clone();
         assert_eq!(before[0]["matcher"], GATED);
         assert_eq!(before[1]["matcher"], context_files::WRITES);
         for asks in before.as_array().unwrap() {
             assert_eq!(asks["hookCallbackIds"], json!([KEPT_GATE]));
         }
-        assert_eq!(hooks_in(Some("C:/work/app")), hooks());
+        assert_eq!(hooks_in(Some("C:/work/app"), false), hooks());
         let session = |folder: &str| {
             let mut own = Session::new(broker(), "other", "run-other");
             own.folder(Some(folder.into()));
@@ -1567,6 +1587,68 @@ mod tests {
             assert_eq!(refused(&own, tool, folder, json!({})), is, "{tool}");
             assert!(!refused(&any, tool, folder, json!({})), "{tool}");
         }
+    }
+
+    /// A chat that has another worktree than before (worktrees/slots.rs) knows the paths of the one it had, whose
+    /// files are another chat's by now.
+    #[tokio::test]
+    async fn the_gate_refuses_a_call_that_names_an_earlier_worktree() {
+        use crate::worktrees::{names::Names, Place};
+        let moved = hooks_in(Some("C:/trees/app/fix"), true)["PreToolUse"].clone();
+        assert_eq!(moved[0]["matcher"], GATED);
+        let files = regex::Regex::new(FILES).unwrap();
+        for tool in FILE_TOOLS {
+            assert!(files.is_match(tool));
+        }
+        for asks in moved.as_array().unwrap() {
+            assert_eq!(asks["hookCallbackIds"], json!([GATE]));
+        }
+        let (chat, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+        let names = Names::new(&Place::Here, chat, two, &[one.into()]).unwrap();
+        let names = Arc::new(names);
+        let id = uuid::Uuid::new_v4().to_string();
+        names.are_of(&id);
+        let (own, any) = (
+            Session::new(broker(), &id, "run-own"),
+            Session::new(broker(), "other", "run-other"),
+        );
+        let refused = |session: &Session, tool: &str, input: Value| {
+            let mut asks = hook("");
+            asks["request"]["input"]["tool_name"] = json!(tool);
+            asks["request"]["input"]["tool_input"] = input;
+            let answer = session.answers(&asks).unwrap();
+            let output = &answer["response"]["response"]["hookSpecificOutput"];
+            output["permissionDecisionReason"]
+                .as_str()
+                .map(String::from)
+        };
+        let read = json!({"file_path": format!("{one}/src/a.rs")});
+        let run = json!({"command": format!("cd {one} && ls")});
+        for (tool, input) in [
+            ("Read", read.clone()),
+            ("Bash", run),
+            ("mcp__files__read", read),
+        ] {
+            let why = refused(&own, tool, input.clone()).unwrap();
+            assert!(why.contains(two) && why.contains(one), "{why}");
+            assert_eq!(refused(&any, tool, input), None, "{tool}");
+        }
+        for (tool, path) in [
+            ("Read", format!("{two}/a.rs")),
+            ("Grep", format!("{chat}/src")),
+        ] {
+            assert_eq!(
+                refused(&own, tool, json!({"file_path": path})),
+                None,
+                "{tool}"
+            );
+        }
+        // They go with its CLI.
+        drop(names);
+        assert_eq!(
+            refused(&own, "Read", json!({"file_path": format!("{one}/a.rs")})),
+            None
+        );
     }
 
     #[tokio::test]

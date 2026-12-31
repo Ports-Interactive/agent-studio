@@ -8,7 +8,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs::File, path::Path, process::Stdio, sync::Arc};
-use tokio::{io::AsyncWriteExt, sync::Mutex};
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Deserialize)]
@@ -461,7 +461,9 @@ pub(crate) async fn working_folder_in(
             .map_err(|_| "Cannot prepare this chat's working folder")?;
         (runtime.to_string_lossy().into_owned(), None)
     };
-    let mut folder = location.map(|l| l.path.clone()).unwrap_or(fallback);
+    let mut folder = location
+        .map(|own| crate::worktrees::works_in(root, own))
+        .unwrap_or(fallback);
     if distribution.is_none() {
         if let Some(distro) = profile
             .folder_distribution

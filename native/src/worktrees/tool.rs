@@ -6,8 +6,9 @@ use super::{
     starts::{Starts, leave_last},
 };
 use crate::{
-    kit::{Child, El, Press, el, field, icon, item, menu, scrolled, switch},
-    model::Location,
+    composer,
+    kit::{Child, El, Press, el, field, icon, item, menu, scrolled, switch, tell},
+    model::{Location, new_id, next::Start},
 };
 use gpui_kit::{
     App, AppContext as _, Entity, Focusable as _, SharedString, Task, Window,
@@ -27,6 +28,29 @@ pub fn apart(cx: &mut App) -> Option<bool> {
 
 pub fn choose_apart(apart: bool, cx: &mut App) {
     Starts::choose_worktree(apart, cx);
+}
+
+/// Begins a chat in `folder` that has the free worktree `slot`, which nobody else gets meanwhile. Where that is gone or
+/// taken by now it says so, and begins none.
+pub fn begin_in(slot: &SharedString, folder: Location, cx: &mut App) {
+    let (slot, chat) = (slot.clone(), new_id());
+    let waits = super::starts::waits(&slot, &chat, true, cx);
+    cx.spawn(async move |cx| {
+        let answer = waits.await;
+        cx.update(|cx| {
+            if let Err(why) = answer {
+                return tell(why, cx);
+            }
+            let of = folder.key();
+            let start = Start {
+                location: Some(folder),
+                ..Start::default()
+            };
+            composer::new_chat(start, cx);
+            Starts::begins_in((slot, of), chat, cx);
+        });
+    })
+    .detach();
 }
 
 /// Reads the repository of the folder shown again: it may have become one, or been put on another

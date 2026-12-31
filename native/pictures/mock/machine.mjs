@@ -153,6 +153,8 @@ export const answersOf = (world, now, id) => ({
   background_work: world.CHATS.filter((own) => own.watch).map((own) => ({ kind: 'snapshot', conversationId: id(own.id), monitored: true, runs: own.back.map((run) => ({ id: run.id, runId: id(`run ${own.log.at(-1).id}`), kind: 'monitor', label: own.watch, elapsedMs: run.t * 1000 })) })),
   pc_settings: { lullMinutes: 3, heavy: null, freeGb: null, suits: { heavy: 8, freeGb: 8 } },
   worktree_folder: { chosen: 'C:\\Projects', path: 'C:\\Projects\\worktrees' },
+  // Its chats have none, but at the places of trees.mjs.
+  manage_worktrees: { keepFree: 50, days: 3, agreed: false, hasRead: true, cleans: false, projects: [] },
   desktop_notification_settings: { enabled: true, sound: true },
   window_behavior: { closeToTray: true, starts: false },
   app_update_status: { phase: 'current', channel: 'beta', checkedAt: now - 240_000 },

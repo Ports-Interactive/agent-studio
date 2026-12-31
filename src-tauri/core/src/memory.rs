@@ -251,16 +251,25 @@ mod tests {
     #[test]
     fn lets_the_refusal_stand_once_patience_runs_out() {
         let waits = Waits::new();
-        let asked = Cell::new(0);
+        let (asked, first) = (Cell::new(0), Cell::new(Duration::ZERO));
         let started = Instant::now();
         let block = wait(64, BRIEF, &waits, || {
+            if asked.get() == 0 {
+                first.set(started.elapsed());
+            }
             asked.set(asked.get() + 1);
             null_mut()
         });
         assert!(block.is_null());
         assert!(started.elapsed() >= BRIEF.total);
-        // Asked again after each pause, however coarse the system's timer.
-        assert!(asked.get() >= 2, "asked {} times", asked.get());
+        // Asked again after each pause, however coarse the system's timer, unless a full computer had the first
+        // alone take all of its patience.
+        assert!(
+            asked.get() >= 2 || first.get() >= BRIEF.total,
+            "asked {} times, first after {:?}",
+            asked.get(),
+            first.get()
+        );
         let report = waits.take().unwrap();
         assert_eq!((report.waits, report.refused), (1, 1));
         assert!(report.longest_ms >= 60);

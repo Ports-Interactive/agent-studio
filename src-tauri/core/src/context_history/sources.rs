@@ -197,6 +197,18 @@ struct Read {
     line: (u64, u64),
     pass: Pass,
     told: Told,
+    /// What they call the chat's folder (`Question::names`).
+    names: Names,
+}
+
+type Names = Option<Arc<crate::worktrees::names::Worked>>;
+
+/// A line of a record as the chat calls its folder.
+fn said<'a>(names: &Names, line: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+    match names {
+        Some(names) => names.said(line),
+        None => line.into(),
+    }
 }
 
 /// What a record of Claude Code begins with. The CLI may note something for itself before that.
@@ -219,7 +231,7 @@ fn number(line: &[u8]) -> u64 {
 }
 
 impl Read {
-    fn new(sources: Vec<Source>, provider: Provider) -> std::io::Result<Self> {
+    fn new(sources: Vec<Source>, provider: Provider, names: &Names) -> std::io::Result<Self> {
         let mut told = Told::default();
         let begins: Vec<_> = match provider {
             Provider::Claude => sources.iter().map(|own| begins(&own.file)).collect(),
@@ -242,7 +254,7 @@ impl Read {
                 if over {
                     break;
                 }
-                pass.line(&line, &mut told);
+                pass.line(&said(names, &line), &mut told);
                 line.clear();
             }
         }
@@ -253,6 +265,7 @@ impl Read {
             line: (0, number(&[])),
             pass,
             told,
+            names: names.clone(),
         })
     }
 
@@ -301,7 +314,7 @@ impl Read {
             }
             self.far += read as u64;
             self.line = (read as u64, number(&line));
-            self.pass.line(&line, &mut self.told);
+            self.pass.line(&said(&self.names, &line), &mut self.told);
         }
     }
 }
@@ -354,9 +367,11 @@ pub fn tells(
     let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
     let read = match kept.take() {
         Some(own) if own.is_of(&sources)? => own,
-        _ => Read::new(sources, provider)?,
+        _ => Read::new(sources, provider, &asked.names)?,
     };
     let read = kept.insert(read);
+    // It may work in another worktree since.
+    read.names.clone_from(&asked.names);
     read.goes_on()?;
     let mut asked = asked.clone();
     asked.is_over |= read.sources.len() > 1 && read.is_behind();

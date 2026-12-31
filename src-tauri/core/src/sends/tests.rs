@@ -14,10 +14,7 @@ use crate::{
 };
 use serde_json::{json, value::RawValue};
 use std::{sync::Mutex, time::Duration};
-use tokio::{
-    io::AsyncWriteExt,
-    sync::{mpsc, oneshot},
-};
+use tokio::sync::{mpsc, oneshot};
 
 pub(crate) const CHAT: &str = "a0000000-0000-4000-8000-00000000000a";
 pub(crate) const OTHER: &str = "a0000000-0000-4000-8000-00000000000b";

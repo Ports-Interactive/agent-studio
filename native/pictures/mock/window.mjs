@@ -17,6 +17,7 @@ import * as long from './long.mjs';
 import * as prints from './prints.mjs';
 import * as saw from './saw.mjs';
 import * as stopped from './stopped.mjs';
+import * as trees from './trees.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
@@ -212,7 +213,7 @@ const heldOpen = (name, ...steps) => ['holds', ['click', 'tab/Context'], ['click
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
 const start = [chat('tide'), ['click', 'new-chat']];
-Object.assign(MORE, stopped.places(world));
+Object.assign(MORE, stopped.places(world), trees.places(world));
 /** The dialog of the restart, opened from the card of the command that hangs. */
 const restarts = (later) => [chat('tide'), ['click', `${printing}/powershell/restart`], ['tell', 'studio-computer', stopped.restart(world, later)], ['away']];
 MORE.undo = { conversations: ended(), answers: { ...world.answers, undo_files: undoes([]) } };
@@ -310,6 +311,7 @@ const PLACES = {
   knewskill: ['knew', ['click', 'knew reply 2/after/skill/svg-art'], ['away']],
   knewedit: ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['click', 'memory/edit'], ['away']],
   ...context.PLACES,
+  ...trees.PLACES(world),
   prints: [chat('tide')],
   printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],
   history: [chat('tide'), ['click', 'list/history']],

@@ -387,6 +387,21 @@ pub async fn discover(environment_id: &str) -> Result<Discovery, String> {
     }
 }
 
+/// Whether the distribution `name` runs now. Nothing is started to find out.
+pub(crate) async fn is_running(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let running = list(&["--list", "--running", "--quiet"]).await;
+        let mut running = running.ok().flatten().unwrap_or_default().into_iter();
+        running.any(|own| same_distribution(&own, name))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        false
+    }
+}
+
 /// How long a distribution may take to start or to end: one starts its machine within seconds, and one
 /// that starts nothing never answers.
 #[cfg(windows)]

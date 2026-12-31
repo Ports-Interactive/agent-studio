@@ -167,6 +167,7 @@ node scripts/native-heavy-smoke.mjs               # builds that the scripts of a
 node scripts/native-memory-smoke.mjs              # a real Claude (Haiku) uses a skill and writes memories, which the window changes and forgets
 node scripts/native-context-smoke.mjs             # a real Claude (Haiku) proposes a change of what agents are told, over the user's real files
 node scripts/native-worktree-smoke.mjs            # a real Claude (Haiku) works in worktrees that take git seconds, in chats that show at once
+node scripts/native-reused-worktrees-smoke.mjs    # a real Claude (Haiku) works in worktrees that chats have by turns, one of which comes back to another
 node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
 node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare

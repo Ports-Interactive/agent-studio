@@ -68,7 +68,7 @@ fn holds(asked: &Asked) -> bool {
     let of = |key: &str, field: &str| asked.args.get(key).and_then(|value| text(value, field));
     !match asked.method.as_str() {
         "screens" | "signIn" | "signInCode" => true,
-        "repository" => of("request", "op") == Some("branches"),
+        "repository" => matches!(of("request", "op"), Some("branches" | "own")),
         "project" => true,
         "memories" => matches!(of("request", "op"), Some("read" | "skills")),
         "contextFiles" => matches!(

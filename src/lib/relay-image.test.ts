@@ -79,4 +79,4 @@ it('starts from the files its image holds, with the names plain Node takes', asy
   expect(JSON.parse(await run(['relay/manage.ts', 'list']))).toEqual([
     expect.objectContaining({ role: 'admin' }),
   ]);
-}, 30_000);
+});

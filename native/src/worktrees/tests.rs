@@ -853,10 +853,10 @@ fn a_worktree_is_removed_while_its_chat_stays(cx: &mut TestAppContext) {
         .cx
         .update(|_, cx| ["mine", "busy", "plain"].map(|chat| removable(chat, cx)));
     assert_eq!(can, [Some(true), Some(false), None]);
-    let held = json!({ "files": 1, "commits": 2, "kept": true });
+    let held = |mark: &str| json!({ "files": 1, "commits": 2, "kept": true, "mark": mark });
     answers(
         &app.staged,
-        json!({ "inspect": held, "remove": "Something still uses it." }),
+        json!({ "inspect": held("a-0"), "remove": "Something still uses it." }),
     );
     app.cx.update(|_, cx| ask_to_remove(&"mine".into(), cx));
     settle(app.cx);
@@ -865,14 +865,19 @@ fn a_worktree_is_removed_while_its_chat_stays(cx: &mut TestAppContext) {
     // The CLIs of every chat there were let go of first.
     let released = app.staged.asked("release_conversation");
     assert_eq!(released.len(), 2);
-    answers(&app.staged, json!({ "inspect": held }));
+    // Each time it goes with what the question told of, which is asked anew after a refusal.
+    answers(
+        &app.staged,
+        json!({ "inspect": held("b-0"), "remove": "It holds work." }),
+    );
+    app.click("remove");
+    answers(&app.staged, json!({ "inspect": held("c-0") }));
     app.click("remove");
     assert!(!app.shows("remove-worktree"));
-    let removed = app.calls("remove").pop();
-    assert_eq!(
-        removed,
-        Some(json!({ "op": "remove", "id": "w1", "discard": true, "forget": false }))
-    );
+    let removed = ["a-0", "a-0", "b-0"].map(|told| {
+        json!({ "op": "remove", "id": "w1", "discard": true, "forget": false, "told": told })
+    });
+    assert_eq!(app.calls("remove"), removed);
     // Nothing compacts the idle chats now, which would make the worktree again.
     let usage = |id: &str| app.staged.chat(id).unwrap()["messages"][1]["usage"].clone();
     assert_eq!(usage("mine"), json!({ "contextInput": 250000 }));
@@ -908,11 +913,13 @@ fn the_worktree_of_deleted_chats_goes_with_the_last_of_them(cx: &mut TestAppCont
     assert!(both, "deleted together they take it along");
     let seen = Held {
         files: 3,
-        commits: 0,
         kept: true,
+        mark: Some("a-0".into()),
+        ..Held::default()
     };
+    let told = seen.clone();
     app.cx
-        .update(|_, cx| deleting(&"mine".into(), Some(seen), cx));
+        .update(|_, cx| deleting(&"mine".into(), Some(told), cx));
     remove(&mut app, "mine");
     assert!(app.calls("remove").is_empty());
     app.cx
@@ -920,7 +927,7 @@ fn the_worktree_of_deleted_chats_goes_with_the_last_of_them(cx: &mut TestAppCont
     remove(&mut app, "fork");
     assert_eq!(
         app.calls("remove"),
-        [json!({ "op": "remove", "id": "w1", "discard": true, "forget": true })]
+        [json!({ "op": "remove", "id": "w1", "discard": true, "forget": true, "told": "a-0" })]
     );
     // One that came to hold work is kept, and said to be.
     let refused = "It holds work that is not committed.";
@@ -1020,4 +1027,54 @@ fn a_chat_s_branch_stands_in_its_head_and_is_changed_there(cx: &mut TestAppConte
         (&begun["path"], &begun["name"]),
         (&json!(r"C:\data\tree"), &json!("night-colors"))
     );
+}
+
+/// A worktree goes to another chat, or is removed, once its chat is finished, unless its user keeps it.
+#[gpui_kit::test]
+fn a_worktree_is_kept_from_the_menu_of_its_branch(cx: &mut TestAppContext) {
+    const KEEP: &str = "menu/Keep this worktree";
+    let chats = vec![
+        chat("tree", r"C:\data\tree", Some("w1"), false),
+        chat("plain", STUDIO, None, false),
+    ];
+    let mut app = open(chats, cx);
+    let answering = |own: Value| {
+        let mut on = repository();
+        on["current"] = "develop".into();
+        json!({ "branches": on, "own": own })
+    };
+    let opens = |id: &str, app: &mut Opened| {
+        let place = Place::Chat(id.to_owned().into());
+        app.cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(place, cx));
+        });
+        settle(app.cx);
+        app.click("branch");
+    };
+    let goes = json!({ "kept": false, "goes": true, "number": 4 });
+    answers(&app.staged, answering(goes));
+    opens("tree", &mut app);
+    app.click(KEEP);
+    let kept = |kept: bool| json!({ "op": "keep", "id": "w1", "kept": kept });
+    assert_eq!(app.calls("own"), [json!({ "op": "own", "id": "w1" })]);
+    assert_eq!(app.calls("keep"), [kept(true)]);
+    // It is asked for each time, since a chat's own can be kept in Settings too, and let go of as it was kept.
+    let stays = json!({ "kept": true, "goes": false, "number": 4 });
+    answers(&app.staged, answering(stays));
+    app.click("branch");
+    app.click(KEEP);
+    assert_eq!(app.calls("keep"), [kept(true), kept(false)]);
+    // Nothing is offered of one that stays by itself, nor by a computer of before.
+    let never = json!({ "kept": false, "goes": false, "number": null });
+    for own in [never, "It does not know that.".into(), Value::Null] {
+        answers(&app.staged, answering(own.clone()));
+        app.click("branch");
+        assert!(app.shows("menu/Copy the name") && !app.shows(KEEP), "{own}");
+        app.keys("escape");
+    }
+    let asked = app.calls("own").len();
+    opens("plain", &mut app);
+    assert!(app.shows("menu/Copy the name") && !app.shows(KEEP));
+    assert_eq!(app.calls("own").len(), asked);
 }

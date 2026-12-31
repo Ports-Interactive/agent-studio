@@ -7052,6 +7052,14 @@
     "mono": true
    }
   ],
+  "manage_worktrees": {
+   "keepFree": 50,
+   "days": 3,
+   "agreed": false,
+   "hasRead": true,
+   "cleans": false,
+   "projects": []
+  },
   "resource_usage": {
    "at": 1797951600000,
    "cores": 32,

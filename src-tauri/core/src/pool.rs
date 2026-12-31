@@ -6,8 +6,12 @@
 //! Closing a chat is the user's decision: a parked process stays until its chat moves to
 //! History or is deleted, a later reply needs a different launch, or the app quits. Nothing
 //! expires or evicts one, so background work such as a Monitor runs as long as it needs.
-use crate::providers::{Executable, RunRequest};
+use crate::{
+    providers::{Executable, RunRequest},
+    worktrees::names::Names,
+};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io,
     path::PathBuf,
@@ -66,7 +70,24 @@ static SERIALS: AtomicU64 = AtomicU64::new(1);
 /// input. Shutting this down releases the handle without waiting for the CLI to read, so Stop
 /// and deadlines still apply: a write in flight keeps its own handle until it completes, and
 /// later writes fail as they would on a closed pipe.
-pub struct Input(Option<ChildStdin>);
+pub struct Input(Option<ChildStdin>, Option<Arc<Names>>);
+
+/// What a CLI is told, by the names of its own of the folder it works in (`Names`).
+fn inward<'a>(names: &Option<Arc<Names>>, told: &'a [u8]) -> Cow<'a, [u8]> {
+    let text = names.as_ref().zip(std::str::from_utf8(told).ok());
+    match text.map(|(names, told)| names.inward(told)) {
+        Some(Cow::Owned(told)) => Cow::Owned(told.into_bytes()),
+        _ => Cow::Borrowed(told),
+    }
+}
+
+impl Input {
+    /// Writes lines the CLI is told, each whole.
+    pub async fn write_all(&mut self, told: &[u8]) -> io::Result<()> {
+        let told = inward(&self.1, told);
+        AsyncWriteExt::write_all(self, &told).await
+    }
+}
 
 impl AsyncWrite for Input {
     fn poll_write(
@@ -104,6 +125,7 @@ impl AsyncWrite for Input {
 struct Lent {
     state: Mutex<Lending>,
     returned: Notify,
+    names: Option<Arc<Names>>,
 }
 #[derive(Default)]
 enum Lending {
@@ -154,7 +176,7 @@ impl Lent {
             }
         };
         // A pipe the CLI closed is its own end; the answer goes nowhere either way.
-        let _ = input.write_all(line.as_bytes()).await;
+        let _ = input.write_all(&inward(&self.names, line.as_bytes())).await;
         let _ = input.flush().await;
         *self.state() = Lending::Here(input);
         self.returned.notify_one();
@@ -174,6 +196,8 @@ pub struct Process {
     pub serial: u64,
     /// What a turn of its own becomes while it is parked.
     adopter: Arc<Mutex<Option<Adopter>>>,
+    /// The two names of the folder it works in, where chats have such worktrees by turns.
+    pub names: Option<Arc<Names>>,
     /// Launch identity: provider, account/profile, computer, folder, executable,
     /// reasoning, and (except for Claude's in-band selection) model.
     pub fingerprint: String,
@@ -241,6 +265,17 @@ impl Process {
     }
     pub fn new_observed(
         exe: Executable,
+        child: Child,
+        fingerprint: String,
+        session_id: String,
+        observer: Option<OutputObserver>,
+    ) -> Result<Self, String> {
+        Self::new_in(None, exe, child, fingerprint, session_id, observer)
+    }
+    /// The same of a CLI that works in a reused worktree, whose folder has another name outside it.
+    pub fn new_in(
+        names: Option<Arc<Names>>,
+        exe: Executable,
         mut child: Child,
         fingerprint: String,
         session_id: String,
@@ -251,7 +286,10 @@ impl Process {
         let stderr = child.stderr.take().ok_or("CLI stderr is unavailable")?;
         let (tx, lines) = mpsc::channel(256);
         let idle = Arc::new(AtomicBool::new(false));
-        let lent = Arc::new(Lent::default());
+        let lent = Arc::new(Lent {
+            names: names.clone(),
+            ..Lent::default()
+        });
         let serial = SERIALS.fetch_add(1, Ordering::Relaxed);
         let adopter: Arc<Mutex<Option<Adopter>>> = Arc::default();
         // Readers live as long as the process. While parked, output is dropped so an idle
@@ -261,6 +299,7 @@ impl Process {
         let (out_tx, out_idle, out_lent, out_adopter) =
             (tx.clone(), idle.clone(), lent.clone(), adopter.clone());
         let distribution = exe.wsl.as_ref().map(|wsl| wsl.distribution.clone());
+        let (said, input) = (names.clone(), Input(Some(stdin), names.clone()));
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             // The start of a turn the parked CLI began by itself, until its message shows what
@@ -269,6 +308,10 @@ impl Process {
             while let Ok(Some(line)) = lines.next_line().await {
                 // A line that names a file with what a command printed says what that holds.
                 let line = crate::tool_output::whole::noted(line, distribution.as_deref()).await;
+                let line = match &said {
+                    Some(names) => names.said(line),
+                    None => line,
+                };
                 if observer.as_ref().is_some_and(|observer| observer(&line)) {
                     continue;
                 }
@@ -322,12 +365,13 @@ impl Process {
         Ok(Self {
             exe,
             child,
-            stdin: Input(Some(stdin)),
+            stdin: input,
             lines,
             idle,
             lent,
             serial,
             adopter,
+            names,
             fingerprint,
             claude_settings: None,
             session_id,
@@ -576,6 +620,8 @@ pub fn fingerprint(request: &RunRequest, exe: &Executable) -> Result<String, Str
         "mission": request.mission.as_ref().map(|m| &m.run_id),
         "plugins": crate::plugins::for_run(request),
         "sharedContext": request.shared_context,
+        // The worktree it works in, where chats have these by turns.
+        "folder": request.names.as_ref().map(|names| &names.at),
         "program": exe.program,
         "prefix": crate::wsl::reusable_prefix(exe),
         "installed": installed(exe),
@@ -868,7 +914,6 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn account_observer_receives_output_while_parked_without_replaying_chat_lines() {
-        use tokio::io::AsyncWriteExt;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut process = Process::new_observed(
             exe(),
@@ -902,9 +947,65 @@ pub(crate) mod tests {
         process.kill().await;
     }
 
+    /// A chat that has a worktree by turns is known by its own folder everywhere, and by the worktree's to its CLI.
+    #[tokio::test]
+    async fn a_cli_calls_its_folder_by_another_name_than_everybody_else() {
+        let own = "E:/trees/agent-studio-worktrees/app/fix-login-1a2b3c";
+        let at = "E:/trees/agent-studio-worktrees/app/4";
+        let names = Names::new(&crate::worktrees::Place::Here, own, at, &[]).unwrap();
+        // This one says how many letters it reads, too.
+        let mut command = exe().command();
+        if cfg!(windows) {
+            command.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "while ($null -ne ($line = [Console]::ReadLine())) { [Console]::WriteLine(\"$($line.Length) $line\") }",
+            ]);
+        } else {
+            let echo = "while IFS= read -r line; do printf '%s %s\\n' \"${#line}\" \"$line\"; done";
+            command.args(["-c", echo]);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = command.spawn().unwrap();
+        // Of what a parked one says nothing else is kept.
+        let (says, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let mut process = Process::new_in(
+            Some(Arc::new(names)),
+            exe(),
+            child,
+            String::new(),
+            String::new(),
+            Some(Arc::new(move |line: &str| {
+                let _ = says.send(line.to_owned());
+                false
+            })),
+        )
+        .unwrap();
+        let tells = |folder: &str| format!(r#"{{"file":"{folder}/a.rs"}}"#);
+        // PowerShell takes its time to start on a full computer.
+        let mut answers = async || {
+            let line = tokio::time::timeout(Duration::from_secs(180), said.recv());
+            line.await.unwrap().unwrap()
+        };
+        let told = format!("{}\n", tells(own));
+        let expected = format!("{} {}", tells(at).len(), tells(own));
+        process.stdin.write_all(told.as_bytes()).await.unwrap();
+        assert_eq!(answers().await, expected);
+        assert!(matches!(process.lines.recv().await, Some(Line::Out(line)) if line == expected));
+        // What a parked one is told goes another way.
+        let pool = Pool::default();
+        pool.park("chat", process).await;
+        assert!(pool.tell("chat", &told).await);
+        assert_eq!(answers().await, expected);
+        pool.release("chat").await;
+    }
+
     #[tokio::test]
     async fn parked_output_is_dropped_and_claimed_output_is_forwarded() {
-        use tokio::io::AsyncWriteExt;
         let mut process = process("echo");
         process.stdin.write_all(b"live\n").await.unwrap();
         let line = tokio::time::timeout(Duration::from_secs(10), process.lines.recv())

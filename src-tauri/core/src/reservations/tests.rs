@@ -4713,6 +4713,50 @@ fn answered(value: &serde_json::Value) -> (bool, String) {
     )
 }
 
+/// Claude asks before each call. The chat worked in another worktree before, which another chat can have by now.
+#[tokio::test]
+async fn a_call_of_claude_s_on_an_earlier_worktree_is_refused() {
+    use crate::worktrees::{names::Names, Place};
+    let (own, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+    let names = Names::new(&Place::Here, own, two, &[one.into()]).unwrap();
+    let (names, chat) = (Arc::new(names), uuid::Uuid::new_v4().to_string());
+    names.are_of(&chat);
+    let session = tools::Session::new(broker_with(vec![], None), &chat, "run-moved");
+    let why = |tool: &str, cwd: &str, input: serde_json::Value| {
+        let asked = json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input,
+            "tool_use_id": "toolu_1", "cwd": cwd});
+        let hook = json!({"type": "control_request", "request_id": "hook-1",
+            "request": {"subtype": "hook_callback", "callback_id": "studio-pc-gate", "input": asked}});
+        let answer = session.answers(&hook).unwrap();
+        let output = &answer["response"]["response"]["hookSpecificOutput"];
+        output["permissionDecisionReason"]
+            .as_str()
+            .map(String::from)
+    };
+    let status = json!({"command": "git status"});
+    for (tool, cwd, input) in [
+        ("Read", two, json!({"file_path": format!("{one}/a.md")})),
+        ("Bash", two, json!({"command": format!("cat {one}/a.md")})),
+        ("Bash", two, json!({"command": "cat ../1/a.md"})),
+        ("Bash", one, status.clone()),
+        (
+            "mcp__files__move",
+            two,
+            json!({"source": "a.md", "destination": format!("{one}/a.md")}),
+        ),
+    ] {
+        let why = why(tool, cwd, input.clone()).unwrap_or_default();
+        assert!(
+            why.contains("no longer this chat's worktree") && why.contains(two),
+            "{input}: {why}"
+        );
+    }
+    let goes = json!({"file_path": format!("{two}/a.md"), "content": format!("It was in {one}.")});
+    for (tool, input) in [("Write", goes), ("Bash", status)] {
+        assert_eq!(why(tool, two, input), None);
+    }
+}
+
 #[tokio::test]
 async fn a_chat_begun_in_the_main_checkout_lands_the_worktree_it_works_in() {
     let folder = tempfile::tempdir().unwrap();

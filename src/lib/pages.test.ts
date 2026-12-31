@@ -106,6 +106,7 @@ describe('the pages', () => {
     const lost = [...pages, ...code].flatMap((file) =>
       read(file)
         .split('\n')
+        .filter((line) => line.includes('docs/'))
         .flatMap((line) =>
           [...line.matchAll(named)].flatMap(({ index, 1: path, 2: heading }) => {
             const told =

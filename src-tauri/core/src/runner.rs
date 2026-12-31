@@ -341,6 +341,9 @@ pub struct EventSink {
     time: Option<Arc<Mutex<crate::protocol::time_spent::Ledger>>>,
     /// What its model is given of instructions and memories, and which of these its commands write.
     memories: Option<crate::memories::Reply>,
+    /// The two names of the folder it works in, once that is known (worktrees/names.rs). Lines of its CLI name
+    /// the chat's own, but where a name comes in two of them.
+    names: Arc<std::sync::OnceLock<Arc<crate::worktrees::names::Names>>>,
 }
 impl EventSink {
     pub fn new(f: impl Fn(RunEvent) -> Result<(), String> + Send + Sync + 'static) -> Self {
@@ -351,7 +354,12 @@ impl EventSink {
             screens: None,
             time: None,
             memories: None,
+            names: Arc::default(),
         }
+    }
+    /// Has all it is told from here on name the folder as the chat does, whose CLI works in it by another name.
+    pub fn calls_folder(&self, names: &Arc<crate::worktrees::names::Names>) {
+        let _ = self.names.set(names.clone());
     }
     /// When the run's reply began, for a run that keeps its time.
     pub fn began(&self) -> Option<std::time::Instant> {
@@ -379,6 +387,10 @@ impl EventSink {
         });
     }
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
+        let event = match self.names.get() {
+            Some(names) => event.written(|text| names.outward(&text).into_owned()),
+            None => event,
+        };
         if let RunEvent::Tool { tool } = &event {
             if let Some(printing) = &self.printing {
                 printing.tool(tool);
@@ -787,13 +799,14 @@ async fn run_reply(
                 let mut request = request;
                 if let Some(worktree) = worktree {
                     // Stopped, the reply leaves it to its chat's next one.
-                    request.worktree = tokio::select! {
+                    let ready = tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {
                             return Ok(("cancelled".into(), String::new()));
                         }
                         made = worktree => made.map_err(|_| "Git stopped unexpectedly.")??,
                     };
+                    (request.worktree, request.names) = (ready.note, ready.names);
                 }
                 let (app, cancel) = (app.clone(), cancel.clone());
                 let output = Some(output.clone());
@@ -900,8 +913,8 @@ async fn cli_folder(
             .to_string_lossy()
             .into_owned());
     };
-    if let Some(location) = &request.location {
-        return Ok(location.path.clone());
+    if let Some(folder) = request.folder() {
+        return Ok(folder);
     }
     let (_, _, _, fallback) = crate::context::wsl_paths(
         &wsl.distribution,
@@ -959,6 +972,14 @@ pub(crate) async fn execute(
         }
         channel
     });
+    if let Some(names) = &request.names {
+        if let Some(channel) = &channel {
+            channel.calls_folder(names);
+        }
+        if let Some(conversation) = &request.conversation_id {
+            names.are_of(conversation);
+        }
+    }
     if request.agent.provider == "gemini" {
         let login = crate::providers::require_gemini_login(&exe, &cancel).await;
         if !cancel.is_cancelled() {
@@ -1114,55 +1135,24 @@ pub(crate) async fn execute(
                 }
                 command.args(["--model", &model?]);
             }
-            if let Some(session) = request
-                .native_session
-                .as_ref()
-                .filter(|s| !s.resumed || s.switched_account)
-            {
-                if let Some(channel) = &channel {
-                    if let Some(provider) = session.imported() {
-                        let app = if provider == "codex" {
-                            "Codex"
-                        } else {
-                            "Claude Code"
-                        };
-                        let text = if session.import_missing {
-                            format!("The {app} session this chat was imported from is no longer on this computer, so this reply continues from the imported messages. Earlier tool details are not carried over.")
-                        } else {
-                            format!("Continuing this imported chat from its {app} session, with its tool results and context. Agent Studio continues a copy, so the original stays as it was in {app}.")
-                        };
-                        let _ = channel.send(RunEvent::Progress {
-                            id: "studio-import".into(),
-                            revision: 1,
-                            text,
-                        });
-                    } else if session.transcript_missing {
-                        let _ = channel.send(RunEvent::Progress { id: "studio-session-missing".into(), revision: 1, text: "Claude Code no longer has this chat's earlier session on this computer (it removes sessions unused for a while), so this reply continues from the saved messages. Earlier tool details and compacted context are not carried over.".into() });
-                    } else if session.history_rewritten {
-                        if request.messages.len() > 1 {
-                            let _ = channel.send(RunEvent::Progress {
-                                id: "studio-session-rewound".into(),
-                                revision: 1,
-                                text: crate::providers::sessions::REWIND_REPLAYED.into(),
-                            });
-                        }
-                    } else if session.moved() {
-                        let _ = channel.send(RunEvent::Progress { id: "studio-moved".into(), revision: 1, text: "Going on in this chat's worktree, with its tool results and context. Live terminals and background processes stay behind.".into() });
-                    } else if session.switched_account {
-                        let _ = channel.send(RunEvent::Progress { id: "studio-account-switch".into(), revision: 1, text: "Continuing the latest native conversation history under the selected account. Saved tool results and compacted context are carried forward; live terminals and background processes are not restarted.".into() });
-                    } else if request.messages.len() > 1 {
-                        let _ = channel.send(RunEvent::Progress { id: "studio-session-bootstrap".into(), revision: 1, text: "Continuing this older chat from its saved messages. Native session history is retained from this reply onward; earlier unrecorded tool details are unavailable.".into() });
-                    }
-                }
+            // Antigravity says first whether it takes a session on (gemini_acp.rs).
+            let is_asked = |own: &&crate::providers::sessions::Session| {
+                own.resumed && request.uses_gemini_acp()
+            };
+            let session = request.native_session.as_ref().filter(|own| !is_asked(own));
+            let says = session.and_then(|own| own.says(request.messages.len()));
+            if let (Some(channel), Some((id, text))) = (&channel, says) {
+                let _ = channel.send(RunEvent::Progress {
+                    id: id.into(),
+                    revision: 1,
+                    text,
+                });
             }
             // A Gemini chat opens its session in the folder its CLI works in.
             config_cwd = if request.uses_gemini_acp() {
                 Some(cli_folder(&request, &exe, &root, &command).await?)
             } else if exe.wsl.is_some() {
-                request
-                    .location
-                    .as_ref()
-                    .map(|location| location.path.clone())
+                request.folder()
             } else {
                 command
                     .as_std()
@@ -1222,7 +1212,8 @@ pub(crate) async fn execute(
                     observer,
                 ));
             }
-            let mut process = crate::pool::Process::new_observed(
+            let mut process = crate::pool::Process::new_in(
+                request.names.clone(),
                 exe.clone(),
                 child,
                 fingerprint,
@@ -1364,6 +1355,9 @@ async fn execute_adopted(
         channel.printing = crate::live_output::Reply::new(&app, &request.run_id, distribution);
     }
     process.adopted().await;
+    if let Some(names) = &process.names {
+        channel.calls_folder(names);
+    }
     let _ = channel.send(RunEvent::FileChanges {
         file_changes: crate::protocol::file_changes::Snapshot::empty(),
     });
@@ -1567,7 +1561,9 @@ async fn take_turn(
         if questions.as_ref().is_some_and(|q| q.pc.is_some()) {
             // What its user writes to a sub-agent goes by these too (`background_work::tells`).
             let folder = request.location.as_ref().map(|own| own.path.as_str());
-            let gate = crate::reservations::tools::hooks_in(folder);
+            let names = request.names.as_deref();
+            let has_moved = names.is_some_and(|names| !names.before.is_empty());
+            let gate = crate::reservations::tools::hooks_in(folder, has_moved);
             if let (Some(all), serde_json::Value::Object(gate)) = (hooks.as_object_mut(), gate) {
                 all.extend(gate);
             }

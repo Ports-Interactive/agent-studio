@@ -912,6 +912,17 @@ describe('real HTTP relay', () => {
       method: 'repository',
       args: job.args,
     });
+    // What 2.0's window asks of a chat that is there.
+    const { id: tree, path } = job.args.request;
+    for (const asked of [
+      { op: 'branch', path, name: 'night-colors' },
+      { op: 'own', id: tree },
+      { op: 'keep', id: tree, kept: true },
+      { op: 'remove', id: tree, discard: true, forget: true, told: '1a-2b' },
+    ]) {
+      const own = { ...job, id: crypto.randomUUID(), args: { ...job.args, request: asked } };
+      expect((await f.call('POST', 'jobs', own)).status, asked.op).toBe(200);
+    }
     const made = { path: '/data/worktrees/app/fix-the-login-1a2b3c', branch: 'agent-studio/fix' };
     await f.call('PUT', `jobs/${job.id}`, { status: 'complete', events: [], result: made }, f.target);
     expect((await f.call('GET', `jobs/${job.id}`)).body.result).toEqual(made);

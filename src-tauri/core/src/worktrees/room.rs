@@ -295,6 +295,101 @@ fn refusal(count: u64, needed: u64, free: u64, disk: &str, elsewhere: bool) -> S
     text
 }
 
+/// What a worktree takes on its disk, and what of that is `own`, files and folders in it.
+pub(super) async fn taken(place: &Place, root: &str, own: Vec<String>) -> Option<(u64, u64)> {
+    match place {
+        Place::Here => {
+            let root = std::path::PathBuf::from(root);
+            let work = move || {
+                let own = own.iter().map(|own| walked(&root.join(own))).sum();
+                (walked(&root), own)
+            };
+            crate::panics::spawn_blocking_tokio(work).await.ok()
+        }
+        Place::Wsl(_) => {
+            // The second and what comes after it are its own files, which are data to the script.
+            const SUMS: &str = r#"cd -- "$1" && shift && du -sB1 -- . | cut -f1 && if [ $# -gt 0 ]; then du -scB1 -- "$@" | tail -n1 | cut -f1; else echo 0; fi"#;
+            let mut command = super::command(place, "sh", &[]);
+            command
+                .args(["-c", SUMS, "sh", root])
+                .args(&own)
+                .stdin(std::process::Stdio::null());
+            let output = command.output().await.ok()?;
+            let said = String::from_utf8(output.stdout).ok()?;
+            let mut sums = said.lines().map(|line| line.trim().parse::<u64>().ok());
+            Some((sums.next()??, sums.next()??))
+        }
+    }
+}
+
+/// What a file takes, or a folder with all that is in it. No link is followed.
+fn walked(path: &std::path::Path) -> u64 {
+    let Ok(own) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !own.is_dir() {
+        return on_disk(own.len());
+    }
+    let mut total = 0;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.metadata() {
+                Ok(own) if own.is_dir() => folders.push(entry.path()),
+                Ok(own) => total += on_disk(own.len()),
+                Err(_) => {}
+            }
+        }
+    }
+    total
+}
+
+/// Whether what goes from `one` makes room for `other`: here two folders can be on different disks.
+pub(super) async fn is_one_disk(place: &Place, one: &str, other: &str) -> bool {
+    match place {
+        Place::Wsl(_) => true,
+        Place::Here => match disk_of(one).zip(disk_of(other)) {
+            Some((one, other)) => one == other,
+            None => false,
+        },
+    }
+}
+
+/// What tells the disk a folder is on, or would be made on, from every other one.
+#[cfg(windows)]
+fn disk_of(folder: &str) -> Option<String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW;
+    let existing = std::path::Path::new(folder)
+        .ancestors()
+        .find(|path| path.is_dir())?;
+    let wide: Vec<u16> = existing.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut volume = vec![0u16; wide.len().max(260) + 1];
+    // SAFETY: `wide` is a NUL-terminated path that outlives the call, and `volume` as long as is said.
+    let done =
+        unsafe { GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) };
+    if done == 0 {
+        return None;
+    }
+    volume.truncate(volume.iter().position(|unit| *unit == 0)?);
+    let volume = std::ffi::OsString::from_wide(&volume);
+    Some(volume.to_string_lossy().to_lowercase())
+}
+
+#[cfg(unix)]
+fn disk_of(folder: &str) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let folder = std::path::Path::new(folder);
+    let existing = folder.ancestors().find(|path| path.is_dir())?;
+    Some(std::fs::metadata(existing).ok()?.dev())
+}
+
+/// What a checkout at `root` takes more than now once it is one of `commit`. What cannot be measured is nothing.
+pub(super) async fn more(place: &Place, root: &str, commit: &str) -> u64 {
+    let (now, then) = tokio::join!(checkout(place, root, "HEAD"), checkout(place, root, commit));
+    then.unwrap_or(0).saturating_sub(now.unwrap_or(u64::MAX))
+}
+
 /// Refuses `count` worktrees of `commit` when they cannot fit where `folder` is. Measuring that
 /// fails decides nothing: git then says what is wrong itself.
 pub(super) async fn check(

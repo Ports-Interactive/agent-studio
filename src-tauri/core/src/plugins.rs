@@ -400,10 +400,28 @@ fn selection(v: &Value, id: &str) -> Result<(Value, Value), String> {
     }
     Err("Plugin was not found. Use its full plugin@source identifier and refresh.".into())
 }
+/// The path Codex has for the skill `path` names among those it lists in `folder`: by itself, or as a window was shown it,
+/// in a chat's own folder (`ContextSnapshot::called`).
+fn skill_of(
+    list: &Value,
+    folder: &str,
+    path: &str,
+    names: Option<&crate::worktrees::names::Names>,
+) -> Option<String> {
+    let groups = list["data"].as_array().into_iter().flatten();
+    let skills = groups
+        .filter(|group| group["cwd"] == folder)
+        .flat_map(|group| group["skills"].as_array().into_iter().flatten());
+    let mut paths = skills.filter_map(|skill| skill["path"].as_str());
+    let is_it = |own: &str| own == path || names.is_some_and(|names| names.outward(own) == path);
+    paths.find(|own| is_it(own)).map(String::from)
+}
+
 async fn codex_action(
     p: &mut Process,
     folder: &str,
     action: &Action,
+    names: Option<&crate::worktrees::names::Names>,
     out: &mut ResultView,
 ) -> Result<(), String> {
     if let Action::Skill { path, enabled } = action {
@@ -413,16 +431,8 @@ async fn codex_action(
             json!({"cwds":[folder],"forceReload":true}),
         )
         .await?;
-        if !list["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|g| g["cwd"] == folder)
-            .flat_map(|g| g["skills"].as_array().into_iter().flatten())
-            .any(|s| s["path"] == *path)
-        {
-            return Err("This skill is not in the selected CLI's current inventory".into());
-        }
+        let path = skill_of(&list, folder, path, names)
+            .ok_or("This skill is not in the selected CLI's current inventory")?;
         rpc(
             p,
             "skills/config/write",
@@ -765,9 +775,12 @@ async fn manage_scoped(
         };
     }
     let result = if provider == "codex" {
+        let names = location
+            .as_ref()
+            .and_then(|own| crate::worktrees::names_of(&root, own));
         let started = tokio::select! {_=cancel.cancelled()=>Err("Plugin operation cancelled".into()),started=codex_start(&exe, &folder, &out.runtime.skill_roots)=>started};
         let mut p = started?;
-        let result = tokio::select! {_=cancel.cancelled()=>Err("Plugin operation cancelled".into()),result=codex_action(&mut p,&folder,&action,&mut out)=>result};
+        let result = tokio::select! {_=cancel.cancelled()=>Err("Plugin operation cancelled".into()),result=codex_action(&mut p,&folder,&action,names.as_ref(),&mut out)=>result};
         p.finish().await;
         result
     } else {
@@ -798,6 +811,28 @@ async fn manage_scoped(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A chat's skills are shown in its own folder, and Codex has them in the worktree the chat works in.
+    #[test]
+    fn a_skill_is_known_as_it_was_shown() {
+        use crate::worktrees::{names::Names, Place};
+        let (own, at) = (r"C:\trees\app\fix", r"C:\trees\app\2");
+        let names = Names::new(&Place::Here, own, at, &[]).unwrap();
+        let skill = |of: &str| format!(r"{of}\.agents\skills\test\SKILL.md");
+        let list = json!({"data": [
+            {"cwd": r"C:\other", "skills": [{"path": r"C:\other\SKILL.md"}]},
+            {"cwd": at, "skills": [{"path": r"C:\home\SKILL.md"}, {"path": skill(at)}]},
+        ]});
+        let finds = |path: &str, names| skill_of(&list, at, path, names);
+        for path in [skill(own), skill(at)] {
+            assert_eq!(finds(&path, Some(&names)), Some(skill(at)));
+        }
+        assert_eq!(finds(&skill(own), None), None);
+        let home = r"C:\home\SKILL.md";
+        assert_eq!(finds(home, Some(&names)).as_deref(), Some(home));
+        assert_eq!(finds(r"C:\other\SKILL.md", Some(&names)), None);
+    }
+
     #[tokio::test]
     async fn evaluation_keeps_arguments_structured_never_publishes_and_can_be_cancelled() {
         let dir = tempfile::tempdir().unwrap();
@@ -908,18 +943,18 @@ else { fs.writeFileSync('eval-args.json',JSON.stringify(a)); console.log('{}'); 
                     let result=async {
                         rpc(&mut process,"marketplace/add",json!({"source":market.to_str().unwrap()})).await?;
                         for action in [Action::Install{id:id.clone()},Action::Details{id:id.clone()},Action::Toggle{id:id.clone(),enabled:false},Action::List,Action::Toggle{id:id.clone(),enabled:true}] {
-                            codex_action(&mut process,folder,&action,&mut out).await?;
+                            codex_action(&mut process,folder,&action,None,&mut out).await?;
                             if matches!(action,Action::List){assert_eq!(out.plugins.iter().find(|p|p.id==id).unwrap().enabled,Some(false));}
                         }
                         let roots=fixture.path().join("extras");std::fs::create_dir_all(roots.join("extra")).unwrap();
                         let skill=roots.join("extra/SKILL.md");std::fs::write(&skill,"---\nname: extra\ndescription: Synthetic additional root\n---\nFixture only.\n").unwrap();
                         out.runtime.skill_roots=vec![roots.to_string_lossy().into_owned()];
-                        codex_action(&mut process,folder,&Action::Runtime{plugin_dirs:vec![],plugin_urls:vec![],skill_roots:out.runtime.skill_roots.clone()},&mut out).await?;
+                        codex_action(&mut process,folder,&Action::Runtime{plugin_dirs:vec![],plugin_urls:vec![],skill_roots:out.runtime.skill_roots.clone()},None,&mut out).await?;
                         let catalog=rpc(&mut process,"skills/list",json!({"cwds":[folder],"forceReload":true})).await?;
                         let reported=catalog["data"].as_array().into_iter().flatten().flat_map(|g|g["skills"].as_array().into_iter().flatten()).find(|s|s["name"]=="extra").and_then(|s|s["path"].as_str()).ok_or("Extra root fixture not discovered")?;
-                        for enabled in [false,true] { codex_action(&mut process,folder,&Action::Skill{path:reported.into(),enabled},&mut out).await?; }
-                        codex_action(&mut process,folder,&Action::Uninstall{id:id.clone()},&mut out).await?;
-                        codex_action(&mut process,folder,&Action::List,&mut out).await?;
+                        for enabled in [false,true] { codex_action(&mut process,folder,&Action::Skill{path:reported.into(),enabled},None,&mut out).await?; }
+                        codex_action(&mut process,folder,&Action::Uninstall{id:id.clone()},None,&mut out).await?;
+                        codex_action(&mut process,folder,&Action::List,None,&mut out).await?;
                         assert!(out.plugins.is_empty());
                         Ok::<(),String>(())
                     }.await;

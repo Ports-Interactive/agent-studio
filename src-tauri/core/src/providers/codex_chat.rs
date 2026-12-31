@@ -10,7 +10,6 @@ use crate::protocol::{activity::UP_NEXT, Decoder};
 use crate::runner::EventSink;
 use serde_json::{json, Value};
 use std::{collections::HashMap, time::Duration};
-use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 fn plan_tool() -> Value {
@@ -900,7 +899,10 @@ pub async fn run(
                 if value.get("id").is_some() && value["method"].is_string() {
                     // No hook asks about Agent Studio's own tools before Codex calls one.
                     let folder = request.location.as_ref().map(|own| own.path.as_str());
-                    if let Some(response) = crate::context_files::keeps_codex(folder, &value) {
+                    let refused = crate::context_files::keeps_codex(folder, &value);
+                    let (names, cwd) = (request.names.as_deref(), request.folder());
+                    let refused = refused.or_else(|| names.and_then(|names| names.refuses_codex(&value, cwd.as_deref())));
+                    if let Some(response) = refused {
                         process.stdin.write_all(format!("{response}\n").as_bytes()).await.map_err(|_| "Could not answer the tool")?;
                         continue;
                     }

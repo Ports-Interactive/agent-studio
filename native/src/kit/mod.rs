@@ -39,7 +39,7 @@ pub use kept::{
 };
 pub use marks::{
     Tab, Tone, css, danger, dot, error, figure, ib, ib_of, in_sight, meter, nums, opt, soft,
-    state_dot, switch, tabs, tabs_marked, tabs_within, tone,
+    state_dot, stepper, switch, tabs, tabs_marked, tabs_within, tone,
 };
 pub use menu::{Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
 pub use name::name;

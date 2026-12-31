@@ -106,6 +106,9 @@ struct Question {
     one: Option<usize>,
     /// What the record tells of after the last of them it has is none of the chat any more.
     is_over: bool,
+    /// What it calls the chat's folder, where that led to worktrees chats have by turns
+    /// (worktrees/names.rs).
+    names: Option<std::sync::Arc<crate::worktrees::names::Worked>>,
 }
 
 /// What an id of a record or of a chat is as a name.
@@ -335,6 +338,7 @@ struct Settings {
 #[serde(default, rename_all = "camelCase")]
 struct Location {
     environment_id: Option<String>,
+    path: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -464,9 +468,14 @@ pub async fn read(
         let from = chat.forked_from.iter().flatten();
         let from = from.filter_map(|id| sessions::bound(&root, id));
         let bound: Vec<_> = std::iter::once(bound).chain(from).collect();
-        Some((bound, chat))
+        let place = chat.location.as_ref();
+        let names = place.and_then(|own| {
+            let environment = own.environment_id.as_deref()?;
+            crate::worktrees::chats::worked(&root, environment, &own.path)
+        });
+        Some((bound, chat, names))
     });
-    let Some((mut bound, chat)) = saved.await.map_err(|error| error.to_string())? else {
+    let Some((mut bound, chat, names)) = saved.await.map_err(|error| error.to_string())? else {
         return Ok(None);
     };
     let ran = chat.ran();
@@ -479,6 +488,7 @@ pub async fn read(
         others,
         is_over: chat.is_back(bound[0].revision),
         one,
+        names: names.map(std::sync::Arc::new),
     };
     let sessions = bound.swap_remove(0).sessions;
     let (app, wsl) = (app.clone(), place.wsl.clone());

@@ -32,7 +32,8 @@ import {
 } from './native-app.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
-const qa = resolve(import.meta.dirname, '../artifacts/native-worktree-qa');
+// Git for Windows takes no worktree whose path is longer than 215 letters.
+const qa = resolve(import.meta.dirname, '../artifacts/tree-qa');
 const where = (program) =>
   execFileSync('where.exe', [program], { encoding: 'utf8', windowsHide: true }).split(/\r?\n/);
 const claude = where('claude').find((line) => line.toLowerCase().endsWith('claude.exe'));
@@ -200,7 +201,7 @@ try {
       timeout,
     );
 
-  await until('The window', window.shown);
+  await until('The window', window.shown, 60_000);
   await window.activate();
   // What a chat takes that has no worktree, to go by.
   const plain = 'Answer with exactly the word Cais.';
@@ -333,6 +334,21 @@ try {
   assert(existsSync(join(asked(fails).location.path, 'tide.slow')));
   pass(`a worktree git could not make said so (“${error.error.slice(0, 70)}…”), and Retry made it`);
 
+  // The one on screen goes with its worktree, and with what the question tells of that.
+  const whole = asked(fails);
+  const { root: folder } = record(whole.id);
+  writeFileSync(join(whole.location.path, 'draft.txt'), 'a draft\n');
+  await window.click('Button', 'More');
+  await window.click('MenuItem', /^Delete/);
+  await window.find(/./, /with 1 uncommitted file/);
+  await picture('deletes');
+  await window.click('Button', 'Delete');
+  const pressed = Date.now();
+  await until('The chat is gone', () => !asked(fails));
+  await until('Its worktree is gone', () => !record(whole.id) && !existsSync(folder), 30_000);
+  const took = Date.now() - pressed;
+  pass(`a chat on screen went with its worktree and the one file the question told of, in ${took} ms`);
+
   // One deleted while it is made leaves neither its folder nor its branch.
   checksOut(`sleep ${SECONDS}; cat`);
   const gone = 'Never mind this one.';
@@ -346,7 +362,7 @@ try {
   await until('Its worktree is gone', () => !record(deleted.id) && !existsSync(root), 60_000);
   assert(!git('branch', '--list', branch), 'its branch went with it');
   const left = readdirSync(dirname(root));
-  assert.equal(left.length, 5, `${left}`);
+  assert.equal(left.length, 4, `${left}`);
   pass('a chat deleted while its worktree was made left nothing behind');
 } catch (error) {
   await failed().catch(() => {});

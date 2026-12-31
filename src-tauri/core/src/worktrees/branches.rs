@@ -1,12 +1,12 @@
 //! The branches a new chat can start from in its folder's repository, and the folder's checkout
 //! put on one of them.
-use super::{exists, git, is_one, text, Place};
+use super::{exists, git, is_one, own_files, text, Place};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const NOT_A_REPOSITORY: &str = "This folder is not in a git repository.";
 /// Reading a checkout's state never takes the lock the user's own git commands need.
-const READING: [(&str, &str); 1] = [("GIT_OPTIONAL_LOCKS", "0")];
+pub(super) const READING: [(&str, &str); 1] = [("GIT_OPTIONAL_LOCKS", "0")];
 
 /// What a new chat's Branch picker shows of its folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -105,6 +105,9 @@ pub(super) struct Known {
 pub(super) struct Own {
     /// Its top folder. Git tells of the real one, where this goes through a link.
     pub root: String,
+    /// The worktree that leads to, where chats have these by turns (slots.rs): git tells of that alone, whose
+    /// folder is another chat's later.
+    pub at: Option<String>,
     /// For one that is yet to be made, or is busy: the first of these the repository has is its own.
     pub branches: Vec<String>,
     /// It is being removed, or made for a window that may call that off.
@@ -201,13 +204,14 @@ async fn read_with(place: &Place, folder: &str, own: &[Own]) -> Result<Option<Re
     let called = |path: &str| path.rsplit(['/', '\\']).next().map(String::from);
     for own in own {
         let root = &own.root;
+        let found = own.at.as_ref().unwrap_or(root);
         for known in &mut repository.branches {
             let at = known
                 .worktree
                 .as_mut()
-                .filter(|at| called(at) == called(root));
+                .filter(|at| called(at) == called(found));
             let Some(at) = at else { continue };
-            if is_one(place, at, root).await {
+            if is_one(place, at, found).await {
                 (*at, known.is_busy) = (root.clone(), own.is_busy);
             }
         }
@@ -411,21 +415,47 @@ pub(super) async fn list(place: &Place, folder: &str, own: &[Own]) -> Result<Bra
 
 /// The files a checkout has changed since its last commit, untracked ones included, below its top
 /// folder.
-pub(super) async fn changed(place: &Place, top: &str) -> Result<HashSet<Vec<u8>>, String> {
-    let status = git(
-        place,
-        top,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=all",
-        ],
-        &READING,
-        None,
-    )
-    .await?;
+async fn changed(place: &Place, top: &str) -> Result<HashSet<Vec<u8>>, String> {
+    status(place, top, &[], &READING).await
+}
+
+/// The same for whoever takes the folder away, with what `env` tells git: also what lies in a submodule its user has
+/// git pass over.
+pub(super) async fn changed_in_all(
+    place: &Place,
+    top: &str,
+    env: &[(&str, &str)],
+) -> Result<HashSet<Vec<u8>>, String> {
+    let changed = status(place, top, &["--ignore-submodules=none"], env).await?;
+    own_files::as_they_lie(place, top, changed).await
+}
+
+/// The same but for the files in submodules, where git looks at the place the worktree had as they were brought there, and
+/// fails while that lies somewhere else. It still tells of one that is at another commit, or is to be.
+pub(super) async fn changed_by_place(
+    place: &Place,
+    top: &str,
+    env: &[(&str, &str)],
+) -> Result<HashSet<Vec<u8>>, String> {
+    let changed = status(place, top, &["--ignore-submodules=dirty"], env).await?;
+    own_files::as_they_lie(place, top, changed).await
+}
+
+async fn status(
+    place: &Place,
+    top: &str,
+    also: &[&str],
+    env: &[(&str, &str)],
+) -> Result<HashSet<Vec<u8>>, String> {
+    let mut asked = vec![
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+    ];
+    asked.extend(also);
+    let status = git(place, top, &asked, env, None).await?;
     // Each has two letters of its state and a space before its path.
     Ok(status
         .split(|byte| *byte == 0)

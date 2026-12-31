@@ -11,7 +11,6 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::PathBuf};
-use tokio::io::AsyncWriteExt;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -276,6 +275,27 @@ fn claude_files(root: PathBuf, folder: String, query: String) -> Results {
     }
 }
 pub async fn read(
+    app: crate::App,
+    provider: String,
+    location: Option<ChatLocation>,
+    conversation: Option<String>,
+    kind: String,
+    query: String,
+) -> Result<Results, String> {
+    let data = app.path().app_local_data_dir();
+    let data = data.map_err(|_| "Cannot locate chat data")?;
+    let own = location.clone();
+    let mut found = find(app, provider, location, conversation, kind, query).await?;
+    // A draft keeps them, and is sent wherever the chat works by then.
+    if let Some(names) = own.and_then(|own| crate::worktrees::names_of(&data, &own)) {
+        for one in &mut found.entries {
+            one.path = names.outward(&one.path).into_owned();
+        }
+    }
+    Ok(found)
+}
+
+async fn find(
     app: crate::App,
     provider: String,
     location: Option<ChatLocation>,

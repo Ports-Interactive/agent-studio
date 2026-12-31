@@ -17,7 +17,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::{
+    sync::{oneshot, Notify},
+    task::JoinHandle,
+};
 
 /// How often a read of a folder that is yet to be there looks whether it is being made, and how long until
 /// it goes on without.
@@ -59,16 +62,74 @@ impl Own {
 struct All {
     /// The worktrees something goes on with, by the files of their records.
     own: HashMap<PathBuf, Own>,
-    /// The folders replies work in, by their environments.
-    held: Vec<(String, Place, String, Weak<()>)>,
+    /// Where replies work.
+    held: Vec<Held>,
+    /// Told as it is known of one where it does.
+    found: Arc<Notify>,
+    /// The worktrees chats have by turns that somebody takes or removes just now, by their environments.
+    claimed: Vec<(String, String)>,
+}
+
+/// Where a reply works.
+struct Held {
+    environment_id: String,
+    place: Place,
+    /// The worktree its folder is in by its name.
+    named: Option<String>,
+    /// Those of others it is in by whatever links are on the way. None until that was looked at: it may be any.
+    found: Option<Vec<String>>,
+    own: Weak<()>,
+}
+
+impl Held {
+    fn is_named(&self, root: &str) -> bool {
+        let named = self.named.as_ref();
+        named.is_some_and(|named| self.place.is_same(named, root))
+    }
+}
+
+impl All {
+    fn replies(&self) -> impl Iterator<Item = &Held> {
+        self.held.iter().filter(|own| own.own.strong_count() > 0)
+    }
+
+    /// Whether a reply works in the worktree at `root`, or may, but for the one of the chat whose own folder is `mine`.
+    fn is_held(&self, environment_id: &str, root: &str, mine: Option<&str>) -> bool {
+        self.replies().any(|own| {
+            let is_there = |at: &String| own.place.is_same(at, root);
+            let is_found = || {
+                let found = own.found.as_ref();
+                found.is_none_or(|found| found.iter().any(is_there))
+            };
+            own.environment_id == environment_id
+                && !mine.is_some_and(|mine| own.is_named(mine))
+                && (own.is_named(root) || is_found())
+        })
+    }
 }
 
 /// What goes on with the chats' worktrees.
 #[derive(Clone, Default)]
 pub struct Makings(Arc<Mutex<All>>);
 
+/// Nobody else takes or removes a worktree chats have by turns while this is held (slots.rs).
+pub(super) struct Claim(Makings, (String, String));
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.0.lock().claimed.retain(|own| *own != self.1);
+    }
+}
+
 /// A reply works in a worktree for as long as this is held.
-pub struct Hold(#[allow(dead_code, reason = "it is held, not read")] Arc<()>);
+pub struct Hold(Arc<()>);
+
+impl Hold {
+    /// Which one it is, for whoever finds out where that reply works.
+    pub(super) fn weak(&self) -> Weak<()> {
+        Arc::downgrade(&self.0)
+    }
+}
 
 impl Makings {
     /// The app's own.
@@ -87,12 +148,91 @@ impl Makings {
         work()
     }
 
-    /// Has the worktree at `root` be one a reply works in.
-    pub(super) fn hold(&self, environment_id: &str, place: Place, root: String) -> Hold {
+    /// Claims the worktree `choose` names by its environment and folder, which is told of each whether it is
+    /// claimed or a reply works in it, or may, also one whose chat was not saved yet. No other is chosen or recorded
+    /// meanwhile.
+    pub(super) fn claims<T>(
+        &self,
+        choose: impl FnOnce(&dyn Fn(&str, &str) -> bool) -> Option<((String, String), T)>,
+    ) -> Option<(Claim, T)> {
+        self.claims_for(None, choose)
+    }
+
+    /// The same for the chat whose own folder is `mine`, whose reply waits for that.
+    pub(super) fn claims_for<T>(
+        &self,
+        mine: Option<&str>,
+        choose: impl FnOnce(&dyn Fn(&str, &str) -> bool) -> Option<((String, String), T)>,
+    ) -> Option<(Claim, T)> {
+        let mut all = self.lock();
+        let is_claimed = |environment: &str, root: &str| {
+            let mut claimed = all.claimed.iter();
+            claimed.any(|(of, own)| of == environment && own == root)
+                || all.is_held(environment, root, mine)
+        };
+        let (own, chosen) = choose(&is_claimed)?;
+        all.claimed.push(own.clone());
+        Some((Claim(self.clone(), own), chosen))
+    }
+
+    /// Settles something about the worktrees at `roots` in a moment in which nobody else comes to them: not where a reply
+    /// works in one by then, or may, but for that of the chat whose own folder is `mine`.
+    pub(super) fn settles<T>(
+        &self,
+        environment_id: &str,
+        (roots, mine): (&[&str], Option<&str>),
+        work: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let all = self.lock();
+        let is_held = |root: &&str| all.is_held(environment_id, root, mine);
+        (!roots.iter().any(is_held)).then(work)
+    }
+
+    /// Has the worktree at `named` be one a reply works in, and any other until it is known where its folder leads.
+    pub(super) fn hold(&self, environment_id: &str, place: Place, named: Option<String>) -> Hold {
         let own = Arc::new(());
-        let held = (environment_id.into(), place, root, Arc::downgrade(&own));
-        self.lock().held.push(held);
+        let mut all = self.lock();
+        all.held.retain(|own| own.own.strong_count() > 0);
+        all.held.push(Held {
+            environment_id: environment_id.into(),
+            place,
+            named,
+            found: None,
+            own: Arc::downgrade(&own),
+        });
         Hold(own)
+    }
+
+    /// The folder of the reply that has `hold` leads to the worktrees at `roots`, and to no others.
+    pub(super) fn found(&self, hold: &Weak<()>, roots: Vec<String>) {
+        let mut all = self.lock();
+        let mut held = all.held.iter_mut();
+        if let Some(own) = held.find(|own| own.own.ptr_eq(hold)) {
+            own.found = Some(roots);
+        }
+        all.found.notify_waiters();
+    }
+
+    /// Waits until it is known of each reply of an environment where it works, as it is a moment after that began, and no
+    /// longer than `most`: but for that of the chat whose own folder is `mine`.
+    pub(super) async fn knows(&self, environment_id: &str, mine: Option<&str>, most: Duration) {
+        let found = self.lock().found.clone();
+        let waits = async {
+            loop {
+                let told = found.notified();
+                tokio::pin!(told);
+                told.as_mut().enable();
+                let is_open = |own: &Held| {
+                    let is_mine = mine.is_some_and(|mine| own.is_named(mine));
+                    own.environment_id == environment_id && own.found.is_none() && !is_mine
+                };
+                if !self.lock().replies().any(is_open) {
+                    return;
+                }
+                told.await;
+            }
+        };
+        let _ = tokio::time::timeout(most, waits).await;
     }
 
     /// Whether no reply works in the worktree at `root`, or none does any more after one of these waits.
@@ -106,12 +246,9 @@ impl Makings {
         false
     }
 
-    /// Whether a reply works in the worktree at `root`.
+    /// Whether a reply works in the worktree at `root`, or may.
     pub(super) fn is_held(&self, environment_id: &str, root: &str) -> bool {
-        let mut all = self.lock();
-        all.held.retain(|(.., own)| own.strong_count() > 0);
-        let mut held = all.held.iter();
-        held.any(|(of, place, own, _)| of == environment_id && place.is_same(own, root))
+        self.lock().is_held(environment_id, root, None)
     }
 
     /// Has `work` go on with the worktree `file` records once all that was asked of it before is over.
@@ -198,6 +335,14 @@ impl Makings {
         let all = self.lock();
         let own = all.own.get(file);
         own.is_some_and(|own| own.makes().is_none())
+    }
+
+    /// Has the worktree at `root` be the only one a reply works in.
+    #[cfg(test)]
+    pub(super) fn works_in(&self, environment_id: &str, root: &str) -> Hold {
+        let hold = self.hold(environment_id, Place::Here, Some(root.into()));
+        self.found(&hold.weak(), Vec::new());
+        hold
     }
 
     /// Whether the worktree `file` records is being made.
@@ -365,12 +510,44 @@ mod tests {
     #[test]
     fn a_reply_holds_the_folder_it_works_in_until_it_ends() {
         let makings = Makings::default();
-        let hold = || makings.hold("e", Place::Here, ROOT.into());
+        let hold = || makings.works_in("e", ROOT);
         let (one, other) = (hold(), hold());
         assert!(!makings.is_held("other", ROOT) && !makings.is_held("e", &within("app")));
         drop(one);
         assert!(makings.is_held("e", ROOT));
         drop(other);
-        assert!(!makings.is_held("e", ROOT) && makings.lock().held.is_empty());
+        assert!(!makings.is_held("e", ROOT));
+        drop(hold());
+        assert_eq!(makings.lock().held.len(), 1, "what is over is forgotten");
+    }
+
+    /// Its folder can lead there by a link, which takes a moment to find out.
+    #[tokio::test]
+    async fn a_reply_may_work_in_any_worktree_until_it_is_known_where_it_does() {
+        let makings = Makings::default();
+        let settles = |root: &str, mine: Option<&str>| {
+            let of = (&["elsewhere", root][..], mine);
+            makings.settles("e", of, || ()).is_some()
+        };
+        let known = async |most: u64| {
+            let begun = std::time::Instant::now();
+            makings.knows("e", None, Duration::from_millis(most)).await;
+            begun.elapsed() < Duration::from_millis(most)
+        };
+        let hold = makings.hold("e", Place::Here, Some("own".into()));
+        assert!(makings.is_held("e", ROOT) && !makings.is_held("other", ROOT));
+        assert!(!settles(ROOT, None) && !settles("another", None) && !known(50).await);
+        // It is in nobody's way as it waits for a worktree of its own chat.
+        assert!(settles(ROOT, Some("own")) && !settles(ROOT, Some("another")));
+        let waits = makings.knows("e", Some("own"), Duration::from_secs(60));
+        assert!(waits.now_or_never().is_some());
+        let (is_known, ()) = tokio::join!(known(60_000), async {
+            tokio::task::yield_now().await;
+            makings.found(&hold.weak(), vec![ROOT.into()]);
+        });
+        assert!(is_known);
+        assert!(!settles(ROOT, None) && !settles("own", None) && settles("another", None));
+        makings.found(&hold.weak(), Vec::new());
+        assert!(settles(ROOT, None) && !settles("own", None) && known(60_000).await);
     }
 }

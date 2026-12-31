@@ -12,7 +12,6 @@ use crate::protocol::{Decoder, RunEvent};
 use crate::runner::EventSink;
 use serde_json::{json, Value};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 const LOGIN: &str = "Your CLI login needs attention. Open Connections and connect to Gemini before sending a message.";
@@ -313,12 +312,17 @@ pub async fn run(
             Some(call) = async { match server.as_mut() { Some(server) => server.calls.recv().await, None => std::future::pending().await } } => {
                 calls += 1;
                 let parent = !session.is_empty() && call.conversation.as_deref() == Some(session.as_str());
+                let arguments = request.said(call.arguments);
+                // One that names a worktree the chat worked in before would show another chat's files.
+                let (names, cwd) = (request.names.as_ref(), request.folder());
+                let refused = names.and_then(|names| names.refuses(&arguments, cwd.as_deref()));
                 let (result, event) = match call.name.as_str() {
-                    "visualize" if parent => visualizer.mcp(&call.arguments),
+                    _ if refused.is_some() => (Err(refused.unwrap_or_default()), None),
+                    "visualize" if parent => visualizer.mcp(&arguments),
                     "visualize" => (Err("Visualizations must be submitted by the parent conversation.".to_string()), None),
                     _ if !parent => (Err("Files must be sent by the parent conversation.".to_string()), None),
                     name => sender
-                        .mcp(name, &call.arguments, &format!("{name}-{calls}"), &staging)
+                        .mcp(name, &arguments, &format!("{name}-{calls}"), &staging)
                         .await
                         .unwrap_or_else(|| (Err(format!("Agent Studio has no tool named {name}.")), None)),
                 };
@@ -404,6 +408,13 @@ pub async fn run(
                                 None if step == Step::Resume => request.native_session.as_ref().map(|s| s.id().to_string()).unwrap_or_default(),
                                 None => return Err("Antigravity did not open a session.".into()),
                             };
+                            if step == Step::Resume {
+                                let native = request.native_session.as_ref();
+                                let says = native.and_then(|own| own.says(request.messages.len()));
+                                if let Some((id, text)) = says {
+                                    emit(channel, &cancel, RunEvent::Progress { id: id.into(), revision: 1, text });
+                                }
+                            }
                             current = result["models"]["currentModelId"].as_str().map(String::from);
                             if let Err(error) = bind(request, &session, false) {
                                 process.healthy = false;

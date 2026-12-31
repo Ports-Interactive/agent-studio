@@ -14,8 +14,8 @@ fn claude_command(
     let mut command = exe.command();
     command.current_dir(cwd);
     if exe.wsl.is_some() {
-        if let Some(location) = &request.location {
-            command.args(["--agent-studio-cwd", &location.path]);
+        if let Some(folder) = &request.folder() {
+            command.args(["--agent-studio-cwd", folder]);
         } else if let Some(conversation) = &request.conversation_id {
             // chat_command has already validated and prepared this binding. The
             // inspection must use the same Linux folder without creating one.

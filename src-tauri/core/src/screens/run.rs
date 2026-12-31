@@ -107,6 +107,7 @@ pub(super) async fn execute(
     joined: Option<&Joined<'_>>,
 ) -> Result<Ended, String> {
     available(site, script.shell)?;
+    let site = &site.lies(root);
     let limit = script.timeout.map(Duration::from_secs);
     let started = Instant::now();
     if let Some(distribution) = &site.distribution {

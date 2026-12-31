@@ -4,6 +4,7 @@
 use crate::{alerts, window::handle};
 use agent_studio_core::app::{Alert, Interface};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use gpui_kit::AppContext as _;
 use std::sync::{
     Arc,
     atomic::{AtomicIsize, Ordering},
@@ -17,17 +18,23 @@ pub fn reveal(path: &str, cx: &mut gpui_kit::App) {
         () => "xdg-open",
     };
     let path = std::path::PathBuf::from(path);
-    if !path.is_dir() {
-        return crate::kit::tell("The folder is not there.", cx);
-    }
-    // It answers as it likes, and ends by itself.
-    if std::process::Command::new(program)
-        .arg(&path)
-        .spawn()
-        .is_err()
-    {
-        crate::kit::tell("The folder could not be shown.", cx);
-    }
+    // One of a WSL distribution that is stopped answers once that has started.
+    let shown = cx.background_spawn(async move {
+        if !path.is_dir() {
+            return Err("The folder is not there.");
+        }
+        // It answers as it likes, and ends by itself.
+        let shown = std::process::Command::new(program).arg(&path).spawn();
+        shown
+            .map(drop)
+            .map_err(|_| "The folder could not be shown.")
+    });
+    cx.spawn(async move |cx| {
+        if let Err(why) = shown.await {
+            cx.update(|cx| crate::kit::tell(why, cx));
+        }
+    })
+    .detach();
 }
 
 /// Something another thread, another launch or the system asks the window for.

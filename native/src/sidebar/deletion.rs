@@ -28,7 +28,7 @@ enum What {
 }
 
 /// Where the reading of the chat's worktree stands.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Worktree {
     /// It has none that goes with it, or nothing could be read of it.
     None,
@@ -41,12 +41,17 @@ pub struct Deletion {
     name: SharedString,
     worktree: Worktree,
     deleting: bool,
+    /// It asked again, which it does once: something may go on writing there.
+    has_asked: bool,
     error: Option<SharedString>,
     cancel: FocusHandle,
 }
 
 /// What the dialog lies over the window as.
 const NAME: &str = "delete-chat";
+
+/// Why it asks again.
+const MORE: &str = "Its worktree holds more than when you were asked.";
 
 /// Asks whether to delete the chat `id`, or deletes it at once for whom that was turned off: they are
 /// asked only where work would be lost with its worktree.
@@ -66,13 +71,16 @@ pub fn ask_to_delete(id: &SharedString, cx: &mut App) {
             Some(held) => held.await,
             None => None,
         };
-        if held.is_some_and(|held| held.lost().is_some()) {
+        if held.as_ref().is_some_and(|held| held.lost().is_some()) {
             return cx.update(|cx| ask(&id, Some(Task::ready(held)), cx));
         }
-        let deleted = cx.update(|cx| delete(&id, held, cx)).await;
-        if let Err(error) = deleted {
-            let error = format!("Could not delete this conversation: {error}");
-            cx.update(|cx| kit::tell(error, cx));
+        match cx.update(|cx| delete(&id, held, false, cx)).await {
+            Ok(None) => {}
+            Ok(more) => cx.update(|cx| ask(&id, Some(Task::ready(more)), cx)),
+            Err(error) => {
+                let error = format!("Could not delete this conversation: {error}");
+                cx.update(|cx| kit::tell(error, cx));
+            }
         }
     })
     .detach();
@@ -124,6 +132,7 @@ impl Deletion {
             name,
             worktree: Worktree::None,
             deleting: false,
+            has_asked: false,
             error: None,
             cancel: cx.focus_handle().tab_stop(true),
         }
@@ -160,7 +169,7 @@ impl Deletion {
     }
 
     fn worktree_said(&self) -> Option<String> {
-        match self.worktree {
+        match &self.worktree {
             Worktree::None => None,
             Worktree::Reading => Some("Checking its worktree…".into()),
             Worktree::Holds(held) => {
@@ -189,21 +198,25 @@ impl Deletion {
                 self.deleting = true;
                 self.error = None;
                 cx.notify();
-                // Work done in its worktree since this was read keeps it.
-                let seen = match self.worktree {
-                    Worktree::Holds(held) => Some(held),
+                let seen = match &self.worktree {
+                    Worktree::Holds(held) => Some(held.clone()),
                     _ => None,
                 };
-                let deleted = delete(&id, seen, cx);
+                let deleted = delete(&id, seen, self.has_asked, cx);
                 cx.spawn(async move |this, cx| {
                     let deleted = deleted.await;
                     let _ = this.update(cx, |this, cx| {
                         this.deleting = false;
                         match deleted {
-                            Ok(()) => {
+                            Ok(None) => {
                                 Self::close(cx);
                                 // The row it was asked from is gone.
                                 composer::focus(cx);
+                            }
+                            Ok(Some(held)) => {
+                                this.worktree = Worktree::Holds(held);
+                                this.has_asked = true;
+                                this.error = Some(MORE.into());
                             }
                             Err(error) => {
                                 let error = format!("Could not delete this conversation: {error}");
@@ -239,24 +252,48 @@ fn split(
     })
 }
 
-/// Deletes the chat `id` as the dialog has it, answering once it is gone. `seen` is what the dialog
-/// said its worktree holds.
-fn delete(id: &SharedString, seen: Option<Held>, cx: &mut App) -> Task<Result<(), String>> {
+/// Deletes the chat `id` as the dialog has it, once nothing of it works in its worktree any more. `seen` is what its user
+/// was told that this holds. Where that is something else by then, nothing is deleted, and this answers what, unless it
+/// `has_asked` again before: what is written there since then keeps the worktree.
+fn delete(
+    id: &SharedString,
+    seen: Option<Held>,
+    has_asked: bool,
+    cx: &mut App,
+) -> Task<Result<Option<Held>, String>> {
     let all = with_theirs(id, cx);
     let (runs, started) = split(id, all.clone(), cx);
     let id = id.clone();
     cx.spawn(async move |cx| {
+        for chat in &started {
+            let _ = stop(chat, cx).await;
+        }
+        stop(&id, cx).await?;
+        // The programs an agent left at work there end with its CLI.
+        let has_one = cx.update(|cx| worktrees::has_one(&id, &all, cx));
+        for chat in started.iter().chain([&id]).filter(|_| has_one) {
+            let _ = release(chat, false, cx).await;
+        }
+        let now = match cx.update(|cx| worktrees::held_by(&id, &all, cx)) {
+            Some(held) => held.await,
+            None => None,
+        };
+        let is_more = now != seen && now.as_ref().is_some_and(|now| now.lost().is_some());
+        if is_more && !has_asked {
+            return Ok(now);
+        }
         // The chats agents started for it go first, then the other runs of its comparison.
         remove_each(&started, &all, cx).await?;
         for run in runs.iter().filter(|run| **run != id) {
             stop(run, cx).await?;
             remove(run, None, &all, cx).await?;
         }
-        stop(&id, cx).await?;
+        // What nobody was told of keeps the worktree.
+        let seen = if is_more { seen } else { now.or(seen) };
         remove(&id, seen, &all, cx).await?;
         // No agent's process of a run holds its worktree any more.
         cx.update(|cx| comparisons::deleted(&id, cx));
-        Ok(())
+        Ok(None)
     })
 }
 
@@ -316,6 +353,24 @@ async fn stop(id: &SharedString, cx: &mut AsyncApp) -> Result<(), String> {
     Err("Its reply did not stop.".into())
 }
 
+/// Ends the CLI kept for a chat, and with `closed` lets go of what its work held.
+async fn release(id: &SharedString, closed: bool, cx: &mut AsyncApp) -> Result<Value, String> {
+    let released = cx.update(|cx| {
+        let Model {
+            client, workspace, ..
+        } = cx.model().clone();
+        let workspace = workspace.read(cx);
+        let row = workspace.row(id)?;
+        let host = workspace.host_of(row.settings.connection_id.as_deref());
+        let named = json!({ "conversationId": id, "closed": closed });
+        Some(client.at::<Value>(&host, "release_conversation", named))
+    });
+    match released {
+        Some(released) => released.await,
+        None => Ok(Value::Null),
+    }
+}
+
 /// Lets go of everything the chat held, and of the chat once that is saved. One whose deletion could
 /// not be saved stays, with its worktree and what is kept of it. The window never goes on to one of
 /// `gone`, which are deleted with it.
@@ -325,23 +380,13 @@ async fn remove(
     gone: &[SharedString],
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
-    let asked = cx.update(|cx| {
-        let Model {
-            client, workspace, ..
-        } = cx.model().clone();
-        let workspace = workspace.read(cx);
-        let row = workspace.row(id)?;
-        let host = workspace.host_of(row.settings.connection_id.as_deref());
-        let named = json!({ "conversationId": id, "closed": true });
-        let released = client.at::<Value>(&host, "release_conversation", named);
-        let titled = client.call::<Value>("cancel_title", json!({ "conversationId": id }));
-        Some((released, titled))
+    // Neither keeps the chat: its process ends with the app at the latest.
+    let _ = release(id, true, cx).await;
+    let titled = cx.update(|cx| {
+        let client = cx.model().client.clone();
+        client.call::<Value>("cancel_title", json!({ "conversationId": id }))
     });
-    if let Some((released, titled)) = asked {
-        // Neither keeps the chat: its process ends with the app at the latest.
-        let _ = released.await;
-        let _ = titled.await;
-    }
+    let _ = titled.await;
     let (deleted, next) = cx.update(|cx| {
         worktrees::deleting(id, seen, cx);
         acts_on(std::slice::from_ref(id), cx);

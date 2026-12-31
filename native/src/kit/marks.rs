@@ -274,6 +274,40 @@ pub fn switch(
     )
 }
 
+/// One of a few numbers, with a button to the next lower and one to the next higher, where there are any.
+pub fn stepper(
+    label: impl Into<SharedString>,
+    now: impl Into<SharedString>,
+    less: Option<impl Fn(&mut Window, &mut App) + 'static>,
+    more: Option<impl Fn(&mut Window, &mut App) + 'static>,
+) -> El {
+    fn button(
+        (glyph, says): (&str, &str),
+        label: &str,
+        act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+    ) -> El {
+        el("button")
+            .key(SharedString::from(format!("{label}/{says}")))
+            .says(format!("{says}, {label}"))
+            .child(icon(glyph, 13.))
+            .disabled(act.is_none())
+            .press(move |_, window, cx| {
+                if let Some(act) = &act {
+                    act(window, cx);
+                }
+            })
+    }
+    let (label, now) = (label.into(), now.into());
+    let lower = button(("minus", "Less"), &label, less);
+    let higher = button(("plus", "More"), &label, more);
+    let says = format!("{label}, {now}");
+    let now = el("b")
+        .key(SharedString::from(format!("{label}/now")))
+        .child(now);
+    let whole = el("span.stepper").role("group").says(says);
+    whole.child(lower).child(now).child(higher)
+}
+
 /// A choice of a page: its name with a few more words under it, and what chooses it beside that.
 pub fn opt(name: impl Into<Child>, note: Option<SharedString>, chooses: Vec<Child>) -> El {
     let words = el("span").child(name);

@@ -78778,6 +78778,14 @@
    "chosen": "C:\\Projects",
    "path": "C:\\Projects\\worktrees"
   },
+  "manage_worktrees": {
+   "keepFree": 50,
+   "days": 3,
+   "agreed": false,
+   "hasRead": true,
+   "cleans": false,
+   "projects": []
+  },
   "desktop_notification_settings": {
    "enabled": true,
    "sound": true

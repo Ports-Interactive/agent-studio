@@ -55,6 +55,7 @@ pub(crate) fn background_request(
         shared_context: Default::default(),
         claude_default_model: None,
         worktree: None,
+        names: None,
         stopped: None,
         own_worktree: None,
         workflow: None,

@@ -4553,6 +4553,25 @@ async fn a_merge_train_lands_the_branches_queued_and_gives_back_the_one_it_left_
         && r["endedBy"] == "started"));
 }
 
+/// What arrives and what ends at the same moment is written by different threads.
+#[test]
+fn records_written_at_the_same_moment_are_all_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let history = folder.path().join("history.jsonl");
+    let broker = broker_with(vec![], Some(history.clone()));
+    let record = |thread: u64, n: u64| Report {
+        text: String::new(),
+        record: json!({"kind": "turn", "thread": thread, "n": n, "cars": [{"id": n}, {"id": thread}]}),
+    };
+    std::thread::scope(|scope| {
+        for thread in 0..4 {
+            let (broker, record) = (&broker, &record);
+            scope.spawn(move || (0..200).for_each(|n| broker.keep(&record(thread, n))));
+        }
+    });
+    assert_eq!(read_history(&history).len(), 800);
+}
+
 #[tokio::test]
 async fn a_train_that_fails_gives_its_cars_back_and_twice_in_a_row_to_their_chats() {
     let folder = tempfile::tempdir().unwrap();

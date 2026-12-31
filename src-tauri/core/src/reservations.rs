@@ -7179,7 +7179,8 @@ impl Broker {
             .open(path)
         {
             use std::io::Write;
-            let _ = writeln!(file, "{}", report.record);
+            // In one piece: written bit by bit, two of the same moment mixed, and neither could be read.
+            let _ = file.write_all(format!("{}\n", report.record).as_bytes());
         }
     }
 }

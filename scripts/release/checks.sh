@@ -75,18 +75,20 @@ web_smoke() {
   NATIVE_PROFILE=dev CARGO_TARGET_DIR=$W/lint \
     node scripts/native-web-smoke.mjs frame whole returns colors pages made chat files photo --built
 }
+# The installers that go out, of the commit (`HEAD`): publish.ts takes them from $L/packages, and the server beside them.
+package() { node "$T/package.mjs" "$W"; }
 update_packages() { CARGO_TARGET_DIR=$W/updates node scripts/native-updates-smoke.mjs --build; }
 updates() { CARGO_TARGET_DIR=$W/updates node scripts/native-updates-smoke.mjs; }
 
-# --- Linux: the page as the VPS updater builds and tests it, and the server it runs. source_tar comes first.
-source_tar() { git -c core.autocrlf=false archive --format=tar -o "$L/source.tar" HEAD; }
+# --- Linux: the page as the VPS updater builds and tests it, and the server that goes out. source_tar comes first.
+source_tar() { git -c core.autocrlf=false archive --format=tar -o "$L/source.new" HEAD && mv "$L/source.new" "$L/source.tar"; }
 in_wsl() { echo "/mnt/$(echo "${1:0:1}" | tr A-Z a-z)${1:2}"; }
 linux() {
   export MSYS_NO_PATHCONV=1
-  wsl.exe --exec nice -n 10 bash "$(in_wsl "$T/$1")" "$(in_wsl "$L/source.tar")"
+  wsl.exe --exec nice -n 10 bash "$(in_wsl "$T/$1")" "$(in_wsl "$L/source.tar")" "${@:2}"
 }
 linux_page() { linux linux-page.sh; }
-linux_server() { linux linux-server.sh; }
+linux_server() { linux linux-server.sh "$(in_wsl "$L/packages/server")"; }
 
 # --- the browser suite, over the built page and a dev server, both started before:
 #   npm run preview -- --host 127.0.0.1 --port 1494

@@ -356,6 +356,10 @@ describe('beta and stable releases', () => {
       action: 'none',
       reason: expect.stringContaining('v1.6.1 is already published'),
     });
+    // One published from a computer is out before its branch is pushed, and is no reason to warn.
+    const out = { branch: 'beta', version: '1.6.1', releases, sameFiles: true };
+    expect(releasePlan(out)).toMatchObject({ action: 'none', done: true });
+    expect(releasePlan({ ...out, version: '1.5.6' })).not.toHaveProperty('done');
     // Updates never go back, so a beta older than a release would reach nobody.
     expect(
       releasePlan({ branch: 'beta', version: '1.6.0', releases: [release('v1.6.1')] }),

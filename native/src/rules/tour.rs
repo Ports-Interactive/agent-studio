@@ -2,7 +2,9 @@
 //! gone to first; then each control found there is pressed, once for all that are alike, and what that opens is a place
 //! too.
 use super::{
-    Breaks, Tally, clear, films, lined,
+    Breaks, Tally, clear,
+    films::{self, Moved},
+    lined, lost,
     named::{self, is_control},
     reached, readable,
     seen::{Drawn, Look},
@@ -11,7 +13,7 @@ use super::{
 };
 use crate::look::themes::PRESETS;
 use agent_studio_markup::rules::{Part, Rule};
-use gpui_kit::{Bounds, MouseButton, Pixels, Point, accesskit::Role, point, px};
+use gpui_kit::{MouseButton, Pixels, Point, accesskit::Role, point, px};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -98,6 +100,8 @@ pub struct Control {
     /// Where it stands, by the classes of all it is in.
     stands: String,
     name: String,
+    /// What it is known by in the source, which two of one name are told apart by.
+    key: String,
     /// The how manieth it is of those that are alike to the letter.
     nth: usize,
 }
@@ -119,6 +123,7 @@ impl Control {
                 by: By::Key,
                 stands: kind.to_owned(),
                 name,
+                key: String::new(),
                 nth: 0,
             }
         });
@@ -170,8 +175,6 @@ pub struct Tour {
     kinds: BTreeMap<String, State>,
     /// What was opened over the window and in its side panel.
     pub opened: BTreeSet<String>,
-    /// Where the exceptions are written that something on the way has.
-    pub excepted: BTreeSet<String>,
     pub presses: usize,
     /// What could not be gone to or pressed.
     pub lost: BTreeMap<String, String>,
@@ -239,7 +242,7 @@ impl Names {
 /// The controls of `look` one can press now, with where, and which part each is.
 fn controls(look: &Look, names: &Names) -> Vec<(Control, (Point<Pixels>, u64))> {
     let mut found: Vec<(Control, (Point<Pixels>, u64))> = Vec::new();
-    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut counts: BTreeMap<(String, String, String), usize> = BTreeMap::new();
     let mut others: BTreeMap<String, (Point<Pixels>, u64)> = BTreeMap::new();
     let mut wheels: BTreeMap<String, (Point<Pixels>, u64)> = BTreeMap::new();
     let is_one =
@@ -306,11 +309,18 @@ fn controls(look: &Look, names: &Names) -> Vec<(Control, (Point<Pixels>, u64))> 
         // An entry that is on already does something else than the others.
         let is_on = part.chosen && matches!(part.role, Some(Role::MenuItemRadio));
         let name = if is_on { name + " (on)" } else { name };
-        let nth = counts.entry((stands.clone(), name.clone())).or_default();
+        // A menu's entries are known by their names, and a row by what it is of.
+        let key = part.key.as_ref().map(ToString::to_string);
+        let key = key.map(|key| names.out_of(&key)).unwrap_or_default();
+        let key = key.split('·').next().unwrap_or_default().to_owned();
+        let nth = counts
+            .entry((stands.clone(), name.clone(), key.clone()))
+            .or_default();
         let control = Control {
             by: By::Pointer,
             stands: stands.clone(),
             name,
+            key,
             nth: *nth,
         };
         *nth += 1;
@@ -336,6 +346,7 @@ fn controls(look: &Look, names: &Names) -> Vec<(Control, (Point<Pixels>, u64))> 
                     by,
                     stands,
                     name: name.to_owned(),
+                    key: String::new(),
                     nth: 0,
                 },
                 at,
@@ -368,9 +379,13 @@ struct Walker<'a> {
     at: Option<Kept>,
     tabs: usize,
     open: Vec<String>,
+    /// Where the last of what led here was pressed: what shows for the pointer's sake does while that is there.
+    last: Option<Point<Pixels>>,
     came: Came,
     /// Its window was at no other place before.
     is_first: bool,
+    /// Its window is for no other place after.
+    is_apart: bool,
 }
 
 /// What makes windows different: the world they are over, their look, and whether they are narrow.
@@ -477,18 +492,20 @@ impl<'a> Walker<'a> {
             at: None,
             tabs: 1,
             open: Vec::new(),
+            last: None,
             came: Came::default(),
             is_first: false,
+            is_apart: false,
         };
         for control in state.route {
-            let look = walker.stand.look();
-            let (at, _) = walker
-                .finds(&look, &control)
+            let (_, at, _) = walker
+                .comes_to(&control)
                 .ok_or("it is not there any more")?;
             walker.stand.points(at);
             walker.stand.rests();
             control.acts(at, &mut walker.stand);
             walker.stand.rests();
+            walker.last = Some(at);
             walker.state.route.push(control);
         }
         // What comes by itself soon after has come.
@@ -527,6 +544,29 @@ impl<'a> Walker<'a> {
         all.find(|(own, _)| own == control).map(|(_, at)| at)
     }
 
+    /// `control` as it can be pressed now, once what came before it has come to rest, or with the pointer where it was
+    /// last.
+    fn comes_to(&mut self, control: &Control) -> Option<(Look, Point<Pixels>, u64)> {
+        let is_there = |walker: &Self, look: Look| {
+            let (at, path) = walker.finds(&look, control)?;
+            Some((look, at, path))
+        };
+        let look = self.stand.look();
+        if let Some(found) = is_there(self, look) {
+            return Some(found);
+        }
+        self.stand.pauses(3000);
+        self.now();
+        let look = self.stand.look();
+        if let Some(found) = is_there(self, look) {
+            return Some(found);
+        }
+        self.stand.points(self.last?);
+        self.stand.rests();
+        let look = self.stand.look();
+        is_there(self, look)
+    }
+
     /// The last frame, drawn anew.
     fn now(&mut self) -> Rc<Drawn> {
         let away = self.stand.cx.update(|window, _| window.viewport_size());
@@ -548,15 +588,13 @@ impl<'a> Walker<'a> {
         for kind in readable::kinds(look) {
             self.came.kinds.entry(kind).or_insert_with(|| state.clone());
         }
-        self.came.excepted.extend(
-            look.parts
-                .iter()
-                .flat_map(|part| &part.may)
-                .map(super::written),
-        );
         let tally = &mut self.came.tally;
-        tally.holds(Rule::Clear, called, look, clear::breaks(look));
-        tally.holds(Rule::Named, called, look, named::breaks(look));
+        tally.holds(Rule::Clear, called, look, clear::cramped(look));
+        tally.holds_apart(called, look, clear::covers(look));
+        tally.holds(Rule::Named, called, look, []);
+        for own in named::breaks(look) {
+            tally.add(Rule::Named, called, own);
+        }
         tally.holds(Rule::Lined, called, look, lined::breaks(look));
         for (text, _) in look
             .texts
@@ -572,11 +610,19 @@ impl<'a> Walker<'a> {
         self.came.opened.extend(reached::shown(look, at));
     }
 
+    /// Whether the window shows the place it did before the first press, and no Customize that was not there.
+    fn is_still_there(&mut self) -> bool {
+        let customizes = |open: &[String]| open.iter().any(|own| own == "customize");
+        let now = self.stand.open();
+        let kept = self.at.clone();
+        kept.is_some_and(|kept| self.stand.is_still(&kept))
+            && customizes(&now) == customizes(&self.open)
+    }
+
     /// Presses `control`, and holds what comes of it to the rules. Answers what is new in the state it leads to, if it
     /// leads to one.
     fn presses(&mut self, control: &Control) -> Result<Vec<Control>, String> {
-        let look = self.stand.look();
-        let (at, path) = self.finds(&look, control).ok_or("it is not there")?;
+        let (look, at, path) = self.comes_to(control).ok_or("it is not there")?;
         let called = {
             let name = if control.name.is_empty() {
                 &control.stands
@@ -595,8 +641,11 @@ impl<'a> Walker<'a> {
         let asks = part
             .as_ref()
             .filter(|part| by_pointer && named::asks_to_be_pointed_at(&look, part));
+        // What was told for a moment would go meanwhile, which is no answer.
+        if self.stand.toast().is_some() && !control.stands.contains(".toast") {
+            self.stand.waits();
+        }
         let still = self.stand.shows();
-        let told = self.stand.toast();
         self.stand.points(at);
         self.stand.rests();
         if asks.is_some() {
@@ -616,14 +665,26 @@ impl<'a> Walker<'a> {
                 Rule::Named,
                 &called,
                 &look,
-                [(part, Breaks { alike: own, what })],
+                [(
+                    part,
+                    Breaks {
+                        alike: own,
+                        what,
+                        by: 0.,
+                    },
+                )],
             );
         }
         // The app answers nothing yet: what shows now is the window's own answer.
+        let outside = self.stand.went_out();
         self.stand.staged.is_silent();
         control.acts(at, &mut self.stand);
         self.stand.frame();
         let first = self.stand.shows();
+        if control.by == By::Wheel {
+            // It glides on for a while.
+            self.stand.pauses(1000);
+        }
         let mut late = 0;
         let mut answered = before.is_unlike(&first);
         while !answered && late < FRAMES {
@@ -639,35 +700,36 @@ impl<'a> Walker<'a> {
         self.stand.rests();
         let after = self.stand.shows();
         let now_open = self.stand.open();
-        let look = self.stand.look();
-        let bounds = Bounds::centered_at(at, gpui_kit::size(px(1.), px(1.)));
+        let was = look;
+        let mut look = self.stand.look();
         let shows = before.is_unlike(&after);
-        // What was told for a moment goes meanwhile.
-        if told.is_some() {
-            (answered, late) = (true, 0);
-        }
         if shows
             && (!answered || late > 0)
             && std::env::var_os("RULES_TOLD").is_some_and(|told| told == "again")
         {
             eprintln!("late, {called}: {:?}", before.differs(&after));
         }
-        let may = !by_pointer
-            || part
-                .as_ref()
-                .is_some_and(|part| may_show_nothing(&look, part, control));
         let answer = match (answered, late, shows) {
             (true, 0, _) => None,
-            _ if may && by_pointer => None,
             (true, late, _) => Some(format!("it shows only {late} frames after the press")),
             (false, _, true) => {
                 Some("nothing shows of the press until the app answered it".to_owned())
             }
-            // Most things have nothing for the other button, and most places nothing for a key. Some show it in a picture.
+            // Most things have nothing for the other button, and most places nothing for a key.
+            (false, _, false) if !by_pointer => None,
+            // What only takes the keyboard, as a chart does, promises nothing to who presses it.
+            (false, _, false) if part.as_ref().is_some_and(|part| !named::is_worked(part)) => None,
             (false, _, false) => {
-                let is_pictured = before.pictured != after.pictured;
-                (!may && !is_pictured && !is_chosen(&look, at))
-                    .then(|| "nothing shows of the press at all".to_owned())
+                // What it leads to is there already, it shows in a picture of the window, or outside of that.
+                let is_done = is_there(&was, path)
+                    || before.pictured != after.pictured
+                    || self.stand.went_out() > outside;
+                let answers = is_done || {
+                    let answers = self.answers_as_it_is_held(at, path);
+                    look = self.stand.look();
+                    answers
+                };
+                (!answers).then(|| "nothing shows of the press at all".to_owned())
             }
         };
         let kind = control
@@ -681,20 +743,22 @@ impl<'a> Walker<'a> {
         let answer = answer.map(|what| {
             let alike = format!("{kind} {}", control.name);
             let (x, y) = (at.x.as_f32(), at.y.as_f32());
-            (
-                bounds,
-                Breaks {
-                    alike,
-                    what: format!("{}, pressed at {x:.0}, {y:.0}: {what}", control.name),
-                },
-            )
+            Breaks {
+                alike,
+                what: format!("{}, pressed at {x:.0}, {y:.0}: {what}", control.name),
+                by: f64::from(u8::try_from(late).unwrap_or(u8::MAX)),
+            }
         });
-        self.came.tally.holds_frames(
-            Rule::Answers,
-            &called,
-            [&before, &first],
-            answer.into_iter().collect(),
-        );
+        match &part {
+            Some(part) => {
+                let answer = answer.map(|own| (part, own));
+                self.came.tally.holds(Rule::Answers, &called, &was, answer);
+            }
+            // A key is pressed on nothing.
+            None => answer
+                .into_iter()
+                .for_each(|own| self.came.tally.add(Rule::Answers, &called, own)),
+        }
         let is_new = shows || now_open != open;
         let news: Vec<Control> = match is_new {
             true => reached(&look, &self.names),
@@ -706,11 +770,48 @@ impl<'a> Walker<'a> {
         // What was told for a moment goes with its own button.
         let is_told = control.stands.contains(".toast");
         if now_open.last().is_some_and(|top| !open.contains(top)) && !is_told {
-            self.closes(&called, control, &open, &now_open, at, &before);
+            self.closes(&called, control, &open, &now_open, at, (&before, &look));
         } else if is_new && now_open.is_empty() {
             self.comes_back(&called);
         }
         Ok(news)
+    }
+
+    /// Whether something beside the part `path` itself shows for as long as the button is held on it, as the row of a grip
+    /// does, or as it is dragged from there. How a button looks while it is down is no answer of what it does.
+    fn answers_as_it_is_held(&mut self, at: Point<Pixels>, path: u64) -> bool {
+        let before = self.stand.look();
+        let Some((_, path)) = self.at_again(&before, at, path) else {
+            return false;
+        };
+        let own = before.at.get(&path).map(|at| &before.parts[*at]);
+        let own = own.and_then(|own| own.bounds).unwrap_or_default();
+        self.stand.holds(at, MouseButton::Left);
+        self.stand.frame();
+        let mut held = self.stand.look();
+        let mut to = at;
+        // One way and the other: it may be at the end of its own already.
+        for by in [24., -24.] {
+            if held.is_unlike(&before, &own) {
+                break;
+            }
+            let from = std::mem::replace(&mut to, at + point(px(by), px(by)));
+            for share in [0.3, 0.7, 1.] {
+                let next = from + (to - from) * share;
+                self.stand.drags(next, MouseButton::Left);
+            }
+            self.stand.rests();
+            held = self.stand.look();
+        }
+        self.stand.lets_go(to, MouseButton::Left);
+        self.stand.rests();
+        // What it was dragged to may show only then.
+        held.is_unlike(&before, &own) || self.stand.look().is_unlike(&before, &own)
+    }
+
+    /// The part `path` where it stands now, if that is under `at` still.
+    fn at_again(&self, look: &Look, at: Point<Pixels>, path: u64) -> Option<(Point<Pixels>, u64)> {
+        look.is_reached(at, path).then_some((at, path))
     }
 
     /// Something opened over the window: Escape closes it, and that alone, and it opens again as it comes to be.
@@ -721,9 +822,8 @@ impl<'a> Walker<'a> {
         open: &[String],
         now_open: &[String],
         at: Point<Pixels>,
-        before: &Drawn,
+        (before, look): (&Drawn, &Look),
     ) {
-        let shown = self.stand.shows();
         self.stand.key("escape");
         self.stand.rests();
         // What the pointer is on shows that again once it moves.
@@ -738,21 +838,31 @@ impl<'a> Walker<'a> {
         let fault = (left != beneath).then(|| {
             let what =
                 format!("{now_open:?} is open, and after Escape {left:?} is, for {beneath:?}");
-            (
-                Bounds::default(),
-                Breaks {
-                    alike: plain(&top),
-                    what,
-                },
-            )
+            Breaks {
+                alike: plain(&top),
+                what,
+                by: 0.,
+            }
         });
         let closed = fault.is_none();
-        self.came.tally.holds_frames(
-            Rule::Closes,
-            called,
-            [&shown, &after],
-            fault.into_iter().collect(),
-        );
+        // The element that opened: by its key, or as what kind of thing it is.
+        let is_it = |part: &&Part| {
+            let key = part.key.as_ref().map(ToString::to_string);
+            key.as_deref() == Some(&*top) || kind(part).ends_with(&format!(".{top}"))
+        };
+        let tally = &mut self.came.tally;
+        match look.parts.iter().rev().find(is_it) {
+            Some(part) => {
+                let fault = fault.map(|own| (part, own));
+                tally.holds(Rule::Closes, called, look, fault);
+            }
+            None => {
+                tally.holds(Rule::Closes, called, look, []);
+                fault
+                    .into_iter()
+                    .for_each(|own| tally.add(Rule::Closes, called, own));
+            }
+        }
         if !closed || left != open {
             return;
         }
@@ -782,6 +892,8 @@ impl<'a> Walker<'a> {
 
     /// The window changed by the press: whoever leaves and comes back finds it so.
     fn comes_back(&mut self, called: &str) {
+        // What shows for who has the keyboard on it goes as they do.
+        self.stand.blurs();
         let before = self.now();
         let place = self.stand.shown();
         let away = match self.stand.is_at("now") {
@@ -844,14 +956,9 @@ impl<'a> Walker<'a> {
 }
 
 /// What is another, but for the sidebar: nobody leaves that, and its list goes with what the window shows.
-fn beside_the_list(before: &Drawn, after: &Drawn) -> Vec<(Bounds<Pixels>, Breaks)> {
+fn beside_the_list(before: &Drawn, after: &Drawn) -> Vec<Moved> {
     let mut changed = films::changes(before, after);
-    let side = before
-        .named
-        .iter()
-        .find(|(name, _)| name.starts_with("side-box "))
-        .map(|(_, at)| *at);
-    changed.retain(|(at, _)| !side.is_some_and(|side| side.contains(&at.center())));
+    changed.retain(|own| !own.within.iter().any(|key| key == "side-box"));
     changed
 }
 
@@ -862,16 +969,14 @@ fn is_as(before: &Drawn, now: &Drawn, called: Option<&str>) -> bool {
         return true;
     }
     let changed = films::changes(before, now);
-    if let (Some((_, first)), Some(called)) = (changed.first(), called)
+    if let (Some(first), Some(called)) = (changed.first(), called)
         && std::env::var_os("RULES_TOLD").is_some_and(|told| told == "again")
     {
-        let comes = changed
-            .iter()
-            .filter(|(_, own)| own.what.contains(" comes, "));
-        let more: Vec<&str> = comes.take(2).map(|(_, own)| &*own.what).collect();
+        let comes = changed.iter().filter(|own| own.was.is_none());
+        let more: Vec<&str> = comes.take(2).map(|own| &*own.breaks.what).collect();
         eprintln!(
             "again, {called}: {} of {}: {more:?}",
-            first.what,
+            first.breaks.what,
             changed.len()
         );
     }
@@ -885,9 +990,10 @@ fn said(panic: &(dyn std::any::Any + Send)) -> String {
     text.unwrap_or_else(|| "it panicked".into())
 }
 
-/// Whether the control at `at` is on already, so that a press of it changes nothing.
-fn is_chosen(look: &Look, at: Point<Pixels>) -> bool {
-    let Some(part) = look.holds(at) else {
+/// Whether what the control `path` leads to or chooses is there already, as it or what it is in says itself: a press of it
+/// changes nothing.
+fn is_there(look: &Look, path: u64) -> bool {
+    let Some(part) = look.at.get(&path).map(|at| &look.parts[*at]) else {
         return false;
     };
     look.stands(part).any(|own| {
@@ -896,45 +1002,9 @@ fn is_chosen(look: &Look, at: Point<Pixels>) -> bool {
     })
 }
 
-/// What these do shows in no window of a test: a page of the web, a file in the browser or the system's own windows, and
-/// the end of the app. Known by its box and its name, and not pressed.
-const ELSEWHERE: [(&str, &str); 12] = [
-    (".pv-bar", "Load again"),
-    (".head", "Load again"),
-    (".m3-bar", ""),
-    (".sound", ""),
-    (".film-start", ""),
-    (".waits", "Retry"),
-    ("", "GitHub"),
-    ("", "Open the page again"),
-    ("", "Open the sign-in page"),
-    ("", "Restart to update"),
-    ("", "Restart"),
-    ("", "Show in its folder"),
-];
-
-/// These go to a place or a page, and there is nothing to show of that where it stands already.
-const LEADS: [&str; 14] = [
-    // These show all of something, which it may do already.
-    "button.w-zoom",
-    "button.v-zoom",
-    // These are dragged, and the dots of one are pressed.
-    "div.cx-web",
-    "div.scene",
-    "button.plan",
-    "button.ct-ask",
-    "button.ct-page",
-    "button.ct-part",
-    "button.ct-track",
-    "div.tb",
-    "button.st-total",
-    "button.limits",
-    "div.after",
-    "ul.found-pages",
-];
-
+/// Whether `control` is one of those that are not pressed here, as `lost.rs` has them with why.
 fn is_elsewhere(control: &Control) -> bool {
-    ELSEWHERE.iter().any(|(around, name)| {
+    lost::ELSEWHERE.iter().any(|(around, name, _)| {
         let is_named = name.is_empty() || control.name == *name;
         is_named
             && control
@@ -943,21 +1013,6 @@ fn is_elsewhere(control: &Control) -> bool {
                 .take(2)
                 .any(|own| own.contains(around))
     })
-}
-
-/// Whether nothing has to show of a press of `part`, as nothing may have been there to do.
-fn may_show_nothing(look: &Look, part: &Part, control: &Control) -> bool {
-    // So does what the foot of the sidebar leads to.
-    if control.stands.contains("<footer.foot") {
-        return true;
-    }
-    // These are dragged, or have the keys go along them.
-    let is_dragged = matches!(
-        part.role,
-        Some(Role::Slider | Role::Splitter | Role::Grid | Role::Link)
-    );
-    let kind = control.stands.split('<').next().unwrap_or_default();
-    is_dragged || LEADS.contains(&kind) || is_chosen(look, part.bounds.unwrap_or_default().center())
 }
 
 static CLOCK: Mutex<BTreeMap<&'static str, (f64, usize)>> = Mutex::new(BTreeMap::new());
@@ -1112,6 +1167,14 @@ fn beginnings() -> Vec<Place> {
     beginnings_of(worlds::places())
 }
 
+/// How many presses from a place those go who ask for some alone.
+const NEAR: usize = 2;
+
+/// Whether some places alone are asked for.
+fn is_for_some() -> bool {
+    std::env::var_os("RULES_AT").is_some()
+}
+
 /// Those of `places` that `RULES_AT` asks for, if it does.
 pub fn beginnings_of(mut places: Vec<Place>) -> Vec<Place> {
     if let Ok(asked) = std::env::var("RULES_AT") {
@@ -1184,7 +1247,6 @@ struct Came {
     tally: Tally,
     kinds: BTreeMap<String, State>,
     opened: BTreeSet<String>,
-    excepted: BTreeSet<String>,
     lost: BTreeMap<String, String>,
     /// The states it led to, with what can be pressed there.
     led: Vec<(State, Vec<Control>)>,
@@ -1198,7 +1260,6 @@ impl Came {
             self.kinds.entry(kind).or_insert(state);
         }
         self.opened.extend(came.opened);
-        self.excepted.extend(came.excepted);
         self.lost.extend(came.lost);
         window
     }
@@ -1229,7 +1290,7 @@ fn at_state(
             return None;
         }
     };
-    let stays = std::env::var_os("RULES_AT").is_some();
+    let is_near = is_for_some() && state.route.len() < NEAR;
     for (at, control) in controls.iter().enumerate() {
         let since = Instant::now();
         let mut news = catch_unwind(AssertUnwindSafe(|| walker.presses(control)));
@@ -1263,6 +1324,7 @@ fn at_state(
                     control.name
                 ),
                 what,
+                by: 0.,
             };
             let called = format!("{} > {}", walker.called(), control.name);
             walker.came.tally.add(Rule::Answers, &called, own);
@@ -1270,13 +1332,8 @@ fn at_state(
         });
         match news {
             Ok(news) if news.is_empty() => {}
-            // Whoever asked for some places alone is not led to the others.
-            Ok(_)
-                if stays
-                    && walker
-                        .at
-                        .as_ref()
-                        .is_some_and(|kept| !walker.stand.is_still(kept)) => {}
+            // Whoever asked for some places alone is not led to the others, nor into Customize, nor far.
+            Ok(_) if is_for_some() && !(is_near && walker.is_still_there()) => {}
             Ok(news) => {
                 let mut next = state.clone();
                 next.route.push(control.clone());
@@ -1324,10 +1381,7 @@ pub fn whole() -> &'static Tour {
     static WHOLE: LazyLock<Tour> = LazyLock::new(|| {
         let began = Instant::now();
         let mut tour = goes(&beginnings());
-        let opened = opens();
-        tour.excepted
-            .extend(opened.drawn.iter().map(|(_, at)| at.clone()));
-        tour.tally.joins(opened);
+        tour.tally.joins(opens());
         eprintln!(
             "The tour of {} states and {} presses took {:.1} s; {} could not be gone to or pressed.",
             tour.states.len(),
@@ -1362,6 +1416,10 @@ fn goes(places: &[Place]) -> Tour {
     });
     let all = jobs(places, all.collect());
     let mut led: Vec<(State, Vec<Control>)> = Vec::new();
+    // The sidebar is beside every place, and is pressed at a new chat for whoever asked for some.
+    let is_asked = |state: &State, own: &Control| {
+        !is_for_some() || places[state.place].at.is_none() || !own.stands.contains("div.side-box")
+    };
     let first = each(&all, |job| {
         looks_at(
             places,
@@ -1369,6 +1427,8 @@ fn goes(places: &[Place]) -> Tour {
             USUAL,
             |walker, look, found| {
                 let called = walker.called();
+                // What is done there first the app may remember at the next, as which tab of Customize showed.
+                walker.is_apart = !places[walker.state.place].steps.is_empty();
                 walker.judges(look, &called, None);
                 let mut controls = reached(look, &walker.names);
                 controls.extend(Control::keys(kind_of(
@@ -1378,8 +1438,8 @@ fn goes(places: &[Place]) -> Tour {
             },
         )
     });
-    for came in first {
-        led.extend(tour.takes(came, "a place"));
+    for (job, came) in all.iter().zip(first) {
+        led.extend(tour.takes(came, &called(places, &job[0].0)));
     }
     led.sort_by_key(|(state, _)| state.place);
     while !led.is_empty() {
@@ -1388,6 +1448,7 @@ fn goes(places: &[Place]) -> Tour {
         for (state, controls) in std::mem::take(&mut led) {
             let new: Vec<Control> = controls
                 .into_iter()
+                .filter(|own| is_asked(&state, own))
                 .filter(|own| {
                     known.insert(Control {
                         nth: 0,
@@ -1413,18 +1474,13 @@ fn goes(places: &[Place]) -> Tour {
         });
         tour.presses += count;
         for (job, came) in jobs.iter().zip(each(&jobs, |job| work(places, job))) {
-            led.extend(tour.takes(came, &places[job[0].0.place].name));
+            led.extend(tour.takes(came, &called(places, &job[0].0)));
         }
     }
     tour
 }
 
 impl Tour {
-    /// The places it could not go to at all.
-    pub fn unreached(&self) -> impl Iterator<Item = (&String, &String)> {
-        self.lost.iter().filter(|(place, _)| !place.contains(" > "))
-    }
-
     /// Adds what a job came to, and answers where that led.
     fn takes(&mut self, came: Result<Came, String>, place: &str) -> Vec<(State, Vec<Control>)> {
         match came {
@@ -1434,7 +1490,6 @@ impl Tour {
                     self.kinds.entry(kind).or_insert(state);
                 }
                 self.opened.extend(came.opened);
-                self.excepted.extend(came.excepted);
                 self.lost.extend(came.lost);
                 came.led
             }
@@ -1456,11 +1511,21 @@ fn looks_at<'a>(
     let mut came = Came::default();
     let mut window = None;
     for state in states {
-        match walks(places, state, room, window.take()) {
+        let mut walker = walks(places, state, room, window.take());
+        // What a small window has no room for was opened while there was, by who made it smaller since.
+        if walker.is_err() && room != USUAL {
+            walker = walks(places, state, USUAL, None).map(|mut walker| {
+                walker.stand.resizes(room);
+                walker.is_apart = true;
+                walker
+            });
+        }
+        match walker {
             Ok(mut walker) => {
                 let look = walker.stand.look();
                 judge(&mut walker, &look, &mut came);
-                window = Some(came.takes(walker));
+                let is_apart = walker.is_apart;
+                window = Some(came.takes(walker)).filter(|_| !is_apart);
             }
             Err(why) => {
                 came.lost.insert(called(places, state), why);
@@ -1470,15 +1535,30 @@ fn looks_at<'a>(
     came
 }
 
+/// The limits of accounts that were never read.
+const UNREAD: &str = "usage/limits, never read";
+
 /// Every place the app names, gone to from the page Now while the app answers what it is asked: what shows of it first is
 /// what it comes to.
 fn opens() -> Tally {
     let mut places = beginnings_of(worlds::named(&World::sample()));
     // The pictures go there by way of a new chat.
     places.retain(|place| place.name != "workflow:new");
+    places.extend(beginnings_of(vec![Place {
+        name: UNREAD.to_owned(),
+        world: World::sample().with(|held| held["accounts"]["usage"] = serde_json::json!({})),
+        at: Some("usage/limits".to_owned()),
+        steps: Vec::new(),
+        look: None,
+        slim: false,
+    }]));
     let came = each(&places, |place| {
         let mut stand = Stand::new(&place.world, Some("now"), None, USUAL);
-        stand.answers_all();
+        // An account nobody has read yet is asked as its page shows, and answers later.
+        let is_unread = place.name == UNREAD;
+        if !is_unread {
+            stand.answers_all();
+        }
         if place.at.as_deref() == Some("now") {
             stand.goes(Some("settings"));
             stand.rests();
@@ -1487,14 +1567,16 @@ fn opens() -> Tally {
         stand.goes(place.at.as_deref());
         // A quarter of a second it may stand at the place before, and as long again for what was read.
         (0..130).for_each(|_| stand.frame());
+        if is_unread {
+            stand.answers_all();
+        }
         let film = stand.film();
         let mut tally = Tally::default();
         let shown = |frame: &Drawn| {
-            frame
-                .named
-                .keys()
-                .find(|name| name.starts_with("shown "))
-                .cloned()
+            let mut named = frame.named();
+            named
+                .find(|(name, _)| name.starts_with("shown "))
+                .map(|(name, _)| name.to_owned())
         };
         let Some(last) = film.last() else {
             return tally;
@@ -1522,11 +1604,57 @@ fn opens() -> Tally {
                 Breaks {
                     alike: why.clone(),
                     what: format!("it cannot be shown: {why}"),
+                    by: 0.,
                 },
             ),
         }
     }
     tally
+}
+
+/// What came of some `ways` to look at a job's states: what could not be looked at breaks `rule`, whatever stopped it.
+fn gathered(
+    rule: Rule,
+    ways: impl Iterator<Item = String>,
+    came: Vec<Result<Came, String>>,
+) -> Tally {
+    let mut tally = Tally::default();
+    for (called, came) in ways.zip(came) {
+        let lost = match came {
+            Ok(came) => {
+                tally.joins(came.tally);
+                came.lost
+            }
+            Err(why) => BTreeMap::from([(called.clone(), why)]),
+        };
+        for (place, why) in lost {
+            let own = Breaks {
+                alike: format!("lost {}", plain(&why)),
+                what: format!("it cannot be looked at: {why}"),
+                by: 0.,
+            };
+            tally.add(rule, &place, own);
+        }
+    }
+    tally
+}
+
+/// A window that could not be looked at is a fault of the rule it was to be held to.
+#[test]
+fn one_that_fails_as_it_is_looked_at_is_told_of() {
+    let came = each(&[()], |()| -> Came { panic!("the window broke") });
+    let tally = gathered(Rule::Fits, std::iter::once("a place".to_owned()), came);
+    let faults: Vec<_> = tally.faults.values().collect();
+    assert!(
+        matches!(&faults[..], [own] if own.place == "a place" && own.what.contains("broke")),
+        "{faults:?}"
+    );
+}
+
+/// Holds a window of another size to what there has to be room for, and to what may lie on what.
+fn fits(tally: &mut Tally, place: &str, look: &Look) {
+    tally.holds(Rule::Fits, place, look, clear::cramped(look));
+    tally.holds_apart(place, look, clear::covers(look));
 }
 
 /// The states of the tour that have every kind of thing in the smallest window and in the largest, and the app's own places
@@ -1551,7 +1679,6 @@ pub fn sizes() -> &'static Tally {
         for (called, room) in rooms {
             ways.extend(states.iter().map(|job| (called, room, job)));
         }
-        let mut tally = Tally::default();
         let came = each(&ways, |(called, room, job)| {
             looks_at(
                 &places,
@@ -1559,16 +1686,13 @@ pub fn sizes() -> &'static Tally {
                 *room,
                 |walker, look, _| {
                     let place = format!("{} {called}", walker.called());
-                    walker
-                        .came
-                        .tally
-                        .holds(Rule::Fits, &place, look, clear::breaks(look));
+                    fits(&mut walker.came.tally, &place, look);
                 },
             )
         });
-        came.into_iter()
-            .filter_map(Result::ok)
-            .for_each(|own| tally.joins(own.tally));
+        let named = ways.iter();
+        let named = named.map(|(says, _, job)| format!("{} {says}", called(&places, &job[0].0)));
+        let mut tally = gathered(Rule::Fits, named, came);
         tells(|| {
             format!(
                 "The states in two sizes, after {:.1} s",
@@ -1612,30 +1736,13 @@ pub fn sizes() -> &'static Tally {
                 *room,
                 |walker, look, _| {
                     let place = format!("{}, {called}", walker.called());
-                    walker
-                        .came
-                        .tally
-                        .holds(Rule::Fits, &place, look, clear::breaks(look));
+                    fits(&mut walker.came.tally, &place, look);
                 },
             )
         });
-        for ((called, _, job), came) in ways.iter().zip(came) {
-            let place = &others[job[0].0.place].name;
-            let lost = match came {
-                Ok(came) => {
-                    tally.joins(came.tally);
-                    came.lost
-                }
-                Err(why) => BTreeMap::from([(place.clone(), why)]),
-            };
-            for (place, why) in lost {
-                let own = Breaks {
-                    alike: why.clone(),
-                    what: format!("it cannot be shown: {why}"),
-                };
-                tally.add(Rule::Fits, &format!("{place}, {called}"), own);
-            }
-        }
+        let named = ways.iter();
+        let named = named.map(|(says, _, job)| format!("{}, {says}", called(&others, &job[0].0)));
+        tally.joins(gathered(Rule::Fits, named, came));
         eprintln!("The sizes took {:.1} s.", began.elapsed().as_secs_f64());
         tally
     });
@@ -1670,24 +1777,15 @@ pub fn themes() -> &'static Tally {
                         let colors = walker
                             .stand
                             .app(|cx| crate::look::HasLook::look(cx).colors());
-                        walker.came.tally.holds(Rule::Reads, &called, &look, []);
-                        for (ratio, part, own) in readable::breaks(&look, &theme.name, &colors) {
-                            // The faintest is told of.
-                            let place = format!("{ratio:05.2} to 1, {called}");
-                            walker
-                                .came
-                                .tally
-                                .holds(Rule::Reads, &place, &look, [(part, own)]);
-                        }
+                        let faint = readable::breaks(&look, &theme.name, &colors);
+                        walker.came.tally.holds(Rule::Reads, &called, &look, faint);
                     }
                     walker.stand.takes_back(&kept);
                 },
             )
         });
-        let mut tally = Tally::default();
-        came.into_iter()
-            .filter_map(Result::ok)
-            .for_each(|own| tally.joins(own.tally));
+        let named = states.iter().map(|job| called(&places, &job[0].0));
+        let tally = gathered(Rule::Reads, named, came);
         tells(|| "The themes".into());
         eprintln!("The themes took {:.1} s.", began.elapsed().as_secs_f64());
         tally

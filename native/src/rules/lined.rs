@@ -63,6 +63,7 @@ pub fn breaks(look: &Look) -> Vec<(&Part, Breaks)> {
                     Breaks {
                         alike,
                         what: what.replace("do not are", "are not"),
+                        by: f64::from(off.max(high).as_f32()),
                     },
                 ));
             }
@@ -95,6 +96,7 @@ pub fn breaks(look: &Look) -> Vec<(&Part, Breaks)> {
                     Breaks {
                         alike: format!("column {}", kind(above)),
                         what,
+                        by: f64::from((bounds.left() - next.left()).abs().as_f32()),
                     },
                 ));
             }

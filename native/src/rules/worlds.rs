@@ -397,6 +397,11 @@ fn others(sample: &World) -> Vec<Place> {
             look: Some(json!({ "engine": "two" })),
             ..place("level", &more, None, &[])
         },
+        // Something is chosen there, so there is an original to compare it to.
+        Place {
+            look: Some(json!({ "engine": "two" })),
+            ..place("chosen", &empty, None, &[&["customize", "row"]])
+        },
         Place {
             look: Some(json!({ "foot": ["settings", "power"] })),
             ..place("shutdown", &empty, None, &[&["click", "shut-down"]])
@@ -437,6 +442,19 @@ pub fn named(world: &World) -> Vec<Place> {
         Some(Some(format!("agent:{}/{agent}", chat["id"].as_str()?)))
     };
     all.extend(chats.clone().find_map(page));
+    let made = |chat: &Value| {
+        let mut messages = chat["messages"].as_array().into_iter().flatten();
+        let made = messages.find_map(|message| {
+            let id = message["artifacts"][0]["id"].as_str()?;
+            Some(format!("made/{}/{id}", message["id"].as_str()?))
+        })?;
+        Some(Some(format!("result:{}/{made}", chat["id"].as_str()?)))
+    };
+    all.extend(chats.clone().find_map(made));
+    let screen = &world.held()["screens"]["list"][0];
+    if let (Some(on), Some(id)) = (screen["environmentId"].as_str(), screen["id"].as_str()) {
+        all.push(Some(format!("screen:{on}/{id}")));
+    }
     let flows = world.held()["answers"]["workflow_store"]["docs"].as_array();
     let flows = flows.into_iter().flatten();
     let kind = |kind: &'static str| flows.clone().find(move |flow| flow["kind"] == kind);

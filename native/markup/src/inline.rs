@@ -62,8 +62,12 @@ impl Known {
         {
             crate::rules::lies(self.part, bounds, computed, window);
             crate::rules::flows(self.part);
+            crate::rules::paints(self.part);
+            // What is on its line stands beside it there, and is known to be in it by where it lies.
             let (path, may) = &self.may;
-            crate::rules::paints(self.part, *path, None, may, bounds, window);
+            if !may.is_empty() && crate::rules::begins("", *path, false, may, bounds, window) {
+                crate::rules::ends(bounds, window);
+            }
         }
     }
 }

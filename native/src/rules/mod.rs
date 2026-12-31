@@ -8,7 +8,8 @@
 //!
 //! All of it takes five minutes or more on 16 threads, which `RULES_THREADS` changes, and up to twenty while other chats
 //! build. For the screen you work on set `RULES_AT` to the names of places, or to the beginnings of some:
-//! `RULES_AT=settings,now` goes to those alone, within one or two minutes. `RULES_TOLD=1` tells what each fault is known
+//! `RULES_AT=settings,now` goes to those alone and to what opens from them, within a minute or two. The sidebar is
+//! pressed with `RULES_AT="new chat"`. `RULES_TOLD=1` tells what each fault is known
 //! by, and those that are known, too.
 //!
 //! **A test failed.** Each fault says its rule, the place, the part and by how much. Mend it. Where it has to be so, write
@@ -19,11 +20,17 @@
 //! el("div.start").key("welcome").may_move("It rises into its place, as in 1.x")
 //! ```
 //!
-//! It holds for all that is in the element, and only where the rule would fail without it: one that is needed no more
-//! fails as well, and goes. `node scripts/native-exceptions.mjs` lists them all, and with `--since origin/2.0` those a
-//! branch brings. What a test leaves out for its own sake, as a clock that runs, is none: it stands in the test with
-//! why. Nor is a fault one that nobody has mended yet: `known.rs` has those that wait for the owner's word, and one that
-//! is mended goes from there.
+//! It holds for the element and all that is in it, wherever that lies, and for its own rule alone. Two are narrower:
+//! `may_stand_out` is about where the element itself stands among those beside it, and `may_cover` counts for all its own
+//! element lies on, and for what is in that only within the box around. Each has to be needed: one without which the rule would
+//! hold as well fails, and so does one on something nobody comes to. `node scripts/native-exceptions.mjs` lists them
+//! all, and with `--since origin/2.0` those a branch brings. What a test leaves out for its own sake, as a clock that
+//! runs, is none: it stands in the test with why. Nor is a fault one that nobody has mended yet: `known.rs` has those
+//! that wait for the owner's word, each with its place, its parts and how bad it is, and one that is mended goes from
+//! there.
+//!
+//! **A test never passes on something it did not look at.** What could not be gone to or pressed stands in `lost.rs` with
+//! why, and one more fails.
 //!
 //! **What holds which rule:**
 //!
@@ -47,6 +54,7 @@ mod clear;
 mod films;
 mod known;
 mod lined;
+mod lost;
 mod named;
 mod reached;
 mod readable;
@@ -66,8 +74,9 @@ mod scenes {
     pub mod world;
 }
 
-use agent_studio_markup::rules::{May, Part, Rule};
-use known::{KNOWN, Known};
+use agent_studio_markup::rules::{Part, Rule};
+use films::Moved;
+use known::KNOWN;
 use seen::{Drawn, Look};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -79,6 +88,8 @@ pub struct Breaks {
     /// The same for the same fault elsewhere, so that it is told of once.
     pub alike: String,
     pub what: String,
+    /// How bad it is: how far something went or how much of it is covered, in pixels, or how little a text stands out.
+    pub by: f64,
 }
 
 /// A fault as it is told of: where it was seen first, and at how many places.
@@ -87,12 +98,33 @@ pub struct Fault {
     pub place: String,
     pub what: String,
     pub times: usize,
+    /// What it is in there, from the inside out.
+    pub within: Vec<String>,
+    /// How bad it is at the worst of them.
+    pub by: f64,
+}
+
+impl Fault {
+    /// Takes in `other` of the same kind: it is told of where it is worst, and of those that are as bad at the first.
+    fn joins(&mut self, rule: Rule, other: Self) {
+        self.times += other.times;
+        let worse = match rule {
+            Rule::Reads => other.by < self.by,
+            _ => other.by > self.by,
+        };
+        if worse || other.by == self.by && other.place < self.place {
+            let times = self.times;
+            *self = Self { times, ..other };
+        }
+    }
 }
 
 /// What the rules came to over some places.
 #[derive(Clone, Default)]
 pub struct Tally {
     pub faults: BTreeMap<(Rule, String), Fault>,
+    /// Those that `known.rs` has, by their place there.
+    pub known: BTreeMap<usize, Fault>,
     /// The exceptions that were seen, and those that were needed, by where they are written.
     pub drawn: BTreeSet<(Rule, String)>,
     pub needed: BTreeSet<(Rule, String)>,
@@ -100,36 +132,50 @@ pub struct Tally {
     pub held: BTreeMap<Rule, usize>,
 }
 
-/// The rules whose exceptions count for `rule` too.
-fn beside(rule: Rule) -> Vec<Rule> {
-    match rule {
-        // What moves as a place opens may be written as either.
-        Rule::Whole => seen::OPENS.to_vec(),
-        // What may lie on something may do so in a window of any size.
-        Rule::Fits => vec![Rule::Fits, Rule::Clear],
-        rule => vec![rule],
-    }
-}
-
-/// Where an exception is written, as every part of these tests names it.
-fn written(may: &May) -> String {
-    format!("{}:{}", may.file.replace('\\', "/"), may.line)
-}
-
 impl Tally {
-    pub fn add(&mut self, rule: Rule, place: &str, own: Breaks) {
-        let fault = self
-            .faults
-            .entry((rule, own.alike))
-            .or_insert_with(|| Fault {
-                place: place.to_owned(),
-                what: own.what.clone(),
-                times: 0,
-            });
-        if *place < *fault.place {
-            (fault.place, fault.what) = (place.to_owned(), own.what);
+    /// Something breaks `rule` at `place`, where it is `within` these, from the inside out, and is an exception where
+    /// `may` is written. Each is held against that and against what is known by itself.
+    fn finds(
+        &mut self,
+        rule: Rule,
+        place: &str,
+        own: Breaks,
+        may: Option<String>,
+        within: Vec<String>,
+    ) {
+        if let Some(may) = may {
+            self.needed.insert((rule, may));
+            return;
         }
-        fault.times += 1;
+        let known = KNOWN
+            .iter()
+            .position(|known| known.is(rule, place, &within, &own));
+        let alike = own.alike;
+        let fault = Fault {
+            place: place.to_owned(),
+            what: own.what,
+            times: 1,
+            within,
+            by: own.by,
+        };
+        match known {
+            Some(at) => joins(self.known.entry(at), rule, fault),
+            None => joins(self.faults.entry((rule, alike)), rule, fault),
+        }
+    }
+
+    pub fn add(&mut self, rule: Rule, place: &str, own: Breaks) {
+        self.finds(rule, place, own, None, Vec::new());
+    }
+
+    /// Notes that `look` is held to `rule`, and which exceptions to that it has.
+    fn counts(&mut self, rule: Rule, look: &Look) {
+        *self.held.entry(rule).or_default() += 1;
+        for part in &look.parts {
+            for own in part.may.iter().filter(|own| own.rule == rule) {
+                self.drawn.insert((rule, own.at()));
+            }
+        }
     }
 
     /// Holds `look` to `rule`, which `breaks` finds the parts that break it by.
@@ -140,84 +186,75 @@ impl Tally {
         look: &'a Look,
         breaks: impl IntoIterator<Item = (&'a Part, Breaks)>,
     ) {
-        *self.held.entry(rule).or_default() += 1;
-        for part in &look.parts {
-            for own in part.may.iter().filter(|own| own.rule == rule) {
-                self.drawn.insert((rule, written(own)));
-            }
-        }
+        self.counts(rule, look);
         for (part, own) in breaks {
-            let may = beside(rule)
-                .into_iter()
-                .find_map(|rule| look.excepted(rule, part));
-            match may {
-                Some(may) => {
-                    self.needed.insert((may.rule, written(&may)));
-                }
-                None => self.add(rule, place, own),
-            }
+            let may = match rule {
+                // How it stands among those beside it is about itself, and what is in it stands as it should.
+                Rule::Lined => part.may.iter().find(|own| own.rule == rule).copied(),
+                rule => look.excepted(rule, part),
+            };
+            let may = may.map(|may| may.at());
+            self.finds(rule, place, own, may, look.within(part));
         }
     }
 
-    /// The same of what a film shows, where a part is known by its box alone in the frame `of` it.
+    /// The same of what lies on something else. An exception counts for all its own element lies on, and for what is in that
+    /// element only in the box it is in.
+    pub fn holds_apart<'a>(
+        &mut self,
+        place: &str,
+        look: &'a Look,
+        covers: impl IntoIterator<Item = clear::Covers<'a>>,
+    ) {
+        self.counts(Rule::Clear, look);
+        for own in covers {
+            let own_may = own.over.may.iter().find(|may| may.rule == Rule::Clear);
+            let both = [Some(own.over), own.under];
+            let all = both
+                .into_iter()
+                .flatten()
+                .flat_map(|part| look.stands(part));
+            let mut may = all.filter_map(|part| {
+                let may = part.may.iter().find(|own| own.rule == Rule::Clear)?;
+                let around = part.around?;
+                let holds = |own: Option<&Part>| {
+                    own.is_none_or(|own| look.stands(own).any(|own| own.path == around))
+                };
+                (holds(Some(own.over)) && holds(own.under)).then(|| may.at())
+            });
+            let may = own_may.map(|may| may.at()).or_else(|| may.next());
+            self.finds(Rule::Clear, place, own.breaks, may, look.within(own.over));
+        }
+    }
+
+    /// The same of what a film shows, between two `frames` of it.
     pub fn holds_frames(
         &mut self,
         rule: Rule,
         place: &str,
         frames: [&Drawn; 2],
-        breaks: Vec<(gpui_kit::Bounds<gpui_kit::Pixels>, Breaks)>,
+        moved: Vec<Moved>,
     ) {
         *self.held.entry(rule).or_default() += 1;
-        let rules = beside(rule);
-        for own in frames.iter().flat_map(|frame| &frame.excepts) {
-            if rules.contains(&own.rule) {
-                self.drawn.insert((own.rule, own.at.clone()));
-            }
+        for frame in frames {
+            let may = frame.things.iter().flat_map(|own| &own.may);
+            self.drawn
+                .extend(may.filter(|(own, _)| *own == rule).cloned());
         }
-        let mut left: Vec<(f32, Breaks)> = Vec::new();
-        for (bounds, own) in breaks {
-            let may = frames
-                .iter()
-                .find_map(|frame| frame.excepted(&rules, &bounds));
-            match may {
-                Some(may) => {
-                    self.needed.insert((may.rule, may.at.clone()));
-                }
-                None => {
-                    let size = bounds.size;
-                    left.push((size.width.as_f32() * size.height.as_f32(), own));
-                }
-            }
-        }
-        // What one thing moves is one fault, known by the largest of it.
-        left.sort_by(|one, other| other.0.total_cmp(&one.0));
-        let mut left = left.into_iter().map(|(_, own)| own);
-        if let Some(mut first) = left.next() {
-            let count = left.len();
-            for own in left.take(2) {
-                let _ = write!(first.what, "; {}", own.what);
-            }
-            if count > 2 {
-                let _ = write!(first.what, "; and {} more", count - 2);
-            }
-            self.add(rule, place, first);
+        for own in moved {
+            let may = own.may.iter().find(|(own, _)| *own == rule);
+            let may = may.map(|(_, at)| at.clone());
+            self.finds(rule, place, own.breaks, may, own.within);
         }
     }
 
     pub fn joins(&mut self, other: Self) {
         for (of, own) in other.faults {
-            match self.faults.entry(of) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(own);
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    let known = entry.get_mut();
-                    known.times += own.times;
-                    if own.place < known.place {
-                        (known.place, known.what) = (own.place, own.what);
-                    }
-                }
-            }
+            let rule = of.0;
+            joins(self.faults.entry(of), rule, own);
+        }
+        for (at, own) in other.known {
+            joins(self.known.entry(at), KNOWN[at].rule, own);
         }
         self.drawn.extend(other.drawn);
         self.needed.extend(other.needed);
@@ -226,44 +263,62 @@ impl Tally {
         }
     }
 
-    /// The faults of `rule`, as the one who made them reads it.
+    /// The faults of `rule`, as the one who made them reads it: those of one place together, the worst of them first.
     fn told(&self, rule: Rule) -> Option<String> {
-        let is_known = |alike: &str, fault: &Fault| {
-            let ratio: f64 = fault
-                .place
-                .split(' ')
-                .next()
-                .and_then(|own| own.parse().ok())
-                .unwrap_or(f64::MAX);
-            let mut known = KNOWN.iter().filter(|own| own.rule == rule);
-            known.any(|own| alike.starts_with(own.alike) && ratio >= own.least)
-        };
+        let own = self.faults.iter().filter(|((of, _), _)| *of == rule);
+        let mut places: BTreeMap<&str, Vec<(&str, &Fault)>> = BTreeMap::new();
+        for ((_, alike), fault) in own {
+            places.entry(&fault.place).or_default().push((alike, fault));
+        }
         let tells = std::env::var_os("RULES_TOLD").is_some();
-        let own = self
-            .faults
-            .iter()
-            .filter(|((of, alike), fault)| *of == rule && (tells || !is_known(alike, fault)));
-        let own: Vec<(&str, &Fault)> = own.map(|((_, alike), fault)| (&**alike, fault)).collect();
-        if own.is_empty() {
+        let known = self.known.iter().filter(|(at, _)| KNOWN[**at].rule == rule);
+        for (
+            at,
+            Fault {
+                place,
+                what,
+                times,
+                by,
+                ..
+            },
+        ) in known.filter(|_| tells)
+        {
+            let why = KNOWN[*at].what;
+            eprintln!(
+                "known {at}, {times} times, at the worst {by:.2} at {place}: {what}\n  {why}"
+            );
+        }
+        if places.is_empty() {
             return None;
         }
-        let mut told = format!(
-            "\"{}\" does not hold, in {} ways:\n",
-            rule.name(),
-            own.len()
-        );
-        for (alike, Fault { place, what, times }) in &own {
-            let more = match times {
-                1 => String::new(),
-                times => format!(" (and at {} more)", times - 1),
-            };
-            let _ = writeln!(told, "  at {place}{more}: {what}");
-            if tells {
-                let _ = writeln!(told, "    known as {alike:?}");
-                let mut known = KNOWN.iter().filter(|own| own.rule == rule);
-                if let Some(own) = known.find(|own| alike.starts_with(own.alike)) {
-                    let _ = writeln!(told, "    waits: {}", own.what);
+        let count: usize = places.values().map(Vec::len).sum();
+        let mut told = format!("\"{}\" does not hold, in {count} ways:\n", rule.name());
+        for (place, mut all) in places {
+            all.sort_by(|(_, one), (_, other)| match rule {
+                Rule::Reads => one.by.total_cmp(&other.by),
+                _ => other.by.total_cmp(&one.by),
+            });
+            // What one thing moves is told of together.
+            let shown = if tells { all.len() } else { 4 };
+            let _ = writeln!(told, "  at {place}:");
+            for (alike, fault) in all.iter().take(shown) {
+                let more = match fault.times {
+                    1 => String::new(),
+                    times => format!(" (and at {} more)", times - 1),
+                };
+                let _ = writeln!(told, "    {}{more}", fault.what);
+                if tells {
+                    let within = fault.within.iter().take(6).cloned().collect::<Vec<_>>();
+                    let _ = writeln!(
+                        told,
+                        "      known as {alike:?}, by {:.2}, within {}",
+                        fault.by,
+                        within.join(" < ")
+                    );
                 }
+            }
+            if all.len() > shown {
+                let _ = writeln!(told, "    and {} more there", all.len() - shown);
             }
         }
         let may = rule.may();
@@ -275,15 +330,9 @@ impl Tally {
         Some(told)
     }
 
-    /// Fails where something breaks `rule`.
+    /// Fails where something breaks `rule`, and where an exception to it or something that is known is needed no more.
     #[track_caller]
     fn keeps(&self, rule: Rule) {
-        self.keeps_with(rule, BTreeSet::new);
-    }
-
-    /// The same, where some of its exceptions are `needed` elsewhere.
-    #[track_caller]
-    fn keeps_with(&self, rule: Rule, needed: impl FnOnce() -> BTreeSet<(Rule, String)>) {
         if let Some(told) = self.told(rule) {
             panic!("{told}");
         }
@@ -295,27 +344,18 @@ impl Tally {
         if std::env::var_os("RULES_AT").is_some() {
             return;
         }
-        let is_seen = |own: &&Known| {
-            self.faults
-                .keys()
-                .any(|(of, alike)| *of == rule && alike.starts_with(own.alike))
-        };
-        let mended = KNOWN.iter().filter(|own| own.rule == rule && !is_seen(own));
-        let mended: Vec<&str> = mended.map(|own| own.alike).collect();
+        let mended = KNOWN.iter().enumerate();
+        let mended = mended.filter(|(at, own)| own.rule == rule && !self.known.contains_key(at));
+        let mended: Vec<String> = mended
+            .map(|(_, own)| format!("{} at {:?} in {:?}", own.alike, own.at, own.within))
+            .collect();
         assert!(
             mended.is_empty(),
             "Nobody sees these faults any more. Take them out of rules/known.rs: {mended:?}"
         );
-        let unneeded = self
-            .drawn
-            .difference(&self.needed)
-            .filter(|(of, _)| *of == rule);
-        let mut unneeded: Vec<&(Rule, String)> = unneeded.collect();
-        if !unneeded.is_empty() {
-            let needed = needed();
-            unneeded.retain(|own| !needed.contains(own));
-        }
-        let unneeded: Vec<&str> = unneeded.into_iter().map(|(_, at)| &**at).collect();
+        let unneeded = self.drawn.difference(&self.needed);
+        let unneeded = unneeded.filter(|(of, _)| *of == rule);
+        let unneeded: Vec<&str> = unneeded.map(|(_, at)| &**at).collect();
         assert!(
             unneeded.is_empty(),
             "\"{}\" holds without these exceptions, which can go: {unneeded:?}",
@@ -324,20 +364,40 @@ impl Tally {
     }
 }
 
+fn joins<K: Ord>(entry: std::collections::btree_map::Entry<K, Fault>, rule: Rule, own: Fault) {
+    match entry {
+        std::collections::btree_map::Entry::Vacant(entry) => _ = entry.insert(own),
+        std::collections::btree_map::Entry::Occupied(mut entry) => {
+            entry.get_mut().joins(rule, own);
+        }
+    }
+}
+
+/// All that the tests came to of `rule`: some of it is held to in windows of other sizes as well.
+fn of(rule: Rule) -> Tally {
+    let mut tally = match rule {
+        Rule::Fits => tour::sizes().clone(),
+        Rule::Reads => tour::themes().clone(),
+        Rule::Stays => stays::tally().clone(),
+        _ => tour::whole().tally.clone(),
+    };
+    if rule == Rule::Clear {
+        tally.joins(tour::sizes().clone());
+    }
+    tally
+}
+
+/// What could not be gone to or pressed was looked at by no rule.
+#[test]
+fn everything_the_tour_finds_is_gone_to_and_pressed() {
+    let told = lost::told(&tour::whole().lost);
+    assert!(told.is_empty(), "{told}");
+}
+
 /// A dialog, a menu or a thing in the side panel nothing of the tour opens would be held to no rule.
 #[test]
 fn everything_the_app_opens_is_reached() {
-    let tour = tour::whole();
-    let unreached: Vec<String> = tour
-        .unreached()
-        .map(|(place, why)| format!("  {place}: {why}"))
-        .collect();
-    assert!(
-        unreached.is_empty(),
-        "The tour does not come to these places:\n{}",
-        unreached.join("\n")
-    );
-    let opened = &tour.opened;
+    let opened = &tour::whole().opened;
     let missed = reached::named()
         .into_iter()
         .filter(|(own, _)| !opened.contains(own));
@@ -352,82 +412,77 @@ fn everything_the_app_opens_is_reached() {
     );
 }
 
-/// An exception on something nobody comes to is held to nothing, so nobody would know when it is needed no more.
+/// An exception on something nobody comes to is held to nothing, and one without which its rule holds is none: nobody
+/// would know when it goes.
 #[test]
-fn every_exception_is_come_to() {
-    // Shows while an account is read for the first time, which `../shell_tests/swaps.rs` comes to.
-    const ELSEWHERE: &str = "src/usage/page/limits.rs:";
+fn every_exception_is_needed() {
     if std::env::var_os("RULES_AT").is_some() {
         return;
     }
-    let mut seen = tour::whole().excepted.clone();
-    // Some come in a small window alone, or with news.
-    seen.extend(
-        tour::sizes()
-            .drawn
-            .iter()
-            .chain(&stays::tally().drawn)
-            .map(|(_, at)| at.clone()),
-    );
-    let unseen = reached::exceptions()
-        .into_iter()
-        .filter(|own| !seen.contains(own) && !own.starts_with(ELSEWHERE));
-    let unseen: Vec<String> = unseen.collect();
+    let mut needed: BTreeSet<(Rule, String)> = BTreeSet::new();
+    let measured = |rule: &Rule| *rule == Rule::Pace;
+    for rule in Rule::ALL.iter().filter(|rule| !measured(rule)) {
+        needed.extend(of(*rule).needed);
+    }
+    let written = reached::exceptions();
+    let missed: Vec<String> = written
+        .difference(&needed)
+        .map(|(rule, at)| format!("  {at}, to \"{}\"", rule.name()))
+        .collect();
     assert!(
-        unseen.is_empty(),
-        "The tour comes to no element that has these exceptions: {unseen:?}"
+        missed.is_empty(),
+        "Nothing these tests come to needs these exceptions. One that has to stay needs its place in the tour \
+         (rules/worlds.rs):\n{}",
+        missed.join("\n")
     );
 }
 
 #[test]
 fn nothing_covers_or_spills() {
-    // Some lie on others in a small window alone.
-    tour::whole()
-        .tally
-        .keeps_with(Rule::Clear, || tour::sizes().needed.clone());
+    of(Rule::Clear).keeps(Rule::Clear);
 }
 
 #[test]
 fn everything_fits_every_size_and_number() {
-    tour::sizes().keeps(Rule::Fits);
+    of(Rule::Fits).keeps(Rule::Fits);
 }
 
 #[test]
 fn icons_explain_themselves() {
-    tour::whole().tally.keeps(Rule::Named);
+    of(Rule::Named).keeps(Rule::Named);
 }
 
 #[test]
 fn text_is_easy_to_read_in_every_theme() {
-    tour::themes().keeps(Rule::Reads);
+    of(Rule::Reads).keeps(Rule::Reads);
 }
 
 #[test]
 fn what_stands_side_by_side_is_lined_up() {
-    tour::whole().tally.keeps(Rule::Lined);
+    of(Rule::Lined).keeps(Rule::Lined);
 }
 
 #[test]
 fn there_is_always_a_way_out() {
-    tour::whole().tally.keeps(Rule::Closes);
+    of(Rule::Closes).keeps(Rule::Closes);
 }
 
 #[test]
 fn every_press_answers_at_once() {
-    tour::whole().tally.keeps(Rule::Answers);
+    of(Rule::Answers).keeps(Rule::Answers);
 }
 
 #[test]
 fn a_place_opens_whole() {
-    tour::whole().tally.keeps(Rule::Whole);
+    of(Rule::Whole).keeps(Rule::Whole);
 }
 
 #[test]
 fn a_place_is_found_as_it_was_left() {
-    tour::whole().tally.keeps(Rule::Found);
+    of(Rule::Found).keeps(Rule::Found);
 }
 
 #[test]
 fn everything_else_stays_where_it_is() {
-    stays::tally().keeps(Rule::Stays);
+    of(Rule::Stays).keeps(Rule::Stays);
 }

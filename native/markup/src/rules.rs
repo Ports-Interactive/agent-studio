@@ -5,7 +5,7 @@
 //! el("div.start").key("welcome").may_move("It rises into its place, as in 1.x")
 //! ```
 //!
-//! It holds for all that is in the element too. The app itself knows nothing of them: only a build with the feature
+//! It holds for all that is in the element too, and for its own rule alone. The app itself knows nothing of them: only a build with the feature
 //! `rules`, which the tests have, keeps what is written here. The tests that hold the rules are in
 //! `native/src/rules`, and `node scripts/native-exceptions.mjs` lists every exception.
 #[cfg(feature = "rules")]
@@ -119,6 +119,8 @@ mod kept {
         pub role: Option<Role>,
         /// It answers a press, by the pointer alone or by the keyboard too.
         pub presses: bool,
+        /// It does something as it is pressed, rather than only take the keyboard.
+        pub does: bool,
         pub points: bool,
         pub disabled: bool,
         /// It says that it is chosen or on.
@@ -148,6 +150,10 @@ mod kept {
     impl El {
         #[track_caller]
         pub(super) fn excepts(mut self, rule: Rule, why: &'static str) -> Self {
+            assert!(
+                !why.trim().is_empty(),
+                "an exception says why it has to be so"
+            );
             let place = Location::caller();
             let (file, line) = (place.file(), place.line());
             self.may.push(May {
@@ -211,14 +217,92 @@ mod kept {
         all
     }
 
-    /// Has each frame note where everything with a key lies, for `Window::debug_bounds`: what of a frame was kept as
-    /// it was drawn before has its names there too.
+    /// Has each frame note the elements with a key, a drawing or an exception among the texts it drew
+    /// (`Window::drawn_texts`): one begins, then comes all that is in it, and it ends (`Mark`). What of a frame was kept
+    /// as it was drawn before has its elements there too, in their place among the others.
     pub fn name_parts(on: bool) {
         NAMES.set(on);
     }
 
-    /// The name an exception has in a frame, where that is noted.
-    pub const MAY: &str = "may ";
+    const BEGINS: char = '\u{e0f0}';
+    const ENDS: char = '\u{e0f1}';
+    const FIELD: char = '\u{e0f2}';
+
+    /// An element as a frame notes it.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Marked {
+        /// The same for the same element with every frame.
+        pub path: u64,
+        /// What it is known by: its key, or where a drawing is kept, which every one of its kind has.
+        pub key: Option<String>,
+        pub draws: bool,
+        /// The rules it is an exception to, and where that is written.
+        pub may: Vec<(Rule, String)>,
+    }
+
+    /// What `name_parts` puts among the texts of a frame.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Mark {
+        Begins(Marked),
+        Ends,
+    }
+
+    impl Mark {
+        /// What `text` notes, or none where it is text.
+        pub fn read(text: &str) -> Option<Self> {
+            if text.starts_with(ENDS) {
+                return Some(Self::Ends);
+            }
+            let mut fields = text.strip_prefix(BEGINS)?.split(FIELD);
+            let path = fields.next()?.parse().ok()?;
+            let draws = fields.next()? == "draws";
+            let key = Some(fields.next()?).filter(|key| !key.is_empty());
+            let may = fields.filter_map(|own| {
+                let (rule, at) = own.split_once(' ')?;
+                let rule = Rule::ALL.iter().find(|own| format!("{own:?}") == rule)?;
+                Some((*rule, at.to_owned()))
+            });
+            Some(Self::Begins(Marked {
+                path,
+                draws,
+                key: key.map(str::to_owned),
+                may: may.collect(),
+            }))
+        }
+    }
+
+    impl May {
+        /// Where it is written, as every part of these tests names it.
+        pub fn at(&self) -> String {
+            format!("{}:{}", self.file.replace('\\', "/"), self.line)
+        }
+    }
+
+    /// Notes that something known by `key` begins, where that is asked. What is painted until `ends` is in it.
+    pub fn begins(
+        key: &str,
+        path: u64,
+        draws: bool,
+        may: &[May],
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+    ) -> bool {
+        if !NAMES.get() || PICTURES.get() {
+            return false;
+        }
+        let draws = if draws { "draws" } else { "" };
+        let mut mark = format!("{BEGINS}{path}{FIELD}{draws}{FIELD}{key}");
+        for own in may {
+            mark += &format!("{FIELD}{:?} {}", own.rule, own.at());
+        }
+        window.note_drawn_text(mark, bounds);
+        true
+    }
+
+    /// Notes that what began last ends, at the bounds it began with.
+    pub fn ends(bounds: Bounds<Pixels>, window: &mut Window) {
+        window.note_drawn_text(ENDS, bounds);
+    }
 
     /// The beginning of the name a picture of the window has in a frame.
     pub const PICTURED: &str = "pictured ";
@@ -245,16 +329,8 @@ mod kept {
         }
     }
 
-    /// Notes that the part of this number is painted now, and its exceptions and its key, where that is asked, in the
-    /// frame.
-    pub(crate) fn paints(
-        number: Option<u32>,
-        path: u64,
-        key: Option<&ElementId>,
-        may: &[May],
-        bounds: Bounds<Pixels>,
-        window: &mut Window,
-    ) {
+    /// Notes that the part of this number is painted now.
+    pub(crate) fn paints(number: Option<u32>) {
         WATCHED.with_borrow_mut(|watched| {
             let own = watched.as_mut()?.get_mut(number? as usize)?;
             let at = PAINTED.get();
@@ -262,15 +338,5 @@ mod kept {
             own.painted = Some(at);
             Some(())
         });
-        for own in may {
-            let May {
-                rule, file, line, ..
-            } = own;
-            let name = format!("{MAY}{rule:?} {file}:{line} {path}");
-            window.record_debug_bounds(name, bounds);
-        }
-        if let Some(key) = key.filter(|_| NAMES.get()) {
-            window.record_debug_bounds(format!("{key} {path}"), bounds);
-        }
     }
 }

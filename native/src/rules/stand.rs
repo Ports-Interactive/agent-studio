@@ -10,7 +10,7 @@ use crate::{
     screens,
     shell::Shell,
     text,
-    ui::{self, LIES_OVER, Measures},
+    ui::{self, Measures},
     web::{self, Browser, Live, Opening},
     wheel,
 };
@@ -31,7 +31,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -228,6 +228,7 @@ fn answers(staged: &Staged, world: &World, changed: Arc<AtomicBool>) {
     for told in [
         "desktop_notification",
         "answer_question",
+        "take_back_told",
         "steer_run",
         "stop_background_work",
         "remove_comparison_worktrees",
@@ -322,6 +323,8 @@ pub struct Stand {
     last: Rc<Drawn>,
     /// The elements of the last pass that was watched.
     parts: Rc<RefCell<Vec<Part>>>,
+    /// How often something was opened outside of the window: a page in the browser, a file or its folder.
+    outside: Arc<AtomicUsize>,
 }
 
 impl Drop for Stand {
@@ -348,6 +351,8 @@ impl Stand {
         format::set_locale("en-US");
         wheel::forget_movement();
         name_parts(true);
+        let outside = Arc::new(AtomicUsize::new(0));
+        let goes_out = outside.clone();
         let staged = app.update(|cx| {
             let kept = look.map(|look| {
                 let kept = serde_json::json!({ "version": 1, "look": look });
@@ -359,7 +364,10 @@ impl Stand {
             cx.set_global(Measures::default());
             web::init_with(Rc::new(NoPages), cx);
             // A press on a link opens nothing on the computer these run on.
-            cx.set_global(text::links::Opener(Rc::new(|_| Ok(()))));
+            cx.set_global(text::links::Opener(Rc::new(move |_| {
+                goes_out.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            })));
             let staged = super::scenes::world::stage(world.workspace(), world.now, cx);
             staged.answers_for_others();
             screens::begin(cx);
@@ -413,6 +421,7 @@ impl Stand {
             film,
             last: Rc::default(),
             parts,
+            outside,
         };
         stand.cx.simulate_scale_factor_change(SCALE);
         stand.cx.simulate_accessibility_activation();
@@ -531,23 +540,67 @@ impl Stand {
         })
     }
 
+    /// Its user makes it this large, with what they looked at in sight again: a small window has the side panel over the
+    /// page, once it is asked for.
+    pub fn resizes(&mut self, room: [f32; 2]) {
+        let had_panel = self.shows().keyed("panel").is_some();
+        let [wide, high] = room.map(px);
+        self.cx.simulate_resize(gpui_kit::size(wide, high));
+        self.rests();
+        if had_panel && self.shows().keyed("panel").is_none() {
+            self.app(|cx| {
+                let frame = cx.model().frame.clone();
+                frame.update(cx, |frame, cx| {
+                    frame.sheet = true;
+                    cx.notify();
+                });
+            });
+            self.rests();
+        }
+    }
+
+    /// Nothing of the window has the keyboard any more.
+    pub fn blurs(&mut self) {
+        self.cx.update(|window, cx| window.blur(cx));
+        self.rests();
+    }
+
     pub fn points(&mut self, at: Point<Pixels>) {
         self.cx.simulate_mouse_move(at, None, Modifiers::default());
     }
 
     pub fn presses(&mut self, at: Point<Pixels>, button: MouseButton) {
+        self.holds(at, button);
+        self.lets_go(at, button);
+    }
+
+    /// Presses `button` at `at` and keeps it down.
+    pub fn holds(&mut self, position: Point<Pixels>, button: MouseButton) {
         self.cx.simulate_event(MouseDownEvent {
-            position: at,
+            position,
             button,
             click_count: 1,
             ..MouseDownEvent::default()
         });
+    }
+
+    pub fn drags(&mut self, to: Point<Pixels>, button: MouseButton) {
+        self.cx
+            .simulate_mouse_move(to, Some(button), Modifiers::default());
+    }
+
+    pub fn lets_go(&mut self, position: Point<Pixels>, button: MouseButton) {
         self.cx.simulate_event(MouseUpEvent {
-            position: at,
+            position,
             button,
             click_count: 1,
             ..MouseUpEvent::default()
         });
+    }
+
+    /// How often something was opened outside of the window so far.
+    pub fn went_out(&self) -> usize {
+        self.outside.load(Ordering::Relaxed)
     }
 
     /// Turns the wheel at `at` by so many notches, down for more than none.
@@ -696,12 +749,7 @@ impl Stand {
     /// What is open over the window's page, the topmost last: what lies there by `Nav`, and what of the frame does.
     pub fn open(&mut self) -> Vec<String> {
         let shown = self.shows();
-        let shows = |key: &str| {
-            shown
-                .named
-                .keys()
-                .any(|name| name.split(' ').next() == Some(key))
-        };
+        let shows = |key: &str| shown.keyed(key).is_some();
         let (finds, offers) = (shows("find-close"), shows("offers"));
         self.cx.update(|window, cx| {
             let model = cx.model();
@@ -714,8 +762,7 @@ impl Stand {
             open.extend(frame.drawer.then(|| "drawer".to_owned()));
             open.extend(frame.edit.is_some().then(|| "customize".to_owned()));
             open.extend(model.nav.read(cx).over().map(|(id, _)| id.to_string()));
-            let menus = shown.named.keys();
-            open.extend(menus.filter_map(|name| name.strip_prefix(LIES_OVER).map(str::to_owned)));
+            open.extend(shown.menus.iter().cloned());
             open
         })
     }

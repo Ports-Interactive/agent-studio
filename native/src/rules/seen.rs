@@ -1,25 +1,39 @@
-//! What a window shows: each frame as it was drawn, by what in it has a name, its texts and its marks, and how it
-//! stands now, element by element, with every letter on what lies behind it.
+//! What a window shows: each frame as it was drawn, by its elements that have a name, its drawings and its texts, each in
+//! what it is in; and how it stands now, element by element, with every letter on what lies behind it.
 use super::clear::is_box;
 use crate::ui::{LIES_OVER, SCROLLS};
-use agent_studio_markup::rules::{MAY, May, PICTURED, Part, Rule};
+use agent_studio_markup::rules::{Mark, May, PICTURED, Part, Rule};
 use gpui_kit::{
     Bounds, Hsla, Pixels, Point, Rgba, ScaledPixels, Size, SpriteAnimationId, Window, point, px,
     size,
 };
 use rustc_hash::FxHasher;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     hash::{Hash, Hasher},
 };
 
-/// Where an exception stands in a frame.
+/// What a thing in a frame is.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Excepts {
-    pub rule: Rule,
-    /// The file it is written in, and its line.
-    pub at: String,
-    pub bounds: Bounds<Pixels>,
+pub enum What {
+    /// An element, by its key. One that has only an exception has none.
+    Part(String),
+    /// An icon or another drawing, by which one it is.
+    Drawing(String),
+    Text(String),
+}
+
+/// Something in a frame.
+#[derive(Clone, Debug)]
+pub struct Thing {
+    pub what: What,
+    /// The same for the same element with every frame, and none for a text.
+    pub path: u64,
+    pub at: Bounds<Pixels>,
+    /// The one it stands in, by its place among them all.
+    pub around: Option<usize>,
+    /// The rules it is an exception to, and where that is written.
+    pub may: Vec<(Rule, String)>,
 }
 
 /// A frame as it was drawn once.
@@ -27,12 +41,10 @@ pub struct Excepts {
 pub struct Drawn {
     /// How often it was drawn for the same frame of the display by then: only the last of these shows.
     pub pass: usize,
-    /// Where everything with a name lies, that of a key with a number that is the element's alone.
-    pub named: BTreeMap<String, Bounds<Pixels>>,
-    pub excepts: Vec<Excepts>,
-    pub texts: Vec<(String, Bounds<Pixels>)>,
-    /// Icons, by the number of the drawing and where it lies.
-    pub icons: Vec<(String, Bounds<Pixels>)>,
+    /// All of it that is in sight, each right after what it is in and what stands before it there.
+    pub things: Vec<Thing>,
+    /// What lies over the window and is of no sheet, by its name.
+    pub menus: Vec<String>,
     /// The same for two frames that look alike, but for what goes on by itself or shows for the pointer's sake.
     pub alike: u64,
     /// Where something shows for the pointer's sake.
@@ -97,50 +109,58 @@ fn plain(bounds: Bounds<ScaledPixels>, scale: f32) -> Bounds<Pixels> {
     bounds.map(|side| px(side.as_f32() / scale))
 }
 
-impl Excepts {
-    /// The exception a frame has under `name`, where that is of one.
-    pub fn read(name: &str, bounds: &Bounds<Pixels>) -> Option<Self> {
-        let mut parts = name.strip_prefix(MAY)?.split(' ');
-        let (rule, at) = (parts.next()?, parts.next()?);
-        let rule = Rule::ALL.iter().find(|own| format!("{own:?}") == rule);
-        Some(Self {
-            rule: *rule.expect("a rule"),
-            at: at.replace('\\', "/"),
-            bounds: *bounds,
-        })
-    }
-
-    /// Whether `bounds` lie in what is an exception to one of `rules`.
-    pub fn is_of(&self, rules: &[Rule], bounds: &Bounds<Pixels>) -> bool {
-        rules.contains(&self.rule) && holds(&self.bounds, bounds)
-    }
+/// The texts of the last frame, without what is noted among them.
+fn texts(window: &Window) -> Vec<(String, Bounds<Pixels>)> {
+    let mut all = window.drawn_texts();
+    all.retain(|(text, _)| Mark::read(text).is_none());
+    all
 }
 
-/// The rules a part that is elsewhere, or not there yet, as a place opens may be an exception to.
-pub const OPENS: [Rule; 2] = [Rule::Whole, Rule::Stays];
+/// What the last frame showed, each in what it is in.
+fn things(window: &Window) -> Vec<Thing> {
+    let mut all: Vec<Thing> = Vec::new();
+    let mut within: Vec<usize> = Vec::new();
+    for (text, at) in window.drawn_texts() {
+        let around = within.last().copied();
+        let mut add = |what: What, path: u64, may: Vec<(Rule, String)>| {
+            all.push(Thing {
+                what,
+                path,
+                at,
+                around,
+                may,
+            });
+            all.len() - 1
+        };
+        match Mark::read(&text) {
+            None => drop(add(What::Text(text), 0, Vec::new())),
+            Some(Mark::Ends) => drop(within.pop()),
+            Some(Mark::Begins(own)) => {
+                let what = match own.draws {
+                    true => What::Drawing(own.key.unwrap_or_default()),
+                    false => What::Part(own.key.unwrap_or_default()),
+                };
+                within.push(add(what, own.path, own.may));
+            }
+        }
+    }
+    all
+}
 
 impl Drawn {
     pub fn of(window: &Window, pass: usize) -> Self {
+        let menus = window.debug_bounds().keys();
+        let menus = menus.filter_map(|name| name.strip_prefix(LIES_OVER).map(str::to_owned));
         let mut own = Self {
             pass,
+            things: things(window),
+            menus: menus.collect(),
             ..Self::default()
         };
-        for (name, bounds) in window
-            .debug_bounds()
-            .iter()
-            .filter(|(name, _)| !name.starts_with(SCROLLS) && !name.starts_with(PICTURED))
-        {
-            match Excepts::read(name, bounds) {
-                Some(may) => own.excepts.push(may),
-                None => {
-                    own.named.insert(name.clone(), *bounds);
-                }
-            }
-        }
         let pictures = pictures(window);
-        own.texts = window.drawn_texts();
+        let mut texts = texts(window);
         let mut drawn = FxHasher::default();
-        own.texts.retain(|(text, at)| {
+        texts.retain(|(text, at)| {
             let is_drawn = is_in(&pictures, at.center());
             if is_drawn {
                 (
@@ -152,16 +172,28 @@ impl Drawn {
             }
             !is_drawn
         });
+        let is_pictured_text = |thing: &Thing| {
+            matches!(thing.what, What::Text(_)) && is_in(&pictures, thing.at.center())
+        };
+        // It has nothing in it, so the others keep what they are in.
+        for thing in own.things.iter_mut().filter(|own| is_pictured_text(own)) {
+            thing.what = What::Part(String::new());
+        }
         let (scene, scale) = (window.rendered_scene(), window.scale_factor());
         let mut hash = FxHasher::default();
         // How long something takes goes on by itself.
-        let times: Vec<_> = own
-            .texts
+        let times: Vec<_> = texts
             .iter()
             .filter(|(text, _)| is_time(text))
             .map(|(_, at)| *at)
             .collect();
-        let hints = pointed(own.named.iter().map(|(name, at)| (name, *at)));
+        let over = window.debug_bounds().iter();
+        let over = over.filter(|(name, _)| name.starts_with(LIES_OVER));
+        let hints = pointed(
+            own.named()
+                .map(|(name, thing)| (name, thing.at))
+                .chain(over.map(|(name, at)| (name.as_str(), *at))),
+        );
         let is_left_out = |bounds: &Bounds<ScaledPixels>, mask: &Bounds<ScaledPixels>| {
             let at = plain(*bounds, scale).center();
             let shown = plain(bounds.intersect(mask), scale);
@@ -227,13 +259,6 @@ impl Drawn {
         {
             add(&sprite.bounds, &sprite.content_mask.bounds, sprite.color);
             tiles.push(format!("{:?}", sprite.tile.tile_id));
-            if sprite.animation != SpriteAnimationId::NONE {
-                let seen = sprite.bounds.intersect(&sprite.content_mask.bounds);
-                if !seen.is_empty() {
-                    let name = format!("icon {:?}", sprite.tile.tile_id);
-                    own.icons.push((name, plain(sprite.bounds, scale)));
-                }
-            }
         }
         for sprite in &scene.polychrome_sprites {
             add(&sprite.bounds, &sprite.content_mask.bounds, Hsla::default());
@@ -256,8 +281,7 @@ impl Drawn {
         tiles.hash(&mut hash);
         scene.paths.len().hash(&mut hash);
         scene.underlines.len().hash(&mut hash);
-        for (text, at) in own
-            .texts
+        for (text, at) in texts
             .iter()
             .filter(|(text, at)| !is_time(text) && !is_in(&hints, at.center()))
         {
@@ -293,10 +317,88 @@ impl Drawn {
         [beyond(self, other, "-"), beyond(other, self, "+")].concat()
     }
 
-    /// The exception to one of `rules` that `bounds` lie in here.
-    pub fn excepted(&self, rules: &[Rule], bounds: &Bounds<Pixels>) -> Option<&Excepts> {
-        self.excepts.iter().find(|own| own.is_of(rules, bounds))
+    /// Its elements that have a key, by that.
+    pub fn named(&self) -> impl Iterator<Item = (&str, &Thing)> {
+        self.things.iter().filter_map(|thing| match &thing.what {
+            What::Part(key) if !key.is_empty() => Some((&**key, thing)),
+            _ => None,
+        })
     }
+
+    pub fn keyed(&self, key: &str) -> Option<&Thing> {
+        self.named().find(|(own, _)| *own == key).map(|own| own.1)
+    }
+
+    /// The thing `at` and all it is in, from the inside out.
+    pub fn stands(&self, at: usize) -> impl Iterator<Item = &Thing> {
+        std::iter::successors(Some(&self.things[at]), |own| {
+            Some(&self.things[own.around?])
+        })
+    }
+
+    /// The keys of what the thing `at` is in, from the inside out, and its own.
+    pub fn within(&self, at: usize) -> Vec<String> {
+        let keys = self.stands(at).filter_map(|own| match &own.what {
+            What::Part(key) if !key.is_empty() => Some(super::tour::plain(key)),
+            _ => None,
+        });
+        keys.collect()
+    }
+
+    /// The key of what the thing `at` is in, or none.
+    pub fn home(&self, at: usize) -> Option<&str> {
+        let mut around = self.stands(at).skip(1);
+        around.find_map(|own| match &own.what {
+            What::Part(key) if !key.is_empty() => Some(&**key),
+            _ => None,
+        })
+    }
+
+    /// The exceptions the thing `at` has, by itself and by what it is in. One written on something that stands among
+    /// words counts for the words that lie in it there.
+    pub fn may(&self, at: usize) -> Vec<(Rule, String)> {
+        let own = &self.things[at];
+        let beside = self.things.iter().filter(|other| {
+            other.what == What::Part(String::new())
+                && !other.may.is_empty()
+                && other.around == own.around
+                && holds(&other.at, &own.at)
+        });
+        let around = self.stands(at).chain(beside);
+        around.flat_map(|own| own.may.iter().cloned()).collect()
+    }
+
+    /// All that is in the thing `at`: what it is, and how far from the corner of that it lies.
+    pub fn holds(&self, at: usize) -> Vec<(What, i64, i64)> {
+        let corner = self.things[at].at.origin;
+        let inside = (at + 1..self.things.len())
+            .take_while(|own| {
+                let mut around = self.things[*own].around;
+                while around.is_some_and(|around| around > at) {
+                    around = self.things[around.unwrap_or_default()].around;
+                }
+                around == Some(at)
+            })
+            .map(|own| &self.things[own]);
+        let inside = inside.map(|own| {
+            let by = own.at.origin - corner;
+            (
+                own.what.clone(),
+                by.x.as_f32().round() as i64,
+                by.y.as_f32().round() as i64,
+            )
+        });
+        inside.collect()
+    }
+}
+
+/// Whether `part` is something that is opened over the page.
+fn is_over(part: &Part) -> bool {
+    const OVER: [&str; 9] = [
+        "over", "drawer", "menu", "offers", "viewer", "veil", "toast", "peek", "low",
+    ];
+    let classes = part.sign.split('[').next().unwrap_or_default();
+    OVER.iter().any(|over| has_class(classes, over))
 }
 
 fn has_class(sign: &str, class: &str) -> bool {
@@ -385,7 +487,7 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn of(window: &Window, parts: Vec<Part>, over: Vec<String>, at_a: &'static str) -> Self {
+    pub fn of(window: &Window, parts: Vec<Part>, opened: Vec<String>, at_a: &'static str) -> Self {
         let (scene, scale) = (window.rendered_scene(), window.scale_factor());
         let letter = |order, bounds, mask, color| Letter {
             order: when(order, 1),
@@ -449,10 +551,18 @@ impl Look {
         let scrollers = scrollers.collect();
         let pictures = pictures(window);
         letters.retain(|own| !is_in(&pictures, own.bounds.intersect(&own.mask).center()));
-        let mut texts = window.drawn_texts();
+        let mut texts = texts(window);
         texts.retain(|(_, at)| !is_in(&pictures, at.center()));
         let named = window.debug_bounds().iter();
         let menus = named.filter_map(|(name, _)| name.strip_prefix(LIES_OVER).map(str::to_owned));
+        let drawn = things(window);
+        let keyed = drawn.iter().filter_map(|own| match &own.what {
+            What::Part(key) => Some((key.clone(), own.at)),
+            _ => None,
+        });
+        let over = window.debug_bounds().iter();
+        let over = over.map(|(name, at)| (name.clone(), *at));
+        let hints = pointed(keyed.chain(over));
         Self {
             menus: menus.collect(),
             at_a,
@@ -463,9 +573,9 @@ impl Look {
             texts,
             letters,
             grounds,
-            over,
+            over: opened,
             pointer: window.mouse_position(),
-            hints: pointed(window.debug_bounds().iter().map(|(name, at)| (name, *at))),
+            hints,
         }
     }
 
@@ -500,16 +610,21 @@ impl Look {
             .copied()
     }
 
-    /// Which part of the page it is in: the page itself, or the how manieth of what lies over it.
-    pub fn layer(&self, part: &Part) -> u64 {
-        // The outermost is the page, and each thing right in that is a layer of its own.
-        let mut layer = part.path;
-        let mut own = part;
-        while let Some(around) = self.around(own) {
-            layer = own.path;
-            own = around;
-        }
-        layer
+    /// What `part` is known by and all it stands in, from the inside out: the key of each, else its sign.
+    pub fn within(&self, part: &Part) -> Vec<String> {
+        let names = self.stands(part).map(|own| match &own.key {
+            Some(key) => super::tour::plain(&key.to_string()),
+            None => super::tour::kind(own),
+        });
+        names.collect()
+    }
+
+    /// What `part` is in that was opened over the page, the nearest of those, or nothing for one on the page itself:
+    /// what is in one lies over all of the others.
+    pub fn layer(&self, part: &Part) -> Option<u64> {
+        self.stands(part)
+            .find(|own| is_over(own))
+            .map(|own| own.path)
     }
 
     /// The topmost element at `at` that one sees there or can press. One that only holds others is none, however large.
@@ -611,6 +726,31 @@ impl Look {
         is_in(&self.hints, at)
     }
 
+    /// Whether something beside what lies at `own` looks otherwise than in `other`.
+    pub fn is_unlike(&self, other: &Self, own: &Bounds<Pixels>) -> bool {
+        let own = own.dilate(px(2.));
+        let shows = |look: &Self| {
+            let beside = |at: &Bounds<Pixels>| !own.contains(&at.center());
+            let sides = |at: &Bounds<Pixels>| {
+                let sides = [at.left(), at.top(), at.right(), at.bottom()];
+                sides.map(|side| (side.as_f32() * 4.).round() as i64)
+            };
+            let texts = look
+                .texts
+                .iter()
+                .filter(|(text, at)| beside(at) && !is_time(text));
+            let texts: Vec<_> = texts.map(|(text, at)| (text.clone(), sides(at))).collect();
+            let grounds = look.grounds.iter().filter_map(|(_, at, what)| match what {
+                Ground::Fill(fill) if beside(at) => {
+                    Some((sides(at), fill.map(|part| (part * 255.).round() as i32)))
+                }
+                _ => None,
+            });
+            (texts, grounds.collect::<Vec<_>>())
+        };
+        shows(self) != shows(other)
+    }
+
     /// Whether a press at `at` is one of the part `path`, and not of something that lies over it.
     pub fn is_reached(&self, at: Point<Pixels>, path: u64) -> bool {
         for part in self.parts.iter().rev() {
@@ -628,18 +768,6 @@ impl Look {
         let is_there = part.bounds.is_some_and(|own| own.contains(&at)) && part.shows.contains(&at);
         is_there
             && (part.presses || part.points || part.draws || !part.text.is_empty() || is_box(part))
-    }
-
-    /// Whether `part` is in something that was opened over the page: a dialog, a menu, what is told for a moment, and
-    /// the list and the side panel of a narrow window.
-    pub fn lies_over(&self, part: &Part) -> bool {
-        const OVER: [&str; 9] = [
-            "over", "drawer", "menu", "offers", "viewer", "veil", "toast", "peek", "low",
-        ];
-        self.stands(part).any(|own| {
-            let classes = own.sign.split('[').next().unwrap_or_default();
-            OVER.iter().any(|over| has_class(classes, over))
-        })
     }
 
     /// Where a layer that dims all of the window begins, in the order things are painted: what comes before is not to

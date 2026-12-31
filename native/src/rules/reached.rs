@@ -1,6 +1,7 @@
 //! Every dialog, menu and thing in the side panel that the window's source opens is one the tour comes to, so that a new
 //! one is held to the rules without anyone thinking of it. They are read out of the source by how each is opened:
-//! `open_dialog(NAME, …)`, `nav.open(NAME, …)`, `menu("kind", …)` and `At::of("kind", …)`.
+//! `open_dialog(NAME, …)`, `nav.open(NAME, …)`, `menu("kind", …)` and `At::of("kind", …)`. One whose name cannot be read
+//! there stands in `HANDED_ON`, and any other fails.
 use super::seen::Look;
 use agent_studio_markup::rules::Rule;
 use regex::Regex;
@@ -8,6 +9,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+
+/// Where something is opened by a name its caller has, which is read where that calls it.
+const HANDED_ON: [(&str, &str); 2] = [("connections/forms.rs", "id"), ("kit/dialog.rs", "id")];
 
 /// What `look` shows of those, as the source names them.
 pub fn shown(look: &Look, at: Option<&'static str>) -> BTreeSet<String> {
@@ -68,9 +72,11 @@ pub fn named() -> BTreeMap<String, String> {
                             std::iter::once(at).filter(|_| owner.is_empty() || owner == "Self");
                         let far = (0..files.len()).filter(|at| !owner.is_empty() && holds(at));
                         let mut found = near.chain(far).filter_map(|at| known[at].get(last));
-                        // One that is handed on is named by whoever calls it.
-                        let Some(value) = found.next() else { continue };
-                        value
+                        match found.next() {
+                            Some(value) => value,
+                            None if HANDED_ON.contains(&(&**name, id.as_str())) => continue,
+                            None => id.as_str(),
+                        }
                     }
                 };
                 let line = text[..id.start()].matches('\n').count() + 1;
@@ -84,21 +90,45 @@ pub fn named() -> BTreeMap<String, String> {
     all
 }
 
-/// Where the source writes an exception, but for one to the pace, which is measured by hand.
-pub fn exceptions() -> BTreeSet<String> {
+/// The files whose exceptions are of what this system has not: Windows alone has its snap layouts.
+const OF_ANOTHER_SYSTEM: &[&str] = match cfg!(windows) {
+    true => &[],
+    false => &["frame/window_keys.rs"],
+};
+
+/// The exceptions the source writes, by where, but for those to the pace, which is measured by hand.
+pub fn exceptions() -> BTreeSet<(Rule, String)> {
     let mut files = Vec::new();
     gathers(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
     let rules = Rule::ALL.iter().filter(|rule| **rule != Rule::Pace);
-    let mays: Vec<String> = rules.map(|rule| format!(".{}(", rule.may())).collect();
+    // However it is laid out: what stands between its name and its reason is where it is written.
+    let mays: Vec<(Rule, Regex)> = rules
+        .map(|rule| {
+            (
+                *rule,
+                Regex::new(&format!(r"\.\s*{}\s*\(", rule.may())).unwrap(),
+            )
+        })
+        .collect();
     let mut found = BTreeSet::new();
-    for (name, text) in &files {
-        for (at, line) in text.lines().enumerate() {
-            let is_code = !line.trim_start().starts_with("//");
-            if is_code && mays.iter().any(|may| line.contains(may)) {
-                found.insert(format!("src/{name}:{}", at + 1));
+    let files = files
+        .iter()
+        .filter(|(name, _)| !OF_ANOTHER_SYSTEM.contains(&&**name));
+    for (name, text) in files {
+        for (rule, may) in &mays {
+            for own in may.find_iter(text) {
+                let before = &text[..own.start()];
+                let line = before.rsplit('\n').next().unwrap_or_default();
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                // The compiler tells of it by the line its name is on.
+                let name_at = own.start() + own.as_str().find("may_").unwrap_or_default();
+                let line = text[..name_at].matches('\n').count() + 1;
+                found.insert((*rule, format!("src/{name}:{line}")));
             }
         }
     }

@@ -33,7 +33,8 @@ pub fn kinds(look: &Look) -> BTreeSet<String> {
 }
 
 /// What makes a text of `letter` in `part` faint: what it stands in that is drawn faint, or its color, by the name the
-/// sheets have for it in `colors`. Where it is neither it is told of by itself.
+/// sheets have for it in `colors`, with whose ground it is on: the same color may read elsewhere. Where it is neither it
+/// is told of by itself.
 fn why(look: &Look, part: &Part, letter: Hsla, colors: &[(&str, Hsla)]) -> String {
     let near = |one: f32, other: f32| (one - other).abs() < 0.004;
     let is = |own: &Hsla| {
@@ -47,17 +48,22 @@ fn why(look: &Look, part: &Part, letter: Hsla, colors: &[(&str, Hsla)]) -> Strin
         .find(|own| own.looks.as_ref().is_some_and(|looks| looks.opacity < 1.));
     match (dims, colors.iter().find(|(_, own)| is(own))) {
         (Some(dims), _) => format!("drawn faint in {}, {}", kind(dims), sign(look, dims)),
-        (_, Some((name, _))) => format!("written in {name}"),
+        (_, Some((name, _))) => {
+            let has_one = |own: &&Part| {
+                own.looks
+                    .as_ref()
+                    .is_some_and(|looks| !looks.layers.is_empty())
+            };
+            let ground = look.stands(part).find(has_one);
+            let on = ground.map_or("the window".to_owned(), kind);
+            format!("written in {name} on {on}")
+        }
         _ => format!("a color of its own in {}, {}", kind(part), sign(look, part)),
     }
 }
 
-/// Each with how much its text stands out.
-pub fn breaks<'a>(
-    look: &'a Look,
-    theme: &str,
-    colors: &[(&str, Hsla)],
-) -> Vec<(f64, &'a Part, Breaks)> {
+/// Each is as bad as its text stands out little.
+pub fn breaks<'a>(look: &'a Look, theme: &str, colors: &[(&str, Hsla)]) -> Vec<(&'a Part, Breaks)> {
     let mut found = Vec::new();
     let dimmed = look.dimmed();
     // From the top down, so that those of a text are near each other.
@@ -111,11 +117,11 @@ pub fn breaks<'a>(
                 "\"{short}\" in {own} reaches {ratio:.2} to 1 in {theme}: {letter} on {ground}"
             );
             found.push((
-                ratio,
                 part,
                 Breaks {
                     alike: why(look, part, color_of, colors),
                     what,
+                    by: ratio,
                 },
             ));
         }

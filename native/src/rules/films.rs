@@ -1,10 +1,12 @@
 //! What changes from one frame to another: a place opens whole, is found again as it was left, and is there again as what
-//! lay over it closes.
+//! lay over it closes. The same thing in two frames is found by the element it is and by what is in it, so that two of
+//! one name that change places are seen to.
 use super::{
     Breaks,
-    seen::{Drawn, is_pointed, is_time, told},
+    seen::{Drawn, Thing, What, is_pointed, is_time, told},
     tour::plain,
 };
+use agent_studio_markup::rules::Rule;
 use gpui_kit::{Bounds, Pixels, px};
 use std::collections::BTreeMap;
 
@@ -24,139 +26,392 @@ fn is_near(one: &Bounds<Pixels>, other: &Bounds<Pixels>) -> bool {
         && near(one.bottom(), other.bottom())
 }
 
-/// The name a part has, without the number that tells it from others of that name.
-fn named(name: &str) -> &str {
+/// The key a part has, without the number of what it stands for.
+fn named(key: &str) -> &str {
     let is_number = |own: &str| own.bytes().all(|own| own.is_ascii_digit());
-    let own = match name.rsplit_once(' ') {
-        Some((name, number)) if is_number(number) => name,
-        _ => name,
-    };
-    // So does that of what it stands for.
-    match own.rsplit_once('-') {
+    match key.rsplit_once('-') {
         Some((own, number)) if number.len() > 6 && is_number(number) && !own.contains('-') => own,
-        _ => own,
+        _ => key,
     }
 }
 
 /// Whether `is` writes something `was` does not, or writes it once more, or tells of what the pointer is on.
 pub fn says_more(was: &Drawn, is: &Drawn) -> bool {
-    if is.named.keys().any(|name| is_pointed(name)) {
+    if is.named().any(|(name, _)| is_pointed(name)) {
         return true;
     }
-    let times = |of: &Drawn, text: &str| of.texts.iter().filter(|(own, _)| own == text).count();
-    is.texts
-        .iter()
-        .any(|(text, _)| times(is, text) > times(was, text))
-}
-
-/// What of what is there before and after begins elsewhere: one that has more room or less has not moved.
-pub fn moves(was: &Drawn, is: &Drawn) -> Vec<(Bounds<Pixels>, Breaks)> {
-    let near = |one: Pixels, other: Pixels| (one - other).abs() <= px(0.5);
-    let found = all(was, is).into_iter().filter_map(|own| {
-        let (from, to) = (own.was?, own.is?);
-        let stays = near(from.left(), to.left()) && near(from.top(), to.top());
-        (!stays).then_some((to, own.breaks))
-    });
-    found.collect()
-}
-
-/// What shows in a frame, by what it is called: its named parts, and its texts, those of a time as one.
-type Shows = BTreeMap<String, Vec<Bounds<Pixels>>>;
-
-fn parts(frame: &Drawn) -> Shows {
-    let mut all = Shows::new();
-    for (name, at) in frame.named.iter().filter(|(name, _)| !is_ours(name)) {
-        // The number tells it from others of its name, and is another once its page is made anew.
-        all.entry(named(name).to_owned()).or_default().push(*at);
+    let mut left: BTreeMap<&str, usize> = BTreeMap::new();
+    let texts = |of: &Drawn| -> Vec<String> {
+        let texts = of.things.iter().filter_map(|own| match &own.what {
+            What::Text(text) => Some(text.clone()),
+            _ => None,
+        });
+        texts.collect()
+    };
+    let (was, is) = (texts(was), texts(is));
+    for text in &was {
+        *left.entry(text).or_default() += 1;
     }
-    all
-}
-
-fn texts(frame: &Drawn, is_hint: &dyn Fn(&Bounds<Pixels>) -> bool) -> Shows {
-    let mut all = Shows::new();
-    for (text, at) in &frame.texts {
-        if !is_hint(at) {
-            let text = if is_time(text) { A_TIME } else { text };
-            all.entry(text.to_owned()).or_default().push(*at);
+    is.iter().any(|text| match left.get_mut(&**text) {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            false
         }
+        _ => true,
+    })
+}
+
+/// Something that is not where it was, or not there.
+pub struct Moved {
+    pub was: Option<Bounds<Pixels>>,
+    pub is: Option<Bounds<Pixels>>,
+    /// The exceptions it has, by itself and by what it is in.
+    pub may: Vec<(Rule, String)>,
+    /// What it is in, from the inside out, by the keys.
+    pub within: Vec<String>,
+    pub breaks: Breaks,
+}
+
+impl Moved {
+    /// Whether it went down by `way`, and not across: with an edge or its middle, as it may have more room by then, or less.
+    pub fn goes_along(&self, way: f32) -> bool {
+        let (Some(was), Some(is)) = (self.was, self.is) else {
+            return false;
+        };
+        let along = |was: Pixels, is: Pixels| ((is - was).as_f32() - way).abs() <= 0.5;
+        went(&was, &is)[0].abs() <= 0.5
+            && (along(was.top(), is.top())
+                || along(was.bottom(), is.bottom())
+                || along(was.center().y, is.center().y))
     }
-    all
+
+    /// How far it went, across and down, where it was there before.
+    pub fn by(&self) -> Option<[f32; 2]> {
+        Some(went(&self.was?, &self.is?))
+    }
+}
+
+/// How far `is` lies from `was`, across and down. One that grows or gets smaller and keeps an edge or its middle where it
+/// was has not gone anywhere.
+fn went(was: &Bounds<Pixels>, is: &Bounds<Pixels>) -> [f32; 2] {
+    let least = |by: [Pixels; 3]| {
+        let mut by = by.map(Pixels::as_f32);
+        by.sort_by(|one, other| one.abs().total_cmp(&other.abs()));
+        by[0]
+    };
+    let (middle, own) = (was.center(), is.center());
+    [
+        least([
+            is.left() - was.left(),
+            is.right() - was.right(),
+            own.x - middle.x,
+        ]),
+        least([
+            is.top() - was.top(),
+            is.bottom() - was.bottom(),
+            own.y - middle.y,
+        ]),
+    ]
+}
+
+/// What of what is there before and after lies elsewhere: one that has more room or less has not moved.
+pub fn moves(was: &Drawn, is: &Drawn) -> Vec<Moved> {
+    let mut found = changes(was, is);
+    found.retain(|own| {
+        own.by()
+            .is_some_and(|by| by.iter().any(|by| by.abs() > 0.5))
+    });
+    found
 }
 
 const A_TIME: &str = "a time";
+const AN_ICON: &str = "an icon";
+/// Stands between what something is called and what else tells it from others.
+const APART: char = '\u{0}';
 
-/// Everything that lies elsewhere in `is` than in `was`, comes or goes, by where it lay last.
-pub fn changes(was: &Drawn, is: &Drawn) -> Vec<(Bounds<Pixels>, Breaks)> {
-    let found = all(was, is).into_iter();
-    found
-        .map(|own| (own.is.or(own.was).unwrap_or_default(), own.breaks))
-        .collect()
+/// What shows in a frame, by what it is called, where each is among its things.
+type Shows = BTreeMap<String, Vec<usize>>;
+
+fn shows(frame: &Drawn, is_hint: &dyn Fn(&Bounds<Pixels>) -> bool) -> Shows {
+    let mut all = Shows::new();
+    for (at, thing) in frame.things.iter().enumerate() {
+        let name = match &thing.what {
+            What::Part(key) if key.is_empty() || is_ours(key) => continue,
+            What::Part(key) => named(key).to_owned(),
+            What::Drawing(_) | What::Text(_) if is_hint(&thing.at) => continue,
+            What::Drawing(which) => format!("{AN_ICON}{APART}{which}"),
+            What::Text(text) if is_time(text) => A_TIME.to_owned(),
+            What::Text(text) => format!("\"{text}\""),
+        };
+        all.entry(name).or_default().push(at);
+    }
+    all
 }
 
-/// One thing that is not where it was.
-struct Change {
-    was: Option<Bounds<Pixels>>,
-    is: Option<Bounds<Pixels>>,
-    breaks: Breaks,
-}
-
-fn all(was: &Drawn, is: &Drawn) -> Vec<Change> {
+/// Everything that lies elsewhere in `is` than in `was`, comes or goes.
+pub fn changes(was: &Drawn, is: &Drawn) -> Vec<Moved> {
     let hints = |frame: &Drawn| -> Vec<Bounds<Pixels>> {
-        let own = frame.named.iter().filter(|(name, _)| is_pointed(name));
-        own.map(|(_, at)| *at).collect()
+        let own = frame.named().filter(|(name, _)| is_pointed(name));
+        own.map(|(_, thing)| thing.at).collect()
     };
     let hints = [hints(was), hints(is)].concat();
     let is_hint = |at: &Bounds<Pixels>| hints.iter().any(|own| own.contains(&at.center()));
-    let mut found = between(parts(was), parts(is), "");
-    found.extend(between(texts(was, &is_hint), texts(is, &is_hint), "\""));
+    let (before, mut now) = (shows(was, &is_hint), shows(is, &is_hint));
+    let mut found = Vec::new();
+    for (name, places) in before {
+        let here = now.remove(&name).unwrap_or_default();
+        between([was, is], &name, places, here, &mut found);
+    }
+    for (name, here) in now {
+        between([was, is], &name, Vec::new(), here, &mut found);
+    }
     found
 }
 
-fn between(before: Shows, mut now: Shows, quote: &str) -> Vec<Change> {
-    let mut found = Vec::new();
-    let mut add = |was: Option<Bounds<Pixels>>, is: Option<Bounds<Pixels>>, name: &str| {
-        let what = match (&was, &is) {
-            (Some(was), Some(is)) => format!(" was {}, and is {}", told(was), told(is)),
-            (Some(was), None) => format!(", {}, is gone", told(was)),
-            (None, Some(is)) => format!(" comes, {}", told(is)),
+/// Finds what became of each of one name.
+fn between(
+    [was, is]: [&Drawn; 2],
+    name: &str,
+    mut before: Vec<usize>,
+    mut now: Vec<usize>,
+    found: &mut Vec<Moved>,
+) {
+    let name = name.split(APART).next().unwrap_or_default();
+    let is_a_time = name == A_TIME;
+    // How wide a time is goes with it.
+    let same_place = |one: &Thing, other: &Thing| {
+        is_near(&one.at, &other.at) || is_a_time && (one.at.top() - other.at.top()).abs() <= px(0.5)
+    };
+    let same_part = |one: &Thing, other: &Thing| one.path != 0 && one.path == other.path;
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut takes =
+        |is_one: &dyn Fn(usize, usize) -> bool, before: &mut Vec<usize>, now: &mut Vec<usize>| {
+            before.retain(
+                |one| match now.iter().position(|other| is_one(*one, *other)) {
+                    Some(at) => {
+                        pairs.push((*one, now.remove(at)));
+                        false
+                    }
+                    None => true,
+                },
+            );
+        };
+    let of = |one: usize, other: usize| (&was.things[one], &is.things[other]);
+    // A word, a time and an icon have no name of their own: one that is in another part by now is another.
+    let is_named = !name.starts_with('"') && ![A_TIME, AN_ICON].contains(&name);
+    let at_home = |one: usize, other: usize| is_named || was.home(one) == is.home(other);
+    let stays = |one: usize, other: usize| {
+        let (one, other) = of(one, other);
+        same_place(one, other) && (same_part(one, other) || one.path == 0 && other.path == 0)
+    };
+    takes(&stays, &mut before, &mut now);
+    if !before.is_empty() && !now.is_empty() {
+        // What is in each tells two apart that are other elements since, as those of a page that was made anew are.
+        let held = |frame: &Drawn, all: &[usize]| -> BTreeMap<usize, Vec<(What, i64, i64)>> {
+            all.iter().map(|at| (*at, frame.holds(*at))).collect()
+        };
+        let (own, others) = (held(was, &before), held(is, &now));
+        let alike = |one: usize, other: usize| own[&one] == others[&other];
+        let is_there = |one: usize, other: usize| {
+            let (a, b) = of(one, other);
+            same_place(a, b) && alike(one, other)
+        };
+        takes(&is_there, &mut before, &mut now);
+        takes(
+            &|one, other| same_part(of(one, other).0, of(one, other).1),
+            &mut before,
+            &mut now,
+        );
+        // Of those the nearest first.
+        let far = |one: usize, other: usize| {
+            let (a, b) = of(one, other);
+            let by = b.at.origin - a.at.origin;
+            by.x.as_f32().abs() + by.y.as_f32().abs()
+        };
+        for asks_alike in [true, false] {
+            if !asks_alike {
+                takes(
+                    &|one, other| same_place(of(one, other).0, of(one, other).1),
+                    &mut before,
+                    &mut now,
+                );
+            }
+            let mut near: Vec<(f32, usize, usize)> = Vec::new();
+            for one in &before {
+                let own = now
+                    .iter()
+                    .filter(|other| at_home(*one, **other))
+                    .filter(|other| !asks_alike || alike(*one, **other));
+                near.extend(own.map(|other| (far(*one, *other), *one, *other)));
+            }
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, one, other) in near {
+                takes(&|a, b| (a, b) == (one, other), &mut before, &mut now);
+            }
+        }
+    }
+    let mut add = |one: Option<usize>, other: Option<usize>| {
+        let (from, to) = (
+            one.map(|at| was.things[at].at),
+            other.map(|at| is.things[at].at),
+        );
+        let (says, by) = match (&from, &to) {
+            (Some(from), Some(to)) => {
+                let by = went(from, to)
+                    .into_iter()
+                    .fold(0_f32, |most, by| most.max(by.abs()));
+                (format!("was {}, and is {}", told(from), told(to)), by)
+            }
+            (Some(from), None) => (format!("{}, is gone", told(from)), 0.),
+            (None, Some(to)) => (format!("comes, {}", told(to)), 0.),
             (None, None) => return,
         };
         let short: String = name.chars().take(60).collect();
-        let what = format!("{quote}{short}{quote}{what}");
-        found.push(Change {
-            was,
-            is,
+        let mut may = one.map(|at| was.may(at)).unwrap_or_default();
+        may.extend(other.map(|at| is.may(at)).unwrap_or_default());
+        let within = match (one, other) {
+            (_, Some(at)) => is.within(at),
+            (Some(at), None) => was.within(at),
+            (None, None) => Vec::new(),
+        };
+        found.push(Moved {
+            was: from,
+            is: to,
+            may,
+            within,
             breaks: Breaks {
                 alike: plain(name),
-                what,
+                what: format!("{short} {says}"),
+                by: f64::from(by),
             },
         });
     };
-    for (name, places) in before {
-        let mut here = now.remove(&name).unwrap_or_default();
-        // How wide a time is goes with it.
-        let same = |own: &Bounds<Pixels>, was: &Bounds<Pixels>| {
-            is_near(own, was) || name == A_TIME && (own.top() - was.top()).abs() <= px(0.5)
+    for (one, other) in &pairs {
+        let (a, b) = of(*one, *other);
+        if !same_place(a, b) {
+            add(Some(*one), Some(*other));
+        }
+    }
+    before.into_iter().for_each(|one| add(Some(one), None));
+    now.into_iter().for_each(|other| add(None, Some(other)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{bounds, point, size};
+
+    fn thing(what: What, path: u64, [x, y]: [f32; 2], around: Option<usize>) -> Thing {
+        Thing {
+            what,
+            path,
+            at: bounds(point(px(x), px(y)), size(px(40.), px(20.))),
+            around,
+            may: Vec::new(),
+        }
+    }
+
+    fn frame(things: Vec<Thing>) -> Drawn {
+        let mut own = Drawn::default();
+        own.things = things;
+        own
+    }
+
+    fn opens(word: &str, path: u64, at: [f32; 2], from: usize) -> [Thing; 2] {
+        [
+            thing(What::Part("open".into()), path, at, None),
+            thing(What::Text(word.into()), 0, at, Some(from)),
+        ]
+    }
+
+    /// How far each went that is not where it was, by what it is called.
+    fn went(was: Vec<Thing>, is: Vec<Thing>) -> Vec<(String, Option<[f32; 2]>)> {
+        let all = changes(&frame(was), &frame(is));
+        let all = all.iter().map(|own| (own.breaks.alike.clone(), own.by()));
+        all.collect()
+    }
+
+    #[test]
+    fn an_icon_is_a_part_like_any_other() {
+        let icon = |x: f32| vec![thing(What::Drawing("a bell".into()), 7, [x, 0.], None)];
+        assert_eq!(went(icon(0.), icon(0.)), []);
+        assert_eq!(
+            went(icon(0.), icon(100.)),
+            [("an icon".into(), Some([100., 0.]))]
+        );
+    }
+
+    /// It is anchored at its other edge, or at its middle.
+    #[test]
+    fn what_grows_where_it_is_has_not_moved() {
+        let one = |left: f32, width: f32| {
+            let mut own = thing(What::Part("news".into()), 1, [left, 0.], None);
+            own.at.size.width = px(width);
+            frame(vec![own])
         };
-        let mut gone = Vec::new();
-        for was in places {
-            match here.iter().position(|own| same(own, &was)) {
-                Some(at) => drop(here.swap_remove(at)),
-                None => gone.push(was),
-            }
-        }
-        let mut here = here.into_iter();
-        for was in gone {
-            add(Some(was), here.next(), &name);
-        }
-        for own in here {
-            add(None, Some(own), &name);
-        }
+        assert!(moves(&one(100., 40.), &one(60., 80.)).is_empty());
+        assert!(moves(&one(100., 40.), &one(80., 80.)).is_empty());
+        assert_eq!(moves(&one(100., 40.), &one(90., 80.)).len(), 1);
     }
-    for (name, places) in now {
-        for own in places {
-            add(None, Some(own), &name);
-        }
+
+    /// The same word in two parts is two words.
+    #[test]
+    fn a_word_that_goes_from_one_part_and_comes_to_another_has_not_moved() {
+        let card = |key: &str, x: f32| {
+            let part = thing(What::Part(key.into()), 0, [x, 0.], None);
+            frame(vec![
+                part,
+                thing(What::Text("Porto Novo".into()), 0, [x, 0.], Some(0)),
+            ])
+        };
+        assert!(moves(&card("a file", 0.), &card("a table", 90.)).is_empty());
+        assert_eq!(moves(&card("a file", 0.), &card("a file", 90.)).len(), 2);
     }
-    found
+
+    #[test]
+    fn two_of_one_name_that_change_places_are_seen_to() {
+        let pair = |one: u64, other: u64, places: [f32; 2]| {
+            let one = opens("One", one, [places[0], 0.], 0);
+            [one, opens("Two", other, [places[1], 0.], 2)].concat()
+        };
+        // As the same elements, and as those of a page that was made anew.
+        for paths in [[1, 2], [3, 4]] {
+            let moved = went(pair(1, 2, [0., 100.]), pair(paths[0], paths[1], [100., 0.]));
+            let parts = moved.iter().filter(|(name, _)| name == "open");
+            let by: Vec<_> = parts.map(|(_, by)| by.unwrap()[0]).collect();
+            assert_eq!(by, [100., -100.], "{moved:?}");
+        }
+        assert_eq!(went(pair(1, 2, [0., 100.]), pair(3, 4, [0., 100.])), []);
+    }
+
+    /// One whose words are others by now is where it was.
+    #[test]
+    fn another_word_moves_nothing() {
+        let says = |one: &str, other: &str| {
+            [opens(one, 1, [0., 0.], 0), opens(other, 2, [0., 40.], 2)].concat()
+        };
+        let moved = went(says("0", "1"), says("1", "2"));
+        assert!(moved.iter().all(|(name, _)| name != "open"), "{moved:?}");
+    }
+
+    #[test]
+    fn an_exception_goes_by_its_element_and_not_by_its_place() {
+        let may = |mut thing: Thing| {
+            thing.may = vec![(Rule::Stays, "a.rs:1".into())];
+            thing
+        };
+        let around = |x: f32| {
+            let mut own = may(thing(What::Part("box".into()), 1, [0., 0.], None));
+            own.at.size.width = px(400.);
+            let word = |word: &str, around| thing(What::Text(word.into()), 0, [x, 0.], around);
+            // One word is in the box, and the other only lies there.
+            frame(vec![own, word("in it", Some(0)), word("over it", None)])
+        };
+        let moved = changes(&around(0.), &around(50.));
+        let excused: Vec<(&str, bool)> = moved
+            .iter()
+            .map(|own| (&*own.breaks.alike, !own.may.is_empty()))
+            .collect();
+        assert_eq!(excused, [("\"in it\"", true), ("\"over it\"", false)]);
+    }
 }

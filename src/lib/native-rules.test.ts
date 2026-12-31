@@ -36,12 +36,28 @@ test('exceptions are found with their reasons, however they are written', () => 
         )
         .may_stay_open(WHY)
         .maybe("not one")
+    let own = el("p").child(")");
+    let own = own . may_move (r#"As "1.x" has it"#);
+    let says = "a.may_move(\\"in a text\\")";
+    el("i").may_be_faint("\\t").may_be_slow("\\u{20}")
 `;
   expect(exceptionsOf(written, 'a.rs', rules).map((own) => [own.may, own.why, own.line])).toEqual([
     ['may_move', 'It rises into its place, as in "1.x"', 4],
     ['may_cover', 'It lies over it', 6],
     ['may_stay_open', '', 9],
+    ['may_move', 'As "1.x" has it', 12],
+    ['may_be_faint', '\t', 14],
+    ['may_be_slow', ' ', 14],
   ]);
+});
+
+test('an exception is known by the element it is written on', () => {
+  const element = (text: string) => exceptionsOf(text, 'a.rs', rules).map((own) => own.element);
+  const field = 'el("input").key("name").says(format!("({})", 1)).may_move("Why")';
+  expect(element(`el("div.page").child(${field})`)).toEqual(['el("input"), key "name"']);
+  // The same words on the whole page are another exception.
+  expect(element('el("div.page").child(el("input").key("name")).may_move("Why")')).toEqual(['el("div.page")']);
+  expect(element('let row = el("div.row");\nrow.may_move("Why")')).toEqual(['row = el("div.row")']);
 });
 
 test('every exception of the window says why', () => {

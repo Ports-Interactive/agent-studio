@@ -691,6 +691,23 @@ impl El {
         placed
     }
 
+    /// Notes in the frame that it begins, where it is one to be known there.
+    #[cfg(feature = "rules")]
+    fn notes(&self, path: u64, bounds: Bounds<Pixels>, window: &mut Window) -> bool {
+        let draws = self.drawing.is_some();
+        let key = match (&self.key, draws) {
+            (Some(key), _) => key.to_string(),
+            // Each is read once.
+            (None, true) => format!(
+                "{:p}",
+                self.drawing.as_ref().map_or(std::ptr::null(), Rc::as_ptr)
+            ),
+            (None, false) if self.may.is_empty() => return false,
+            (None, false) => String::new(),
+        };
+        crate::rules::begins(&key, path, draws, &self.may, bounds, window)
+    }
+
     #[cfg(feature = "rules")]
     fn as_part(
         &self,
@@ -724,6 +741,7 @@ impl El {
             title,
             role: self.interactivity.as_ref().and_then(|own| own.a11y_role()),
             presses: answers,
+            does: self.press.is_some() && !self.points,
             points: self.points,
             disabled: self.states.has(States::DISABLED),
             chosen,
@@ -1231,6 +1249,8 @@ impl Sorting<'_> {
                 .y
                 .is_some_and(|over| over != Overflow::Visible);
             let on_foot = hides && !is_button || el.drawing.is_some();
+            #[cfg(feature = "rules")]
+            crate::rules::flows(el.part);
             let piece = Piece::Box(el.into_any_element(), computed, on_foot);
             return self.line.push(piece);
         }
@@ -1742,16 +1762,10 @@ impl Element for El {
         let _picture =
             (self.apart.is_some()).then(|| crate::rules::Picture::begins(lies.bounds, window));
         #[cfg(feature = "rules")]
-        if !placed.is_apart() {
-            crate::rules::paints(
-                self.part,
-                placed.path,
-                self.key.as_ref(),
-                &self.may,
-                lies.bounds,
-                window,
-            );
-        }
+        let is_noted = !placed.is_apart() && {
+            crate::rules::paints(self.part);
+            self.notes(placed.path, lies.bounds, window)
+        };
         if let (Some(touch), Some(hitbox)) = (&self.touch, &lies.touch) {
             follow(touch, hitbox, window, cx);
         }
@@ -1829,6 +1843,10 @@ impl Element for El {
         in_pulse(pulse, || {
             paint::in_cells(&computed, bounds, || window.with_content_mask(seen, whole))
         });
+        #[cfg(feature = "rules")]
+        if is_noted {
+            crate::rules::ends(bounds, window);
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use super::{
     seen::{Letter, Look, holds, shared, told},
     tour::sign,
 };
-use agent_studio_markup::rules::{Part, Rule};
+use agent_studio_markup::rules::Part;
 use gpui_kit::{Bounds, Overflow, Pixels, Point, accesskit::Role, point, px};
 
 /// How far a letter reaches out of its own room by its shape, as the foot of a `j` does.
@@ -67,11 +67,19 @@ pub fn is_in_sight(look: &Look, part: &Part) -> Option<Bounds<Pixels>> {
     (is_visible && seen.size.width > px(1.) && seen.size.height > px(1.)).then_some(bounds)
 }
 
-pub fn breaks(look: &Look) -> Vec<(&Part, Breaks)> {
+/// Something that lies on something else.
+pub struct Covers<'a> {
+    pub over: &'a Part,
+    /// What is under it, where that is known.
+    pub under: Option<&'a Part>,
+    pub breaks: Breaks,
+}
+
+/// What has no room: it is cut, or leaves its box or the window.
+pub fn cramped(look: &Look) -> Vec<(&Part, Breaks)> {
     let mut found = Vec::new();
     cut(look, &mut found);
     leaves(look, &mut found);
-    lies_on(look, &mut found);
     found
 }
 
@@ -118,6 +126,7 @@ fn cut<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
             Breaks {
                 alike: format!("cut {own}"),
                 what,
+                by: f64::from(across.max(down).as_f32()),
             },
         ));
     }
@@ -149,6 +158,7 @@ fn leaves<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
                 Breaks {
                     alike: format!("window {own}"),
                     what,
+                    by: f64::from(across.max(down).as_f32()),
                 },
             ));
             continue;
@@ -189,15 +199,24 @@ fn leaves<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
                 Breaks {
                     alike: format!("box {own}"),
                     what,
+                    by: f64::from(across.max(down).as_f32()),
                 },
             ));
         }
     }
 }
 
-/// What lies on text, as one sees it: other letters, an icon, or something filled. And a control that lies on a part of
-/// another; one that is whole in it, as the button at the end of a row, is a part of that.
-fn lies_on<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
+/// How far two lie on one another: the smaller of across and down, since that is what one would have to go.
+fn depth(on: gpui_kit::Size<Pixels>) -> f64 {
+    f64::from(on.width.min(on.height).as_f32())
+}
+
+/// What lies on text, as one sees it: other letters, an icon, or something filled. And a control that lies on another,
+/// but for one that is a part of that: it stands in it, or by its edge in the same box and is much smaller, as the button
+/// at the end of a row.
+pub fn covers(look: &Look) -> Vec<Covers<'_>> {
+    let mut found = Vec::new();
+    let found = &mut found;
     let text_at = |at: Point<Pixels>| -> String {
         let mut texts = look.texts.iter().filter(|(_, own)| own.contains(&at));
         texts
@@ -219,23 +238,34 @@ fn lies_on<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
         let Some(over) = look.grounded(&ground) else {
             continue;
         };
-        // A dialog, a menu and what was opened over the page cover that, each a layer of its own.
-        if look.lies_over(over) {
+        // A dialog, a menu and what was opened over the page cover what is no part of them.
+        let under = look
+            .parts
+            .iter()
+            .rev()
+            .skip_while(|own| own.path != over.path)
+            .skip(1)
+            .find(|own| !own.text.is_empty() && own.bounds.is_some_and(|own| own.contains(&at)));
+        let layer = look.layer(over);
+        if layer.is_some() && under.is_none_or(|under| look.layer(under) != layer) {
             continue;
         }
         let own = sign(look, over);
+        let on = shared(&ground, &letter.bounds);
         let what = format!(
             "{own}, {}, covers \"{}\"",
             told(&over.bounds.unwrap_or_default()),
             text_at(at)
         );
-        found.push((
+        found.push(Covers {
             over,
-            Breaks {
+            under,
+            breaks: Breaks {
                 alike: format!("covers {own}"),
                 what,
+                by: depth(on),
             },
-        ));
+        });
     }
     seen.sort_by(|one, other| one.bounds.top().partial_cmp(&other.bounds.top()).unwrap());
     let is_on = |one: &Bounds<Pixels>, other: &Bounds<Pixels>, part: f32| {
@@ -254,18 +284,21 @@ fn lies_on<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
             let at = other.bounds.center();
             let Some(part) = look.holds(at) else { continue };
             let own = sign(look, part);
+            let on = shared(&one.bounds, &other.bounds);
             let (one, other) = (told(&one.bounds), told(&other.bounds));
             let what = format!(
                 "letters lie on one another in {own}, {one} and {other}, at \"{}\"",
                 text_at(at)
             );
-            found.push((
-                part,
-                Breaks {
+            found.push(Covers {
+                over: part,
+                under: None,
+                breaks: Breaks {
                     alike: format!("letters {own}"),
                     what,
+                    by: depth(on),
                 },
-            ));
+            });
         }
     }
     let icons = look
@@ -287,16 +320,19 @@ fn lies_on<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
                 told(&bounds),
                 text_at(letter.bounds.center())
             );
-            found.push((
-                icon,
-                Breaks {
+            let on = shared(&bounds, &letter.bounds);
+            found.push(Covers {
+                over: icon,
+                under: None,
+                breaks: Breaks {
                     alike: format!("icon {own}"),
                     what,
+                    by: depth(on),
                 },
-            ));
+            });
         }
     }
-    let mut controls: Vec<(&Part, Bounds<Pixels>, u64)> = Vec::new();
+    let mut controls: Vec<(&Part, Bounds<Pixels>, Option<u64>)> = Vec::new();
     // An edge that is dragged is seen only as the pointer is on it.
     let own = look
         .parts
@@ -310,20 +346,10 @@ fn lies_on<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
     for (at, (one, under, layer)) in controls.iter().enumerate() {
         for (other, over, _) in controls[at + 1..].iter().filter(|own| own.2 == *layer) {
             let on = shared(under, over);
-            if on.width <= px(2.) || on.height <= px(2.) || holds(under, over) || holds(over, under)
-            {
-                continue;
-            }
-            if look.lies_over(other) {
+            if on.width <= px(2.) || on.height <= px(2.) || is_part(look, one, other) {
                 continue;
             }
             let (own, on_it) = (sign(look, one), sign(look, other));
-            // Either may say that it has to be so.
-            let part = if look.excepted(Rule::Clear, one).is_some() {
-                one
-            } else {
-                other
-            };
             let what = format!(
                 "{on_it}, {}, lies on {own}, {}, by {:.0} x {:.0}",
                 told(over),
@@ -331,13 +357,107 @@ fn lies_on<'a>(look: &'a Look, found: &mut Vec<(&'a Part, Breaks)>) {
                 on.width.as_f32(),
                 on.height.as_f32()
             );
-            found.push((
-                *part,
-                Breaks {
+            found.push(Covers {
+                over: other,
+                under: Some(one),
+                breaks: Breaks {
                     alike: format!("on {own} {on_it}"),
                     what,
+                    by: depth(on),
                 },
-            ));
+            });
         }
+    }
+    std::mem::take(found)
+}
+
+/// Whether one of two controls is a part of the other: it stands in that, or the sheet puts it at an edge of the box both
+/// are in, whole on the other and at most half as large.
+fn is_part(look: &Look, one: &Part, other: &Part) -> bool {
+    let stands_in = |own: &Part, around: &Part| look.stands(own).any(|own| own.path == around.path);
+    if stands_in(one, other) || stands_in(other, one) {
+        return true;
+    }
+    let (Some(under), Some(over)) = (one.bounds, other.bounds) else {
+        return false;
+    };
+    let area = |own: &Bounds<Pixels>| own.size.width.as_f32() * own.size.height.as_f32();
+    // What puts it there may be what it stands in within that box.
+    let mut around = look.stands(other).take_while(|own| !stands_in(one, own));
+    around.any(floats) && holds(&under, &over) && area(&over) <= area(&under) / 2.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        kit::{El, el, page},
+        testing::stage,
+    };
+    use agent_studio_markup::rules::{seen, watch};
+    use gpui_kit::{IntoElement as _, TestAppContext};
+    use std::{cell::RefCell, rc::Rc};
+
+    /// What lies on what of `all`, in a window of their own.
+    fn found(all: impl Fn() -> Vec<El> + 'static, cx: &mut TestAppContext) -> Vec<String> {
+        let look: Rc<RefCell<Option<Look>>> = Rc::default();
+        let (_, cx) = stage(cx, move |_, cx| page(cx).children(all()).into_any_element());
+        watch();
+        let taken = look.clone();
+        cx.update(|window, _| {
+            window.observe_passes(move |window, _| {
+                let parts = seen();
+                if !parts.is_empty() {
+                    let look = Look::of(window, parts, Vec::new(), "a page");
+                    taken.borrow_mut().get_or_insert(look);
+                }
+                watch();
+            });
+            window.refresh();
+        });
+        cx.run_until_parked();
+        let look = look.borrow();
+        let look = look.as_ref().expect("it was drawn");
+        let all = covers(look).into_iter();
+        all.map(|own| own.breaks.alike).collect()
+    }
+
+    fn button(key: &'static str, left: f32) -> El {
+        let place = format!("position:absolute;left:{left}px;top:40px;width:60px;height:24px");
+        el("button")
+            .key(key)
+            .says(key)
+            .style(place)
+            .press(|_, _, _| {})
+    }
+
+    #[gpui_kit::test]
+    fn two_on_one_another_are_seen_wherever_they_stand(cx: &mut TestAppContext) {
+        let pair = |by: f32| vec![button("one", 40.), button("other", 40. + by)];
+        // Right on the page, and in a dialog and a menu alike.
+        for (by, count) in [(45., 1), (0., 1), (70., 0)] {
+            assert_eq!(found(move || pair(by), cx).len(), count, "by {by}");
+            for over in ["div.veil", "div.menu"] {
+                let room = "width:300px;height:200px";
+                let within = move || vec![el(over).style(room).children(pair(by))];
+                assert_eq!(found(within, cx).len(), count, "in {over} by {by}");
+            }
+        }
+        // What is opened over the page lies on it, and a small one at the edge of a row is a part of that.
+        let over = || {
+            vec![
+                button("one", 40.),
+                el("div.menu")
+                    .style("width:300px;height:200px")
+                    .child(button("other", 45.)),
+            ]
+        };
+        assert_eq!(found(over, cx), [""; 0]);
+        let row = || {
+            let end = button("end", 62.)
+                .style("position:absolute;left:70px;top:42px;width:20px;height:20px");
+            vec![button("row", 40.), end]
+        };
+        assert_eq!(found(row, cx), [""; 0]);
     }
 }

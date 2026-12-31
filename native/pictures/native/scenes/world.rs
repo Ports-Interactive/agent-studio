@@ -56,6 +56,22 @@ pub fn go(place: Option<&str>, cx: &mut App) {
                     id: id.to_owned().into(),
                 }
             }
+            // A screen, as `screen:<its computer>/<its id>`.
+            Some(("screen", of)) => {
+                let (environment, id) = of.split_once('/').unwrap_or((of, ""));
+                Place::Screen {
+                    environment: environment.to_owned().into(),
+                    id: id.to_owned().into(),
+                }
+            }
+            // A page an agent made, as `result:<its chat>/<what the side panel knows it by>`.
+            Some(("result", of)) => {
+                let (chat, id) = of.split_once('/').unwrap_or((of, ""));
+                Place::Result {
+                    chat: chat.to_owned().into(),
+                    id: id.to_owned().into(),
+                }
+            }
             _ => Place::Chat(place.to_owned().into()),
         },
     };

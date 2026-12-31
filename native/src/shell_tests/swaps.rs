@@ -2,19 +2,18 @@
 //! wherever that is known by then (docs/standards/performance.md). Each frame drawn is noted,
 //! and nothing that has a name, nor any letter or mark, may lie elsewhere, come or go in those after the
 //! first. Nor may anything with a name in those before it, in which the place before stands with what is
-//! beside it. What may all the same says so where it is drawn (`rules/`): `may_move`, or `may_come_later`.
+//! beside it. What may all the same says so where it is drawn (`rules/`): `may_come_later`, and `may_move` for what stands.
 use super::{go, open, workspace};
 use crate::{
+    look::arranged::List,
     model::{HasModel, Place},
-    rules::seen::{Excepts, OPENS},
-    testing::{place, settle},
-    ui::SCROLLS,
+    rules::seen::{self, What},
+    testing::settle,
     usage::many_files,
     web::tests::Browsing,
 };
-use gpui_kit::{
-    Bounds, Global, Modifiers, Pixels, TestAppContext, VisualTestContext, Window, point, px,
-};
+use agent_studio_markup::rules::{Rule, name_parts};
+use gpui_kit::{Bounds, Global, Pixels, TestAppContext, VisualTestContext, Window, px};
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -28,88 +27,73 @@ use std::{
 const PASSES: usize = 2;
 
 /// The window as it was drawn once.
-struct Drawn {
-    /// How often it was drawn for the same frame of the display by then: only the last of these shows.
-    pass: usize,
-    /// Where each part with a name lies.
-    parts: BTreeMap<String, Bounds<Pixels>>,
-    /// The words, letters and marks beside the sidebar, and where they lie, whatever their color.
-    marks: BTreeMap<String, usize>,
-    /// Where something may move or come later.
-    excepts: Vec<Excepts>,
-}
+struct Drawn(seen::Drawn);
+
+/// The things of a frame, each by what it is called and where it lies, that are no exception to a rule.
+type Shows = BTreeMap<String, Bounds<Pixels>>;
 
 impl Drawn {
     fn of(window: &Window, pass: usize) -> Self {
-        let (mut parts, mut excepts) = (BTreeMap::new(), Vec::new());
-        // Which boxes scroll is noted for the owner's rules alone.
-        let named = window
-            .debug_bounds()
-            .iter()
-            .filter(|(name, _)| !name.starts_with(SCROLLS));
-        for (name, place) in named {
-            match Excepts::read(name, place) {
-                Some(own) => excepts.push(own),
-                None => {
-                    parts.insert(name.clone(), *place);
-                }
-            }
-        }
-        let may = |place: &Bounds<Pixels>| excepts.iter().any(|own| own.is_of(&OPENS, place));
-        let scale = window.scale_factor();
-        let shown = parts.iter().find(|(name, _)| name.starts_with("shown "));
-        let left = shown.map_or(0., |(_, place)| place.left().as_f32()) * window.scale_factor();
-        let scene = window.rendered_scene();
-        let letters = scene.subpixel_sprites.iter();
-        let letters = letters.map(|it| (it.bounds, &it.tile, it.content_mask));
-        let signs = scene.monochrome_sprites.iter();
-        let signs = signs.map(|it| (it.bounds, &it.tile, it.content_mask));
-        let mut marks = BTreeMap::new();
-        for (bounds, tile, mask) in letters.chain(signs) {
-            let place = bounds.map(|side| px(side.as_f32() / scale));
-            if bounds.origin.x.as_f32() >= left && !may(&place) {
-                let mark = format!("{:?} at {:?} in {:?}", tile.tile_id, bounds, mask.bounds);
-                *marks.entry(mark).or_default() += 1;
-            }
-        }
-        // The tests' own text system draws no letter.
-        for (text, bounds) in window.drawn_texts() {
-            if bounds.origin.x.as_f32() * scale >= left && !may(&bounds) {
-                *marks.entry(format!("{text:?} at {bounds:?}")).or_default() += 1;
-            }
-        }
-        Self {
-            pass,
-            parts,
-            marks,
-            excepts,
-        }
+        Self(seen::Drawn::of(window, pass))
     }
 
-    /// The place that shows.
+    fn pass(&self) -> usize {
+        self.0.pass
+    }
+
+    /// The place that shows, and where.
+    fn shown(&self) -> Option<(&str, Bounds<Pixels>)> {
+        let mut named = self.0.named();
+        named.find_map(|(name, thing)| Some((name.strip_prefix("shown ")?, thing.at)))
+    }
+
     fn place(&self) -> Option<&str> {
-        let mut names = self.parts.keys();
-        names.find_map(|name| name.strip_prefix("shown "))
+        self.shown().map(|(name, _)| name)
+    }
+
+    /// Where each part with a name lies, but for what may break `rule`.
+    fn parts(&self, rule: Rule) -> Shows {
+        let may = |at: usize| self.0.may(at).iter().any(|(own, _)| *own == rule);
+        let all = self.0.things.iter().enumerate();
+        let all = all.filter_map(|(at, thing)| match &thing.what {
+            What::Part(key) if !key.is_empty() && !may(at) => {
+                Some((format!("{key} {}", thing.path), thing.at))
+            }
+            _ => None,
+        });
+        all.collect()
+    }
+
+    /// The words and drawings beside the sidebar and where they lie, whatever their color, but for those that may come
+    /// later.
+    fn marks(&self) -> BTreeMap<String, usize> {
+        let left = self.shown().map_or(px(0.), |(_, at)| at.left());
+        let may = |at: usize| self.0.may(at).iter().any(|(own, _)| *own == Rule::Whole);
+        let mut marks = BTreeMap::new();
+        for (at, thing) in self.0.things.iter().enumerate() {
+            let says = match &thing.what {
+                What::Text(text) => format!("{text:?}"),
+                What::Drawing(_) => "a drawing".to_owned(),
+                What::Part(_) => continue,
+            };
+            if thing.at.left() >= left && !may(at) {
+                *marks
+                    .entry(format!("{says} at {:?}", thing.at))
+                    .or_default() += 1;
+            }
+        }
+        marks
     }
 
     /// Where the parts of that place lie, and those of what is beside it: all but the sidebar and the tabs,
     /// which go by the next place already.
-    fn seen(&self) -> BTreeMap<&str, &Bounds<Pixels>> {
-        let parts = self.parts.iter().map(|(name, place)| (&**name, place));
-        let shown = parts.clone().find(|(name, _)| name.starts_with("shown "));
-        let Some(corner) = shown.map(|(_, place)| place.origin) else {
-            return BTreeMap::new();
+    fn seen(&self) -> Shows {
+        let Some(corner) = self.shown().map(|(_, at)| at.origin) else {
+            return Shows::new();
         };
-        let within = |place: &Bounds<Pixels>| {
-            place.left() >= corner.x - px(1.) && place.top() >= corner.y - px(1.)
-        };
+        let mut parts = self.parts(Rule::Stays);
+        parts.retain(|_, at| at.left() >= corner.x - px(1.) && at.top() >= corner.y - px(1.));
         parts
-            .filter(|(_, place)| within(place) && !self.may_move(place))
-            .collect()
-    }
-
-    fn may_move(&self, place: &Bounds<Pixels>) -> bool {
-        self.excepts.iter().any(|own| own.is_of(&OPENS, place))
     }
 }
 
@@ -173,7 +157,7 @@ fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
     let mut shown = film
         .iter()
         .enumerate()
-        .filter(|(at, _)| film.get(at + 1).is_none_or(|next| next.pass == 1))
+        .filter(|(at, _)| film.get(at + 1).is_none_or(|next| next.pass() == 1))
         .map(|(_, drawn)| drawn)
         .peekable();
     let Some(last) = film.last() else {
@@ -181,7 +165,7 @@ fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
     };
     let mut faults = Vec::new();
     let mut moved = BTreeSet::new();
-    let most = film.iter().map(|drawn| drawn.pass).max().unwrap_or(0);
+    let most = film.iter().map(Drawn::pass).max().unwrap_or(0);
     if most > PASSES {
         faults.push(format!("a frame was drawn {most} times before it showed"));
     }
@@ -192,7 +176,7 @@ fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
         };
         let (was, is) = (before.seen(), stands.seen());
         for name in was.keys().chain(is.keys()) {
-            let (was, is) = (was.get(name).copied(), is.get(name).copied());
+            let (was, is) = (was.get(name), is.get(name));
             if was != is && moved.insert(format!("{name} that stands")) {
                 faults.push(format!(
                     "{name} stands: {} while the next place is read, {} before",
@@ -205,15 +189,13 @@ fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
     let Some(first) = shown.next() else {
         return faults;
     };
+    let began = first.parts(Rule::Whole);
     for (at, after) in shown.enumerate() {
-        let names: BTreeSet<&String> = first.parts.keys().chain(after.parts.keys()).collect();
+        let after = after.parts(Rule::Whole);
+        let names: BTreeSet<&String> = began.keys().chain(after.keys()).collect();
         for name in names {
-            let (was, is) = (first.parts.get(name), after.parts.get(name));
-            let may = |frame: &Drawn, place: Option<&Bounds<Pixels>>| {
-                place.is_some_and(|place| frame.may_move(place))
-            };
-            let may = may(first, was) || may(after, is);
-            if was != is && !may && moved.insert(name.clone()) {
+            let (was, is) = (began.get(name), after.get(name));
+            if was != is && moved.insert(name.clone()) {
                 let at = at + 2;
                 faults.push(format!(
                     "{name}: {} by frame {at}, {} at first",
@@ -223,22 +205,24 @@ fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
             }
         }
     }
-    let beyond = |a: &Drawn, b: &Drawn| -> usize {
+    type Marks = BTreeMap<String, usize>;
+    let (at_first, at_last) = (first.marks(), last.marks());
+    let beyond = |a: &Marks, b: &Marks| -> usize {
         let left = |(mark, count): (&String, &usize)| {
-            count.saturating_sub(b.marks.get(mark).copied().unwrap_or(0))
+            count.saturating_sub(b.get(mark).copied().unwrap_or(0))
         };
-        a.marks.iter().map(left).sum()
+        a.iter().map(left).sum()
     };
-    let (lost, new) = (beyond(first, last), beyond(last, first));
+    let (lost, new) = (beyond(&at_first, &at_last), beyond(&at_last, &at_first));
     if lost + new > 0 {
-        let names = |a: &Drawn, b: &Drawn| -> Vec<String> {
-            let only = a.marks.keys().filter(|mark| !b.marks.contains_key(*mark));
+        let names = |a: &Marks, b: &Marks| -> Vec<String> {
+            let only = a.keys().filter(|mark| !b.contains_key(*mark));
             only.take(4).cloned().collect()
         };
         faults.push(format!(
-            "{lost} letters and marks went, and {new} came: {:?} for {:?}",
-            names(last, first),
-            names(first, last)
+            "{lost} words and drawings went, and {new} came: {:?} for {:?}",
+            names(&at_last, &at_first),
+            names(&at_first, &at_last)
         ));
     }
     faults
@@ -260,6 +244,10 @@ impl<'a> Tour<'a> {
             blank: BTreeSet::new(),
         };
         cx.update(|_, cx| cx.set_global(pages));
+        // From here on each frame says of what each thing in it is.
+        name_parts(true);
+        cx.update(|window, _| window.refresh());
+        settle(cx);
         Self {
             film: film(cx),
             browsing,
@@ -430,12 +418,10 @@ fn a_workflow_shows_as_it_stays(cx: &mut TestAppContext) {
     {
         tour.goes(place);
     }
-    for list in ["list/flows", "list/chats", "list/flows"] {
-        tour.does(list, |cx| {
-            // The pointer does not rest there, for what its button is called would show.
-            let at = place(list, cx).expect("it has a button").center();
-            cx.simulate_click(at, Modifiers::default());
-            cx.simulate_mouse_move(point(px(900.), px(400.)), None, Modifiers::default());
+    for list in [List::Flows, List::Chats, List::Flows] {
+        // Without its button, whose own look under the pointer would be frames of the list before.
+        tour.does(&format!("{list:?}"), |cx| {
+            cx.update(|_, cx| crate::sidebar::show_list(list, cx));
         });
     }
     tour.ends();

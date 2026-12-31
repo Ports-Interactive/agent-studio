@@ -1,7 +1,7 @@
 //! Screens go in groups and groups in groups, named in place and moved by menu, key or drag.
 use super::*;
 use crate::screens::groups::{Node, Section};
-use gpui_kit::{Modifiers, MouseButton, Pixels, Point, point};
+use gpui_kit::{Modifiers, MouseButton, Pixels, Point, point, px};
 
 const TITLES: [&str; 5] = [
     "Bluevox editor",
@@ -188,6 +188,33 @@ fn screens_go_in_groups_named_in_their_place(cx: &mut TestAppContext) {
          CityBuilder editor, Bluevox editor"
     );
     assert_eq!(window.focus().as_deref(), Some(&*builds), "it held that");
+}
+
+/// The name a group is given is written where the one it has stands, and nothing beside or below it moves.
+#[gpui_kit::test]
+fn a_group_is_renamed_where_its_name_stands(cx: &mut TestAppContext) {
+    let mut window = open(editors(), cx);
+    window.new_group("Unreal editors");
+    let editors = window.group("Unreal editors");
+    let texts = |window: &mut Window_<'_>| {
+        window
+            .cx
+            .simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        settle(window.cx);
+        let mut all = window.cx.update(|window, _| window.drawn_texts());
+        // A field is no text of the window's.
+        all.retain(|(text, _)| text != "Unreal editors");
+        all
+    };
+    let stood = place(&editors, window.cx).unwrap();
+    let before = texts(&mut window);
+    window.asks(&editors);
+    window.chooses("Rename");
+    let field = place("screens/naming", window.cx).unwrap();
+    assert_eq!((field.top(), field.left()), (stood.top(), stood.left()));
+    assert_eq!(texts(&mut window), before);
+    keys("escape", window.cx);
+    assert_eq!(texts(&mut window), before);
 }
 
 #[gpui_kit::test]

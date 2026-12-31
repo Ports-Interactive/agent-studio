@@ -70,8 +70,10 @@
 .as .settings .file > p { padding: 10px 14px 0; }
 /* What asks in Now says no more than its choices: the rest is in its chat. */
 .as article.tile .ask :is(.opts small, .opts kbd, .opts + .own, .quiet) { display: none; }
-/* As many computers as there are, where the page has its three. */
-.as .mx-row { grid-template-columns: minmax(0, 1fr) repeat(var(--n, 3), minmax(44px, 92px)); }
+/* As many computers as there are, where the page has its three. Short of room their columns of the computers get narrower, then they scroll beside the names. The rows of both parts
+   are as high as one another, and only the head of the computers is higher, so both stand on one bottom edge. */
+.as .matrix { grid-template-columns: minmax(120px, 1fr) minmax(0, calc(var(--n, 3) * 92px)); } .as .mx-names { display: grid; align-self: end; min-width: 0; } .as .mx-across { min-width: 0; overflow: auto hidden; } .as .mx-across button:focus-visible { outline-offset: -2px; }
+.as .mx-cols { display: grid; min-width: calc(var(--n, 3) * 62px); } .as .mx-names > .mx-row { grid-template-columns: minmax(0, 1fr); } .as .mx-cols > .mx-row { grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); }
 .as .mx.warn { color: var(--warning); } .as .mx.warn .ic { opacity: 1; } .as .mx.off { opacity: 0.5; }
 /* A chat that stands out of its folder says at the end of its row which that is, but while the pointer has the buttons
    there show. In a narrow list the icon is there alone. */
@@ -88,7 +90,7 @@
 .as .told { display: flex; align-items: center; gap: 8px; flex: none; padding: 9px 16px; box-shadow: 0 1px 0 var(--line); color: var(--text-secondary); font-size: var(--fs-s); } .as .told.bad { color: var(--danger); }
 .as .group.nested { margin: 0 0 0 16px; } .as .group.takes, .as .takes-all { border-radius: var(--r2); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-border); }
 .as :is(.group, .row, .row:hover).lifted { border-radius: var(--r2); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-lg); } .as .row.lifted > button:first-child { color: var(--text); }
-.as .group-name { display: grid; grid-template-columns: minmax(0, 1fr); padding: 1px 0; } .as .group-name .field { height: calc(var(--row) - 2px); padding: 0 8px; } .as .group-name .error { padding: 4px 9px; }
+.as .group-name > header { display: flex; align-items: center; height: calc(var(--row) - 1px); padding-right: 2px; } .as .group-name .fold { min-width: 0; overflow: visible; } .as .group-name .renames::before { box-shadow: 0 0 0 3px var(--input-bg), 0 0 0 4px var(--accent-border); } .as .group-name .error { padding: 4px 9px; }
 .as .jobs.whole { width: 620px; } .as .jobs .job > header b[aria-expanded] { cursor: pointer; } .as .jobs .ic.bad { color: var(--danger); }
 /* A workflow's graph, whose lines and the ground under them the window paints by itself. */
 .as .w-canvas { background-image: none; } .as .w-ground { position: absolute; z-index: -1; inset: 0; background-image: radial-gradient(var(--border) 1px, transparent 1.3px); }
@@ -116,7 +118,7 @@
 .as .mine > .st-head { min-width: 180px; } .as .mine > .st-head .st-what > span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
 .as .letter-in small { display: flex; gap: 3px; min-width: 0; white-space: nowrap; } .as .letter-in .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.as .naming > div { flex: 1; }
+.as .renames > .types > div { flex: 1; } .as .in-turn { display: grid; justify-items: center; } .as .in-turn > span { grid-area: 1 / 1; }
 .as .finder-in { flex: 1; min-width: 0; }
 .as .drops { position: absolute; inset: 0; }
 
@@ -143,7 +145,7 @@
    pointer. */
 .as time { flex: none; }
 .as .ch-head b { flex-shrink: 1; } .as :is(.ch-head > span, .en-sum code, .step code, .looked code, .plan .more, .where) { flex-shrink: 1000000; } .as .branch-chip { flex-shrink: 1000000000000; }
-.as :is(.step .verb, .call > button > span, .st-meta > :not(time)) { overflow: hidden; text-overflow: ellipsis; } .as .st-meta { flex-shrink: 1; } .as .call > button > span:not(.nums) { flex-shrink: 1000000; } .as .call .how { flex-shrink: 1000000000000; } .as .call code { flex-shrink: 1000000000000000000; }
+.as :is(.step .verb, .call > :is(button, .call-line) > span, .st-meta > :not(time)) { overflow: hidden; text-overflow: ellipsis; } .as .st-meta { flex-shrink: 1; } .as .call > :is(button, .call-line) > span:not(.nums) { flex-shrink: 1000000; } .as .call .how { flex-shrink: 1000000000000; } .as .call code { flex-shrink: 1000000000000000000; }
 .as .st-head:has(.less) { gap: 10px; } .as .st-head:has(.less) > .st-meta:empty { display: none; } .as .st-what > :is(.how, .less) { margin-left: auto; padding-left: 6px; font-size: var(--fs-s); font-variant-numeric: tabular-nums; } .as .st-what > .how + .less { margin-left: 0; padding-left: 2px; }
 .as .st-what > .how { color: var(--text-faint); } .as .st-what > .how.del { color: var(--danger); }
 .as .who :is(b, time) { white-space: nowrap; text-overflow: ellipsis; } .as .who time { flex-shrink: 1000000; }
@@ -212,7 +214,7 @@
 /* A sound: how far it is shows in the wave, which a press, a drag and the keys move. */
 .as .sound { position: relative; min-width: 0; } .as .sound .go.round { flex: none; display: grid; place-items: center; } .as .wave { min-width: 48px; border-radius: var(--r1); cursor: pointer; } .as .wave:not([data-knows]) { cursor: default; } .as .wave i { min-width: 1px; } .as .wave i.on { background: var(--accent-strong); } .as .sound > small { flex: none; display: flex; align-items: center; gap: 8px; min-width: 62px; justify-content: flex-end; color: var(--text-muted); font-variant-numeric: tabular-nums; } .as .sound > .heard { position: absolute; top: 8px; left: 28px; width: 1px; height: 1px; } .as .sound .ib { margin-left: -6px; }
 /* A video, whose page has the browser's own controls. */
-.as .film { position: relative; display: grid; place-items: center; width: 100%; overflow: hidden; border-radius: var(--r2); background: #0c0d0e; color: #ecedee; --text-muted: #b6babd; --hover: rgb(255 255 255 / 0.1); --text: #fff; } .as .film > .waits { position: absolute; inset: 0; } .as .film > .film-in { position: absolute; inset: 0; } .as .film-start { display: grid; justify-items: center; gap: 9px; color: var(--text-muted); font: 400 var(--fs-s) / 1.4 var(--ui); }
+.as .film { position: relative; display: grid; place-items: center; width: 100%; overflow: hidden; border-radius: var(--r2); background: #0c0d0e; color: #ecedee; --text-muted: #b6babd; --danger: #fb8276; --hover: rgb(255 255 255 / 0.1); --text: #fff; } .as .film > .waits { position: absolute; inset: 0; } .as .film > .film-in { position: absolute; inset: 0; } .as .film-start { display: grid; justify-items: center; gap: 9px; color: var(--text-muted); font: 400 var(--fs-s) / 1.4 var(--ui); }
 /* Files side by side, in the box a visual has. */
 .as .compared { padding: 9px 12px 12px; } .as .compared > header { padding-left: 4px; } .as .compared h4 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .compared.works { box-shadow: inset 0 0 0 1px var(--border-hover); } .as .compared .v-acts .ib { color: var(--text-muted); } .as .compared .v-acts .ib:hover { color: var(--text); }
 .as .cmp-pane { display: flex; flex-direction: column; gap: 4px; width: 100%; height: 100%; min-width: 0; } .as .cmp-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: var(--r2); background: var(--code-bg); } .as .cmp-stage > :is(.waits, .cmp-in) { position: absolute; inset: 0; } .as .cmp-stage .m3-stage { inset: 0; }
@@ -225,6 +227,10 @@
 .as .viewer { --text-secondary: #d9dbdc; --danger: #fb8276; } .as .viewer .sound { background: rgb(255 255 255 / 0.06); }
 .as .v-whole { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; width: 100%; height: 100%; min-height: 0; } .as .v-whole > .model3d { max-height: 100%; } .as .v-whole > .shows { width: min(100%, 980px); }
 .as .beside-in { position: relative; display: grid; width: 100%; min-width: 0; } .as .beside-in.whole { grid-template: minmax(0, 1fr) / minmax(0, 1fr); height: 100%; overflow: hidden; background: var(--code-bg); } .as .beside-in .model3d.big { width: 100%; }
+/* What a reply brought to the context is looked up for each. */
+.as .ct-step > small { min-width: 3.5em; text-align: right; }
+/* A dialog that waits for what it opens with: the window is dimmed already. */
+.as .dialog.comes { opacity: 0; pointer-events: none; } .as .dialog.came { animation: fade 0.12s; }
 /* The files of an Undo are told as one group, and stand apart as what is right in a dialog does. */
 .as .undo-files { display: grid; gap: 11px; } .as .change-bar i.plain { flex: 1.4; background: var(--border-strong); }
 /* What stops chats from outside (src/stops), picked on 2026-12-28: a chat that was cut off, a command that waits for PowerShell, and the restart that has each chat save first. */
@@ -239,5 +245,5 @@
 .as .trees-at.trees-at { margin-top: 20px; } .as .opt.clean-up { min-height: 57px; } .as .opt > .acts { flex: none; flex-wrap: nowrap; margin-top: 0; } .as .trees-head { display: flex; justify-content: flex-end; padding: 8px 0 2px; } .as .plot { box-shadow: 0 1px 0 var(--border); } .as .plot-head { display: flex; align-items: center; gap: 12px; min-height: 50px; } .as .plot-name { flex: 1; display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 42px; margin-left: -8px !important; padding: 0 8px !important; border-radius: var(--r2); } .as .plot-name:not(:disabled):hover { background: var(--hover); } .as .plot-name:disabled { cursor: default; } .as .plot-name > .ic { flex: none; color: var(--text-muted); } .as .plot-name .name { flex: 1; } .as .plot-list { padding: 0 0 8px 28px; }
 .as .tree-n { flex: none; min-width: 12px; color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; } .as .tree-mark { flex: none; display: grid; place-items: center; width: 20px; } .as .tree-mark > .ic { color: var(--text-muted); } .as .tree-free { width: 17px; height: 17px; display: grid; place-items: center; } .as .tree-free::before { content: ''; width: 9px; height: 9px; border-radius: 3px; background: var(--accent-strong); }
 .as .tree-line { min-height: 38px; } .as .tree-line .name > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .tree-line.is-free .name > span { color: var(--text-secondary); } .as .tree-line > :is(small, .ic) { flex: none; white-space: nowrap; color: var(--text-muted); } .as .tree-line .ib { flex: none; width: 26px; height: 26px; }
-/* A dialog that waits for what it opens with: the window is dimmed already. */
-.as .dialog.comes { opacity: 0; pointer-events: none; } .as .dialog.came { animation: fade 0.12s; }
+/* What the bar of a reply's time says under the pointer may be a whole command: it is as wide as the bar at most. */
+.as .tb-tip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

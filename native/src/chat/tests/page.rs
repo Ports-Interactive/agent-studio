@@ -56,6 +56,61 @@ fn a_name_is_saved_as_its_writer_goes_elsewhere(cx: &mut TestAppContext) {
     assert_ne!(title("two"), "The tide");
 }
 
+/// The field lies over the text it is for, and grows with what is written in it.
+#[gpui_kit::test]
+fn a_name_stands_where_it_stood_while_it_is_changed(cx: &mut TestAppContext) {
+    let mut shown = open(
+        json!({ "conversations": [long("one", 1)] }),
+        Place::Chat("one".into()),
+        cx,
+    );
+    // Short of room its project gives way for it.
+    shown
+        .cx
+        .simulate_resize(gpui_kit::size(px(1400.), px(800.)));
+    settle(shown.cx);
+    let stood = shown.place("name").unwrap();
+    click("name", shown.cx);
+    assert_eq!(shown.place("naming"), Some(stood));
+    keys("end", shown.cx);
+    shown.cx.simulate_input(" and the wind");
+    settle(shown.cx);
+    let grown = shown.place("naming").unwrap();
+    assert_eq!(
+        (grown.origin, grown.size.height),
+        (stood.origin, stood.size.height)
+    );
+    assert!(grown.size.width > stood.size.width + px(40.));
+    keys("enter", shown.cx);
+    assert_eq!(shown.place("name"), Some(grown));
+}
+
+/// Its field has a menu of its own, for what is pasted into the name.
+#[gpui_kit::test]
+fn a_name_is_still_changed_as_the_menu_of_its_field_opens(cx: &mut TestAppContext) {
+    let mut shown = open(
+        json!({ "conversations": [long("one", 1)] }),
+        Place::Chat("one".into()),
+        cx,
+    );
+    click("name", shown.cx);
+    let at = shown.place("naming").unwrap().center();
+    for (down, button) in [(true, MouseButton::Right), (false, MouseButton::Right)] {
+        match down {
+            true => shown
+                .cx
+                .simulate_mouse_down(at, button, Modifiers::default()),
+            false => shown.cx.simulate_mouse_up(at, button, Modifiers::default()),
+        }
+    }
+    settle(shown.cx);
+    assert!(shown.place("naming").is_some());
+    keys("escape", shown.cx);
+    assert!(shown.place("naming").is_some(), "only the menu goes");
+    keys("escape", shown.cx);
+    assert!(shown.place("naming").is_none());
+}
+
 #[gpui_kit::test]
 fn the_head_has_the_pieces_its_user_put_there(cx: &mut TestAppContext) {
     let mut shown = open(

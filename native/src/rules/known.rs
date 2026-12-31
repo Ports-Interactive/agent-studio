@@ -75,17 +75,9 @@ const NOW: &str = "On Now a chat that ends, asks or gets another name takes its 
 const WORK: &str = "In Work what goes on stands above what is over, so a row goes down as its work ends and the others move up. The owner is asked whether it keeps still while somebody uses it.";
 const ENDS: &str = "As a reply ends whose reader went up in it, the line of its work history comes above what they read, and steps that were folded open: it goes down by 26 pixels, and what is below such a step by as much as that shows. It could stay as it is until they are back at the end.";
 const WEB: &str = "A page an agent made and a screen say that they load until they are there. How long that shows in a real window nobody has measured: here no page of the web is drawn.";
-const CHANNEL: &str = "The channel in About moves by 6 pixels as the button beside it gets another word. The button could have the room of its longest word.";
 const BACK: &str = "The way back to the end of a chat stands over the line that tells how long its reply takes, and comes down by 27 pixels as that goes.";
 const ROOM: &str = "What its reader closed near the end of a chat whose reply works leaves its room there, which is gone as they come back: the chat stands lower by it.";
 const BEGUN: &str = "What a tidy-up of the context proposes is told a moment after its chat is begun, here within the look.";
-const TRACK: &str = "The first track of what a chat used lies 3 pixels over the button above it. The heading is as high as its text, not as that button.";
-const TABLE: &str = "The table of accounts and computers has room for about eight computers: with more the names give way to nothing, and in a small window it leaves that. It could scroll sideways beside the names.";
-const AT: &str =
-    "Where a chat compacts stands 3 pixels off the line of the button beside it, and is 8 lower.";
-const STEER: &str = "In the message box Steer is 30 pixels high beside a Send of 32.";
-const HEADS: &str =
-    "In the head of a page a button with a word is 28 pixels high, beside icons of 30.";
 const STEP: &str = "The line of a step that holds nothing more, such as an edit whose lines show already, is a button like the others, and nothing opens. It could be plain text.";
 
 const FAULTS: &[Known] = &[
@@ -98,14 +90,6 @@ const FAULTS: &[Known] = &[
         "",
         Most(131.4),
         WORK,
-    ),
-    known(
-        Rule::Stays,
-        "settings/about as an update is ready",
-        "heading",
-        "",
-        Most(5.7),
-        CHANNEL,
     ),
     known(
         Rule::Stays,
@@ -140,62 +124,6 @@ const FAULTS: &[Known] = &[
         "",
         Most(0.0),
         BEGUN,
-    ),
-    known(
-        Rule::Clear,
-        "",
-        "div.ct-tracks",
-        "on div.scroll.panel-in > div.ct > div.ct-tracks > button.ib",
-        Most(3.0),
-        TRACK,
-    ),
-    known(
-        Rule::Clear,
-        "settings/accounts with hundreds of all",
-        "div.matrix",
-        "",
-        Most(8.0),
-        TABLE,
-    ),
-    known(
-        Rule::Fits,
-        "settings/accounts with hundreds of all",
-        "div.matrix",
-        "",
-        Most(12.0),
-        TABLE,
-    ),
-    known(
-        Rule::Lined,
-        "",
-        "div.ct-top",
-        "row button.ct-at button.ib",
-        Most(8.0),
-        AT,
-    ),
-    known(
-        Rule::Lined,
-        "",
-        "composer-row",
-        "row button.steer button.send",
-        Most(2.0),
-        STEER,
-    ),
-    known(
-        Rule::Lined,
-        "",
-        "head",
-        "row button.go button.ib",
-        Most(2.0),
-        HEADS,
-    ),
-    known(
-        Rule::Lined,
-        "",
-        "head",
-        "row button.soft button.ib",
-        Most(2.0),
-        HEADS,
     ),
     known(
         Rule::Answers,

@@ -51,6 +51,15 @@ pub fn opens<M: InputModeKind + 'static>(field: &Entity<InputBaseState<M>>) -> O
     )
 }
 
+/// Whether the menu of the field `focus` is of is open, which has the keyboard for as long.
+pub fn is_open_at(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let shown = Root::read(window, cx).plugin::<FieldMenu>();
+    shown.is_some_and(|shown| {
+        let asked = &shown.read(cx).0;
+        asked.as_ref().is_some_and(|asked| asked.field == *focus)
+    })
+}
+
 /// Opens the menu of the field with the keyboard at `at`, for what it `can` do now.
 fn open(
     wrong: Option<Misspelling>,

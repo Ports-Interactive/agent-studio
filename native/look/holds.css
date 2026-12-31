@@ -10,7 +10,7 @@
 .as .ct h4 { display: flex; align-items: center; gap: 7px; min-height: 20px; margin: 6px 0 1px; color: var(--text-muted); font-size: var(--fs-s); font-weight: 500; } .as .ct h4 > :is(.ic, small) { flex: none; } .as .ct h4 small { color: var(--text-faint); font-weight: 400; } .as .ct h4 > .ib { margin: -5px -7px -5px 0; }
 .as .ct-more { justify-self: start; min-height: 28px; margin-left: -6px; padding: 0 6px; color: var(--text-muted); font-size: var(--fs-s); }
 .as .ct-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-height: 28px; color: var(--text-muted); } .as .ct-top > * { flex: none; } .as .ct-top > .gap { flex: 1; } .as .ct-total { color: var(--text); font-size: calc(var(--fs) + 10px); line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.as .ct-top small { color: var(--text-faint); font-size: var(--fs-s); } .as .ct-top .ct-was { margin-left: 6px; } .as .ct-top > .ib { align-self: center; margin: -2px -7px -2px -4px; }
+.as .ct-top small { color: var(--text-faint); font-size: var(--fs-s); } .as .ct-top .ct-was { margin-left: 6px; } .as .ct-acts { display: flex; align-items: center; gap: 2px; margin: -4px -7px -4px 0; } .as .ct-acts:not(:has(> .ct-at)) { align-self: center; }
 .as .ct-at { padding: 2px 5px; border-radius: var(--r1); color: var(--text-faint); font-size: var(--fs-s); font-variant-numeric: tabular-nums; } .as .ct-at:not([disabled]):hover { background: var(--hover); color: var(--text); }
 
 /* Over time. */
@@ -53,7 +53,7 @@
 .as .ct-ticks { display: block; height: 4px; }
 
 /* Along the replies. */
-.as .ct-tracks { position: relative; display: grid; gap: 1px; } .as .ct-tracks > :is(h4, button) { position: relative; } .as .ct-tracks > h4:not(:first-child) { margin-top: 10px; } .as .ct-tracks > .ct-band { position: absolute; top: 0; bottom: 0; border-radius: var(--r1); background: var(--surface-2); opacity: 0.45; }
+.as .ct-tracks { position: relative; display: grid; gap: 1px; } .as .ct-tracks > :is(h4, button) { position: relative; } .as .ct-tracks > h4:not(:first-child) { margin-top: 10px; } .as .ct-tracks > h4:has(> .ib) { margin-bottom: 4px; } .as .ct-tracks > .ct-band { position: absolute; top: 0; bottom: 0; border-radius: var(--r1); background: var(--surface-2); opacity: 0.45; }
 .as .ct-track { display: grid; gap: 2px; padding: 5px 0; border-radius: 5px; text-align: start; } .as .ct-track:hover { background: var(--hover); } .as .ct-track.gone { opacity: 0.62; } .as .ct-track.gone:hover { opacity: 1; } .as .ct-lane { display: block; height: 12px; }
 .as .ct-track-name { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 3px; color: var(--text-muted); font-size: var(--fs-s); } .as .ct-track-name .ic { flex: none; color: var(--text-secondary); } .as .ct-track-name > .ic:first-child { color: var(--c); opacity: 0.6; } .as .ct-track-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; } .as .ct-track-name small { flex: none; margin-left: auto; color: var(--text-faint); font-variant-numeric: tabular-nums; } .as .ct-track.ct-lit .ct-track-name { color: var(--text); } .as .ct-track.ct-lit .ct-track-name > .ic:first-child { opacity: 1; }
 

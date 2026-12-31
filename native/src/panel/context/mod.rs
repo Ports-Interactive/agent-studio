@@ -26,13 +26,13 @@ use crate::{
     model::{Chat, HasModel, Message},
     panels,
     ui::made_of,
-    usage::panel::{Fill, Shown},
+    usage::panel::{Fill, Shown, Typed},
     work::{
         changes::path_key,
         known::{self, Along, Kind, Thing},
     },
 };
-use gpui_kit::{App, Entity, IntoElement as _, SharedString, Window, px};
+use gpui_kit::{App, AppContext as _, Entity, IntoElement as _, SharedString, Window, px};
 use history::{Held, KINDS, Known, NAMES, Piece, Share, Shares};
 use std::{
     cell::Cell,
@@ -64,6 +64,8 @@ pub struct Shows {
     before: HashMap<SharedString, u64>,
     /// Where the line of a chat is dragged to.
     limit: Option<limit::Drag>,
+    /// The field for another size to compact at, by the chats one was opened in.
+    sizes: HashMap<SharedString, Entity<Typed>>,
     /// What the chats seen last held, and how often that was asked.
     chats: HashMap<SharedString, Known>,
     asks: u64,
@@ -394,7 +396,7 @@ fn turns(of: &Of, key: &'static str, (glyph, says): (&'static str, &'static str)
 }
 
 /// How full it is, of how much, and where it is compacted by itself.
-fn top(looks: &Looks, areas: bool, window: &mut Window, cx: &mut App) -> Vec<Child> {
+fn top(looks: &Looks, areas: bool, cx: &mut App) -> Vec<Child> {
     let total = looks.total();
     let fill = looks.fill.as_ref();
     let whole = fill.and_then(|fill| fill.whole);
@@ -416,7 +418,11 @@ fn top(looks: &Looks, areas: bool, window: &mut Window, cx: &mut App) -> Vec<Chi
     let (at, field) = match (limit, &looks.shown) {
         (Some(limit), Some(shown)) => {
             let at = limit::stands(&looks.of, &limit, cx);
-            let (at, field) = shown.compacts_at(at, !looks.moves(), window, cx);
+            let typed = looks.of.side.update(cx, |side, cx| {
+                let own = side.context.sizes.entry(looks.of.id.clone());
+                own.or_insert_with(|| cx.new(|_| None)).clone()
+            });
+            let (at, field) = shown.compacts_at(at, !looks.moves(), typed, cx);
             (Some(at), field)
         }
         _ => (None, None),
@@ -425,17 +431,15 @@ fn top(looks: &Looks, areas: bool, window: &mut Window, cx: &mut App) -> Vec<Chi
         true => ("chart-area", "Over time"),
         false => ("map", "As areas"),
     };
+    // Of what nobody knows the kinds of there are no areas.
+    let turn =
+        (looks.has_kinds() || looks.held.comes).then(|| turns(&looks.of, "context/picture", other));
     let head = el("div.ct-top")
         .child(number)
         .children(of)
         .children(was)
         .child(el("span.gap"))
-        .children(at)
-        // Of what nobody knows the kinds of there are no areas.
-        .children(
-            (looks.has_kinds() || looks.held.comes)
-                .then(|| turns(&looks.of, "context/picture", other)),
-        );
+        .child(el("span.ct-acts").children(at).children(turn));
     let mut all: Vec<Child> = vec![head.into()];
     all.extend(field.map(Child::from));
     all
@@ -686,10 +690,13 @@ fn stepper(looks: &Looks, cx: &App) -> El {
     let (count, at) = (looks.ids.len(), looks.lit);
     let asks = asked(&looks.of.chat.read(cx).messages, looks.reply());
     let mine: u64 = looks.shares.iter().map(|own| own.mine).sum();
-    let mine = looks.held.one.is_some().then(|| {
-        el("small")
-            .title("What this reply brought")
-            .child(format!("+{}", tokens(mine as f64)))
+    // It has its room while that is looked up, for each reply anew.
+    let held = &looks.held;
+    let mine = (held.one.is_some() || held.told || held.comes).then(|| {
+        let says = held.one.as_ref();
+        let says = says.map(|_| format!("+{}", tokens(mine as f64)));
+        let own = el("small").title("What this reply brought");
+        own.children(says)
     });
     let step = |glyph: &'static str, says: &'static str, key: &'static str, to: Option<usize>| {
         let of = looks.of.clone();
@@ -831,8 +838,8 @@ pub fn draw(of: &Of, at: Option<&At>, cx: &App) -> Child {
     let but_for = [of.chat.entity_id()];
     let (of, at) = (of.clone(), at.cloned());
     let (name, id) = ("panel/context", "context/part");
-    sliding_but_for(name, id, wide, (told, &but_for), move |window, cx| {
-        let all = all(&of, at.as_ref(), window, cx);
+    sliding_but_for(name, id, wide, (told, &but_for), move |_, cx| {
+        let all = all(&of, at.as_ref(), cx);
         el("div.ct").children(all).into_any_element()
     })
 }
@@ -843,7 +850,7 @@ pub fn told_of(chat: &Entity<Chat>, cx: &App) -> u64 {
     made_of((chat.but_words(), chat.running().map(crate::work::does)))
 }
 
-fn all(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<Child> {
+fn all(of: &Of, at: Option<&At>, cx: &mut App) -> Vec<Child> {
     let Some(looks) = looks(of, at, cx) else {
         let says = Shown::now(cx).map(|shown| shown.fill(cx).missing);
         let says = says.unwrap_or("Not measured yet.");
@@ -853,7 +860,7 @@ fn all(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<Child
     };
     let looks = Rc::new(looks);
     let areas = of.side.read(cx).context.areas && looks.has_kinds();
-    let mut all = top(&looks, areas, window, cx);
+    let mut all = top(&looks, areas, cx);
     if let Some(trouble) = &looks.held.trouble {
         all.push(crate::context::trouble(trouble.clone()).into());
     }

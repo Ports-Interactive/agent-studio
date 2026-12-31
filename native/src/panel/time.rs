@@ -341,7 +341,8 @@ impl Bar<'_> {
         let view = self.view.map(|view| match view {
             Some([from, to]) => {
                 let wide = share(to - from).max(0.8);
-                el("b.tb-view").style(format!("left:{}%;width:{wide}%", share(from)))
+                let shows = el("b.tb-view").attr("aria-current", "true");
+                shows.style(format!("left:{}%;width:{wide}%", share(from)))
             }
             None => el("b.tb-view").style("display:none"),
         });
@@ -373,7 +374,7 @@ impl Bar<'_> {
         let tip = (*over.read(cx)).map(|at| {
             let at = at.min(took);
             let along = share(at);
-            // As far over to the left as it is along the bar, it never leaves that.
+            // As far over to the left as it is along the bar, and no wider than that (window.css), it never leaves it.
             el("span.tb-tip")
                 .key("time/said")
                 .style(format!("left:{along}%;translate:-{along}% 0"))

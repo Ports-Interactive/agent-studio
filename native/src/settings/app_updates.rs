@@ -7,7 +7,7 @@ use super::{
 use crate::{
     format::{self, Look, Millis},
     identity::{PRODUCT_NAME, VERSION},
-    kit::{Choice, El, el, go, icon, pick, soft},
+    kit::{Choice, El, el, icon, pick},
     sidebar::brand,
     updates::{Channel, Phase, Status},
 };
@@ -20,6 +20,10 @@ use std::time::Duration;
 /// tells.
 const AGAIN: Duration = Duration::from_secs(5);
 const BLOCKED: &str = "Once the replies running here have finished";
+/// What its button says, one of these at a time.
+const CHECK: &str = "Check";
+const RESTART: &str = "Restart";
+const RESTARTS: &str = "Restarts…";
 
 pub struct AppUpdates {
     status: Entity<Status>,
@@ -119,6 +123,16 @@ impl AppUpdates {
             .key("channel")
     }
 
+    /// The word of the button, which has the room of the longest it may get: what stands beside it stays where
+    /// it is as one update after the other is looked for, comes and is gone into.
+    fn word(own: &'static str) -> El {
+        let others = [CHECK, RESTART, RESTARTS].into_iter();
+        let others = others.filter(move |word| *word != own);
+        el("span.in-turn")
+            .child(el("span").child(own))
+            .children(others.map(|word| el("span.room").child(word)))
+    }
+
     /// What can be done now: look for one, or restart into the one that waits.
     fn action(&self, status: &Status, cx: &mut Context<Self>) -> Option<El> {
         let own = cx.weak_entity();
@@ -127,11 +141,13 @@ impl AppUpdates {
             Phase::Ready | Phase::Installing => {
                 let installing = status.phase == Phase::Installing;
                 let label = match installing || self.restarting {
-                    true => "Restarts…",
-                    false => "Restart",
+                    true => RESTARTS,
+                    false => RESTART,
                 };
                 let waits = self.replies_running && !installing;
-                let restart = go(label)
+                let restart = el("button.go")
+                    .child(Self::word(label))
+                    .says(label)
                     .key("restart-to-update")
                     .disabled(installing || self.busy || waits)
                     .press(move |_, _, cx| {
@@ -144,7 +160,9 @@ impl AppUpdates {
             }
             phase => {
                 let working = matches!(phase, Phase::Checking | Phase::Downloading);
-                soft("Check")
+                el("button.soft")
+                    .child(Self::word(CHECK))
+                    .says(CHECK)
                     .key("check-for-updates")
                     .disabled(working || self.busy)
                     .press(move |_, _, cx| {

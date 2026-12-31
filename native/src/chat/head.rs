@@ -6,15 +6,16 @@ use crate::{
     comparisons, composer,
     frame::{self, At, Fit, keys, to_list, window_keys},
     history,
-    kit::{El, Press, el, folder_icon, ib, icon, item, menu, menu_here, typed},
+    kit::{El, Press, el, folder_icon, ib, icon, item, menu, menu_here, renames},
     look::{HasLook, arranged::Tab},
     model::{HasModel, Row, Start},
     sidebar,
-    ui::Drags as _,
+    ui::{self, Drags as _},
     workflows, worktrees,
 };
 use gpui_kit::{
-    App, AppContext as _, Entity, MouseButton, MouseDownEvent, SharedString, Subscription, Window,
+    App, AppContext as _, Entity, Focusable as _, MouseButton, MouseDownEvent, SharedString,
+    Subscription, Window,
     base::input::{InputEvent, InputState},
     prelude::*,
 };
@@ -35,13 +36,16 @@ impl Naming {
             input.set_value(was.clone(), window, cx);
             input
         });
-        let hears = window.subscribe(&input, cx, |_, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                let _ = window;
-                if matches!(event, InputEvent::PressEnter { .. }) {
+        let hears = window.subscribe(&input, cx, |input, event: &InputEvent, window, cx| {
+            match event {
+                // The menu of the field has the keyboard only for a moment.
+                InputEvent::Blur if ui::has_its_menu(&input.focus_handle(cx), window, cx) => {}
+                InputEvent::Blur => named(true, cx),
+                InputEvent::PressEnter { .. } => {
                     composer::focus(cx);
+                    named(true, cx);
                 }
-                named(true, cx);
+                _ => {}
             }
         });
         input.update(cx, |input, cx| {
@@ -112,10 +116,9 @@ pub(super) fn naming(
         *kept = Some(Naming::new(&row.id, row.title.clone(), window, cx));
     }
     let input = kept.as_ref()?.input.clone();
-    let field = el("div.naming")
-        .key("naming")
-        .may_be_forgotten("Giving a name ends as one goes elsewhere, with what was written so far")
-        .child(typed(&input, "Name of the chat"));
+    let field = renames(&input, "Name of the chat", cx)
+        .class("named")
+        .key("naming");
     Some(field.capture_key_down(|event, _, cx| {
         if event.keystroke.key == "escape" {
             cx.stop_propagation();
@@ -351,24 +354,29 @@ fn drawn(
     let reached = |control: El| reaches(control, dragged, asks.clone());
     let project = project(row, window, cx);
     let slash = project.is_some().then(|| el("em").child("/"));
-    let name = naming.unwrap_or_else(|| {
-        el("button.named")
-            .key("name")
-            .title(format!("{}. Press to rename", row.title))
-            .child(row.title.clone())
-            .press(|_, _, cx| {
-                let frame = cx.model().frame.clone();
-                frame.update(cx, |frame, cx| {
-                    frame.naming = true;
-                    cx.notify();
-                });
-            })
-    });
+    let name = match naming {
+        // Its field has a menu of its own, where that of the chat would take the keyboard from it and so end the change.
+        Some(field) if dragged => field,
+        Some(field) => field.occlude(),
+        None => reached(
+            el("button.named")
+                .key("name")
+                .title(format!("{}. Press to rename", row.title))
+                .child(row.title.clone())
+                .press(|_, _, cx| {
+                    let frame = cx.model().frame.clone();
+                    frame.update(cx, |frame, cx| {
+                        frame.naming = true;
+                        cx.notify();
+                    });
+                }),
+        ),
+    };
     let chips = (!phone && runs.is_none()).then(|| chips(row, cx));
     let title = el("div.title")
         .children(project.map(reached))
         .children(slash)
-        .child(reached(name))
+        .child(name)
         .children(chips.into_iter().flatten().map(reached));
     let list: Vec<String> = match phone {
         true => vec!["more".into(), "panel".into()],

@@ -2,15 +2,16 @@
 //! save the name, Escape does not.
 use super::{NAMING, Tree, Wanted, drag::Item};
 use crate::{
-    kit::{El, el, field},
+    kit::{El, el, icon, renames},
     screens::{
         calls::{Group, Regroup},
         shelves::Shelves,
     },
+    ui::has_its_menu,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, KeyDownEvent,
-    SharedString, Subscription, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
+    KeyDownEvent, SharedString, Subscription, Window,
     base::input::{InputEvent, InputState},
 };
 
@@ -74,7 +75,7 @@ impl Naming {
             let how = match event {
                 InputEvent::PressEnter { .. } => Leaves::Entered,
                 // Its own menu has the keyboard only for a moment.
-                InputEvent::Blur if field.read(cx).has_selection_focus(window, cx) => return,
+                InputEvent::Blur if has_its_menu(&field.focus_handle(cx), window, cx) => return,
                 InputEvent::Blur => Leaves::Left,
                 InputEvent::Change | InputEvent::Focus => return,
             };
@@ -124,9 +125,20 @@ impl Naming {
         }
     }
 
-    /// The field, which assistive technology calls `label`, with why its name was refused.
-    pub fn draw(&self, label: String, escapes: impl Fn(&mut Window, &mut App) + 'static) -> El {
+    /// The heading of the group with a field for its name, which assistive technology calls `label`, and
+    /// `beside` it what else that has, with why the name was refused.
+    pub fn draw(
+        &self,
+        label: String,
+        beside: impl IntoIterator<Item = El>,
+        escapes: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> El {
         let error = self.error.clone();
+        let fold = el("div.fold")
+            .child(icon("folder", 15.))
+            .child(renames(&self.field, label, cx))
+            .children(beside);
         el("div.group-name")
             .key(NAMING)
             .capture_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -135,7 +147,7 @@ impl Naming {
                     cx.stop_propagation();
                 }
             })
-            .child(field(&self.field, label))
+            .child(el("header").child(fold))
             .children(error.map(|error| {
                 let line = el("p.error").role("alert").says(error.clone());
                 line.child(error)

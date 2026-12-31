@@ -16,7 +16,7 @@ use crate::{
     ui::{asks_menu, pointed},
 };
 use gpui_kit::{
-    Context, CursorStyle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    App, Context, CursorStyle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, SharedString, Styled as _, Window,
     canvas,
 };
@@ -50,12 +50,18 @@ impl Tree {
     }
 
     /// The field that names a group, where it stands.
-    fn field(&self, label: String, cx: &mut Context<Self>) -> Option<El> {
+    fn field(
+        &self,
+        label: String,
+        beside: impl IntoIterator<Item = El>,
+        cx: &mut Context<Self>,
+    ) -> Option<El> {
         let naming = self.naming.as_ref()?;
         let tree = cx.entity();
-        let field = naming.draw(label, move |window, cx| {
+        let escapes = move |window: &mut Window, cx: &mut App| {
             tree.update(cx, |tree, cx| tree.stop_naming(true, window, cx));
-        });
+        };
+        let field = naming.draw(label, beside, escapes, cx);
         Some(noted(field, &self.laid, |laid, bounds, _| {
             laid.rows.insert(NAMING.into(), bounds);
         }))
@@ -168,7 +174,10 @@ impl Tree {
         let expanded = !self.folded.contains(&group.id);
         let names = self.naming.as_ref();
         let names = names.is_some_and(|naming| naming.renames(&group.id));
-        let field = names.then(|| self.field(format!("Rename {}", group.name), cx));
+        let field = names.then(|| {
+            let beside = Self::after(expanded, nested, shown);
+            self.field(format!("Rename {}", group.name), beside, cx)
+        });
         let heading = match field.flatten() {
             Some(field) => field,
             None => self.heading(node, &item, expanded, nested, shown, cx),
@@ -182,7 +191,7 @@ impl Tree {
             .child(heading);
         if expanded {
             let names = self.names_new_in(Some(&group.id));
-            let field = names.then(|| self.field(format!("New group in {}", group.name), cx));
+            let field = names.then(|| self.field(format!("New group in {}", group.name), None, cx));
             let field = field.flatten();
             let empty = node.groups.is_empty() && node.screens.is_empty() && field.is_none();
             whole = whole.children(field);
@@ -204,6 +213,15 @@ impl Tree {
         self.placed(&item, whole, cx)
     }
 
+    /// What stands after the name of a group: the computer it is on, and whether it is folded.
+    fn after(expanded: bool, nested: bool, shown: &Shown) -> impl Iterator<Item = El> + use<> {
+        // One in another is on the computer that has.
+        let beside = shown.beside().filter(|_| !nested);
+        let turn = icon("chevron-right", 13.).class("turn");
+        let beside = beside.map(|beside| el("small").child(beside)).into_iter();
+        beside.chain([turn.class_if(expanded, "down")])
+    }
+
     /// The heading of a group, which folds what it holds.
     fn heading(
         &mut self,
@@ -215,7 +233,6 @@ impl Tree {
         cx: &mut Context<Self>,
     ) -> El {
         let (group, key) = (node.group.clone(), item.key());
-        // One in another is on the computer that has.
         let beside = shown.beside().filter(|_| !nested);
         let says = [
             Some(group.name.to_string()),
@@ -223,7 +240,6 @@ impl Tree {
         ];
         let says: Vec<_> = says.into_iter().flatten().collect();
         let (tree, folds) = (cx.entity(), group.id.clone());
-        let turn = icon("chevron-right", 13.).class("turn");
         let face = el("button.fold")
             .key(key.clone())
             .focused_by(&self.handle(&key, cx))
@@ -232,8 +248,7 @@ impl Tree {
             .says(says.join(", "))
             .child(icon("folder", 15.))
             .child(el("span").child(group.name.clone()))
-            .children(beside.map(|beside| el("small").child(beside)))
-            .child(turn.class_if(expanded, "down"))
+            .children(Self::after(expanded, nested, shown))
             .press(move |_, _, cx| tree.update(cx, |tree, cx| tree.fold(&folds, cx)));
         let more = ib_of("ellipsis", 14., "Group")
             .class("act")
@@ -258,7 +273,7 @@ impl Tree {
     /// keeps screens. Or the field that names it.
     fn new_group(&mut self, all: &[Rc<Shown>], cx: &mut Context<Self>) -> Option<El> {
         if self.names_new_in(None) {
-            return self.field("New group".into(), cx);
+            return self.field("New group".into(), None, cx);
         }
         let on = all.iter().filter(|shown| shown.groups);
         let on: Vec<(SharedString, SharedString, bool)> = on

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     composer,
-    kit::{self, Child, El, Press, danger, dot, el, icon, item, menu},
+    kit::{self, Child, El, Press, danger, dot, el, icon, item, menu, sideways_by},
     look::HasLook,
     model::{
         HasModel, Place, Provider, Start, fleet,
@@ -17,7 +17,9 @@ use crate::{
     },
     ui::account_color,
 };
-use gpui_kit::{App, ClipboardItem, Context, IntoElement, Render, SharedString, Task, Window};
+use gpui_kit::{
+    App, ClipboardItem, Context, IntoElement, Render, ScrollHandle, SharedString, Task, Window,
+};
 use serde::de::IgnoredAny;
 use serde_json::json;
 use std::time::Duration;
@@ -30,6 +32,8 @@ const AGENTS: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Gemi
 pub struct Matrix {
     /// Why what was asked for on the page itself failed.
     error: Option<SharedString>,
+    /// How far its computers are scrolled beside the names, where not all of them have room.
+    across: ScrollHandle,
     _polls: Task<()>,
 }
 
@@ -66,6 +70,7 @@ impl Matrix {
         cx.defer_in(window, |page, window, cx| page.follow(window, cx));
         Self {
             error: None,
+            across: ScrollHandle::new(),
             _polls: polls,
         }
     }
@@ -329,7 +334,7 @@ impl Matrix {
                 })
         });
         let columns: Vec<El> = columns.collect();
-        el("div.mx-row.mx-head").child(el("span")).children(columns)
+        el("div.mx-row.mx-head").children(columns)
     }
 
     /// How many accounts of `agent` a computer has, or how it comes by its CLI.
@@ -592,7 +597,8 @@ impl Matrix {
             .is_some_and(|(own, account)| standing.signs_in(own, account.provider))
     }
 
-    fn account(account: &Account, computers: &[ComputerView], cx: &Context<Self>) -> El {
+    /// The name of an account, and how it is on each computer.
+    fn account(account: &Account, computers: &[ComputerView], cx: &Context<Self>) -> [El; 2] {
         let look = cx.look();
         let settings = cx.model().workspace.read(cx).settings();
         let color = account_color(settings.account_color(&account.id), &look);
@@ -603,10 +609,9 @@ impl Matrix {
             .child(dot(color, Some(10.)))
             .child(el("span.name").child(el("span").child(account.name.clone())))
             .press(move |_, window, cx| manage(&id, None, window, cx));
-        el("div.mx-row")
-            .class_if(out, "is-out")
-            .child(name)
-            .children(computers.iter().map(|view| Self::cell(account, view, cx)))
+        let row = || el("div.mx-row").class_if(out, "is-out");
+        let cells = computers.iter().map(|view| Self::cell(account, view, cx));
+        [row().child(name), row().children(cells)]
     }
 
     /// What went wrong as the computers were looked at.
@@ -649,7 +654,7 @@ fn first_large(text: &str) -> String {
 }
 
 impl Render for Matrix {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("settings/accounts");
         let computers = Standing::of(cx).computers();
         let section = el("div.sections").key("accounts");
@@ -664,23 +669,30 @@ impl Render for Matrix {
             .fleet
             .accounts
             .clone();
-        let rows = AGENTS.into_iter().flat_map(|agent| {
+        // The names stay in sight while the computers scroll beside them, each row in two parts.
+        let mut names = Vec::new();
+        let mut columns = vec![Self::head(&computers, cx)];
+        for agent in AGENTS {
             let name = el("b")
                 .child(agent.name())
                 .children(Self::version(agent, cx).map(|version| el("small").child(version)));
             let counts = computers
                 .iter()
                 .map(|view| Self::on_computer(agent, view, cx));
-            let head = el("div.mx-row.mx-agent").child(name).children(counts);
-            let own = accounts.iter().filter(|account| account.provider == agent);
-            let own = own.map(|account| Self::account(account, &computers, cx));
-            [head].into_iter().chain(own).collect::<Vec<_>>()
-        });
-        let rows: Vec<El> = rows.collect();
+            names.push(el("div.mx-row.mx-agent").child(name));
+            columns.push(el("div.mx-row.mx-agent").children(counts));
+            for account in accounts.iter().filter(|own| own.provider == agent) {
+                let [name, cells] = Self::account(account, &computers, cx);
+                names.push(name);
+                columns.push(cells);
+            }
+        }
+        let across = el("div.mx-across").child(el("div.mx-cols").children(columns));
+        let across = sideways_by("accounts/computers", &self.across, across, window, cx);
         let matrix = el("div.matrix")
             .own("--n", computers.len())
-            .child(Self::head(&computers, cx))
-            .children(rows);
+            .child(el("div.mx-names").children(names))
+            .child(across);
         let adds = |key: &'static str, sign: &'static str, name: &'static str| {
             crate::kit::el_of(sign)
                 .key(key)

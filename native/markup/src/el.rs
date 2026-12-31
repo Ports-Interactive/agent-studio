@@ -857,6 +857,10 @@ impl El {
             Child::Any(_) => false,
         };
         let computed = self.placed.as_ref()?.computed();
+        // What is there for its room alone.
+        if !computed.letters.visible {
+            return None;
+        }
         let flows = computed.style.display == Some(gpui_kit::Display::Block);
         let direct = self.children.iter().any(writes);
         let lines = flows && self.children.iter().all(within_lines);

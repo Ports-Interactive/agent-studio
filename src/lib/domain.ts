@@ -749,6 +749,8 @@ export function followedPast(messages: readonly Message[], index: number): boole
 export const copiedReplyError = 'This response went on in the original chat.';
 /** A reply saved as running that its computer holds no run for, which nothing else would end. */
 export const abandonedReplyError = 'This response is no longer running.';
+/** What was asked of another computer and never came there, so nothing of it was done. */
+export const unreachedError = 'It never reached the other computer. Try again.';
 /**
  * Whether a reply ended without an end of its own: a conflict copy's, or one its computer found it
  * no longer runs. Each is the record catching up, never news, so neither alerts anyone.

@@ -104,7 +104,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - What a CLI in WSL renews can be cut off: `Executable::renewal_lock` knows no lock there (`providers.rs`), so a login can end.
 - A Codex login of Windows that another account took the place of is still lent to WSL.
 - **Stop from another device reaches only replies asked for through the relay.** One that its computer sent itself, as every message that waited,
-  can't be ended from the phone, and the relay then names a wrong reason, that it "may have restarted" (`relay/server.ts`, `v1/jobs/<id>/cancel`).
+  can't be ended from the phone (`relay/server.ts`, `v1/jobs/<id>/cancel`). Its computer names it in every heartbeat, so the relay could hand that
+  one the Stop.
 - **A relay that gets another address is refused by every computer that knew it** (`bind_workspace` in `relay.rs`), so the server can't move to
   another name.
 - Anybody can keep everybody from signing in to a relay behind a proxy: ten attempts a minute are counted by the address of the connection, which is

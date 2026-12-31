@@ -1060,4 +1060,6 @@ export type RelayJob = {
   /** What cut off the reply it ran, as its chat has it once that comes. */
   cutOff?: CutOff;
   cancel: boolean;
+  /** The relay gave it up, having heard nothing of its computer for a while, which may do it all the same. */
+  silent?: true;
 };

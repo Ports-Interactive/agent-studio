@@ -1369,6 +1369,86 @@ describe('real HTTP relay', () => {
     f.advance(45_001);
     expect((await f.call('GET', `jobs/${abandoned.id}`)).body.status).toBe('error');
   });
+  it('takes a request it does not know from the computer that does it, as after a start of its own', async () => {
+    const f = await fixture();
+    const beat = (actor = f.target) =>
+      f.call('POST', 'heartbeat', { environmentId: actor, connections: [], running: [] }, actor);
+    await beat();
+    const id = crypto.randomUUID();
+    const args = {
+      connectionId: crypto.randomUUID(),
+      request: { runId: id, conversationId: crypto.randomUUID() },
+    };
+    const request = { source: f.source, method: 'run', args };
+    const event = { kind: 'text', text: 'Reading the code' };
+    const tells = (body: object, actor = f.target) =>
+      f.call('PUT', `jobs/${id}`, { status: 'running', events: [event], ...body }, actor);
+    // Nobody knows it: neither one that asks, nor one that would stop it, nor its computer by itself.
+    expect((await f.call('GET', `jobs/${id}`)).status).toBe(404);
+    const stopped = await f.call('POST', `jobs/${id}/cancel`);
+    expect(stopped).toMatchObject({
+      status: 404,
+      body: { error: 'It can only be stopped on the computer that runs it.' },
+    });
+    expect((await tells({})).status).toBe(404);
+    expect((await tells({ request: { ...request, method: 'shell' } })).status).toBe(400);
+    expect((await f.call('GET', `jobs/${id}`)).status).toBe(404);
+
+    const told = await tells({ request });
+    expect(told.body).toMatchObject({
+      ...request,
+      id,
+      target: f.target,
+      status: 'running',
+      cancel: false,
+    });
+    // It is never handed out again, and goes on as any other: followed, stopped, and ended.
+    expect((await f.call('GET', 'jobs', undefined, f.target)).body).toEqual([]);
+    expect((await f.call('GET', `jobs/${id}`)).body.events).toEqual([event]);
+    expect((await f.call('POST', `jobs/${id}/cancel`)).status).toBe(200);
+    // Told once more, it is the request it is by now.
+    const other = { ...request, source: crypto.randomUUID() };
+    expect((await tells({ request: other })).body).toMatchObject({
+      source: f.source,
+      cancel: true,
+    });
+    await tells({ status: 'cancelled', result: 'cancelled' });
+    expect((await f.call('GET', `jobs/${id}`)).body).toMatchObject({
+      status: 'cancelled',
+      result: 'cancelled',
+    });
+    expect((await tells({ request })).status).toBe(404);
+  });
+  it('hears a computer again that it gave up, which says itself how its request goes', async () => {
+    const f = await fixture();
+    await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, connections: [], running: [] },
+      f.target,
+    );
+    const id = crypto.randomUUID();
+    const args = { connectionId: crypto.randomUUID(), request: { runId: id } };
+    const job = { id, source: f.source, target: f.target, method: 'run', args };
+    expect((await f.call('POST', 'jobs', job)).status).toBe(200);
+    await f.call('GET', 'jobs', undefined, f.target);
+    const tells = (body: object) =>
+      f.call('PUT', `jobs/${id}`, { status: 'running', events: [], ...body }, f.target);
+    f.advance(45_001);
+    const gone = (await f.call('GET', `jobs/${id}`)).body;
+    expect(gone).toMatchObject({ status: 'error', silent: true });
+    expect(gone.error).toContain('disconnected');
+    const back = (await tells({})).body;
+    expect(back.status).toBe('running');
+    expect(back).not.toHaveProperty('silent');
+    expect(back).not.toHaveProperty('error');
+    // Its own word is the last one.
+    await tells({ status: 'error', error: 'Provider overloaded' });
+    const failed = (await f.call('GET', `jobs/${id}`)).body;
+    expect(failed).toMatchObject({ status: 'error', error: 'Provider overloaded' });
+    expect(failed).not.toHaveProperty('silent');
+    expect((await tells({})).status).toBe(404);
+  });
   it('routes plugin management to its owner without persisting configuration in workspace state', async () => {
     const f = await fixture();
     await f.call(

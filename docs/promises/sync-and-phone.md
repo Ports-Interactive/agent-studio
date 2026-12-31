@@ -43,11 +43,13 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
 - A computer that hasn't been heard of for 15 seconds is shown as offline, and one that sleeps is offline: nothing from elsewhere wakes it. The app
   keeps it awake only for Codex's Persistent mode and while Shut down when chats finish is on, so for long work its sleep has to be turned off. What
   was chosen there stays chosen, and nothing moves to another computer or account by itself.
-- A reply goes on when the device that asked for it is closed, asleep or offline, and when the relay is away. The chat has all of it once they are
-  back.
-- What was asked of another computer is never done twice by itself, also after the relay restarted.
-- Stop reaches a reply on another computer that was asked for from elsewhere. One whose message that computer sent itself, as it sends every message
-  that waited, can only be stopped there: from elsewhere Stop fails, and names a wrong reason ([plan](../plan.md)).
+- **A reply goes on** when the device that asked for it is closed, asleep or offline, and when the relay is away or starts again. It shows as running
+  meanwhile, and the chat has all of it once they are back. Only the computer that runs it says how it ended.
+- A computer that hasn't been heard of for 45 seconds, while the relay is there, is taken for gone, and what was asked of it ends with that. If it
+  went on after all, the reply shows as it stands there as soon as that computer is back.
+- What was asked of another computer is never done twice by itself, also after the relay restarted. What never came there says so.
+- Stop reaches a reply on another computer that was asked for from elsewhere, also after the relay restarted. One whose message that computer sent
+  itself, as it sends every message that waited, can only be stopped there, and Stop says so ([plan](../plan.md)).
 - A server of one's own can be one of the computers. Its chats go on while every other computer is off, and before it updates itself it waits for the
   replies that run, two hours at most.
 

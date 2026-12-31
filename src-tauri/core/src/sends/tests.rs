@@ -314,7 +314,7 @@ fn queued(chat: &str, written: &str, second: u32) -> Value {
         "at": format!("2026-12-20T14:00:{second:02}.000Z"),
     })
 }
-fn ask(chat: &str, message: Option<Value>) -> Ask {
+pub(crate) fn ask(chat: &str, message: Option<Value>) -> Ask {
     serde_json::from_value(json!({
         "conversationId": chat, "message": message, "replyId": id(), "runId": id(),
         "modelName": "Opus 5.5",

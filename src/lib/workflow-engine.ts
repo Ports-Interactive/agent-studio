@@ -3,6 +3,7 @@ import {
   copiedReplyError,
   interruptedReplyError,
   messageText,
+  unreachedError,
   type ChatLocation,
   type ChatSettings,
   type Conversation,
@@ -200,7 +201,8 @@ export const iso = (at: number) => new Date(at).toISOString();
 const interrupted = (message: Message) =>
   message.error === interruptedReplyError ||
   message.error === abandonedReplyError ||
-  message.error === copiedReplyError;
+  message.error === copiedReplyError ||
+  message.error === unreachedError;
 // A reply its requester lost touch with may still be running on its computer.
 const uncertain = (message: Message) =>
   /relay|disconnected|request expired|will not be replayed|no longer available|connection lost/i.test(

@@ -28,7 +28,7 @@ paths:
 
 - Nothing one side lacks is deleted for that, unless the base says that side deleted it. A chat this version cannot read is neither saved, merged nor taken for deleted.
 - Two copies of one reply never make two chats: the later one wins (`laterReply`). A copy that holds nothing new is the earlier one.
-- What the computer that ran a reply says of its end counts most. One that a later reply follows runs no longer, whichever device says so. A reply saved as running that nobody runs is ended without an alert.
+- What the computer that ran a reply says of its end counts most, and while it runs one no other device ends it (`Options::own_run`). One that a later reply follows runs no longer, whichever device says so. A reply saved as running that nobody runs is ended without an alert.
 - A conflict copy never keeps a reply running. Remote work is not run again by itself.
 - **A new saved field works between devices only once a released relay knows it:** the relay drops what its schema does not name, and the VPS gets new code only with a beta. Until then a side without the field is an older one: keep ours, and don't write it back each time. Add the field to the schemas and to the relay, and say so when a development build is tried with the phone.
 

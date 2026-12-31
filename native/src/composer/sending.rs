@@ -5,6 +5,7 @@ use super::{
     assist::{Carried, Submission},
     drafts::saved::Key,
     images::{Attached, Images},
+    queue::Choice,
     send::{self, Post, Starts, tell},
     standing::Standing,
     view::Composer,
@@ -19,7 +20,9 @@ use crate::{
 use gpui_kit::{App, Context, SharedString, Window};
 
 impl Composer {
-    pub(super) fn post(&self, carried: Carried) -> Post {
+    pub(super) fn post(&self, carried: Carried, cx: &App) -> Post {
+        let chat = self.standing.as_ref().and_then(|it| it.chat.as_ref());
+        let row = chat.and_then(|chat| cx.model().workspace.read(cx).row(chat));
         Post {
             text: self.content.text.trim().to_owned(),
             images: self.content.images.clone(),
@@ -29,6 +32,7 @@ impl Composer {
             goal: carried.goal,
             review: carried.review,
             written: self.content.clone(),
+            choice: row.map(Choice::of),
             ..Post::default()
         }
     }
@@ -212,7 +216,7 @@ impl Composer {
         if !self.has_content() || !self.goes_now(&key, cx) {
             return;
         }
-        let post = self.post(Carried::default());
+        let post = self.post(Carried::default(), cx);
         // Its runs take the new chat along as they begin.
         let scratch = cx.model().next.read(cx).scratch().cloned();
         self.kept(
@@ -254,7 +258,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let post = self.post(carried);
+        let post = self.post(carried, cx);
         if let Some(chat) = standing.chat.as_ref().filter(|_| post.compact) {
             if send::compact_as(chat, post, cx) {
                 self.went(chat, cx);
@@ -376,7 +380,7 @@ impl Composer {
         }
         let named = !self.content.mentions.is_empty() || !self.content.stale.is_empty();
         if !named {
-            let post = self.post(Carried::default());
+            let post = self.post(Carried::default(), cx);
             return self.steer_with(post, window, cx);
         }
         // Codex takes what it names, once each is still chosen.
@@ -385,7 +389,7 @@ impl Composer {
             .assist
             .update(cx, |assist, cx| assist.submit(&content, cx));
         if let Submission::Goes(carried) = submitted {
-            let post = self.post(carried);
+            let post = self.post(carried, cx);
             self.steer_with(post, window, cx);
         }
     }

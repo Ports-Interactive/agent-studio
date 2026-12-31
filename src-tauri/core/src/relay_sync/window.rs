@@ -249,18 +249,14 @@ impl View {
 
     /// The replicated settings a change of the window's leaves saved: the saved ones where the
     /// window did not change its copy since the sync changed them, else the two merged.
-    pub fn settings(&self, sent: &Value, saved: &Value) -> Value {
+    pub fn settings(&self, sent: &Value, saved: &Value) -> Result<Value, String> {
         let Some(base) = &self.meta else {
-            return sent.clone();
+            return Ok(sent.clone());
         };
         if settings::same_meta(base, sent) {
-            return saved.clone();
+            return Ok(saved.clone());
         }
-        match settings::merge(base, sent, saved) {
-            Ok(merged) => Value::Object(merged),
-            // Both changed a computer or an account: this window's change is the one made here.
-            Err(_) => sent.clone(),
-        }
+        settings::merge_since(base, sent, saved).map(Value::Object)
     }
 }
 
@@ -278,12 +274,7 @@ pub fn merged(base: &str, sent: &str, saved: Option<&str>) -> Result<Vec<Value>,
         return Ok(vec![sent]);
     }
     let remote: Vec<&Value> = saved.iter().collect();
-    Ok(chats::merge(
-        &[&base],
-        &[&sent],
-        &remote,
-        &chats::Options::default(),
-    ))
+    Ok(chats::merge_since(&[&base], &[&sent], &remote))
 }
 
 /// The replicated settings of a window's index.
@@ -372,7 +363,7 @@ mod tests {
         view.acknowledge_meta(taken, &saved);
         assert!(!view.current(), "it holds an older copy");
         assert_eq!(
-            view.settings(&sent, &saved)["pins"],
+            view.settings(&sent, &saved).unwrap()["pins"],
             json!([pin("a"), pin("b"), pin("c")])
         );
         // The last one it took is what is saved.
@@ -394,12 +385,25 @@ mod tests {
         let mut view = View::default();
         view.opened();
         view.meta_synced(&base);
-        assert_eq!(view.settings(&base, &saved), saved);
+        assert_eq!(view.settings(&base, &saved).unwrap(), saved);
         // One it changed too keeps both changes.
         let sent = json!({"fleet": fleet, "pins": [pin("b")]});
         assert_eq!(
-            view.settings(&sent, &saved)["pins"],
+            view.settings(&sent, &saved).unwrap()["pins"],
             json!([pin("a"), pin("b")])
         );
+        // A computer that got another name on both sides has the window's, and all else that came stays.
+        let named = |name: &str, pins: &Value| {
+            let mut fleet = fleet.clone();
+            fleet["computers"] = json!([{"id": "c", "name": name}]);
+            json!({"fleet": fleet, "pins": pins})
+        };
+        let mut view = View::default();
+        view.opened();
+        view.meta_synced(&named("Before", &json!([])));
+        let sent = named("Here", &json!([]));
+        let saved = named("There", &json!([pin("a")]));
+        let merged = view.settings(&sent, &saved).unwrap();
+        assert_eq!(merged, named("Here", &json!([pin("a")])));
     }
 }

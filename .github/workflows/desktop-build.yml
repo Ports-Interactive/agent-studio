@@ -1,8 +1,10 @@
 name: Desktop builds
 
 # Hosted runs only package and publish releases and run no tests; the local pipeline documented
-# in docs/standards/development.md verifies every push. A push to beta publishes its version as a
-# beta, a pre-release that only copies on the Beta channel install, and the VPS, which follows it.
+# in docs/standards/development.md verifies every push. A beta is published from the owner's computer
+# (scripts/release/publish.ts), which pushes beta once it is out: this then only looks after the
+# beta feed. A push of a version that is not out publishes it as a beta from here, a pre-release that
+# only copies on the Beta channel install, and the VPS, which follows it.
 # This is the workflow of 2.0, whose native window (native/) has releases for Windows alone so far,
 # beside the server the VPS runs: they are betas, and a push of them to main publishes nothing
 # (scripts/release.ts, `systems`). 1.x's stable releases come from its own workflow, which main
@@ -206,18 +208,4 @@ jobs:
       - name: Update the beta feed
         env:
           GH_TOKEN: ${{ github.token }}
-        # Copies on the Beta channel read the newest release, beta or stable, from the latest.json
-        # of this fixed pre-release, the only release asset the workflow replaces. Its tag is never
-        # `beta`, the branch's name, or Git could not tell the two apart.
-        run: |
-          newest=$(node scripts/release.ts newest --repo "$GITHUB_REPOSITORY")
-          gh release download "v$newest" --pattern latest.json --dir newest
-          if gh release download beta-channel --pattern latest.json --dir feed 2> /dev/null && cmp -s newest/latest.json feed/latest.json; then
-            echo "The beta feed already serves $newest."
-            exit 0
-          fi
-          if ! gh release view beta-channel > /dev/null 2>&1; then
-            gh release create beta-channel --prerelease --latest=false --target "$GITHUB_SHA" --title 'Beta channel' --notes 'Agent Studio copies on the Beta channel read the newest release, beta or stable, from this release’s latest.json.'
-          fi
-          gh release upload beta-channel newest/latest.json --clobber
-          echo "The beta feed now serves $newest."
+        run: node scripts/release.ts feed --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"

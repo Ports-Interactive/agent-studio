@@ -1,8 +1,10 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRelay } from '../relay/server';
+import { goesWith } from '../src/lib/queue';
+import { emptyShared } from '../src/lib/sync';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
 import { signInPwa } from './pwa-helper';
@@ -172,6 +174,220 @@ test('the phone and the desktop share a chat’s queue, and the desktop sends it
     expect(await runCount(page)).toBe(2);
   } finally {
     await phoneContext.close();
+    relay.closeAllConnections();
+    await new Promise<void>((done) => relay.close(() => done()));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// The computer that runs a chat answers a queued message with what the relay has by then. The Viewer
+// reads a chat and then its own settings as it syncs, so a message queued in between, right after its
+// chat got another model, comes there before that, and ran with the one from before (2026-12-29).
+test('a message goes with the model chosen for it, whatever the Viewer’s sync was at', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const directory = mkdtempSync(join(tmpdir(), 'studio-queued-model-'));
+  const token = 'synthetic-queued-model-relay-key';
+  // An answer holds one chat.
+  const relay = createRelay({
+    token,
+    directory,
+    webDirectory: resolve('build'),
+    limits: { answer: 1 },
+  });
+  await new Promise<void>((done) => relay.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}`;
+  const [computer, account, connection, asked, other] = Array.from({ length: 5 }, () =>
+    crypto.randomUUID(),
+  );
+  const ask = (method: string, path: string, body?: unknown) =>
+    fetch(`${url}/v1/${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-environment-id': computer,
+        'content-type': 'application/json',
+      },
+      body: body == null ? undefined : JSON.stringify(body),
+    });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const response = await ask(method, path, body);
+    expect(response.ok, path).toBe(true);
+    return (await response.json()) as any;
+  };
+  const words = (text: string) => [{ type: 'markdown' as const, text }];
+  const at = new Date().toISOString();
+  const shared = emptyShared();
+  shared.fleet.computers.push({ id: computer, name: 'Desktop' });
+  shared.fleet.environments.push({
+    id: computer,
+    computerId: computer,
+    name: 'Windows',
+    platform: 'windows',
+  });
+  shared.fleet.accounts.push({ id: account, name: 'Codex', provider: 'codex', purpose: 'work' });
+  shared.fleet.connections.push({
+    id: connection,
+    accountId: account,
+    environmentId: computer,
+    profile: 'existing',
+  });
+  const settings = {
+    provider: 'codex' as const,
+    model: 'one',
+    reasoning: '' as const,
+    instructions: '',
+    connectionId: connection,
+  };
+  type Chat = (typeof shared.conversations)[number];
+  const chat = (id: string, title: string, status: 'running' | 'complete'): Chat => ({
+    id,
+    title,
+    settings,
+    createdAt: at,
+    updatedAt: at,
+    messages: [
+      {
+        id: crypto.randomUUID(),
+        role: 'user',
+        blocks: words('Go'),
+        status: 'complete',
+        createdAt: at,
+      },
+      {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        runId: crypto.randomUUID(),
+        settings,
+        blocks: words('Step 1'),
+        status,
+        createdAt: at,
+      },
+    ],
+  });
+  const [importer, docs] = [
+    chat(asked, 'Build the importer', 'running'),
+    chat(other, 'Write the docs', 'complete'),
+  ];
+  shared.conversations.push(importer, docs);
+  // The computer runs the first one's reply, says that it is there and names its models.
+  const work = async () => {
+    await call('POST', 'heartbeat', {
+      environmentId: computer,
+      connections: [
+        {
+          connectionId: connection,
+          installed: true,
+          auth: 'ready',
+          detail: 'Synthetic executor',
+          version: 'test',
+        },
+      ],
+      running: [importer.messages[1].runId],
+      queues: true,
+    });
+    const model = (id: string, name: string) => ({
+      id,
+      name,
+      reasoningLevels: [],
+      defaultReasoning: '',
+    });
+    const codex = [model('one', 'Model One'), model('two', 'Model Two')];
+    for (const job of await call('GET', 'jobs'))
+      await call('PUT', `jobs/${job.id}`, {
+        status: job.method === 'models' ? 'complete' : 'error',
+        events: [],
+        ...(job.method === 'models' ? { result: { codex, claude: [] } } : { error: 'Not here.' }),
+      });
+  };
+  const onRelay = async (id: string) =>
+    (await call('POST', 'state/chats', { ids: [id] })).chats[0] as Chat;
+  // What the reply says there, written again where the Viewer wrote first.
+  const writes = async (id: string, text: string) => {
+    for (;;) {
+      const { revision } = await call('GET', 'state/revision');
+      const now = await onRelay(id);
+      now.messages[1].blocks = words(text);
+      if ((await ask('POST', 'state/patch', { revision, upsert: [now] })).ok) return;
+    }
+  };
+  let working: ReturnType<typeof setInterval> | undefined;
+  try {
+    await call('PUT', 'state', { revision: 0, workspace: shared });
+    await work();
+    working = setInterval(() => void work().catch(() => {}), 300);
+    // The models each queued message would go with, from when the relay has it.
+    const models: Record<string, Set<unknown>> = {};
+    let copy = importer;
+    let waiting: NonNullable<typeof shared.queuedMessages> = [];
+    page.on('response', (response) => {
+      if (!response.url().endsWith('/v1/state/patch') || !response.ok()) return;
+      const { upsert = [], meta } = response.request().postDataJSON();
+      copy = upsert.find((c: Chat) => c.id === asked) ?? copy;
+      waiting = meta?.queuedMessages ?? waiting;
+      for (const message of waiting)
+        (models[message.text] ??= new Set()).add(goesWith(message, copy).model);
+    });
+    const goes = (text: string) => [...(models[text] ?? [])];
+    await page.goto(url);
+    await signInPwa(page, token);
+    await page.getByRole('button', { name: /^Build the importer(,|$)/ }).click();
+    await expect(page.getByRole('button', { name: 'Stop response' })).toBeVisible();
+    const queue = page.getByRole('list', { name: 'Queued messages' });
+    const queues = async (name: string, text: string) => {
+      await page.getByRole('combobox', { name: 'Model', exact: true }).click();
+      await page.getByRole('option', { name }).click();
+      await page.getByLabel('Message', { exact: true }).fill(text);
+      await page.getByRole('button', { name: 'Queue message' }).click();
+      await expect(queue).toContainText(text);
+    };
+    /** Its reply goes on, and as a sync reads that, `act` comes first. */
+    const reading = async (step: string, act: () => Promise<void>) => {
+      let release = () => {};
+      const released = new Promise<void>((done) => (release = done));
+      const held = async (route: Route) => {
+        await released;
+        await route.continue();
+      };
+      await page.route('**/v1/state/chats', held, { times: 1 });
+      const reads = page.waitForRequest('**/v1/state/chats');
+      await writes(asked, step);
+      await reads;
+      await act();
+      release();
+    };
+    // The user chooses another model and queues a message, and nobody else writes.
+    await reading('Step 2', () => queues('Model Two', 'Then add tests'));
+    await expect.poll(() => goes('Then add tests')).toEqual(['two']);
+    // Once more, and moves the other chat to History. The computer writes both, the other one last,
+    // which is all that the next sync's answer holds.
+    await reading('Step 3', async () => {
+      await queues('Model One', 'Then the docs');
+      await page.locator('.conversation-item').filter({ hasText: 'Write the docs' }).hover();
+      const move = page.getByRole('button', {
+        name: 'Move Write the docs to history',
+        exact: true,
+      });
+      await move.click();
+      await writes(asked, 'Step 4');
+      await writes(other, 'Step 2');
+    });
+    await expect.poll(() => goes('Then the docs')).toEqual(['one']);
+    // The chat follows, with what the reply said there meanwhile.
+    await expect.poll(async () => (await onRelay(asked)).settings.model).toBe('one');
+    await expect.poll(async () => (await onRelay(other)).archived).toBe(true);
+    const { workspace } = (await call('GET', 'state')) as { workspace: typeof shared };
+    const texts = ['Then add tests', 'Then the docs'];
+    expect(workspace.queuedMessages?.map((m) => m.text)).toEqual(texts);
+    const there = workspace.conversations.find((c) => c.id === asked)!;
+    expect(there.settings.model).toBe('one');
+    // The first message goes with the later choice as well.
+    expect(goes('Then add tests')).toEqual(['two', 'one']);
+    expect(there.messages[1].blocks).toEqual(words('Step 4'));
+    await expect(queue.getByRole('listitem')).toHaveCount(2);
+  } finally {
+    clearInterval(working);
     relay.closeAllConnections();
     await new Promise<void>((done) => relay.close(() => done()));
     rmSync(directory, { recursive: true, force: true });

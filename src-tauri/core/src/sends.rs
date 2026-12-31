@@ -503,11 +503,12 @@ pub fn waits(app: &App, chat: &str, run: &str, wait: Option<u64>) {
     }
 }
 
-/// Chats changed here, by a window or by the sync, and perhaps the workspace's settings, which hold
-/// the queued messages: something of theirs may have come to send.
-pub fn changed(app: &App, chats: &[String], settings: bool) {
+/// Chats changed here, by a window or by the sync. Something may have come to send at once (`now`)
+/// where the workspace's settings did too, which hold the queued messages, or what a chat's next one
+/// goes with.
+pub fn changed(app: &App, chats: &[String], now: bool) {
     if let Some(sends) = app.try_state::<Sends>() {
-        sends.watch.changed(chats, settings);
+        sends.watch.changed(chats, now);
     }
 }
 

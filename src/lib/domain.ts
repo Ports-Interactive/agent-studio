@@ -432,6 +432,9 @@ export const conversationSchema = z.object({
   startedBy: startedBySchema.optional(),
   archived: z.boolean().optional(),
   settings: chatSettingsSchema,
+  // When those were last chosen anew, as another model or account, on whichever device: by it a
+  // message queued in the chat, which carries the settings its writer saw, knows a later choice.
+  chosenAt: z.iso.datetime().optional(),
   title: z.string(),
   titleStatus: z.enum(['pending', 'generated', 'fallback']).optional(),
   titleSource: z.object({ provider: z.enum(providerIds), model: z.string() }).optional(),
@@ -464,6 +467,11 @@ export const queuedMessageSchema = z.object({
   mentionConnectionId: z.string().uuid().optional(),
   // The sub-agent it is about, as the message has it that it becomes.
   about: aboutSchema.optional(),
+  // Its chat's settings as its writer saw them, and when those were chosen: the chat travels apart
+  // from this list and can come later. Any setting passes, since a later release may know more: read
+  // strictly, one message would keep an older app from every setting of the workspace.
+  settings: z.record(z.string(), z.unknown()).optional(),
+  chosenAt: z.iso.datetime().optional(),
   // The device that queued it, whose composer takes it back once it no longer goes by itself.
   from: z.string().uuid(),
   // When it was queued: a chat's messages go in this order.

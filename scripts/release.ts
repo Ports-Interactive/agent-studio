@@ -19,19 +19,22 @@
 //                                                   hand on another branch, nothing is published.
 //   node scripts/release.ts promote --manifest <file> --repo <owner/name> --notes <file>
 //                                                   Give a beta's latest.json its stable notes.
-//   node scripts/release.ts newest --repo <owner/name>
-//                                                   Print the newest published version, betas
-//                                                   included: what the beta feed serves (uses gh).
+//   node scripts/release.ts feed --repo <owner/name> --target <commit>
+//                                                   Have the beta feed serve the newest published
+//                                                   version, betas included (uses gh).
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import {
   appendFileSync,
   copyFileSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -386,7 +389,8 @@ export type ReleasePlan =
   | { action: 'publish'; channel: 'beta' | 'stable'; since?: string }
   | { action: 'promote'; since: string }
   | { action: 'try' }
-  | { action: 'none'; reason: string };
+  /** `done`: this very commit's files are out already. */
+  | { action: 'none'; reason: string; done?: boolean };
 
 function highest(releases: PublishedRelease[]): string | undefined {
   let best: string | undefined;
@@ -416,7 +420,7 @@ const bump = 'Bump the version with npm run release:version -- patch to publish 
 
 /**
  * What a push to `branch` publishes at `version`. Beta publishes a new version as a
- * pre-release, which only the Beta channel installs. Main publishes a new stable release or,
+ * pre-release, which only the Beta channel installs, unless it is out already. Main publishes a new stable release or,
  * when `version` is already a beta and `sameFiles` says this commit holds its files, makes that
  * beta the stable release as it is, without building again. Versions only go up: a beta must be
  * newer than every release, and a stable release newer than the last stable one. A version whose
@@ -448,6 +452,9 @@ export function releasePlan(facts: {
   if (existing?.draft)
     return { action: 'none', reason: `${tag} is a draft on GitHub. Publish or delete it first.` };
   if (branch === 'beta') {
+    // A beta is out before its branch says so (scripts/release/publish.ts).
+    if (existing?.prerelease && facts.sameFiles)
+      return { action: 'none', reason: `${tag} is published, from these very files.`, done: true };
     if (existing) return { action: 'none', reason: `${tag} is already published. ${bump}` };
     const newest = newestRelease(releases);
     if (newest && compareVersions(version, newest) <= 0)
@@ -490,12 +497,32 @@ function today(): string {
 const run = (root: string, command: string, ...args: string[]) =>
   execFileSync(command, args, { cwd: root, encoding: 'utf8' }).trim();
 
+/** GitHub's CLI, and a file of this computer as that knows it. */
+export type GitHub = { run: (...args: string[]) => string; path: (file: string) => string };
+
+/** GitHub's CLI as it is signed in here: this system's own or, where Windows has none, that of its WSL. */
+export function github(root: string): GitHub {
+  try {
+    execFileSync('gh', ['--version'], { stdio: 'ignore' });
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw error;
+    return {
+      run: (...args) =>
+        run(root, 'wsl.exe', '--exec', 'bash', '-lc', 'exec gh "$@"', 'gh', ...args),
+      path: (file) =>
+        resolve(file)
+          .replace(/^([A-Z]):/i, (_, drive: string) => `/mnt/${drive.toLowerCase()}`)
+          .replaceAll('\\', '/'),
+    };
+  }
+  return { run: (...args) => run(root, 'gh', ...args), path: (file) => file };
+}
+
 /** Every release of `repo` on GitHub, drafts only for a token that can push. */
-function publishedReleases(root: string, repo: string): PublishedRelease[] {
+export function publishedReleases(gh: GitHub, repo: string): PublishedRelease[] {
   checkRepo(repo);
-  const lines = run(
-    root,
-    'gh',
+  const lines = gh.run(
     'api',
     '--paginate',
     `repos/${repo}/releases?per_page=100`,
@@ -509,6 +536,60 @@ function publishedReleases(root: string, repo: string): PublishedRelease[] {
       const [tag, prerelease, draft] = line.split('\t');
       return { tag, prerelease: prerelease === 'true', draft: draft === 'true' };
     });
+}
+
+/**
+ * Has the beta feed serve the newest release, beta or stable, and answers its version. Copies on the
+ * Beta channel read that from the latest.json of one fixed pre-release, the only thing published that
+ * is ever replaced. Its tag is never `beta`, the branch's name, or Git could not tell the two apart.
+ * It takes that release's own latest.json, whoever published it. `target` is where the fixed one is
+ * tagged should it not be there.
+ */
+export function serveNewest(gh: GitHub, repo: string, target: string): string {
+  const feed = 'beta-channel';
+  const here = ['--repo', repo];
+  /** The latest.json of the release `tag`. */
+  const manifest = (tag: string) => {
+    const folder = mkdtempSync(join(tmpdir(), 'beta-feed-'));
+    try {
+      const into = ['--pattern', 'latest.json', '--dir', gh.path(folder)];
+      gh.run('release', 'download', tag, ...into, ...here);
+      return readFileSync(join(folder, 'latest.json'));
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  };
+  const newest = () => {
+    const releases = publishedReleases(gh, repo);
+    const version = newestRelease(releases);
+    if (!version) throw new Error('No release is published yet.');
+    return { version, feeds: releases.some(({ tag }) => tag === feed) };
+  };
+  let { version, feeds } = newest();
+  if (!feeds) {
+    const notes =
+      'Agent Studio copies on the Beta channel read the newest release, beta or stable, from this release’s latest.json.';
+    const about = ['--title', 'Beta channel', '--notes', notes, '--target', target];
+    gh.run('release', 'create', feed, ...about, '--prerelease', '--latest=false', ...here);
+  }
+  for (;;) {
+    const wanted = manifest(`v${version}`);
+    const files = gh.run('api', `repos/${repo}/releases/tags/${feed}`, '--jq', '.assets[].name');
+    if (!files.split('\n').includes('latest.json') || !manifest(feed).equals(wanted)) {
+      const folder = mkdtempSync(join(tmpdir(), 'beta-feed-'));
+      writeFileSync(join(folder, 'latest.json'), wanted);
+      try {
+        const file = gh.path(join(folder, 'latest.json'));
+        gh.run('release', 'upload', feed, file, '--clobber', ...here);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    }
+    // Another may have published and served a newer one meanwhile, which this took the place of.
+    const now = newest().version;
+    if (now === version) return version;
+    version = now;
+  }
 }
 
 /** Commit subjects since the latest release tag, oldest last. */
@@ -568,18 +649,12 @@ async function main(argv: string[]) {
     });
     if (!values.repo || !values.branch) throw new Error('Pass --repo and --branch.');
     const version = currentVersion(root);
-    const releases = publishedReleases(root, values.repo);
+    const gh = github(root);
+    const releases = publishedReleases(gh, values.repo);
     const existing = releases.find((release) => release.tag === `v${version}`);
     // A beta becomes the stable release only from the very files it was built from.
     const betaFiles = () =>
-      run(
-        root,
-        'gh',
-        'api',
-        `repos/${values.repo}/commits/v${version}`,
-        '--jq',
-        '.commit.tree.sha',
-      );
+      gh.run('api', `repos/${values.repo}/commits/v${version}`, '--jq', '.commit.tree.sha');
     const sameFiles =
       !!existing?.prerelease &&
       !existing.draft &&
@@ -599,7 +674,8 @@ async function main(argv: string[]) {
           .map(([key, value]) => `${key}=${value}\n`)
           .join(''),
       );
-    if (plan.action === 'none') return console.log(`::warning::${plan.reason}`);
+    if (plan.action === 'none')
+      return console.log(plan.done ? plan.reason : `::warning::${plan.reason}`);
     if (plan.action === 'try')
       return console.log(`Build and check the packages of ${version}. Nothing is published.`);
     return console.log(
@@ -608,12 +684,15 @@ async function main(argv: string[]) {
         : `Publish ${version} as a ${plan.channel} release.`,
     );
   }
-  if (command === 'newest') {
-    const { values } = parseArgs({ args: rest, options: { repo: { type: 'string' } } });
-    if (!values.repo) throw new Error('Pass --repo.');
-    const newest = newestRelease(publishedReleases(root, values.repo));
-    if (!newest) throw new Error('No release is published yet.');
-    return console.log(newest);
+  if (command === 'feed') {
+    const { values } = parseArgs({
+      args: rest,
+      options: { repo: { type: 'string' }, target: { type: 'string' } },
+    });
+    if (!values.repo || !values.target) throw new Error('Pass --repo and --target.');
+    return console.log(
+      `The beta feed serves ${serveNewest(github(root), values.repo, values.target)}.`,
+    );
   }
   if (command === 'promote') {
     const { values } = parseArgs({
@@ -661,7 +740,7 @@ async function main(argv: string[]) {
     return console.log(`Staged ${Object.keys(manifest.platforms).length} updater targets.`);
   }
   throw new Error(
-    'Usage: node scripts/release.ts version [x.y.z|patch|minor|major] | notes | assets | plan | promote | newest …',
+    'Usage: node scripts/release.ts version [x.y.z|patch|minor|major] | notes | assets | plan | promote | feed …',
   );
 }
 

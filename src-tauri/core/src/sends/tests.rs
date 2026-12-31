@@ -7,7 +7,11 @@ use crate::{
     cut_off,
     protocol::RunEvent,
     providers::{questions, take_over},
-    relay_sync::json::message_text,
+    relay_sync::{
+        json::message_text,
+        poll,
+        tests::{Relay, TOKEN},
+    },
     sends::limits::iso,
     usage::{LimitWindow, UsageSnapshot},
     workspace_file,
@@ -425,6 +429,7 @@ async fn one_reply_of_a_chat_runs_at_a_time() {
     .await
     .unwrap();
     theater.next().await.completes();
+    theater.ends(OTHER, "complete").await;
     // Once it is stopped, the next message waits for it to let go, and then goes.
     theater.app.state::<Runs>().0.lock().unwrap()[&run]
         .cancel
@@ -619,6 +624,274 @@ async fn messages_wait_for_their_writer_once_the_reply_before_them_stops_or_fail
         })
         .await;
     theater.nothing().await;
+}
+
+/// A relay the theater's computer is paired with, which it has yet to sync with.
+async fn paired(theater: &Theater) -> Relay {
+    let relay = Relay::start().await;
+    relay.keep_fleet(theater.index()["fleet"].clone());
+    let link = theater.app.state::<crate::relay::Relay>();
+    link.pair_unsaved(&relay.url, TOKEN, &theater.computer)
+        .await
+        .unwrap();
+    relay
+}
+/// On the phone the user chooses a setting of the chat, and queues a message in it.
+fn chosen_elsewhere(relay: &Relay, setting: &str, value: &str, mut message: Value) {
+    let mut chat = relay.chat(CHAT).unwrap();
+    chat["settings"][setting] = value.into();
+    chat["chosenAt"] = message["at"].clone();
+    chat["updatedAt"] = message["at"].clone();
+    message["settings"] = chat["settings"].clone();
+    message["chosenAt"] = chat["chosenAt"].clone();
+    relay.publish(chat);
+    let mut waiting = relay.queued();
+    waiting.push(message);
+    relay.queues(waiting.into());
+}
+/// So they do, and the message comes here ahead of the chat, which waits there until the test says so.
+/// Another chat comes meanwhile, since every answer of a relay brings one. The app syncs by itself as
+/// well, as a reply begins or ends, which leaves nothing to come with the sync asked for here.
+async fn comes_ahead_of_its_chat(
+    theater: &Theater,
+    relay: &Relay,
+    (setting, value): (&str, &str),
+    message: Value,
+) {
+    relay.held.lock().unwrap().late = Some(CHAT);
+    let named = message["id"].clone();
+    chosen_elsewhere(relay, setting, value, message);
+    relay.publish(chat(&id(), &[]));
+    let came = || {
+        let here = theater.saved()["queuedMessages"].clone();
+        let mut here = here.as_array().into_iter().flatten();
+        here.any(|queued| queued["id"] == named)
+    };
+    for _ in 0..20 {
+        if came() {
+            break;
+        }
+        let _ = poll(&theater.app, false).await;
+    }
+    assert!(came(), "the message never came");
+    let there = relay.chat(CHAT).unwrap();
+    assert_ne!(theater.chat(CHAT)["updatedAt"], there["updatedAt"]);
+}
+/// Then the chat comes as well.
+async fn reads_the_chat(theater: &Theater, relay: &Relay) {
+    relay.held.lock().unwrap().late = None;
+    poll(&theater.app, true).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_goes_with_the_model_its_writer_chose_though_the_chat_is_yet_to_come() {
+    let mut theater = Theater::open();
+    theater.save(&[chat(CHAT, &[])], |_| {});
+    let relay = paired(&theater).await;
+    watch::keep_sending(&theater.app);
+    let first = ask(CHAT, Some(said("Fix it")));
+    send(&theater.app, theater.window(), first).await.unwrap();
+    let played = theater.next().await;
+    poll(&theater.app, true).await.unwrap();
+    let next = queued(CHAT, "And test it", 1);
+    comes_ahead_of_its_chat(&theater, &relay, ("model", "sonnet"), next).await;
+    played.completes();
+    let played = theater.next().await;
+    assert_eq!(played.texts().last(), Some(&"And test it"));
+    assert_eq!(played.request.agent.model, "sonnet");
+    // Then the chat comes, which is one with this one.
+    reads_the_chat(&theater, &relay).await;
+    played.completes();
+    theater.ends(CHAT, "complete").await;
+    let models: Vec<Value> = theater.messages(CHAT)[1..]
+        .iter()
+        .step_by(2)
+        .map(|reply| reply["settings"]["model"].clone())
+        .collect();
+    assert_eq!(models, ["opus", "sonnet"]);
+    assert_eq!(theater.chat(CHAT)["settings"]["model"], "sonnet");
+    assert_eq!(
+        theater.saved()["conversations"].as_array().unwrap().len(),
+        2
+    );
+}
+
+/// Another account of Claude on this computer.
+const SECOND: &str = "b0000000-0000-4000-8000-00000000000c";
+fn with_second(theater: &Theater) -> impl FnOnce(&mut Value) {
+    let computer = theater.computer.clone();
+    move |workspace| {
+        let fleet = &mut workspace["fleet"];
+        let mut second = fleet["connections"][0].clone();
+        second["id"] = SECOND.into();
+        second["environmentId"] = computer.into();
+        fleet["connections"].as_array_mut().unwrap().push(second);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_goes_on_the_account_its_writer_chose_though_the_chat_s_cannot_answer() {
+    let mut theater = Theater::open();
+    let done = chat(CHAT, &[said("Go"), answered("Done.")]);
+    theater.save(std::slice::from_ref(&done), with_second(&theater));
+    let sends = theater.app.state::<Sends>();
+    sends.accounts.found("claude", Some(ACCOUNT), false);
+    sends.accounts.found("claude", Some(SECOND), true);
+    let relay = paired(&theater).await;
+    poll(&theater.app, true).await.unwrap();
+    let next = queued(CHAT, "Next", 1);
+    comes_ahead_of_its_chat(&theater, &relay, ("connectionId", SECOND), next).await;
+    watch::keep_sending(&theater.app);
+    let played = theater.next().await;
+    assert_eq!(played.texts().last(), Some(&"Next"));
+    let reply = theater.messages(CHAT).pop().unwrap();
+    assert_eq!(reply["settings"]["connectionId"], SECOND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_goes_with_what_was_chosen_for_its_chat_since() {
+    let mut theater = Theater::open();
+    theater.save(&[chat(CHAT, &[])], |_| {});
+    let relay = paired(&theater).await;
+    let first = ask(CHAT, Some(said("Fix it")));
+    send(&theater.app, theater.window(), first).await.unwrap();
+    let played = theater.next().await;
+    poll(&theater.app, true).await.unwrap();
+    chosen_elsewhere(&relay, "model", "sonnet", queued(CHAT, "And test it", 1));
+    let mut chat = relay.chat(CHAT).unwrap();
+    chat["settings"]["model"] = "haiku".into();
+    chat["chosenAt"] = "2026-12-20T14:00:02.000Z".into();
+    relay.publish(chat);
+    poll(&theater.app, false).await.unwrap();
+    played.completes();
+    theater.ends(CHAT, "complete").await;
+    theater.looks().await;
+    let played = theater.next().await;
+    assert_eq!(played.texts().last(), Some(&"And test it"));
+    assert_eq!(played.request.agent.model, "haiku");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_an_account_of_another_computer_does_not_go_from_this_one() {
+    let mut theater = Theater::open();
+    let done = chat(CHAT, &[said("Go"), answered("Done.")]);
+    theater.save(std::slice::from_ref(&done), |_| {});
+    let relay = paired(&theater).await;
+    poll(&theater.app, true).await.unwrap();
+    let mut next = queued(CHAT, "Next", 1);
+    next["mentions"] = json!([{"kind": "file", "name": "a", "path": "/a", "token": "@a"}]);
+    next["mentionConnectionId"] = ELSEWHERE.into();
+    comes_ahead_of_its_chat(&theater, &relay, ("connectionId", ELSEWHERE), next).await;
+    theater.nothing().await;
+    // Nor is it held, or its chat changed.
+    assert!(theater.saved()["queuedMessages"][0]["held"].is_null());
+    assert_eq!(theater.chat(CHAT)["settings"], done["settings"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_goes_at_once_as_another_device_chooses_an_account_that_can_answer() {
+    let mut theater = Theater::open();
+    let done = chat(CHAT, &[said("Go"), answered("Done.")]);
+    theater.save(std::slice::from_ref(&done), with_second(&theater));
+    let sends = theater.app.state::<Sends>();
+    sends.accounts.found("claude", Some(SECOND), false);
+    let relay = paired(&theater).await;
+    poll(&theater.app, true).await.unwrap();
+    // The app looks only as something wakes it.
+    watch::keep_looking(&theater.app, Duration::from_secs(600), Duration::ZERO);
+    let next = queued(CHAT, "Next", 1);
+    comes_ahead_of_its_chat(&theater, &relay, ("connectionId", SECOND), next).await;
+    theater.nothing().await;
+    // The phone goes back to the account from before, which this computer's copy of the chat names all
+    // the while.
+    let mut chat = relay.chat(CHAT).unwrap();
+    chat["settings"] = done["settings"].clone();
+    chat["chosenAt"] = "2026-12-20T14:00:02.000Z".into();
+    relay.publish(chat);
+    reads_the_chat(&theater, &relay).await;
+    let played = theater.next().await;
+    assert_eq!(played.texts().last(), Some(&"Next"));
+    let reply = theater.messages(CHAT).pop().unwrap();
+    assert_eq!(reply["settings"]["connectionId"], ACCOUNT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_decided_anew_where_its_account_changes_as_it_goes() {
+    let mut theater = Theater::open();
+    let mut done = chat(CHAT, &[said("Go"), answered("Done.")]);
+    let mut next = queued(CHAT, "Next", 1);
+    next["mentions"] = json!([{"kind": "file", "name": "a", "path": "/a", "token": "@a"}]);
+    next["mentionConnectionId"] = ACCOUNT.into();
+    theater.save(std::slice::from_ref(&done), |workspace| {
+        workspace["queuedMessages"] = json!([next]);
+    });
+    // Another account is chosen after the app looked at the message for this one.
+    let standing = letter::Standing::of(&done.to_string()).unwrap();
+    done["settings"]["connectionId"] = ELSEWHERE.into();
+    done["chosenAt"] = "2026-12-20T14:00:02.000Z".into();
+    let by = chats::By::Interface(theater.window());
+    let changed = chats::change_own(&theater.app, Some(CHAT), by, move |_, _| {
+        let text = Some(done.to_string());
+        Ok((Edited { text, index: None }, ()))
+    });
+    assert!(changed.await.unwrap().is_some());
+    let fleet = theater.index()["fleet"].clone();
+    let next = theater.saved()["queuedMessages"][0].clone();
+    assert!(!watch::send_queued(&theater.app, CHAT, &standing, &fleet, &next).await);
+    theater.nothing().await;
+    assert_eq!(theater.messages(CHAT).len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_with_what_this_version_does_not_know_waits() {
+    let mut theater = Theater::open();
+    let done = chat(CHAT, &[said("Go"), answered("Done.")]);
+    theater.save(std::slice::from_ref(&done), |_| {});
+    let relay = paired(&theater).await;
+    poll(&theater.app, true).await.unwrap();
+    watch::keep_sending(&theater.app);
+    chosen_elsewhere(&relay, "reasoning", "beyond", queued(CHAT, "Next", 1));
+    let outcome = poll(&theater.app, false).await.unwrap();
+    let notice = outcome.notice;
+    assert!(notice.contains("newer version"), "{notice}");
+    theater.nothing().await;
+    assert_eq!(theater.messages(CHAT).len(), 2);
+    let waits = &theater.saved()["queuedMessages"][0];
+    assert!(waits["text"] == "Next" && waits["held"].is_null());
+    // Once the phone chooses what it knows, the message goes.
+    let mut chat = relay.chat(CHAT).unwrap();
+    chat["settings"]["reasoning"] = "low".into();
+    chat["chosenAt"] = "2026-12-20T14:00:02.000Z".into();
+    relay.publish(chat);
+    poll(&theater.app, false).await.unwrap();
+    assert_eq!(theater.next().await.request.agent.reasoning, "low");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_waiting_for_background_work_gives_way_with_the_model_chosen_elsewhere() {
+    // Another account needs a process of its own, which only the end of that reply gives.
+    for (setting, value) in [("model", "sonnet"), ("connectionId", SECOND)] {
+        let mut theater = Theater::open();
+        theater.save(&[chat(CHAT, &[])], with_second(&theater));
+        let sends = theater.app.state::<Sends>();
+        sends.accounts.found("claude", Some(SECOND), true);
+        let relay = paired(&theater).await;
+        let first = ask(CHAT, Some(said("Build it")));
+        send(&theater.app, theater.window(), first).await.unwrap();
+        let waiting = theater.next().await;
+        poll(&theater.app, true).await.unwrap();
+        let next = queued(CHAT, "And test it", 1);
+        comes_ahead_of_its_chat(&theater, &relay, (setting, value), next).await;
+        waiting.reports(RunEvent::BackgroundWait { wait: Some(1) });
+        if setting == "model" {
+            theater.looks().await;
+            let taking = theater.next().await;
+            assert!(taking.request.take_over.is_some());
+            assert_eq!(taking.request.agent.model, value);
+        } else {
+            theater.nothing().await;
+        }
+    }
 }
 
 #[tokio::test]
@@ -1074,10 +1347,10 @@ async fn a_plan_moves_on_while_a_limit_is_used_up_and_waits_once_it_is_put_away(
     // Both move to the reset of the limit still used up, and the one put away stays so.
     let plan =
         |theater: &Theater, id: &str| theater.messages(id).pop().unwrap()["autoContinue"].clone();
-    for id in [CHAT, OTHER] {
-        let at = plan(&theater, id)["at"].as_str().unwrap().to_owned();
-        assert!(at > iso(now() + 3_000_000), "{id}: {at}");
-    }
+    let reset = iso(now() + 3_000_000);
+    let moved = |theater: &Theater, id| plan(theater, id)["at"].as_str().unwrap() > reset.as_str();
+    let both = |theater: &Theater| moved(theater, CHAT) && moved(theater, OTHER);
+    theater.until("moved on, both", both).await;
     assert_eq!(plan(&theater, OTHER)["held"], true);
     // The limit reset: the one put away waits for its user.
     usage.read_as(ACCOUNT, "", room(2.0));

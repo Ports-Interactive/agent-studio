@@ -13,7 +13,18 @@
 export function jsonEqual(a: unknown, b: unknown): boolean {
   // Alone, a value JSON cannot write serializes to nothing at all.
   if (unwritten(a) || unwritten(b)) return unwritten(a) && unwritten(b);
-  return same(a, b);
+  return same(a, b, false);
+}
+
+/**
+ * Whether two values hold the same data: as `jsonEqual`, but objects by their fields whatever their
+ * order, as the core compares copies of a workspace (`same` in relay_sync/json.rs). A copy read from
+ * the relay or the disk has them in its schema's order, and one that got a field from another copy
+ * has that last: compared as texts, it counted as edited, and its chat became a conflict copy.
+ */
+export function sameData(a: unknown, b: unknown): boolean {
+  if (unwritten(a) || unwritten(b)) return unwritten(a) && unwritten(b);
+  return same(a, b, true);
 }
 
 /** What `JSON.stringify` leaves out of an object, and writes as `null` in an array. */
@@ -22,7 +33,7 @@ const unwritten = (value: unknown) =>
 
 const customized = (value: object) => typeof (value as { toJSON?: unknown }).toJSON === 'function';
 
-function same(a: unknown, b: unknown): boolean {
+function same(a: unknown, b: unknown, anyOrder: boolean): boolean {
   if (a === b) return true;
   if (typeof a === 'number' || typeof b === 'number') {
     // Neither NaN nor an infinity has a JSON form: each is written as `null`.
@@ -43,7 +54,8 @@ function same(a: unknown, b: unknown): boolean {
       const left = x[index];
       const right = y[index];
       if (left === right) continue;
-      if (!same(unwritten(left) ? null : left, unwritten(right) ? null : right)) return false;
+      if (!same(unwritten(left) ? null : left, unwritten(right) ? null : right, anyOrder))
+        return false;
     }
     return true;
   }
@@ -57,8 +69,17 @@ function same(a: unknown, b: unknown): boolean {
     while (i < keys.length && unwritten(x[keys[i]])) i++;
     while (j < others.length && unwritten(y[others[j]])) j++;
     if (i === keys.length || j === others.length) return i === keys.length && j === others.length;
-    if (keys[i] !== others[j] || !same(x[keys[i]], y[others[j]])) return false;
+    if (keys[i] !== others[j]) break;
+    if (!same(x[keys[i]], y[others[j]], anyOrder)) return false;
     i++;
     j++;
   }
+  // From here on the two name their fields in another order.
+  if (!anyOrder) return false;
+  const left = keys.slice(i).filter((key) => !unwritten(x[key]));
+  const right = new Set(others.slice(j).filter((key) => !unwritten(y[key])));
+  return (
+    left.length === right.size &&
+    left.every((key) => right.has(key) && same(x[key], y[key], anyOrder))
+  );
 }

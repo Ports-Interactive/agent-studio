@@ -118,6 +118,34 @@ fn messages_typed_during_a_reply_wait_for_it_in_order(cx: &mut TestAppContext) {
     assert_eq!(stand.queued(), waiting[..1]);
 }
 
+/// A chat reaches the computer that sends its messages apart from them, so each brings along what its
+/// writer saw chosen, and when.
+#[gpui_kit::test]
+fn a_message_waits_with_what_its_writer_saw_chosen(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
+    stand.fill("As it was");
+    stand.press("enter");
+    stand.chooses(|settings| settings.model = "astra".into());
+    stand.fill("With another model");
+    stand.press("enter");
+    stand.chooses(|settings| settings.model = "".into());
+    let goes = |of: &Value| {
+        let model = of["settings"]["model"].as_str().unwrap().to_owned();
+        (
+            model,
+            of["chosenAt"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    let queue = stand.app.settings()["queuedMessages"].clone();
+    let [first, second] = [0, 1].map(|at| goes(&queue[at]));
+    assert_eq!(first, Default::default());
+    assert_eq!(second.0, "astra");
+    // The first one chosen again is a choice as well, after the one before.
+    let chat = goes(&stand.app.chat(ONE).unwrap());
+    assert_eq!(chat.0, "");
+    assert!(chat.1 > second.1 && second.1 > first.1);
+}
+
 /// A reply that only waits for its background work gives way to what is sent at once, from beside the chat as well,
 /// so that is told of as any other message is that goes. One that waits for the end of its reply is not.
 #[gpui_kit::test]
@@ -883,6 +911,7 @@ fn a_plan_is_implemented_in_build_mode(cx: &mut TestAppContext) {
     settle(stand.cx);
     assert_eq!(stand.last_text(), "Please implement the plan.");
     assert_eq!(stand.sent()[0]["settings"]["planMode"], false);
+    assert!(stand.app.chat(ONE).unwrap()["chosenAt"].is_string());
     assert_eq!(stand.text(), "A draft stays");
 }
 

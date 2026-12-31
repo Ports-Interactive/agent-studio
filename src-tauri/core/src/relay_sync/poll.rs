@@ -142,6 +142,20 @@ pub struct Poller {
     revision_route: bool,
     /// Whether the relay keeps images in its image store.
     stores_images: bool,
+    /// Whether it keeps when a chat's settings were chosen (sends/queue.rs).
+    keeps_choices: bool,
+    /// What an upload carries at most, which tests of several make little.
+    #[cfg(test)]
+    pub(super) budget: Option<usize>,
+}
+impl Poller {
+    fn upload_budget(&self) -> usize {
+        #[cfg(test)]
+        if let Some(budget) = self.budget {
+            return budget;
+        }
+        UPLOAD_BUDGET
+    }
 }
 
 /// What a poll took of what changed here, handed back unless it published: it may end early, as where
@@ -532,7 +546,8 @@ async fn run(
             return Err(refusal(status, &body, "Relay request failed"));
         }
         if status == 200 {
-            poller.stores_images = body.get("images").and_then(Value::as_u64) == Some(1);
+            poller.stores_images = knows(&body, "images");
+            poller.keeps_choices = knows(&body, "choices");
             outcome.probe = Some(body.clone());
         }
         match (
@@ -567,7 +582,8 @@ async fn run(
             if outcome.probe.is_none() {
                 let (status, body) = ask(relay, "GET", "v1/state/revision", None).await?;
                 if status == 200 {
-                    poller.stores_images = body.get("images").and_then(Value::as_u64) == Some(1);
+                    poller.stores_images = knows(&body, "images");
+                    poller.keeps_choices = knows(&body, "choices");
                     outcome.probe = Some(body);
                 }
             }
@@ -675,6 +691,31 @@ async fn run(
         taken.marks = Marks::none();
     }
     result
+}
+
+/// Whether the relay names something it knows in its revision answer.
+fn knows(answer: &Value, name: &str) -> bool {
+    answer.get(name).and_then(Value::as_u64) == Some(1)
+}
+
+/// Uploads a patch: the relay's revisions once it took it, or those that made it refuse, if it named
+/// them.
+async fn upload(
+    relay: &relay::Relay,
+    body: String,
+    instance: &str,
+) -> Result<Result<Manifest, Option<Manifest>>, String> {
+    let (status, answer) = ask(relay, "POST", "v1/state/patch", Some(body.into_bytes())).await?;
+    let told = Manifest::read(&answer);
+    if told.as_ref().is_some_and(|told| told.instance != instance) {
+        return Err(RELAY_REPLACED.into());
+    }
+    match status {
+        200 => Ok(Ok(told.ok_or("Relay returned an invalid response")?)),
+        409 => Ok(Err(told)),
+        413 => Err(TOO_LARGE.into()),
+        _ => Err(refusal(status, &answer, "Workspace sync failed")),
+    }
 }
 
 /// The merge of what a poll looks at, and what it sends, saves and keeps as its baseline.
@@ -849,6 +890,7 @@ async fn publish(
     let mut part: Vec<String> = Vec::new();
     let mut reading = 0;
     let mut sending = 0usize;
+    let budget = poller.upload_budget();
     for id in &involved {
         if left.contains(id) {
             continue;
@@ -859,7 +901,7 @@ async fn publish(
             if !fetched.contains_key(id) && !base_held.contains(id) {
                 continue;
             }
-        } else if sending > UPLOAD_BUDGET || reading >= READ_AT_ONCE {
+        } else if sending > budget || reading >= READ_AT_ONCE {
             left.insert(id.clone());
             continue;
         } else {
@@ -946,7 +988,7 @@ async fn publish(
         |conversation: &Value, message: &Value| dead_run(app, &fleet, host, conversation, message);
     let options = chats::Options {
         dead_run: Some(&dead),
-        received: None,
+        ..chats::Options::default()
     };
     let base_list: Vec<&Value> = part.iter().filter_map(|id| base_chats.get(id)).collect();
     let local_list: Vec<&Value> = part.iter().filter_map(|id| local_chats.get(id)).collect();
@@ -965,8 +1007,16 @@ async fn publish(
     let mut invalid: Vec<String> = Vec::new();
     let mut send: Vec<(String, String)> = Vec::new();
     let mut apply: Vec<(String, Value)> = Vec::new();
+    let keeps_choices = poller.keeps_choices;
     for (id, chat) in &result {
-        let to_send = !remote_chat(id).is_some_and(|remote| same(remote, chat));
+        // A relay that does not keep when its settings were chosen is not told that alone: it would come
+        // back without it as often as the reply goes on.
+        let alike = if keeps_choices {
+            same
+        } else {
+            chats::same_but_when_chosen
+        };
+        let to_send = !remote_chat(id).is_some_and(|remote| alike(remote, chat));
         let to_apply = !local_chats.get(id).is_some_and(|local| same(local, chat));
         if !to_send && !to_apply {
             continue;
@@ -1047,7 +1097,7 @@ async fn publish(
     let mut batches: Vec<Vec<(String, String)>> = Vec::new();
     let mut size = 0;
     for item in send.iter().cloned() {
-        if batches.last().is_some_and(|b| !b.is_empty()) && size + item.1.len() > UPLOAD_BUDGET {
+        if batches.last().is_some_and(|b| !b.is_empty()) && size + item.1.len() > budget {
             batches.push(Vec::new());
             size = 0;
         }
@@ -1069,6 +1119,10 @@ async fn publish(
     let mut accepted: HashSet<String> = HashSet::new();
     let mut meta_sent = false;
     let mut refusals = 0;
+    // Why an upload failed after the relay took others. Those are recorded all the same: the next poll
+    // would take them for changed here since, queue again a message that was sent meanwhile, and take
+    // the choice they made for another device's.
+    let mut failed: Option<String> = None;
     'rounds: for round in 0..rounds {
         let meta = send_meta.as_ref().filter(|_| round == 0);
         let mut upsert: Vec<&(String, String)> = batches.get(round).into_iter().flatten().collect();
@@ -1101,35 +1155,30 @@ async fn publish(
             }
             body.push('}');
             let started = Instant::now();
-            let (status, answer) =
-                ask(relay, "POST", "v1/state/patch", Some(body.into_bytes())).await?;
-            if status == 409 {
-                let found = Manifest::read(&answer);
-                if found.as_ref().is_some_and(|m| m.instance != instance) {
-                    return Err(RELAY_REPLACED.into());
+            let taken = match upload(relay, body, &instance).await {
+                Ok(taken) => taken,
+                Err(error) if accepted.is_empty() && !meta_sent || error == RELAY_REPLACED => {
+                    return Err(error);
                 }
+                Err(error) => {
+                    failed = Some(error);
+                    break 'rounds;
+                }
+            };
+            let Ok(answered) = taken else {
                 // Another device wrote first: what this poll read stands, and what it sends goes
                 // again. With settings it all waits for the next poll: they belong with the chats
                 // that changed with them, of which more may have moved or changed since.
                 refusals += 1;
                 let slow = started.elapsed() >= RESEND_WITHIN;
                 let again = meta.is_none() && !slow && refusals <= RESENDS;
-                let Some(found) = found.filter(|_| again) else {
+                let found = taken.err().flatten().filter(|_| again);
+                let Some(found) = found else {
                     break 'rounds;
                 };
                 newest = Some(found);
                 continue;
-            }
-            if status == 413 {
-                return Err(TOO_LARGE.into());
-            }
-            if status != 200 {
-                return Err(refusal(status, &answer, "Workspace sync failed"));
-            }
-            let answered = Manifest::read(&answer).ok_or("Relay returned an invalid response")?;
-            if answered.instance != instance {
-                return Err(RELAY_REPLACED.into());
-            }
+            };
             // When each conversation's next turn comes: its share of this upload's time is by size.
             let ended = Instant::now();
             let took = ended.duration_since(started).as_secs_f64();
@@ -1368,10 +1417,12 @@ async fn publish(
     // Settings taken in move neither of these where the baseline names no revision before nor after.
     let behind =
         next_baseline.revision != next_baseline.written || !next_baseline.unwritten.is_empty();
+    let mut kept = Ok(());
     if structural || due && behind {
         let link = poller.link.as_ref().ok_or(UNREADABLE)?;
         let (url, instance) = (link.url.clone(), link.instance.clone());
-        write_checkpoint(app, &mut next_baseline, &url, &instance, structural).await?;
+        // What the relay took is taken, whatever the disk does. A later poll writes it again.
+        kept = write_checkpoint(app, &mut next_baseline, &url, &instance, structural).await;
     }
     poller.baseline = Some(next_baseline);
     poller.caught_up.extend(fetched.keys().cloned());
@@ -1379,7 +1430,7 @@ async fn publish(
     if left.is_empty() {
         poller.caught_up.clear();
     }
-    Ok(())
+    failed.map_or(kept, Err)
 }
 
 /// Writes the checkpoint: the baseline's settings and revisions, and its conversations, those

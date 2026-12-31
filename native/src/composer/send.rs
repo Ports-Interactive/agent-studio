@@ -10,7 +10,7 @@ use super::{
         saved::{Content, Key, first},
     },
     images::Attached,
-    queue::{self, Returning, Waiting},
+    queue::{self, Choice, Returning, Waiting},
     standing::{self, can_send},
     talk,
 };
@@ -63,6 +63,9 @@ pub struct Post {
     pub held_by: Option<Key>,
     /// What its composer held, which it holds again where nothing can keep this.
     pub written: Content,
+    /// What its writer saw its chat go on with, before its images were kept or a reply held it back;
+    /// none for one the window writes.
+    pub choice: Option<Choice>,
 }
 
 impl Post {
@@ -268,15 +271,16 @@ pub fn queue(chat: &SharedString, post: Post, cx: &mut App) -> Result<(), &'stat
 fn enqueue(chat: &SharedString, post: Post, from: SharedString, sending: Sending, cx: &mut App) {
     let workspace = cx.model().workspace.clone();
     workspace.update(cx, |workspace, cx| {
-        let row = workspace.row(chat);
-        let connection = row.and_then(|row| row.settings.connection_id.clone());
+        let own = || workspace.row(chat).map(Choice::of);
+        let choice = post.choice.or_else(own).unwrap_or_default();
         let waiting = Waiting {
             chat: chat.clone(),
             text: post.text,
             images: post.images,
             skills: post.skills,
             mentions: post.mentions,
-            connection,
+            connection: choice.connection(),
+            choice,
             about: post.about,
             from,
         };
@@ -766,8 +770,7 @@ pub fn implement_plan(chat: &SharedString, cx: &mut App) {
         return;
     }
     workspace.update(cx, |workspace, cx| {
-        let builds = |raw: &mut Map<String, Value>| raw["settings"]["planMode"] = false.into();
-        workspace.change_chat(chat, builds, cx);
+        workspace.choose(chat, |settings| settings["planMode"] = false.into(), cx);
     });
     send_alone(chat, Post::of(IMPLEMENT_PLAN), cx);
 }

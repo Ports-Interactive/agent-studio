@@ -574,10 +574,10 @@ impl Studio {
                 &self.app,
                 Some(chat),
                 crate::chats::By::App,
-                move |saved, _| {
+                move |saved, index| {
                     let mut whole: Value =
                         serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
-                    whole["settings"] = settings;
+                    crate::sends::queue::choose(&mut whole, settings, index);
                     let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
                     Ok((
                         Edited {
@@ -966,12 +966,14 @@ impl Host for Studio {
             &self.app,
             Some(chat),
             crate::chats::By::App,
-            move |saved, _| {
+            move |saved, index| {
                 let mut whole: Value =
                     serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
-                if let Some(settings) = whole["settings"].as_object_mut() {
+                let mut settings = whole["settings"].take();
+                if let Some(settings) = settings.as_object_mut() {
                     settings.insert("connectionId".into(), connection.into());
                 }
+                crate::sends::queue::choose(&mut whole, settings, index);
                 let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
                 Ok((
                     Edited {

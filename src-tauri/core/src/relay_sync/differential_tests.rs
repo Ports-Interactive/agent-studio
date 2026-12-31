@@ -79,6 +79,7 @@ pub fn rust_merge(case: &Value) -> Result<Value, String> {
             .then_some(&dead_run as &(dyn Fn(&Value, &Value) -> bool + Sync)),
         received: (!received.is_empty())
             .then_some(&received_here as &(dyn Fn(&str) -> bool + Sync)),
+        newer_here: case["newerHere"] == true,
     };
     let list = |side: &str| -> Vec<&Value> {
         input[side]["conversations"]
@@ -86,8 +87,12 @@ pub fn rust_merge(case: &Value) -> Result<Value, String> {
             .map(|chats| chats.iter().collect())
             .unwrap_or_default()
     };
-    let mut meta: Map<String, Value> =
-        settings::merge(&input["base"], &input["local"], &input["remote"])?;
+    let merge = if options.newer_here {
+        settings::merge_since
+    } else {
+        settings::merge
+    };
+    let mut meta: Map<String, Value> = merge(&input["base"], &input["local"], &input["remote"])?;
     let conversations = chats::merge(&list("base"), &list("local"), &list("remote"), &options);
     meta.insert("conversations".into(), Value::Array(conversations));
     Ok(Value::Object(meta))

@@ -17,7 +17,7 @@ use super::Composer;
 use crate::{
     chat::ChatPage,
     format::{self, Millis},
-    model::{HasModel, Model, Place, Start, staged::Staged},
+    model::{ChatSettings, HasModel, Model, Place, Start, staged::Staged},
     testing::{click, focused, keys, place, settle, stage},
 };
 use gpui_kit::{
@@ -420,6 +420,19 @@ impl Stand<'_> {
         texts
             .map(|text| text.as_str().unwrap().to_owned())
             .collect()
+    }
+
+    /// The open chat goes on with something else, as its user picks it above the composer.
+    fn chooses(&mut self, change: impl FnOnce(&mut ChatSettings)) {
+        self.cx.update(|_, cx| {
+            let next = cx.model().next.clone();
+            next.update(cx, |next, cx| {
+                let mut settings = next.settings(cx);
+                change(&mut settings);
+                next.change(settings, None, cx);
+            });
+        });
+        settle(self.cx);
     }
 
     /// Takes every message that waits in the open chat back into its composer.

@@ -37,7 +37,7 @@ docs/standards/releases.md has how a release or a beta is made, docs/standards/v
 
 **The VPS** installs each release by itself, and follows the betas.
 
-- It takes only what the trusted key signed for that version, builds and tests it apart from any data, tries it on a copy of the data, and goes back by itself when it fails. It waits for replies that run, two hours at most.
+- It takes only what the trusted key signed for that version, builds and tests it apart from any data, tries it on a copy of the data, and goes back by itself when it fails. The relay waits for replies that run, two hours at most, since they go on without it. The host waits until it runs none, with no limit (the owner's word).
 - Each step is written down before it is taken and can be done again. A check fails on evidence alone, a process that ended or stands still, and never by a time limit: thirty seconds once rolled back two good releases on a slow day.
 - Release code never changes the updater, which root owns. `update.ts` and `release.ts` have no static import of `src`, which the VPS's updater lacks. Try a change with `node scripts/vps/smoke.mjs`.
 - **Send it a script from a file** (`bash -s < file`), never by a here-document: one that ended early had production run the text of a page.

@@ -68,7 +68,9 @@ unless the owner asked for it. **1.x**, **2.0**, **the desktop** (both windows),
   installer it offers for download.
 - A new version is tried on a copy of the chats before the old one is touched, and the chats are backed up. If the new one doesn't serve, the old one
   runs again on the chats as they were.
-- It waits for replies that run, two hours at most. A reply on another computer goes on while the relay restarts, which takes about a minute. One that
-  runs on the server for longer than that is cut off.
+- **No reply ends for an update.** The relay waits for those that run, two hours at most, and is then away for about a minute. They go on meanwhile and
+  show as running on every device.
+- The app that runs chats on the server waits until no reply runs there, however long that takes. So it can be older than the relay and the phone's
+  page for a while. What else its chats left running there ends as it restarts: a server, a Monitor, a command of a workflow.
 - Every device stays signed in through an update.
 - It follows the stable releases unless told to follow the betas, and goes back to an older version only when told to.

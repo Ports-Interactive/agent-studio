@@ -50,8 +50,8 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
 - What was asked of another computer is never done twice by itself, also after the relay restarted. What never came there says so.
 - Stop reaches a reply on another computer that was asked for from elsewhere, also after the relay restarted. One whose message that computer sent
   itself, as it sends every message that waited, can only be stopped there, and Stop says so ([plan](../plan.md)).
-- A server of one's own can be one of the computers. Its chats go on while every other computer is off, and before it updates itself it waits for the
-  replies that run, two hours at most.
+- A server of one's own can be one of the computers. Its chats go on while every other computer is off, and before it updates its app it waits until
+  none of them replies.
 
 ## The phone
 

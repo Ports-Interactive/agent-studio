@@ -165,6 +165,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   reader hears only "This computer" of them. On a Mac Usage → Computer says "Reads this computer…" for good.
 - **A step that uses a screen of a computer that is off fails its run,** where every other step waits: the relay answers `host_offline`
   (`relay/server.ts`).
+- **A workflow's command fails its step where the app that runs it quits or is updated** ("Its command was stopped."), as the server's is with each
+  release, while after a crash it runs again. `Jobs::shutdown` in `screens/jobs.rs` leaves it as the user's own Stop does.
 - A chat whose worktree did not fit keeps the disk it began on. The refusal names Settings → Worktrees, but another folder there helps new chats
   alone.
 

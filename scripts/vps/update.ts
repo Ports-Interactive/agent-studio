@@ -20,8 +20,9 @@
 // A release is installed only when its Windows installer carries a valid updater signature for
 // its own version from the trusted key, so only the signing release pipeline can deploy. The
 // source is built and tested by an unprivileged, sandboxed user without access to private data.
-// Activation waits for running replies (at most two hours), tries the release's relay on a copy
-// of the private data, backs the data up, switches the release and restarts only the relay. A
+// Activation waits for running replies (at most two hours, since they go on while the relay starts
+// again), tries the release's relay on a copy of the private data, backs the data up, switches the
+// release and restarts only the relay. A
 // failed health check restores the previous release and data, and when that release no longer
 // starts either, the new one is started once more. Each step is written to the state before it
 // is taken, so an updater that was killed goes on from it at the next check. The state, a backup
@@ -36,9 +37,10 @@
 // asked by the build user whether it runs as a server, runs as agent-studio-host.service with
 // neither a display nor a session bus. The updater provisions what it needs once (its user,
 // optional passwordless sudo, Claude Code and Codex, the pairing key, the unit) and switches it
-// to each release the relay runs, after running replies end, going back to the previous one when
-// it does not stay up. The AppImage that earlier updaters ran under a virtual display is removed
-// once the server runs in its place.
+// to each release the relay runs, going back to the previous one when it does not stay up. That
+// ends the replies the host itself runs, so it waits until there are none, however long that
+// takes (the owner, 2026-12-31). The AppImage that earlier updaters ran under a virtual display
+// is removed once the server runs in its place.
 import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -91,7 +93,7 @@ export type Config = {
   port: number;
   buildUser: string;
   buildHome: string;
-  /** How long activation waits for running replies. */
+  /** How long the relay's activation waits for running replies. */
   deferLimit: number;
   /** How long an updater may neither run its own code nor have its commands work. */
   hungAfter: number;
@@ -351,6 +353,146 @@ export function runningReplies(data: string): number {
   return count;
 }
 
+type Message = {
+  role?: unknown;
+  status?: unknown;
+  runId?: unknown;
+  settings?: { connectionId?: unknown };
+};
+type Chat = {
+  id?: unknown;
+  location?: { environmentId?: unknown; executionEnvironmentId?: unknown };
+  messages?: Message[];
+};
+type Fleet = {
+  environments?: { id?: unknown; discoveredOn?: unknown }[];
+  connections?: { id?: unknown; environmentId?: unknown }[];
+};
+
+/**
+ * How long the relay may take at most to hear of a reply the host began itself: a large chat goes
+ * there in turns, by its size (`PUBLISH_RATE` in src-tauri/core/src/relay_sync/poll.rs).
+ */
+const unsynced = 10 * 60 * 1000;
+
+/**
+ * The replies that run on the server's own host, whose app keeps its data in `app`: those its
+ * restart would end. Its relay has them in the chats of its first workspace, the only one the host
+ * belongs to, beside those of every other computer (`runs_on` in
+ * src-tauri/core/src/sends/places.rs tells whose each is). The host's own copy of a chat knows
+ * better: it has a reply the host began itself before the relay does, and an end the host cannot
+ * tell the relay.
+ *
+ * One that nothing runs any more never stays for good, as no time limit lets go of it. The host ends
+ * it within half a minute, by the same rule as here of which replies end a chat
+ * (src-tauri/core/src/server/abandoned.rs). Throws where the files do not tell.
+ */
+export function hostReplies(data: string, app: string): number {
+  const read = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'));
+  const gone = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+  let own: unknown;
+  try {
+    own = read(app, 'installation.json').id;
+  } catch (error) {
+    // Its app never started.
+    if (gone(error)) return 0;
+    throw error;
+  }
+  if (typeof own !== 'string' || !own)
+    throw new Error('the host does not say which computer it is');
+  const marked: Chat[] = [];
+  const take = (value: unknown) => {
+    const chat = value as Chat;
+    if (chat?.messages?.some((message) => message.status === 'running')) marked.push(chat);
+  };
+  const saved = scanState(join(data, 'workspace.json'), take) as {
+    version?: unknown;
+    workspace?: { fleet?: Fleet; conversations?: unknown[] };
+  } | null;
+  saved?.workspace?.conversations?.forEach(take);
+  const fleet = saved?.workspace?.fleet;
+  /** A chat whole: the list names those with a running reply, whose files hold them. */
+  const whole = (chat: Chat): Chat => {
+    if (saved?.version !== 3) return chat;
+    if (!/^[0-9a-f-]{36}$/i.test(String(chat.id))) throw new Error('a chat has no name');
+    try {
+      return read(data, 'chats', `${chat.id}.json`).conversation ?? {};
+    } catch (error) {
+      // It was deleted meanwhile.
+      if (gone(error)) return {};
+      throw error;
+    }
+  };
+  /** The replies of a chat that run here, by their runs. */
+  const here = (chat: Chat): unknown[] => {
+    const runs: unknown[] = [];
+    for (const message of [...(chat.messages ?? [])].reverse()) {
+      if (message.role !== 'assistant') continue;
+      if (message.status !== 'running') break;
+      // Nothing runs one that has none, and nothing ends it either.
+      if (typeof message.runId !== 'string') continue;
+      const account = fleet?.connections?.find(({ id }) => id === message.settings?.connectionId);
+      const { executionEnvironmentId, environmentId } = chat.location ?? {};
+      const place = account?.environmentId ?? executionEnvironmentId ?? environmentId;
+      const found = fleet?.environments?.find(({ id }) => id === place);
+      if (found && (found.discoveredOn ?? place) === own) runs.push(message.runId);
+    }
+    return runs;
+  };
+  /** The file of each chat, as the host's app names them now (src-tauri/core/src/chat_files.rs). */
+  const names = (): Map<unknown, string> => {
+    let list: { version?: unknown; chats?: { id?: unknown; file?: unknown }[] };
+    try {
+      list = read(app, 'workspace.json');
+    } catch (error) {
+      // It has saved nothing yet.
+      if (gone(error)) return new Map();
+      throw error;
+    }
+    const files = list.version === 4 && Array.isArray(list.chats) ? list.chats : undefined;
+    if (!files?.every(({ file }) => /^[\w-]+(\.[\w-]+)*\.json$/.test(String(file))))
+      throw new Error('the host keeps its chats in a way this updater does not know');
+    return new Map(files.map(({ id, file }) => [id, String(file)]));
+  };
+  let files = names();
+  /** The host's own copy of a chat. */
+  const copy = (id: unknown): Chat | undefined => {
+    for (let replaced: string | undefined; ; files = names()) {
+      const file = files.get(id);
+      // It has none, or lost its file.
+      if (!file || file === replaced) return undefined;
+      try {
+        return read(app, 'chats', file);
+      } catch (error) {
+        // Each save gives a chat another file, which the list names next.
+        if (!gone(error)) throw error;
+        replaced = file;
+      }
+    }
+  };
+  const lately = (file: string) => {
+    try {
+      return Date.now() - statSync(join(app, 'chats', file)).mtimeMs < unsynced;
+    } catch (error) {
+      if (gone(error)) return true;
+      throw error;
+    }
+  };
+  const running = new Set<unknown>();
+  for (const chat of marked.map(whole)) {
+    const runs = here(chat);
+    if (!runs.length) continue;
+    const known = copy(chat.id)?.messages;
+    for (const run of runs) {
+      const reply = known?.find((message) => message.runId === run);
+      if (!reply || reply.status === 'running') running.add(run);
+    }
+  }
+  for (const [id, file] of [...files])
+    if (lately(file)) for (const run of here(copy(id) ?? {})) running.add(run);
+  return running.size;
+}
+
 export type Tracked = {
   tag: string;
   version: string;
@@ -435,6 +577,10 @@ export type HostRelease = {
   seen: string;
   staged?: string;
   waiting?: 'replies';
+  /** What it waits for, as it was last logged. */
+  said?: string;
+  /** The operator has it go on although replies run (docs/standards/vps.md). */
+  now?: true;
   /** The host version that ran before this one. */
   previous?: string;
   /**
@@ -536,6 +682,8 @@ export type System = {
    */
   preflight(): void;
   runningReplies(): number;
+  /** The replies the server's own host runs (`hostReplies`). Throws when it cannot tell. */
+  hostReplies(): number;
   stopService(): void;
   startService(): void;
   /**
@@ -754,8 +902,8 @@ function tidy(system: System, state: State, save: () => void) {
 
 /**
  * Keeps the server's host on the release the relay runs: it stages that release's server,
- * provisions what the host needs and switches to it once no reply runs, and keeps its pairing
- * key that of the relay.
+ * provisions what the host needs and switches to it once the host runs no reply, and keeps its
+ * pairing key that of the relay.
  */
 async function host(
   system: System,
@@ -801,7 +949,7 @@ async function host(
     if (tracked.retryAt && system.now() < new Date(tracked.retryAt)) return;
     await stageHost(system, state, release, tracked, save);
   }
-  if (tracked.phase === 'staged') await activateHost(system, config, tracked, save);
+  if (tracked.phase === 'staged') await activateHost(system, tracked, save);
 }
 
 async function stageHost(
@@ -868,12 +1016,7 @@ async function hostUp(system: System, version: string): Promise<boolean> {
   return system.hostRuns(version);
 }
 
-async function activateHost(
-  system: System,
-  config: Config,
-  tracked: HostRelease,
-  save: () => void,
-) {
+async function activateHost(system: System, tracked: HostRelease, save: () => void) {
   const done = () => {
     tracked.phase = 'active';
     tracked.activated = system.now().toISOString();
@@ -882,6 +1025,23 @@ async function activateHost(
     save();
     system.pruneHost([tracked.version, ...(tracked.previous ? [tracked.previous] : [])]);
     system.log(`The host runs ${tracked.tag}.`);
+  };
+  /** Whether the host runs nothing its restart would end. What it waits for is said once. */
+  const rests = () => {
+    if (tracked.now) return true;
+    let said = `The ${tracked.tag} host waits until no reply runs on this server, however long that takes.`;
+    try {
+      if (!system.hostReplies()) return true;
+    } catch (error) {
+      said = `The ${tracked.tag} host waits, since the updater cannot tell whether a reply runs on this server: ${message(error)}`;
+    }
+    if (tracked.said !== said) {
+      tracked.waiting = 'replies';
+      tracked.said = said;
+      save();
+      system.log(said);
+    }
+    return false;
   };
   // The switch is written before anything of it is done, like the relay's: that the link
   // selects a version shows nothing of the process that runs, which may be the one from before.
@@ -904,20 +1064,7 @@ async function activateHost(
     )
       return done();
     // Restarting the host ends the replies it runs.
-    let running: number;
-    try {
-      running = system.runningReplies();
-    } catch {
-      running = 1;
-    }
-    if (running && system.now().getTime() - Date.parse(tracked.staged!) < config.deferLimit) {
-      if (tracked.waiting !== 'replies') {
-        tracked.waiting = 'replies';
-        save();
-        system.log(`The ${tracked.tag} host waits up to two hours for running replies.`);
-      }
-      return;
-    }
+    if (!rests()) return;
     try {
       await system.provisionHost();
     } catch (error) {
@@ -927,8 +1074,12 @@ async function activateHost(
       save();
       throw new Error(`Could not prepare the server for its host: ${tracked.error}`);
     }
+    // One may have begun while the server was prepared.
+    if (!rests()) return;
     if (selected !== tracked.version) tracked.previous = selected;
     delete tracked.waiting;
+    delete tracked.said;
+    delete tracked.now;
     begun = tracked.activation = { step: 'switch', entered: system.now().toISOString() };
     save();
   }
@@ -978,6 +1129,8 @@ async function activateHost(
 
 /** The host's versions, each the server in a folder of its version, and the link `current`. */
 export const hostPrograms = (config: Pick<Config, 'root'>) => `${config.root}/server`;
+/** Where the host's app keeps its data, in the home of its user (src-tauri/core/src/app.rs). */
+export const hostData = '.local/share/com.vinicius.agentstudio';
 /** Where earlier updaters unpacked the AppImage they ran as the host, with its webview. */
 export const appImageHosts = (config: Pick<Config, 'root'>) => `${config.root}/host`;
 
@@ -2881,6 +3034,16 @@ export function createSystem(config: Config): System {
     }
     return values;
   };
+  /** The home folder of the host's user. */
+  const homeOf = (user: string) => {
+    const entry = spawnSync('getent', ['passwd', user], {
+      encoding: 'utf8',
+      timeout: answerWithin,
+    });
+    const home = (entry.stdout ?? '').split(':')[5]?.trim() ?? '';
+    if (!isAbsolute(home) || /\s/.test(home)) throw new Error(`${user} has no usable home folder.`);
+    return home;
+  };
   // A property of a service as systemd holds it, each entry a value of its own.
   const property = (unit: string, name: string): unknown => {
     const result = spawnSync(
@@ -3258,6 +3421,15 @@ export function createSystem(config: Config): System {
       rmSync(trialData, { recursive: true, force: true });
     },
     runningReplies: () => runningReplies(config.data),
+    hostReplies() {
+      if (!config.host) return 0;
+      const state = show(config.host.service, ['ActiveState'])?.ActiveState;
+      if (!state) throw new Error(`systemd does not say whether ${config.host.service} runs`);
+      // One that is down runs nothing, whatever the chats say, nor does one that ends as often as it is
+      // started, which only an update may mend.
+      if (['inactive', 'failed', 'activating'].includes(state)) return 0;
+      return hostReplies(config.data, join(homeOf(config.host.user), hostData));
+    },
     stopService() {
       run('systemctl', ['stop', config.service], { timeout: actWithin });
       // A release that crashed in a restart loop may have hit the start rate limit.
@@ -3452,10 +3624,7 @@ export function createSystem(config: Config): System {
         ]);
         system.log(`Created the ${host.user} user for the host.`);
       }
-      const entry = spawnSync('getent', ['passwd', host.user], { encoding: 'utf8' }).stdout;
-      const home = entry.split(':')[5]?.trim() ?? '';
-      if (!isAbsolute(home) || /\s/.test(home))
-        throw new Error(`${host.user} has no usable home folder.`);
+      const home = homeOf(host.user);
       // Its agents may administer the server when the updater is configured so.
       const sudoers = join('/etc/sudoers.d', host.service);
       const mark = '# Written by the Agent Studio updater (scripts/vps/update.ts).';

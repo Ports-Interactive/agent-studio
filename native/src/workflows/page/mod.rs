@@ -117,7 +117,7 @@ pub struct Page {
     canvas: Option<(SharedString, Entity<Canvas>, Subscription)>,
     seen: Option<Seen>,
     /// The graph a workflow about to be made starts with, which is the same one as its reader comes back.
-    draft: Rc<RefCell<Option<(bool, Rc<Cards>)>>>,
+    draft: left::Draft,
     /// The panel of one, which has nothing of its own yet.
     blank: Option<Entity<Side>>,
 }

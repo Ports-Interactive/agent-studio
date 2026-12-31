@@ -66,6 +66,9 @@ impl Behind {
     }
 }
 
+/// The graph a workflow that is about to be made starts with, and whether it is one that sets its own steps.
+pub(super) type Draft = Rc<RefCell<Option<(bool, Rc<Cards>)>>>;
+
 /// The page that shows, with the one that is gone to while that still stands, and what was left behind.
 #[derive(Default)]
 pub struct Left {
@@ -73,7 +76,7 @@ pub struct Left {
     pages: Vec<(Option<SharedString>, Entity<Page>)>,
     behind: Behind,
     /// The graph a workflow about to be made starts with.
-    draft: Rc<RefCell<Option<(bool, Rc<Cards>)>>>,
+    draft: Draft,
 }
 
 impl Left {

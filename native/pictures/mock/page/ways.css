@@ -12,7 +12,7 @@
 .as .row.is-work > button:first-child { color: var(--works); } .as .row.is-wait > button:first-child { color: var(--waits); }
 .as .row.sub.is-work > button:first-child { color: var(--below); } .as .row.sub.on > button:first-child { color: var(--text); }
 .as .row.on:is(.is-work, .is-wait) > button:first-child { color: var(--open); }
-.as .row:is(.is-work, .is-wait) small { color: color-mix(in srgb, currentcolor 80%, transparent); } .as .row.is-work .end time { color: var(--when); font-weight: 400; }
+.as .row:is(.is-work, .is-wait) small { color: color-mix(in srgb, currentcolor 80%, transparent); } .as[data-base='light'] .row:is(.is-work, .is-wait) small { color: currentcolor; } .as .row.is-work .end time { color: var(--when); font-weight: 400; }
 .as .row .name > span { justify-self: start; max-width: 100%; }
 .as .end > small.needs { color: var(--c-asks); font-weight: 500; }
 /* A light in the color of working goes over the names. */

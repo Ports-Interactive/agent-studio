@@ -536,15 +536,15 @@ const baseColors = {
         '--viz-6': '#8fbdf0',
     },
     light: {
-        '--success': '#1d8a4b',
-        '--warning': '#b35d05',
-        '--danger': '#cf3a31',
+        '--success': '#00783d',
+        '--warning': '#a35200',
+        '--danger': '#c22d27',
         '--info': '#2764c9',
         '--syntax-keyword': '#8a3fd1',
-        '--syntax-string': '#3d7d19',
-        '--syntax-number': '#b4570d',
-        '--syntax-title': '#1f6ad0',
-        '--syntax-type': '#0f7d77',
+        '--syntax-string': '#377610',
+        '--syntax-number': '#a84e00',
+        '--syntax-title': '#1965ca',
+        '--syntax-type': '#007470',
         '--viz-1': '#5f9a1f',
         '--viz-2': '#178f82',
         '--viz-3': '#d27a22',
@@ -613,7 +613,15 @@ function themeLook(theme) {
         return readable(fromOklch({ ...tone, c: c * gain, h }), onto, ratio);
     };
     const strong = deeper([background], 3);
-    const accentText = dark ? readable(mix(accent, white, 0.12), grounds, 4.5) : deeper(grounds, 4.6);
+    /** `onto`, and each of them under a wash of `color`, as what is chosen or tells of a status lies on. */
+    const washed = (onto, color, alpha) => [
+        ...onto,
+        ...onto.map((ground) => mix(ground, color, alpha)),
+    ];
+    const chosenOn = washed(grounds, strong, dark ? 0.1 : 0.12);
+    const accentText = dark
+        ? readable(mix(accent, white, 0.12), chosenOn, 4.5)
+        : deeper(chosenOn, 4.6);
     // What tints behind and around text: on a light ground, the darker accent keeps it visible.
     const ring = dark ? strong : accentText;
     const tokens = {};
@@ -653,13 +661,25 @@ function themeLook(theme) {
     tokens['--selection'] = withAlpha(strong, 0.28);
     // Status colours stay theme.css's until the theme names its own or they stop being readable.
     const defaults = baseColors[base];
+    const pages = [background, sidebar, surface];
+    /** `color` as text on a page, a raised part, a line of code, and on a wash of itself. */
+    const told = (color, alpha) => {
+        let shown = color;
+        // The wash goes with the colour, which that hardly moves again.
+        for (let turn = 0; turn < 3; turn++)
+            shown = readable(color, [raised, code, ...washed(pages, shown, alpha)], 4.5);
+        return shown;
+    };
     const status = (key, name) => {
         const chosen = own(key);
-        const color = chosen ?? readable(rgb(defaults[name]), [background], 4.2);
+        const color = chosen ?? told(rgb(defaults[name]), dark ? 0.12 : 0.1);
         const changed = !!chosen || toHex(color) !== defaults[name];
         if (changed)
             set(name, color);
-        return { color, changed };
+        // A meter is no text: it keeps its colour until that can hardly be seen.
+        const seen = chosen ?? readable(rgb(defaults[name]), [background], 3);
+        const meters = !!chosen || toHex(seen) !== defaults[name];
+        return { color, changed, meter: meters ? seen : undefined };
     };
     const success = status('success', '--success');
     const warning = status('warning', '--warning');
@@ -668,36 +688,54 @@ function themeLook(theme) {
     if (success.changed) {
         tokens['--success-soft'] = withAlpha(success.color, dark ? 0.12 : 0.1);
         tokens['--diff-add-bg'] = withAlpha(success.color, 0.1);
-        set('--diff-add-text', readable(mix(success.color, text, dark ? 0.48 : 0.36), [code], 4.5));
-        set('--pace-good', success.color);
-        set('--quota-guide', mix(background, success.color, dark ? 0.5 : 0.4));
+        const added = mix(success.color, text, dark ? 0.48 : 0.36);
+        set('--diff-add-text', readable(added, washed([code], success.color, 0.1), 4.5));
+    }
+    if (success.meter) {
+        set('--pace-good', success.meter);
+        set('--quota-guide', mix(background, success.meter, dark ? 0.5 : 0.4));
     }
     if (warning.changed) {
         tokens['--warning-soft'] = withAlpha(warning.color, dark ? 0.12 : 0.1);
         tokens['--warning-border'] = withAlpha(warning.color, dark ? 0.3 : 0.32);
-        set('--pace-watch', warning.color);
-        set('--quota-guide-over', warning.color);
     }
+    if (warning.meter) {
+        set('--pace-watch', warning.meter);
+        set('--quota-guide-over', warning.meter);
+    }
+    // What Ctrl+F finds in a chat, and the match its reader is at, under text that stays readable.
+    const found = warning.changed ? warning.color : rgb(dark ? '#f2bd6b' : '#d97706');
+    let share = 0.5;
+    while (share > 0.25 && contrast(text, mix(background, found, share)) < 4.5)
+        share -= 0.05;
+    tokens['--find-match'] = withAlpha(found, share * 0.4);
+    tokens['--find-current'] = withAlpha(found, share);
     if (danger.changed) {
         tokens['--danger-soft'] = withAlpha(danger.color, dark ? 0.11 : 0.08);
         tokens['--danger-border'] = withAlpha(danger.color, dark ? 0.32 : 0.3);
         // A filled button under white text.
-        const solid = readable(danger.color, [white], 4.2);
+        const solid = readable(danger.color, [white], 4.5);
         set('--danger-solid', solid);
         const tone = toOklch(solid);
-        set('--danger-solid-hover', fromOklch({ ...tone, l: tone.l + (dark ? 0.04 : -0.05) }));
+        // Darker as it is pointed at, in the dark too: its text reads by no more than it needs.
+        set('--danger-solid-hover', fromOklch({ ...tone, l: tone.l - 0.05 }));
         tokens['--diff-remove-bg'] = withAlpha(danger.color, dark ? 0.1 : 0.08);
-        set('--diff-remove-text', readable(mix(danger.color, text, dark ? 0.5 : 0.3), [code], 4.5));
-        set('--syntax-deletion', readable(danger.color, [code], 3));
-        set('--pace-danger', danger.color);
-        set('--quota-excess', danger.color);
+        const lost = washed([code], danger.color, dark ? 0.1 : 0.08);
+        set('--diff-remove-text', readable(mix(danger.color, text, dark ? 0.5 : 0.3), lost, 4.5));
+        set('--syntax-deletion', readable(danger.color, lost, 4.5));
+    }
+    if (danger.meter) {
+        set('--pace-danger', danger.meter);
+        set('--quota-excess', danger.meter);
     }
     if (info.changed) {
         tokens['--info-soft'] = withAlpha(info.color, dark ? 0.12 : 0.1);
         tokens['--diff-hunk-bg'] = withAlpha(info.color, dark ? 0.08 : 0.07);
-        set('--diff-hunk-text', readable(mix(info.color, text, 0.3), [code], 4.5));
-        set('--pace-steady', info.color);
+        const hunk = washed([code], info.color, dark ? 0.08 : 0.07);
+        set('--diff-hunk-text', readable(mix(info.color, text, 0.3), hunk, 4.5));
     }
+    if (info.meter)
+        set('--pace-steady', info.meter);
     set('--pace-muted', readable(over(level(step.paceMuted)), [background], 3));
     tokens['--meter-track'] = wash(step.track);
     tokens['--meter-unmeasured'] = wash(step.unmeasured);
@@ -708,11 +746,18 @@ function themeLook(theme) {
     set('--chart-even', over(step.even));
     set('--code-bg', code);
     tokens['--code-inline-bg'] = wash(step.inlineCode);
-    set('--code-text', readable(over(level(step.codeText)), [code], 4.5));
-    const comment = own('comment', [code]) ?? readable(over(level(step.comment)), [code], dark ? 4 : 3);
+    // Code stands on its own ground, and in a change on the washes of what was added and taken out.
+    const lines = [
+        code,
+        mix(code, success.color, 0.1),
+        mix(code, danger.color, dark ? 0.1 : 0.08),
+        mix(code, info.color, dark ? 0.08 : 0.07),
+    ];
+    set('--code-text', readable(over(level(step.codeText)), lines, 4.5));
+    const comment = own('comment', [code]) ?? readable(over(level(step.comment)), lines, 4.5);
     set('--syntax-comment', comment);
     const syntax = (key, name) => {
-        const color = own(key, [code]) ?? readable(rgb(defaults[name]), [code], 4.5);
+        const color = own(key, [code]) ?? readable(rgb(defaults[name]), lines, 4.5);
         if (toHex(color) !== defaults[name])
             set(name, color);
         return toHex(color);
@@ -819,8 +864,8 @@ const base = {
   "--danger": "#f4877d",
   "--danger-soft": "rgb(244 135 125 / 0.11)",
   "--danger-border": "rgb(244 135 125 / 0.32)",
-  "--danger-solid": "#d8453c",
-  "--danger-solid-hover": "#e5554b",
+  "--danger-solid": "#d44239",
+  "--danger-solid-hover": "#c2302a",
   "--on-solid": "#ffffff",
   "--info": "#8ebdf5",
   "--info-soft": "rgb(142 189 245 / 0.12)",
@@ -860,7 +905,7 @@ const base = {
   "--code-bg": "#0c0c0e",
   "--code-inline-bg": "rgb(255 255 255 / 0.07)",
   "--code-text": "#dcdce0",
-  "--syntax-comment": "#7d7d88",
+  "--syntax-comment": "#848590",
   "--syntax-keyword": "#d0a8f0",
   "--syntax-string": "#b9df86",
   "--syntax-number": "#f0b77e",
@@ -944,22 +989,22 @@ const base = {
   "--accent-hover": "#acd862",
   "--accent-fg": "#1b2c06",
   "--accent-strong": "#6ba32a",
-  "--accent-text": "#4b7a12",
+  "--accent-text": "#49770d",
   "--accent-soft": "rgb(132 204 22 / 0.12)",
   "--accent-soft-hover": "rgb(132 204 22 / 0.2)",
   "--accent-border": "rgb(77 124 15 / 0.42)",
   "--focus-ring": "rgb(77 124 15 / 0.7)",
   "--focus-glow": "rgb(132 204 22 / 0.22)",
   "--selection": "rgb(132 204 22 / 0.28)",
-  "--success": "#1d8a4b",
+  "--success": "#00783d",
   "--success-soft": "rgb(29 138 75 / 0.1)",
-  "--warning": "#b35d05",
+  "--warning": "#a35200",
   "--warning-soft": "rgb(217 119 6 / 0.1)",
   "--warning-border": "rgb(217 119 6 / 0.32)",
-  "--danger": "#cf3a31",
+  "--danger": "#c22d27",
   "--danger-soft": "rgb(220 38 38 / 0.08)",
   "--danger-border": "rgb(220 38 38 / 0.3)",
-  "--danger-solid": "#dc3a31",
+  "--danger-solid": "#db3931",
   "--danger-solid-hover": "#c22f27",
   "--on-solid": "#ffffff",
   "--info": "#2764c9",
@@ -1000,13 +1045,13 @@ const base = {
   "--code-bg": "#f6f6f8",
   "--code-inline-bg": "rgb(0 0 0 / 0.05)",
   "--code-text": "#27272a",
-  "--syntax-comment": "#8a8a95",
+  "--syntax-comment": "#696873",
   "--syntax-keyword": "#8a3fd1",
-  "--syntax-string": "#3d7d19",
-  "--syntax-number": "#b4570d",
-  "--syntax-title": "#1f6ad0",
-  "--syntax-type": "#0f7d77",
-  "--syntax-deletion": "#c0392b",
+  "--syntax-string": "#377610",
+  "--syntax-number": "#a84e00",
+  "--syntax-title": "#1965ca",
+  "--syntax-type": "#007470",
+  "--syntax-deletion": "#bf382b",
   "--diff-add-bg": "rgb(22 163 74 / 0.1)",
   "--diff-add-text": "#17603a",
   "--diff-remove-bg": "rgb(220 38 38 / 0.08)",

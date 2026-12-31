@@ -411,10 +411,16 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         readable(vivid.into(), onto, ratio)
     };
     let strong = deeper(&[background], 3.0);
+    // Each of `onto`, and each of them under a wash of `color`, as what is chosen or tells of a status lies on.
+    let washed = |onto: &[Rgb], color: Rgb, alpha: f64| -> Vec<Rgb> {
+        let washes = onto.iter().map(|ground| ground.mix(color, alpha));
+        onto.iter().copied().chain(washes).collect()
+    };
+    let chosen_on = washed(&grounds, strong, either(0.1, 0.12));
     let accent_text = if dark {
-        readable(accent.mix(WHITE, 0.12), &grounds, 4.5)
+        readable(accent.mix(WHITE, 0.12), &chosen_on, 4.5)
     } else {
-        deeper(&grounds, 4.6)
+        deeper(&chosen_on, 4.6)
     };
     // What tints behind and around text: on a light ground, the darker accent keeps it visible.
     let ring = if dark { strong } else { accent_text };
@@ -481,38 +487,58 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         let value = sheet(base).get(name).map_or("", String::as_str);
         Rgb::parse(value).unwrap_or(text)
     };
+    let pages = [background, sidebar, surface];
+    // A color as text on a page, a raised part, a line of code, and on a wash of itself.
+    let told = |color: Rgb, alpha: f64| {
+        let mut shown = color;
+        // The wash goes with the color, which that hardly moves again.
+        for _ in 0..3 {
+            let mut onto = vec![raised, code];
+            onto.extend(washed(&pages, shown, alpha));
+            shown = readable(color, &onto, 4.5);
+        }
+        shown
+    };
     let status = |key: &str, name: &str| {
         let chosen = own(key, &[background]);
         let usual = base_color(name);
-        let color = chosen.unwrap_or_else(|| readable(usual, &[background], 4.2));
-        (color, chosen.is_some() || color.hex() != usual.hex())
+        let color = chosen.unwrap_or_else(|| told(usual, either(0.12, 0.1)));
+        // A meter is no text: it keeps its color until that can hardly be seen.
+        let seen = chosen.unwrap_or_else(|| readable(usual, &[background], 3.0));
+        let meter = (chosen.is_some() || seen.hex() != usual.hex()).then_some(seen);
+        (color, chosen.is_some() || color.hex() != usual.hex(), meter)
     };
     let success = status("success", "--success");
     let warning = status("warning", "--warning");
     let danger = status("danger", "--danger");
     let info = status("info", "--info");
-    if let (color, true) = success {
+    if let (color, true, _) = success {
         set("--success", color.hex());
         set("--success-soft", color.with_alpha(either(0.12, 0.1)));
         set("--diff-add-bg", color.with_alpha(0.1));
         let added = color.mix(text, either(0.48, 0.36));
-        set("--diff-add-text", readable(added, &[code], 4.5).hex());
+        let onto = washed(&[code], color, 0.1);
+        set("--diff-add-text", readable(added, &onto, 4.5).hex());
+    }
+    if let Some(color) = success.2 {
         set("--pace-good", color.hex());
         set(
             "--quota-guide",
             background.mix(color, either(0.5, 0.4)).hex(),
         );
     }
-    if let (color, true) = warning {
+    if let (color, true, _) = warning {
         set("--warning", color.hex());
         set("--warning-soft", color.with_alpha(either(0.12, 0.1)));
         set("--warning-border", color.with_alpha(either(0.3, 0.32)));
+    }
+    if let Some(color) = warning.2 {
         set("--pace-watch", color.hex());
         set("--quota-guide-over", color.hex());
     }
     // What Ctrl+F finds in a chat, and the match its reader is at, under text that stays readable.
     let found = match warning {
-        (color, true) => color,
+        (color, true, _) => color,
         _ if dark => Rgb::new(242.0, 189.0, 107.0),
         _ => Rgb::new(217.0, 119.0, 6.0),
     };
@@ -522,32 +548,39 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     }
     set("--find-match", found.with_alpha(share * 0.4));
     set("--find-current", found.with_alpha(share));
-    if let (color, true) = danger {
+    if let (color, true, _) = danger {
         set("--danger", color.hex());
         set("--danger-soft", color.with_alpha(either(0.11, 0.08)));
         set("--danger-border", color.with_alpha(either(0.32, 0.3)));
         // A filled button under white text.
-        let solid = readable(color, &[WHITE], 4.2);
+        let solid = readable(color, &[WHITE], 4.5);
         set("--danger-solid", solid.hex());
         let tone = solid.oklch();
+        // Darker as it is pointed at, in the dark too: its text reads by no more than it needs.
         let pressed = Oklch {
-            l: tone.l + either(0.04, -0.05),
+            l: tone.l - 0.05,
             ..tone
         };
         set("--danger-solid-hover", Rgb::from(pressed).hex());
         set("--diff-remove-bg", color.with_alpha(either(0.1, 0.08)));
         let removed = color.mix(text, either(0.5, 0.3));
-        set("--diff-remove-text", readable(removed, &[code], 4.5).hex());
-        set("--syntax-deletion", readable(color, &[code], 3.0).hex());
+        let onto = washed(&[code], color, either(0.1, 0.08));
+        set("--diff-remove-text", readable(removed, &onto, 4.5).hex());
+        set("--syntax-deletion", readable(color, &onto, 4.5).hex());
+    }
+    if let Some(color) = danger.2 {
         set("--pace-danger", color.hex());
         set("--quota-excess", color.hex());
     }
-    if let (color, true) = info {
+    if let (color, true, _) = info {
         set("--info", color.hex());
         set("--info-soft", color.with_alpha(either(0.12, 0.1)));
         set("--diff-hunk-bg", color.with_alpha(either(0.08, 0.07)));
         let hunk = color.mix(text, 0.3);
-        set("--diff-hunk-text", readable(hunk, &[code], 4.5).hex());
+        let onto = washed(&[code], color, either(0.08, 0.07));
+        set("--diff-hunk-text", readable(hunk, &onto, 4.5).hex());
+    }
+    if let Some(color) = info.2 {
         set("--pace-steady", color.hex());
     }
 
@@ -570,17 +603,24 @@ fn worked_out(theme: &Theme) -> ThemeLook {
 
     set("--code-bg", code.hex());
     set("--code-inline-bg", wash(step.inline_code));
+    // Code stands on its own ground, and in a change on the washes of what was added and taken out.
+    let lines = [
+        code,
+        code.mix(success.0, 0.1),
+        code.mix(danger.0, either(0.1, 0.08)),
+        code.mix(info.0, either(0.08, 0.07)),
+    ];
     set(
         "--code-text",
-        readable(over(level(step.code_text)), &[code], 4.5).hex(),
+        readable(over(level(step.code_text)), &lines, 4.5).hex(),
     );
-    let comment = own("comment", &[code])
-        .unwrap_or_else(|| readable(over(level(step.comment)), &[code], either(4.0, 3.0)));
+    let comment =
+        own("comment", &[code]).unwrap_or_else(|| readable(over(level(step.comment)), &lines, 4.5));
     set("--syntax-comment", comment.hex());
     let mut syntax = |key: &str| {
         let name = format!("--syntax-{key}");
         let usual = base_color(&name);
-        let color = own(key, &[code]).unwrap_or_else(|| readable(usual, &[code], 4.5));
+        let color = own(key, &[code]).unwrap_or_else(|| readable(usual, &lines, 4.5));
         if color.hex() != usual.hex() {
             set(&name, color.hex());
         }

@@ -8,6 +8,7 @@ pub mod colors;
 #[cfg(test)]
 mod differential_tests;
 pub mod fonts;
+mod inks;
 pub mod installed;
 pub mod sheet;
 pub mod themes;

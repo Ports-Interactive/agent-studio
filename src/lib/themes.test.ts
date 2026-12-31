@@ -97,6 +97,36 @@ describe('built-in themes', () => {
     }
   });
 
+  // One an author named stays as they named it. Every other is worked out for all it stands on.
+  it('reach 4.5 to 1 on washes, cards and changed lines by the colors that none of them names', () => {
+    for (const each of presets) {
+      const tokens = { ...sheet[each.mode], ...lookOf(each).tokens };
+      const named = (key: string) => key in each.colors;
+      const reads = (color: string, grounds: string[], wash?: string) => {
+        for (const own of grounds) {
+          const ground = wash ? shownOn(tokens[wash], rgb(tokens[own])) : rgb(tokens[own]);
+          const ratio = contrast(shownOn(tokens[color], ground), ground);
+          const where = `${each.name}: ${color} on ${own}${wash ? ` under ${wash}` : ''}`;
+          expect(Math.round(ratio * 100) / 100, where).toBeGreaterThanOrEqual(4.5);
+        }
+      };
+      const pages = ['--bg', '--bg-sidebar', '--surface-1'];
+      reads('--accent-text', [...pages, '--surface-2']);
+      reads('--accent-text', [...pages, '--surface-2'], '--accent-soft');
+      for (const key of ['success', 'warning', 'danger', 'info'].filter((key) => !named(key))) {
+        reads(`--${key}`, [...pages, '--surface-2', '--code-bg']);
+        reads(`--${key}`, pages, `--${key}-soft`);
+      }
+      const washes = ['--diff-add-bg', '--diff-remove-bg', '--diff-hunk-bg'];
+      const codes = ['comment', 'keyword', 'string', 'number', 'title', 'type'];
+      for (const key of codes.filter((key) => !named(key)))
+        for (const wash of [undefined, ...washes]) reads(`--syntax-${key}`, ['--code-bg'], wash);
+      reads('--diff-add-text', ['--code-bg'], '--diff-add-bg');
+      reads('--diff-remove-text', ['--code-bg'], '--diff-remove-bg');
+      for (const solid of ['--danger-solid', '--danger-solid-hover']) reads('--on-solid', [solid]);
+    }
+  });
+
   it('show the colors they name as they name them', () => {
     for (const each of presets) {
       const { shown } = themeLook(each);

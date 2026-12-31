@@ -116,8 +116,8 @@
   --danger: #f4877d;
   --danger-soft: rgb(244 135 125 / 0.11);
   --danger-border: rgb(244 135 125 / 0.32);
-  --danger-solid: #d8453c;
-  --danger-solid-hover: #e5554b;
+  --danger-solid: #d44239;
+  --danger-solid-hover: #c2302a;
   --on-solid: #ffffff;
   --info: #8ebdf5;
   --info-soft: rgb(142 189 245 / 0.12);
@@ -172,7 +172,7 @@
   --code-text: #dcdce0;
   /* A shown 3D model that carries no colour of its own */
   --model-surface: #b9bcc4;
-  --syntax-comment: #7d7d88;
+  --syntax-comment: #848590;
   --syntax-keyword: #d0a8f0;
   --syntax-string: #b9df86;
   --syntax-number: #f0b77e;
@@ -381,7 +381,7 @@
   --accent-hover: #acd862;
   --accent-fg: #1b2c06;
   --accent-strong: #6ba32a;
-  --accent-text: #4b7a12;
+  --accent-text: #49770d;
   --accent-soft: rgb(132 204 22 / 0.12);
   --accent-soft-hover: rgb(132 204 22 / 0.2);
   --accent-border: rgb(77 124 15 / 0.42);
@@ -391,15 +391,15 @@
   --find-match: rgb(217 119 6 / 0.2);
   --find-current: rgb(217 119 6 / 0.5);
 
-  --success: #1d8a4b;
+  --success: #00783d;
   --success-soft: rgb(29 138 75 / 0.1);
-  --warning: #b35d05;
+  --warning: #a35200;
   --warning-soft: rgb(217 119 6 / 0.1);
   --warning-border: rgb(217 119 6 / 0.32);
-  --danger: #cf3a31;
+  --danger: #c22d27;
   --danger-soft: rgb(220 38 38 / 0.08);
   --danger-border: rgb(220 38 38 / 0.3);
-  --danger-solid: #dc3a31;
+  --danger-solid: #db3931;
   --danger-solid-hover: #c22f27;
   --info: #2764c9;
   --info-soft: rgb(39 100 201 / 0.1);
@@ -444,13 +444,13 @@
   --code-inline-bg: rgb(0 0 0 / 0.05);
   --code-text: #27272a;
   --model-surface: #7c808b;
-  --syntax-comment: #8a8a95;
+  --syntax-comment: #696873;
   --syntax-keyword: #8a3fd1;
-  --syntax-string: #3d7d19;
-  --syntax-number: #b4570d;
-  --syntax-title: #1f6ad0;
-  --syntax-type: #0f7d77;
-  --syntax-deletion: #c0392b;
+  --syntax-string: #377610;
+  --syntax-number: #a84e00;
+  --syntax-title: #1965ca;
+  --syntax-type: #007470;
+  --syntax-deletion: #bf382b;
   --diff-add-bg: rgb(22 163 74 / 0.1);
   --diff-add-text: #17603a;
   --diff-remove-bg: rgb(220 38 38 / 0.08);

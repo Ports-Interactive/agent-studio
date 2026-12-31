@@ -4,6 +4,7 @@ use super::{
     appearance,
     arranged::{Arranged, Corners, Density, Lines},
     fonts,
+    inks::inks,
     sheet::Mode,
     themes::Theme,
     ways::Shows,
@@ -68,6 +69,7 @@ pub fn worn(own: &Arranged, mode: Mode, themes: &[Theme]) -> (Mode, Vec<(String,
     let base = look.base;
     let mut values = appearance::tokens(&look);
     let shows = Shows::of(&look);
+    let own_tokens = values.clone();
     let line = match own.lines {
         Lines::None => "transparent".into(),
         Lines::Soft => values["--border"].clone(),
@@ -116,6 +118,9 @@ pub fn worn(own: &Arranged, mode: Mode, themes: &[Theme]) -> (Mode, Vec<(String,
     put("--panel-h", pixels(own.panel.high));
     put("--dot", "99px".into());
     for (name, value) in own.row.way.values(base, shows) {
+        put(name, value);
+    }
+    for (name, value) in inks(&own_tokens, base) {
         put(name, value);
     }
     if own.is_pixels() {

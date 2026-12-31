@@ -54,6 +54,9 @@ Several chats work here at once, and the owner's app runs beside them.
 A push to `development` or `2.0` runs the checks its change can affect, on the commit that goes out, merged with a freshly fetched branch. It does not
 go out while one fails or can't run. Why not all of them each time: [checks-before-a-release.md](../decisions/checks-before-a-release.md).
 
+They run once, for that commit. Until then, also after each review, the tests of what changed are enough, and no change is taken out again to see its
+test fail. Rounds of both had turned 1, 2.5 and 6 hours of work into 10, 22 and 45 (the owner, 31 December 2026).
+
 - **TypeScript or Svelte:** `npm run check`.
 - **Unit tests:** `npx vitest related --run <changed files>` for those that import a changed file. Then those that read one from the disk, which
   `grep -l <file name> src/lib/*.test.ts` lists (several read `theme.css` or Rust files), and always `src/lib/performance-guards.test.ts` and

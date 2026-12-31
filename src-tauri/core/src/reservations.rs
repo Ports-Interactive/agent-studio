@@ -2026,10 +2026,11 @@ impl Broker {
                 }
             } else {
                 let call = run.calls.remove(&tool.id);
-                // It asked for its place, though nothing may have reported it since.
+                // It asked for its place, though nothing may have reported it since. Its end may be told of
+                // again before the place it had is gone.
                 let id = Some(tool.id.as_str());
                 let its = |g: &&mut Grant| g.call.as_deref() == id || g.asked.as_deref() == id;
-                let grant = state.grants.iter_mut().find(its);
+                let grant = state.grants.iter_mut().find(its).filter(|g| !g.ended);
                 if call.is_none() && grant.is_none() {
                     return;
                 }

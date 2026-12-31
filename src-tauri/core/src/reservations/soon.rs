@@ -2087,6 +2087,21 @@ mod tests {
         }
     }
 
+    /// Claude Code tells of a command's end twice, a moment apart, and a build's time was kept for each (found by
+    /// the run with a real one, 2026-12-31).
+    #[tokio::test]
+    async fn a_build_whose_end_is_told_twice_keeps_its_time_once() {
+        let broker = broker(None);
+        broker.read_with(roomy);
+        let built = runs(&broker, "x", "build", "cargo build");
+        assert!(asks(&broker, "x", "cargo build", "build", true).is_none());
+        broker.tool("run-x", &built);
+        broker.tool("run-x", &built);
+        let state = broker.lock();
+        let kept: Vec<usize> = state.times.values().map(Vec::len).collect();
+        assert_eq!(kept, [1]);
+    }
+
     /// A workflow's command counted for five minutes whatever the gate had read of it, and how long its
     /// server had run told when that would end.
     #[tokio::test]

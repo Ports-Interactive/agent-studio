@@ -385,18 +385,22 @@ const unsynced = 10 * 60 * 1000;
  *
  * One that nothing runs any more never stays for good, as no time limit lets go of it. The host ends
  * it within half a minute, by the same rule as here of which replies end a chat
- * (src-tauri/core/src/server/abandoned.rs). Throws where the files do not tell.
+ * (src-tauri/core/src/server/abandoned.rs). Throws where the files do not tell, and where there are
+ * none: this updater runs in a service that can hide homes from it, so nothing to be seen is no sign
+ * that nothing runs.
  */
 export function hostReplies(data: string, app: string): number {
   const read = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'));
   const gone = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
   let own: unknown;
   try {
+    // The app writes it as it first starts.
     own = read(app, 'installation.json').id;
   } catch (error) {
-    // Its app never started.
-    if (gone(error)) return 0;
-    throw error;
+    if (!gone(error)) throw error;
+    throw new Error(
+      `${join(app, 'installation.json')} is not there, or the updater's own service hides it`,
+    );
   }
   if (typeof own !== 'string' || !own)
     throw new Error('the host does not say which computer it is');
@@ -1043,11 +1047,20 @@ async function activateHost(system: System, tracked: HostRelease, save: () => vo
     }
     return false;
   };
+  const goesOn = () => {
+    delete tracked.waiting;
+    delete tracked.said;
+    delete tracked.now;
+  };
   // The switch is written before anything of it is done, like the relay's: that the link
   // selects a version shows nothing of the process that runs, which may be the one from before.
   let begun = tracked.activation;
-  const resumed = !!begun;
+  const already =
+    !!begun && system.currentHost() === tracked.version && system.hostRuns(tracked.version);
   if (begun) {
+    // Where that one still runs, replies may have begun there since.
+    if (begun.step === 'switch' && !already && !rests()) return;
+    goesOn();
     begun.resumed = (begun.resumed ?? 0) + 1;
     save();
     system.log(
@@ -1077,9 +1090,7 @@ async function activateHost(system: System, tracked: HostRelease, save: () => vo
     // One may have begun while the server was prepared.
     if (!rests()) return;
     if (selected !== tracked.version) tracked.previous = selected;
-    delete tracked.waiting;
-    delete tracked.said;
-    delete tracked.now;
+    goesOn();
     begun = tracked.activation = { step: 'switch', entered: system.now().toISOString() };
     save();
   }
@@ -1088,9 +1099,7 @@ async function activateHost(system: System, tracked: HostRelease, save: () => vo
     let ok = false;
     try {
       // A host the earlier updater started on this version goes on running, and is watched.
-      const runs =
-        resumed && system.currentHost() === tracked.version && system.hostRuns(tracked.version);
-      if (runs)
+      if (already)
         system.log(`The host already runs ${tracked.tag}; it is watched, not started again.`);
       else {
         system.selectHost(tracked.version);
@@ -2988,7 +2997,7 @@ export function createSystem(config: Config): System {
     );
     return result.status === 0 ? result.stdout : '';
   };
-  // Runs a command outside this updater's own sandbox, where /home is hidden and files are
+  // Runs a command outside this updater's own sandbox, where /home is read-only and files are
   // private: as root to set up the system, or as the host's user for what lives in its home.
   const transient = async (command: string[], user?: string, check = true) => {
     const unit = step();

@@ -112,7 +112,8 @@ systemctl start --no-block agent-studio-update
 - **The host shows as offline** though it runs: its log. A second one on the same data refuses to start.
 - **The host waits, and no reply runs there.** One that nobody runs any more ends within half a minute while the host reaches the relay. Look for a
   chat of the server that shows as running, and stop it there, or [don't wait](#not-waiting-for-the-replies). `host.said` in `state.json` has what it
-  waits for.
+  waits for. Where that says it cannot tell, the updater does not see what the app keeps in the home of `claude`: its unit has to show it that
+  (`ProtectHome=read-only`), so [install the updater](#the-updater) again.
 - What a release that failed had written stays in `/var/lib/.agent-studio-failed-<commit>-<time>`. Nothing removes it: look at the room on the disk.
 
 ### Back to the data before a release
@@ -159,6 +160,9 @@ git -c core.autocrlf=false archive --format=tar HEAD scripts src-tauri/tauri.con
 - **Try every change to it first:** `node scripts/vps/smoke.mjs`, half an hour, on the VPS itself beside the real relay, which it must leave as it
   was. It packs the commit (`HEAD`) and prints only at its end. `scripts/vps/smoke-halves.mjs` makes two halves of it that run at once in 20 minutes,
   and `--server <file>` has the first release run a real build of the server for Linux.
+- **What a run by hand as root shows is no proof.** The updater runs in its unit, which keeps folders from it. On 31 December 2026 a new one saw no
+  reply there that such a run had seen, and would have ended it. Try a part of it with the unit's own lines:
+  `systemd-run --wait --pipe -p ProtectHome=read-only -p PrivateTmp=yes …`.
 - **Another Node:** unpack it first on the VPS under `/opt/agent-studio/runtimes`, checked against its published SHA-256, and leave the old one there.
   Then change `install.sh`, `setup.sh` (with the SHA-256), `smoke.mjs`, `scripts/release/linux-page.sh`, both unit files and this page, install the
   updater, and change the relay's unit on the VPS by hand, which no installation writes over.

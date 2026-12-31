@@ -220,6 +220,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - An account that shares with another one whose `autoMemoryDirectory` begins with `~/` gets no context from it, but an error (`shared_context.rs`).
 - What a release that failed on the VPS had written stays there for good, as large as all chats each time. No backup of the relay's data leaves the
   VPS.
+- An updater of the VPS that ends in the twenty seconds in which it watches the host it went back to starts that host again, whatever replies there by
+  then (`activateHost` in `scripts/vps/update.ts`, step `back`). It could watch the one that runs, as it does with a new one.
 - `look::crosses_since` always answers None, so `motion::crossing` never runs: both can go, or a theme fades over again as in 1.x. 2.0's waves of the
   last ten minutes draw a line across the time in which the window was hidden (`wave` in `native/src/resources/page.rs`).
 - Both import dialogs can still say that they list the 5,000 most recent chats of each place. The core has no such cut any more, so the words and

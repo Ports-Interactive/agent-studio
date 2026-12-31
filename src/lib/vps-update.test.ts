@@ -835,8 +835,11 @@ describe('running replies', () => {
         metaRevision: 1,
       });
     saves([...own, ...others]);
-    // A host whose app never started runs nothing.
-    expect(hostReplies(data, app)).toBe(0);
+    // Without this file, which the app writes as it first starts, the updater does not see its data: inside its
+    // own service, which hid /home, that once passed for a host without a reply.
+    expect(() => hostReplies(data, app)).toThrow(
+      `${join(app, 'installation.json')} is not there, or the updater's own service hides it`,
+    );
     writeFileSync(join(app, 'installation.json'), JSON.stringify({ id: vps, computerId: vps }));
     expect(hostReplies(data, app)).toBe(2);
     expect(runningReplies(data)).toBe(6);
@@ -3369,6 +3372,16 @@ describe('the updater’s own unit', () => {
     );
   });
 
+  it('shows it the home where the host’s app keeps its chats, and lets it write nothing there', () => {
+    const unit = file('scripts/vps/agent-studio-update.service').split('\n');
+    expect(unit.filter((line) => /^(Protect|Inaccessible|Temporary|Private)/.test(line))).toEqual([
+      'ProtectHome=read-only',
+      'PrivateTmp=yes',
+    ]);
+    // The trial's own host has its home there too, or it would pass under a unit that hides them.
+    expect(file('scripts/vps/smoke.mjs')).toContain("hostHome: '/home/agent-studio-qa-host',");
+  });
+
   it('counts the updater’s own code running, or its commands working, as signs of life', () => {
     const limit = minutes(15);
     // Its own code runs every ten seconds, for three hours: never hung.
@@ -3647,6 +3660,26 @@ describe('an interrupted host switch', () => {
     );
     expect(f.env.state.host).toMatchObject({ phase: 'active', previous: '0.8.9' });
     expect(f.env.state.host?.activation).toBeUndefined();
+
+    // A reply that began there since is waited for as before a switch, and said once.
+    const h = await ready();
+    h.kill('selectHost', 'after');
+    await expect(h.run({ host })).rejects.toThrow(Killed);
+    h.revive();
+    h.calls.length = h.logs.length = 0;
+    h.env.hostRunning = 1;
+    await h.run({ host });
+    await h.run({ host });
+    expect(h.calls).toEqual([]);
+    expect(h.logs).toEqual([
+      'The v0.9.0 host waits until no reply runs on this server, however long that takes.',
+    ]);
+    h.env.hostRunning = 0;
+    await h.run({ host });
+    expect(h.calls).toEqual(['select host 0.9.0', 'restart host', 'prune host 0.9.0 0.8.9']);
+    expect(h.env.state.host).toMatchObject({ phase: 'active', previous: '0.8.9' });
+    for (const field of ['waiting', 'said', 'activation'])
+      expect(h.env.state.host).not.toHaveProperty(field);
 
     // The same with no record of a switch at all, as after a link changed by hand.
     const g = await ready();

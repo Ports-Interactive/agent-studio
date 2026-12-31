@@ -165,11 +165,8 @@ pub fn new_chat(start: Start, cx: &mut App) {
 
 /// Opens a new chat in a tab of its own, beside the one that shows.
 pub fn new_chat_in_tab(start: Start, cx: &mut App) {
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| {
-        nav.go_as(Place::NewChat, How { apart: true }, cx);
-    });
-    new_chat(start, cx);
+    let how = How::Apart;
+    new_chat(Start { how, ..start }, cx);
 }
 
 /// The key that has the next message plan first was pressed. It is that only in the message box, or where

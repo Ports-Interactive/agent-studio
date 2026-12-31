@@ -10,6 +10,12 @@ and lists them, and the + stays in sight.
 **Why.** The owner, two days after the first window with tabs: "Instead of opening many tabs by default everytime I create or open a new chat, can you
 reuse/swap in place the tab by default?" And of the widths: "make the tabs width fixed so it doesn't grow up while I'm writing a draft".
 
+**Each tab has a way back of its own** (31 December 2026). One arrow before the tabs leads to what was in the tab before, step by step, and none goes
+forward again. The owner had asked for a "go back" button: since chats and pages take turns in one tab, what an alert or a link took them away from was
+to be found in the list alone. Of four ways on a page they took the arrows of a browser, "only the back button (not forward button), I think this can
+be per tab". The others were a button that names where it leads, in the head of the page; the last places beside the tabs, each with its light; and one
+arrow that swaps the last two and shows more where it is held.
+
 **What else was there.**
 
 - The design looked into chats in one passing tab, which stayed once something was sent in it. So every chat one worked in left a tab.

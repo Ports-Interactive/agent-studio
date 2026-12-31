@@ -123,8 +123,9 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
             _ => Place::Chat(place.to_owned().into()),
         },
     };
+    // As the app opens on a place: nobody was anywhere before.
     let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.go(place, cx));
+    nav.update(cx, |nav, cx| nav.turns(place, cx));
     let shell = cx.new(|cx| Shell::new(window, cx));
     let unread = serde_json::from_value(unread).unwrap_or_default();
     let watch = sidebar::pending_watch(cx);

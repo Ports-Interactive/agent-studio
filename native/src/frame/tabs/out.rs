@@ -1,8 +1,8 @@
 //! What tells of the tabs out of sight, over the end of the strip they are at: how many those are, and
 //! the light of one that asks for its reader. A press lists them by their names.
-use super::{Shows, close, open, shows};
+use super::{close, listed, open, shows};
 use crate::{
-    kit::{Child, El, Press, close_menu, el, ib, icon, item, many, menu, middle, open_menu},
+    kit::{Child, El, Press, close_menu, el, ib, icon, many, menu, middle, open_menu},
     model::{HasModel, Tab},
     sidebar::{Light, LightState},
 };
@@ -101,16 +101,11 @@ fn list(side: Side, ids: Vec<u64>, press: &Press, window: &mut Window, cx: &mut 
 
 /// A tab in the list: what it shows by its whole name, and what closes it.
 fn line(tab: &Tab, on: bool, cx: &mut App) -> Child {
-    let Shows {
-        mark, name, end, ..
-    } = shows(&tab.place, cx);
+    let shown = shows(&tab.place, cx);
     let (id, place) = (tab.id, tab.place.clone());
-    let closes = format!("Close {name}");
-    let words = el("span").child(name.clone()).into();
-    let whole = [Some(mark), Some(words), end].into_iter().flatten();
-    let entry = item(name)
+    let closes = format!("Close {}", shown.name);
+    let entry = listed(shown)
         .on(on)
-        .whole(whole.collect())
         .press(move |window, cx| open(place.clone(), window, cx));
     let whole = el("div.tl").key(("tab-line", id)).child(entry).child(
         ib("x", "Close")

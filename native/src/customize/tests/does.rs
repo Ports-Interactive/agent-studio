@@ -465,6 +465,7 @@ fn every_key_does_what_it_says_and_goes_where_it_is_put(cx: &mut TestAppContext)
             let mut pressed = match which.first() {
                 "Alt \u{2191}" => "alt-up".to_owned(),
                 "Alt \u{2193}" => "alt-down".to_owned(),
+                "Alt \u{2190}" => "alt-left".to_owned(),
                 key => key.to_lowercase().replace(' ', "-"),
             };
             if own {

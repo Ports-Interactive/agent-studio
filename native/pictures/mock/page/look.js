@@ -126,5 +126,5 @@ const LISTS = { chats: { name: 'Chats', icon: 'message-square' }, history: { nam
 const TILES = { context: { name: 'Context', icon: 'database' }, limits: { name: 'Limits', icon: 'gauge' }, time: { name: 'Time', icon: 'clock' }, changes: { name: 'Changes', icon: 'file-pen' } };
 
 // What a key does. The names are those of the app; a key of the reader's own stands in `keys`.
-const KEYS = { search: ['Search or run', 'Ctrl K'], new: ['New chat', 'Ctrl N'], now: ['Now', 'Ctrl 0'], panel: ['Side panel', 'Ctrl B'], find: ['Find in chat', 'Ctrl F'], plan: ['Plan first', 'Shift Tab'], steer: ['Steer', 'Ctrl Enter'], next: ['Next chat', 'Alt ↓'], prev: ['Chat before', 'Alt ↑'], needs: ['Next that needs you', 'Alt N'], away: ['Move to history', 'Alt H'], close: ['Close the tab', 'Ctrl W'] };
+const KEYS = { search: ['Search or run', 'Ctrl K'], new: ['New chat', 'Ctrl N'], now: ['Now', 'Ctrl 0'], back: ['Go back', 'Alt ←'], panel: ['Side panel', 'Ctrl B'], find: ['Find in chat', 'Ctrl F'], plan: ['Plan first', 'Shift Tab'], steer: ['Steer', 'Ctrl Enter'], next: ['Next chat', 'Alt ↓'], prev: ['Chat before', 'Alt ↑'], needs: ['Next that needs you', 'Alt N'], away: ['Move to history', 'Alt H'], close: ['Close the tab', 'Ctrl W'] };
 const keyOf = (id) => own.keys[id] || KEYS[id][1];

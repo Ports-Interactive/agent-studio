@@ -20,12 +20,14 @@ mod tests;
 
 use crate::{
     client::Host,
+    frame,
     kit::El,
     model::{ChatSettings, HasModel, Image, Place},
 };
 use draft::Comparing;
 use gpui_kit::{AnyView, App, AppContext as _, SharedString, Task, Window};
 use grid::Grid;
+use std::rc::Rc;
 
 /// The runs of the comparison the chat `chat` belongs to, side by side in the chat's place, or none
 /// where the chat shows alone.
@@ -63,6 +65,15 @@ pub fn open(id: &str, cx: &mut App) {
 /// that run already.
 pub fn show(chat: &str, cx: &mut App) {
     Comparing::show(chat, cx);
+}
+
+/// The first run of a comparison where it shows by itself in the place of all of them, which leads back to those.
+pub fn within(cx: &App) -> Option<frame::Within> {
+    let chat = cx.model().nav.read(cx).chat()?.clone();
+    Comparing::is_alone(&chat, cx).then(|| frame::Within {
+        says: "the comparison".into(),
+        leaves: Rc::new(move |cx| show(&chat, cx)),
+    })
 }
 
 /// The chat that stands for `chat` where chats are gone to: the first run's of the comparison it is

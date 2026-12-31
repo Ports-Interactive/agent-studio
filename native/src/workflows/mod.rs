@@ -26,7 +26,7 @@ mod words;
 pub use begin::{Binding, Convertible, address, convert, runs_on};
 pub use beside::panel_wide;
 pub use flows::{Flows, Parts, Tab};
-pub use going::{choose_kind, new_chat, open, open_chat, start_preset};
+pub use going::{choose_kind, new_chat, open, open_chat, start_preset, within};
 pub use preferences::{agent, highest, remember};
 pub use presets::Preset;
 

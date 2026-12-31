@@ -58,6 +58,7 @@ export const PLACES = {
   time: 'go("usage",{usage:"time"})',
   computer: 'go("usage",{usage:"computer"})',
   now: 'go("now")',
+  wayback: 'S.tabs.splice(1);go("now");openChat("forecast",{focus:false});setTimeout(()=>mount.querySelector(".tt-back").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true})),150)',
   sidebar: custom('sidebar'),
   sidebarof: custom('sidebar', 'look'),
   sidebaralone: alone('sidebar'),

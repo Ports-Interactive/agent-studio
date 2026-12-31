@@ -4,7 +4,7 @@
 use super::{agent_menu, open_agent_menu, open_chat, open_find};
 use crate::{
     comparisons, composer,
-    frame::{self, At, Fit, keys, to_list, window_keys},
+    frame::{self, At, Fit, keys, window_keys},
     history,
     kit::{El, Press, el, folder_icon, ib, icon, item, menu, menu_here, typed},
     look::{HasLook, arranged::Tab},
@@ -274,6 +274,22 @@ fn reaches(
     }
 }
 
+/// What the head begins with where no tabs stand above. What goes back has a list of its own for the other button.
+fn begins(
+    dragged: bool,
+    asks: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) -> Vec<El> {
+    if frame::tabbed(window, cx) {
+        return Vec::new();
+    }
+    let [list, back] = frame::leading(window, cx);
+    let list = list.map(|own| reaches(own, dragged, asks));
+    let back = back.map(|own| if dragged { own } else { own.occlude() });
+    list.into_iter().chain(back).collect()
+}
+
 /// The head of the sub-agent `id` of the chat `row`, called `name` by the agent that gave it its task. Whose it
 /// is stands in the line under it.
 pub(super) fn head_of_agent(
@@ -310,11 +326,10 @@ pub(super) fn head_of_agent(
     let bar = el("div.bar")
         .child(more)
         .children(piece("panel", row, window, cx));
-    let back = (!tabbed).then(|| to_list(window, cx)).flatten();
     el("header.head")
         .key("chat/head")
         .drags_window()
-        .children(back.map(reached))
+        .children(begins(dragged, asks.clone(), window, cx))
         .child(title)
         .child(reached(bar))
         .children((!tabbed).then(|| window_keys(window)).flatten())
@@ -376,7 +391,6 @@ fn drawn(
     let bar = el("div.bar")
         .children(runs.into_iter().flatten())
         .children(own);
-    let back = (!tabbed).then(|| to_list(window, cx)).flatten();
     let whole = el("header.head").key("chat/head");
     let whole = match tabbed {
         true => whole,
@@ -384,7 +398,7 @@ fn drawn(
     };
     whole
         .drags_window()
-        .children(back.map(reached))
+        .children(begins(dragged, asks.clone(), window, cx))
         .child(title)
         .child(reached(bar))
         .children((!tabbed).then(|| window_keys(window)).flatten())

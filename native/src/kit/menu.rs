@@ -192,6 +192,8 @@ impl Focusable for Menu {
 #[derive(Default)]
 struct Building {
     places: Vec<FocusHandle>,
+    /// Which of them has the keyboard.
+    at: Option<usize>,
     /// Each entry's name, whether it can be used, and whether it is the chosen one.
     names: Vec<(SharedString, bool, bool)>,
     /// What each does, and whether the menu stays open as it does.
@@ -311,15 +313,31 @@ impl Item {
     }
 }
 
+/// Notes `item` as the next entry of the menu that is drawn now, and answers its place for the keyboard.
+fn noted(item: &Item) -> Option<FocusHandle> {
+    BUILDING.with_borrow_mut(|building| {
+        let building = building.as_mut()?;
+        let own = (item.name.clone(), !item.off, item.on == Some(true));
+        building.names.push(own);
+        building.acts.push((item.press.clone(), item.stays));
+        building.places.get(building.names.len() - 1).cloned()
+    })
+}
+
+/// The next entry of a long menu, which lies out of sight and is not drawn: the keyboard comes to it as to any, and the
+/// menu is drawn again then, `with_keyboard` on it.
+pub fn out_of_sight(item: Item) {
+    noted(&item);
+}
+
+/// Which entry of the menu that is drawn now has the keyboard, by its place among all of them.
+pub fn with_keyboard() -> Option<usize> {
+    BUILDING.with_borrow(|building| building.as_ref()?.at)
+}
+
 impl From<Item> for Child {
     fn from(item: Item) -> Self {
-        let place = BUILDING.with_borrow_mut(|building| {
-            let building = building.as_mut()?;
-            let own = (item.name.clone(), !item.off, item.on == Some(true));
-            building.names.push(own);
-            building.acts.push((item.press.clone(), item.stays));
-            building.places.get(building.names.len() - 1).cloned()
-        });
+        let place = noted(&item);
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
@@ -387,7 +405,9 @@ impl Menu {
     /// What it holds, each entry with a place for the keyboard.
     fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<Child>, Building) {
         loop {
+            let mut places = self.places.iter();
             BUILDING.set(Some(Building {
+                at: places.position(|place| place.is_focused(window)),
                 places: self.places.clone(),
                 ..Building::default()
             }));

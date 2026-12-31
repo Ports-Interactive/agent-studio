@@ -129,9 +129,8 @@ fn over_page(window: &Window, cx: &App) -> Option<f32> {
 /// How far from its own left what stands atop the page begins for them, be that the tabs or its head, or 0 where
 /// they are not over it.
 pub fn beside_page(window: &Window, cx: &App) -> f32 {
-    let lists = Fit::of(window).phone() || cx.own().side.kind == SideKind::Hidden;
-    // The button that shows the list.
-    let out = lists && !tabbed(window, cx);
+    // The button that shows the list, or the one that goes back.
+    let out = !tabbed(window, cx);
     over_page(window, cx).map_or(0., |over| over + if out { OUT } else { 0. })
 }
 

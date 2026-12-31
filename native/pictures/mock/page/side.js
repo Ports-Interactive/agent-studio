@@ -15,8 +15,7 @@ function place(to, how = {}) {
   let t = S.tabs.find((x) => samePlace(x, at));
   if (!t) {
     const cur = S.tabs.find((x) => x.id === S.tab), solo = how.tab || own.do.row === 'own', room = !solo && [cur, S.tabs.find((x) => x.id === S.tabLast), ...S.tabs].find((x) => x && !stays(x));
-    // A page gives a chat its room back as it closes.
-    if (room) t = Object.assign(room, at, { used: false, back: at.page === 'chat' || at.page === 'start' ? null : ['chat', 'start'].includes(room.page) ? placeOf(room) : room.back });
+    if (room) t = Object.assign(room, { way: [...(room.way || []).filter((x) => !samePlace(x, at)), placeOf(room)], ...at, used: false });
     else { t = { id: uid('t'), ...at, used: !!solo }; S.tabs.splice(cur ? S.tabs.indexOf(cur) + 1 : S.tabs.length, 0, t); }
   }
   if (how.used) t.used = true;
@@ -26,10 +25,22 @@ function place(to, how = {}) {
 }
 const go = (page, more = {}, how) => place({ page, ...more }, how);
 const usedTab = () => { const t = S.tabs.find((x) => x.id === S.tab); if (t) t.used = true; };
-function openTab(t) { if (S.tab !== t.id) S.tabLast = S.tab; S.tab = t.id; S.sought = (S.sought || 0) + 1; const { id, keep, used, back, ...to } = t; if (to.page === 'chat') return to.sub ? openAgent(to.sub) : openChat(to.chat, { focus: own.do.opened }); place(Object.fromEntries(Object.entries(to).filter(([, v]) => v !== undefined))); }
+function openTab(t) { if (S.tab !== t.id) S.tabLast = S.tab; S.tab = t.id; S.sought = (S.sought || 0) + 1; const { id, keep, used, way, ...to } = t; if (to.page === 'chat') return to.sub ? openAgent(to.sub) : openChat(to.chat, { focus: own.do.opened }); place(Object.fromEntries(Object.entries(to).filter(([, v]) => v !== undefined))); }
+// ---------- back, in the tab that shows ----------
+/** Where its reader was in that tab, the last place first: each once, and none that is open in another tab. One that stays gives its room to nothing. Without tabs above neither is so. */
+const wayBack = () => { const t = S.tabs.find((x) => x.id === S.tab); return !t || (cfg.top.tabs && stays(t)) ? [] : [...(t.way || [])].reverse().filter((p) => (p.page !== 'chat' || chatOf(p.chat)) && (!cfg.top.tabs || !S.tabs.some((x) => samePlace(x, p)))); };
+/** Has a tab show a place of its way again, and forget what came after that. */
+const returns = (t, p) => Object.assign(t, { way: (t.way || []).slice(0, (t.way || []).findIndex((x) => samePlace(x, p))), ...p, used: false });
+const goBackTo = (p) => openTab(returns(S.tabs.find((x) => x.id === S.tab), p)), goBackOne = () => { const p = wayBack()[0]; if (p) goBackTo(p); };
+/** It says where it leads, and the other button of the mouse lists all that does. */
+const BackWay = () => { if (S.w < 640) return null; const to = wayBack()[0], says = to ? `Back to ${tabView(to).name}` : 'Back'; return html`<button type="button" class=${cx('ib tt-back', !to && 'dim')} disabled=${!to} title=${`${says} (${keyOf('back')})`} onClick=${goBackOne} onContextMenu=${(e) => { e.preventDefault(); e.stopPropagation(); if (to) menu('tabs-back', e); }}><${Icon} n="arrow-left" /></button>`; };
+MENUS['tabs-back'] = () => wayBack().map((p, i) => { const v = tabView(p); return html`<div class="tl" key=${i}><button type="button" class="item" role="menuitem" onClick=${() => { set({ menu: null }); goBackTo(p); }}>${v.mark}<span>${v.name}</span>${v.end}</button></div>`; });
+/** The chat a page took the room of has it back as that closes. */
+const isChat = (p) => (p.page === 'chat' && !p.sub) || p.page === 'start', behindOf = (t) => (isChat(t) || t.sub ? null : (t.way || []).findLast(isChat));
+
 function closeTab(t) {
   const i = S.tabs.indexOf(t); if (i < 0) return; if (t.page === 'start') keepDraft(); S.tabs.splice(i, 1);
-  if (S.tab !== t.id) return draw(); if (t.back && !S.tabs.some((x) => samePlace(x, t.back))) S.tabs.splice(i, 0, { id: t.id, ...t.back }); const next = (t.back && S.tabs.find((x) => samePlace(x, t.back))) || S.tabs[Math.min(i, S.tabs.length - 1)]; if (next) openTab(next); else { S.tab = ''; go('now'); }
+  if (S.tab !== t.id) return draw(); const chat = behindOf(t); if (chat && !S.tabs.some((x) => samePlace(x, chat))) S.tabs.splice(i, 0, returns(t, chat)); const next = (chat && S.tabs.find((x) => samePlace(x, chat))) || S.tabs[Math.min(i, S.tabs.length - 1)]; if (next) openTab(next); else { S.tab = ''; go('now'); }
 }
 const typing = () => S.w >= 640;
 function openChat(id, how = {}) {
@@ -77,7 +88,7 @@ Object.assign(PRESS, {
   meters: () => go('usage', { usage: 'computer' }), gauge: () => go('usage', { usage: 'computer' }), usage: () => (S.page === 'usage' ? goBack() : go('usage')), accounts: () => go('settings', { setting: 'accounts' }), settings: () => (S.page === 'settings' ? goBack() : go('settings')), customize: () => customize(),
   power: () => { S.power = !S.power; tell(S.power ? 'Shuts down once every chat has finished.' : 'Stays on.'); },
 });
-const goBack = () => { const t = S.tabs.find((x) => x.page === 'chat'); chatOf(S.chat)?.in !== undefined ? openChat(S.chat, { focus: false }) : t && openTab(t); };
+const goBack = () => { const last = wayBack().find(isChat); if (last) return goBackTo(last); const t = S.tabs.find((x) => x.page === 'chat'); chatOf(S.chat)?.in !== undefined ? openChat(S.chat, { focus: false }) : t && openTab(t); };
 const isOn = (p) => ({ panel: S.page === 'chat' && (S.w < 900 ? S.sheet : panelOf().open), pin: chatOf()?.pin, mode: !!S.opts.plan, fast: !!engineOf()?.fast, power: S.power, settings: S.page === 'settings', usage: S.page === 'usage', customize: !!S.edit })[p];
 const engineOf = () => (S.page === 'start' ? S.start : chatOf());
 
@@ -259,7 +270,7 @@ function TopTabs() {
   useEffect(() => { const sees = new ResizeObserver(() => el.current && setWide(el.current.clientWidth)); sees.observe(el.current); return () => sees.disconnect(); }, []);
   useEffect(() => { const all = el.current, strip = all.parentElement, turn = (e) => { const by = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY, most = all.scrollWidth - all.clientWidth, to = clamp((way.run ? way.to : all.scrollLeft) + by, 0, most); if (most < 1 || (!way.run && Math.abs(to - all.scrollLeft) < 1)) return; e.preventDefault(); glide(to); }; strip.addEventListener('wheel', turn, { passive: false }); return () => strip.removeEventListener('wheel', turn); }, []);
   const close = (t, e) => { if (e?.detail) { const { w, view, x } = lies(), last = S.tabs.at(-1) === t; closeTab(t); const gone = !S.tabs.includes(t), past = Math.max(0, x - (last && gone ? w + 2 : 0)); return setWait({ w, after: past > 1.5 ? Math.max(0, past + view - (S.tabs.length * (w + 2) - 2)) : 0 }); } closeTab(t); }, bare = el.current && lies().spare + 1.5 < lies().w * 0.6;
-  return html`<div class="toptabs" data-part="tabs" onPointerLeave=${() => wait && setWait(0)}>${cfg.side.kind === 'hidden' && html`<${ToList} />`}<div class="tt-strip"><div class="tt" role="tablist" aria-label="Open" ref=${el} onScroll=${count}><div class="tt-row" style=${`--count:${n}${wait ? `;--tab:${wait.w}px;--after:${wait.after}px` : ''}`}>${S.tabs.map((t) => { const v = tabView(t), on = t.id === S.tab; return html`<div class=${cx('tt-tab', on && 'on', !stays(t) && own.do.row !== 'same' && 'passing', S.moving === t.id && 'moving')} key=${t.id} data-key=${t.id} onContextMenu=${(e) => menuHere('tab', e, { t: t.id })}><button type="button" role="tab" aria-selected=${on} title=${v.name} onPointerDown=${(e) => dragAmong(e, '.tt-tab', t.id, () => S.tabs, () => {})} onClick=${() => !justDropped() && openTab(t)} onDblClick=${() => { t.used = true; if (t.page === 'chat') set({ naming: true }); else draw(); }} onMouseDown=${calmMiddle} onAuxClick=${(e) => e.button === 1 && close(t, e)}>${v.mark}<span>${v.name}</span>${stays(t) && own.do.row === 'same' && html`<${Icon} n="pin" s=${13} c="tt-pin" />`}${v.end}</button><${IB} n="x" s=${13} t="Close" c="tt-x" click=${(e) => close(t, e)} /></div>`; })}</div></div><${Out} list=${S.tabs.slice(0, out[0])} side="before" bare=${bare} /><${Out} list=${S.tabs.slice(n - out[1])} side="after" bare=${bare} /></div><${IB} n="plus" s=${15} t="New tab" c="tt-new" click=${() => { setWait(0); newStart(undefined, { tab: true }); }} /><span class="gap" /><${WinKeys} /></div>`;
+  return html`<div class="toptabs" data-part="tabs" onPointerLeave=${() => wait && setWait(0)}>${cfg.side.kind === 'hidden' && html`<${ToList} />`}<${BackWay} /><div class="tt-strip"><div class="tt" role="tablist" aria-label="Open" ref=${el} onScroll=${count}><div class="tt-row" style=${`--count:${n}${wait ? `;--tab:${wait.w}px;--after:${wait.after}px` : ''}`}>${S.tabs.map((t) => { const v = tabView(t), on = t.id === S.tab; return html`<div class=${cx('tt-tab', on && 'on', !stays(t) && own.do.row !== 'same' && 'passing', S.moving === t.id && 'moving')} key=${t.id} data-key=${t.id} onContextMenu=${(e) => menuHere('tab', e, { t: t.id })}><button type="button" role="tab" aria-selected=${on} title=${v.name} onPointerDown=${(e) => dragAmong(e, '.tt-tab', t.id, () => S.tabs, () => {})} onClick=${() => !justDropped() && openTab(t)} onDblClick=${() => { t.used = true; if (t.page === 'chat') set({ naming: true }); else draw(); }} onMouseDown=${calmMiddle} onAuxClick=${(e) => e.button === 1 && close(t, e)}>${v.mark}<span>${v.name}</span>${stays(t) && own.do.row === 'same' && html`<${Icon} n="pin" s=${13} c="tt-pin" />`}${v.end}</button><${IB} n="x" s=${13} t="Close" c="tt-x" click=${(e) => close(t, e)} /></div>`; })}</div></div><${Out} list=${S.tabs.slice(0, out[0])} side="before" bare=${bare} /><${Out} list=${S.tabs.slice(n - out[1])} side="after" bare=${bare} /></div><${IB} n="plus" s=${15} t="New tab" c="tt-new" click=${() => { setWait(0); newStart(undefined, { tab: true }); }} /><span class="gap" /><${WinKeys} /></div>`;
 }
 MENUS['tabs-before'] = MENUS['tabs-after'] = ({ m }) => { const list = S.tabs.filter((t) => m.ids.includes(t.id)); if (!list.length) setTimeout(() => set({ menu: null })); return list.map((t) => { const v = tabView(t); return html`<div class="tl" key=${t.id} onMouseDown=${calmMiddle} onAuxClick=${(e) => e.button === 1 && closeTab(t)}><button type="button" class="item" role="menuitemradio" aria-checked=${t.id === S.tab} onClick=${() => { set({ menu: null }); openTab(t); }}>${v.mark}<span>${v.name}</span>${v.end}</button><${IB} n="x" s=${13} t="Close" c="tl-x" click=${() => closeTab(t)} /></div>`; }); };
 
@@ -274,14 +285,14 @@ const ToList = () => (S.w < 640 ? html`<${IB} n="arrow-left" t="Back" click=${()
 const ends = () => !tabbed() && html`<${WinKeys} />`;
 function Head() {
   const c = chatOf(), p = projectOf(c.p), phone = S.w < 640, pc = pcOf(c.p), flow = c.flow && FLOWS.find((f) => f.id === c.flow);
-  return html`<header class="head" data-part="header" onContextMenu=${(e) => menuHere('part', e, { part: 'header' })}>${!tabbed() && html`<${ToList} />`}
+  return html`<header class="head" data-part="header" onContextMenu=${(e) => menuHere('part', e, { part: 'header' })}>${!tabbed() && html`<${ToList} /><${BackWay} />`}
     <div class="title">${cfg.headProject && html`<button type="button" class="where" title=${p.path || 'No folder'} onClick=${(e) => menu('project', e, { c: c.id })}><${Icon} n=${p.icon} s=${15} /><span>${pc && !phone ? `${pc} / ` : ''}${p.name}</span></button><em>/</em>`}
       ${S.naming ? html`<${Naming} c=${c} />` : html`<button type="button" class="named" title=${`${c.title}. Press to rename`} onClick=${() => set({ naming: true })}>${c.title}</button>`}
       ${!phone && (c.branch !== 'main' || c.worktree) && c.p && html`<button type="button" class="branch-chip" title=${c.worktree ? `Worktree, on ${c.branch}` : `On ${c.branch}`} onClick=${(e) => menu('branch', e, { c: c.id })}><${Icon} n=${c.worktree ? 'folder-git-2' : 'git-branch'} s=${13} /><span>${c.branch}</span></button>`}
       ${flow && !phone && html`<button type="button" class="branch-chip" onClick=${() => go('flow', { flow: flow.id })}><${Icon} n="workflow" s=${13} /><span>${flow.name}</span></button>`}</div>
     <${Bar} id="head" list=${(phone ? ['more', 'panel'] : cfg.head).filter((x) => !c.runs || !['panel', 'pr'].includes(x))} />${ends()}</header>`;
 }
-const PageHead = ({ name, icon, children }) => html`<header class="head">${!tabbed() && html`<${ToList} />`}<div class="title">${icon && html`<${Icon} n=${icon} s=${15} />`}<b class="named">${name}</b></div>${children}${ends()}</header>`;
+const PageHead = ({ name, icon, children }) => html`<header class="head">${!tabbed() && html`<${ToList} /><${BackWay} />`}<div class="title">${icon && html`<${Icon} n=${icon} s=${15} />`}<b class="named">${name}</b></div>${children}${ends()}</header>`;
 
 // ---------- menus of lists, rows, tabs and parts ----------
 const Customize = ({ part }) => html`<hr /><${Item} icon="paintbrush" name="Customize this" click=${() => customize(part)} />`;

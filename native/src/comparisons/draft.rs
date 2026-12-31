@@ -107,16 +107,16 @@ impl Comparing {
                     .retain(|id, _| scratches.iter().any(|scratch| scratch.id == *id));
             })
             .detach();
-            // Whoever comes back to a comparison finds it whole.
+            // Whoever goes to a comparison finds it whole, and whoever comes back to its first run finds that by itself
+            // where they left it so.
             cx.observe(&model.nav, |comparing, nav, cx| {
-                let shown = nav.read(cx).chat().cloned();
-                let settings = cx.model().workspace.read(cx).settings();
-                let stays = shown.is_some_and(|chat| {
-                    let comparison = list::of(&settings.comparisons, &chat);
-                    let comparison = comparison.filter(|it| list::lead(it) == Some(&chat));
-                    comparison.is_some_and(|it| Some(&it.id) == comparing.alone.as_ref())
+                let nav = nav.read(cx);
+                let led = nav.chat().and_then(|chat| Self::led_by(chat, cx));
+                let alone = led.filter(|own| {
+                    nav.is_within() || comparing.alone.as_ref().is_some_and(|alone| alone == own)
                 });
-                if !stays && comparing.alone.take().is_some() {
+                if comparing.alone != alone {
+                    comparing.alone = alone;
                     cx.notify();
                 }
             })
@@ -281,19 +281,27 @@ impl Comparing {
             comparing.alone = Some(comparison.id.clone());
             cx.notify();
         });
-        model
-            .nav
-            .update(cx, |nav, cx| nav.go(Place::Chat(chat.clone()), cx));
+        let place = Place::Chat(chat.clone());
+        model.nav.update(cx, |nav, cx| match *nav.place() == place {
+            // The first stands for all of them, in whose place it shows by itself.
+            true => nav.opens_within(cx),
+            false => nav.go(place, cx),
+        });
         // The window goes nowhere where that run stood for all of them.
         sidebar::reads(cx);
     }
 
+    /// The comparison `chat` is the first run of.
+    fn led_by(chat: &str, cx: &App) -> Option<SharedString> {
+        let settings = cx.model().workspace.read(cx).settings();
+        let comparison = list::of(&settings.comparisons, chat)?;
+        let leads = list::lead(comparison).is_some_and(|lead| lead == chat);
+        leads.then(|| comparison.id.clone())
+    }
+
     /// Shows the comparison `chat` is the first run of whole again, as going to it does.
     pub fn show(chat: &str, cx: &mut App) {
-        let settings = cx.model().workspace.read(cx).settings();
-        let comparison = list::of(&settings.comparisons, chat);
-        let led = comparison.filter(|it| list::lead(it).is_some_and(|lead| lead == chat));
-        let Some(id) = led.map(|comparison| comparison.id.clone()) else {
+        let Some(id) = Self::led_by(chat, cx) else {
             return;
         };
         Self::of(cx).update(cx, |comparing, cx| {
@@ -302,18 +310,22 @@ impl Comparing {
                 cx.notify();
             }
         });
+        let (nav, place) = (cx.model().nav.clone(), Place::Chat(chat.to_owned().into()));
+        nav.update(cx, |nav, cx| nav.leaves_within(&place, cx));
         sidebar::reads(cx);
+    }
+
+    /// Whether `chat` is the first run of a comparison and shows by itself, in the place of all of them.
+    pub fn is_alone(chat: &str, cx: &App) -> bool {
+        let alone = Self::known(cx).and_then(|comparing| comparing.alone.as_ref());
+        alone.is_some() && Self::led_by(chat, cx).as_ref() == alone
     }
 
     /// The comparison the chat `chat` stands for in the window: the one it is the first run of,
     /// unless that run shows by itself.
     pub fn shown_for(chat: &str, cx: &App) -> Option<SharedString> {
-        let settings = cx.model().workspace.read(cx).settings();
-        let comparison = list::of(&settings.comparisons, chat)?;
         let alone = Self::known(cx).and_then(|comparing| comparing.alone.as_ref());
-        let whole = alone != Some(&comparison.id);
-        let leads = list::lead(comparison).is_some_and(|lead| lead == chat);
-        (leads && whole).then(|| comparison.id.clone())
+        Self::led_by(chat, cx).filter(|own| Some(own) != alone)
     }
 }
 

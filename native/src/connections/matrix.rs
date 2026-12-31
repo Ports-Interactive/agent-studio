@@ -34,8 +34,8 @@ pub struct Matrix {
 }
 
 fn shows(cx: &App) -> bool {
-    let model = cx.model();
-    *model.nav.read(cx).place() == Place::Settings && model.frame.read(cx).setting == "accounts"
+    let nav = cx.model().nav.read(cx);
+    *nav.place() == Place::Settings && nav.page(&Place::Settings) == "accounts"
 }
 
 /// What a cell of the matrix shows, and what a press of it does.

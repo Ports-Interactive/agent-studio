@@ -598,6 +598,6 @@ fn a_card_leads_to_what_runs_on_this_computer(cx: &mut TestAppContext) {
     assert_eq!(opened.place(), Place::Usage);
     let page = opened
         .cx
-        .update(|_, cx| cx.model().frame.read(cx).usage.to_string());
+        .update(|_, cx| cx.model().nav.read(cx).page(&Place::Usage));
     assert_eq!(page, "computer");
 }

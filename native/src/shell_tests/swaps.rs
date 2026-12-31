@@ -335,20 +335,13 @@ fn what_agents_are_told_shows_as_it_stays(cx: &mut TestAppContext) {
     let chat = Place::Chat(chat.into());
     let (staged, cx) = open(full, Place::NewChat, cx);
     staged.answers("manage_context_files", |_| Ok(many_files(300)));
-    cx.update(|_, cx| {
-        let frame = cx.model().frame.clone();
-        frame.update(cx, |frame, _| frame.usage = "context".into());
-    });
     let mut tour = Tour::new(cx);
     tour.goes(&chat);
     tour.faults.clear();
-    for place in [
-        &Place::Usage,
-        &chat,
-        &Place::Usage,
-        &Place::Now,
-        &Place::Usage,
-    ] {
+    tour.does("its page", |cx| {
+        cx.update(|_, cx| crate::frame::go_usage("context", cx));
+    });
+    for place in [&chat, &Place::Usage, &Place::Now, &Place::Usage] {
         tour.goes(place);
     }
     tour.ends();

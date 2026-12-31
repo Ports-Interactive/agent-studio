@@ -119,9 +119,8 @@ impl Worktrees {
 
     /// Whether the page is the one that shows: what they hold is read for whoever looks at it alone.
     fn shows(cx: &App) -> bool {
-        let model = cx.model();
-        let is_there = *model.nav.read(cx).place() == Place::Settings;
-        is_there && model.frame.read(cx).setting.as_ref() == "computer"
+        let nav = cx.model().nav.read(cx);
+        *nav.place() == Place::Settings && nav.page(&Place::Settings) == "computer"
     }
 
     /// What shows of their chats beside what the core tells: what they are called, and whether they work.

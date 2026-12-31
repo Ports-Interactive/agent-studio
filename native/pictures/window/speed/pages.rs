@@ -348,7 +348,7 @@ impl Pages {
             nav.update(cx, |nav, cx| {
                 let first = nav.tab();
                 for chat in self.chats.iter().take(MANY) {
-                    nav.go_as(Place::Chat(chat.clone()), How { apart: true }, cx);
+                    nav.go_as(Place::Chat(chat.clone()), How::Apart, cx);
                 }
                 let place = nav.tabs()[0].place.clone();
                 nav.go(place, cx);

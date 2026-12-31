@@ -75,8 +75,9 @@ pub(super) fn close(environment: &SharedString, id: &SharedString, cx: &mut App)
 pub(super) fn close_all(cx: &mut App) {
     cx.default_global::<Open>().0.clear();
     let nav = cx.model().nav.clone();
-    if matches!(nav.read(cx).place(), Place::Screen { .. }) {
-        nav.update(cx, |nav, cx| nav.go(Place::NewChat, cx));
+    let shown = nav.read(cx).place().clone();
+    if matches!(shown, Place::Screen { .. }) {
+        nav.update(cx, |nav, cx| nav.replace(&shown, Place::NewChat, cx));
     }
 }
 

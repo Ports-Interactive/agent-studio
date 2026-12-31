@@ -97,7 +97,7 @@ fn updates_are_found_on_the_page_they_are_on(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         let model = cx.model();
         assert_eq!(*model.nav.read(cx).place(), Place::Settings);
-        assert_eq!(model.frame.read(cx).setting.as_ref(), "about");
+        assert_eq!(model.nav.read(cx).page(&Place::Settings), "about");
     });
 }
 

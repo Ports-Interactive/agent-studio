@@ -26,7 +26,7 @@ use super::{
 use crate::{
     chat::ChatPage,
     format,
-    frame::{Fit, head_of},
+    frame::{Fit, head_of, leads_out},
     kit::{Child, El, el, ib, icon, menu_here},
     model::{HasModel, Place as At},
     ui::typing,
@@ -527,7 +527,7 @@ impl Page {
         let when = run_time(Some(&run.started_at), now);
         let title = SharedString::from(run.title.clone());
         let mut before: Vec<El> = Vec::new();
-        if back {
+        if back && !leads_out(window, cx) {
             let of = self.flow.as_ref()?.id.clone();
             before.push(
                 ib("arrow-left", "Back to the workflow")

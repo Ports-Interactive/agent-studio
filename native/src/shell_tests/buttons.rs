@@ -848,9 +848,7 @@ fn those_of_macos_have_room_in_every_arrangement(cx: &mut TestAppContext) {
                 let first = match (kind, at) {
                     ("list" | "rail", "left") => "brand",
                     ("hidden", _) => "to-list",
-                    _ if tabs => "tabs-strip",
-                    _ if page.is_chat() => "project",
-                    _ => "head/title",
+                    _ => "go-back",
                 };
                 let says =
                     format!("{kind} at the {at}, tabs {tabs}, {own}, {page:?}, zoom {zoom:?}");

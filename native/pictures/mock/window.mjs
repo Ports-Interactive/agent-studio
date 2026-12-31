@@ -403,6 +403,8 @@ const PLACES = {
   color: [...custom('window', 'Colors'), ['click', 'color/accent']],
   keys: [chat('tide'), ['customize', 'do'], ['wheel', 'customize/body', 60]],
   now: ['now'],
+  // Where its reader was in the tab, listed by the other button of what goes back.
+  wayback: [chat('tide'), ['click', 'now'], ['click', `chat:${chat('forecast')}`], ['menu', 'go-back'], ['away']],
   usage: ['usage'],
   costs: ['usage/costs'],
   hours: ['usage/costs', ['wheel', 'costs/over-time', 60], ['click', 'costs/by-hour'], ['key', 'left']],

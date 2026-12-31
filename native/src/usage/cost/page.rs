@@ -70,10 +70,6 @@ impl CostPage {
                 page.follow(window, cx)
             })
             .detach();
-            cx.observe_in(&model.frame, window, |page, _, window, cx| {
-                page.follow(window, cx)
-            })
-            .detach();
             cx.observe_window_visibility(window, |page, _, window, cx| page.follow(window, cx))
                 .detach();
             let charts = [(); 3].map(|()| cx.focus_handle());

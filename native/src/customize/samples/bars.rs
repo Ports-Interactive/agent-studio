@@ -24,6 +24,11 @@ fn window_keys() -> Option<El> {
     (!cfg!(target_os = "macos")).then_some(own)
 }
 
+/// What goes back, which stands before the tabs or first in the head where there are none. Nothing was there before.
+fn back() -> El {
+    ib("arrow-left", "Back").class("tt-back").class("dim")
+}
+
 impl Of<'_> {
     /// A button of a bar as it looks there, those of the page itself by what it holds.
     fn piece(&self, bar: Bar, id: &str) -> El {
@@ -88,6 +93,7 @@ impl Of<'_> {
         });
         let row = el("div.tt-row").own("--count", TABS.len());
         el("div.toptabs")
+            .child(back())
             .child(el("div.tt-strip").child(el("div.tt").child(row.children(tabs))))
             .child(ib("plus", "New tab").class("tt-new"))
             .child(el("span.gap"))
@@ -110,6 +116,7 @@ impl Of<'_> {
                     .child(el("span").child("wind-under-tide")),
             );
         el("header.head")
+            .children((!self.own.top.tabs).then(back))
             .child(title)
             .child(self.bar(Bar::Head))
             .children((!self.own.top.tabs).then(window_keys).flatten())

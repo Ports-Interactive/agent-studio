@@ -9,20 +9,20 @@ mod tabs;
 mod window_keys;
 
 pub use head::{clear, clear_over, head_of, page_head, page_head_beneath};
-pub use tabs::{TopTabs, to_list};
+pub use tabs::{TopTabs, Within, go_back, leading, leads_back, leads_out};
 pub use window_keys::window_keys;
 
 use crate::{
     composer,
     look::{
         self, HasLook,
-        arranged::{Edge, PanelAt, PanelOf, SideKind, Start, Tab},
+        arranged::{Edge, PanelAt, PanelOf, Row, SideKind, Start, Tab},
     },
-    model::{Device, HasModel, How, Nav, Place, Went},
+    model::{Device, HasModel, How, Nav, Next, Place, Stop, Told, Went, Workspace},
     panels, sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Where the tabs that are open are kept from start to start.
 pub const TABS: &str = "agent-studio.tabs";
@@ -145,9 +145,6 @@ pub struct Frame {
     led: u64,
     /// The part of the window that is customized, over all of it.
     pub edit: Option<&'static str>,
-    /// Which page of Usage and of Settings shows.
-    pub usage: SharedString,
-    pub setting: SharedString,
     /// Where the window was as it last went somewhere.
     last: Option<Place>,
     /// The tabs of the last time, until they are open again.
@@ -155,19 +152,38 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn new(nav: &Entity<Nav>, device: &Entity<Device>, cx: &mut App) -> Entity<Self> {
+    pub fn new(
+        nav: &Entity<Nav>,
+        workspace: &Entity<Workspace>,
+        next: &Entity<Next>,
+        device: &Entity<Device>,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let before = device.read(cx).get(TABS).map(str::to_owned);
         let frame = cx.new(|_| Self {
             before,
             deep: true,
-            usage: "limits".into(),
-            setting: "accounts".into(),
             ..Self::default()
         });
         let (own, kept) = (frame.downgrade(), device.downgrade());
+        let (next, mut written) = (next.downgrade(), None);
         cx.observe(nav, move |nav, cx| {
-            let tabs = nav.read(cx).write_tabs();
-            let _ = kept.update(cx, |device, cx| device.set(TABS, Some(tabs), cx));
+            // It is heard of for much else, as a menu that opens, and a way may be long.
+            let stands = Some(nav.read(cx).stands());
+            if stands != written {
+                written = stands;
+                // A new chat with nothing in it is not there at the next start.
+                let next = next.upgrade();
+                let new = next
+                    .as_ref()
+                    .map_or(&[][..], |next| next.read(cx).scratches());
+                let is_empty = |own: &Stop| {
+                    let mut new = new.iter().filter(|new| !new.filled);
+                    own.place == Place::NewChat && new.any(|new| new.id == own.page)
+                };
+                let tabs = nav.read(cx).write_tabs(|own| !is_empty(own));
+                let _ = kept.update(cx, |device, cx| device.set(TABS, Some(tabs), cx));
+            }
             // Going somewhere puts away what lay over the page.
             let _ = own.update(cx, |frame, cx| {
                 let place = nav.read(cx).place();
@@ -181,6 +197,14 @@ impl Frame {
                     cx.notify();
                 }
             });
+        })
+        .detach();
+        let to = nav.downgrade();
+        cx.subscribe(workspace, move |_, told, cx| {
+            if let Told::Removed(chats) = told {
+                let gone = |place: &Place| place.needs().is_some_and(|chat| chats.contains(chat));
+                let _ = to.update(cx, |nav, cx| nav.forget(gone, cx));
+            }
         })
         .detach();
         let own = frame.downgrade();
@@ -395,6 +419,11 @@ pub fn tabbed(window: &Window, cx: &App) -> bool {
     cx.own().top.tabs && !Fit::of(window).phone()
 }
 
+/// How those that stand there give their room to what is gone to, or nothing where nobody sees any.
+pub fn rooms(window: &Window, cx: &App) -> Option<Row> {
+    tabbed(window, cx).then(|| look::acts(cx).row)
+}
+
 /// What stands in the panel where it is led to `tab`. The one for the context is from many places, and by a reader who
 /// took it away as well: for them it stands there as what a reply led to does, with the last one.
 pub fn led_to(tab: Tab, at: Option<At>, cx: &App) -> Option<At> {
@@ -411,9 +440,15 @@ pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
         return;
     };
     // It stands beside the page of a sub-agent as beside the chat itself.
-    if model.nav.read(cx).of_chat() != Some(&chat) {
-        model.nav.update(cx, |nav, cx| nav.go_for(place, cx));
-    }
+    let is_there = model.nav.read(cx).of_chat() == Some(&chat);
+    // The runs of a comparison have all of the page, and nothing opens in the place of those.
+    let compares = crate::comparisons::on_screen_with(&chat, cx).len() > 1;
+    let opens = !compares && at.as_ref().is_some_and(crate::panel::is_opened);
+    model.nav.update(cx, |nav, cx| match is_there {
+        true if opens => nav.opens_within(cx),
+        true => {}
+        false => nav.go_for(place, cx),
+    });
     model.frame.update(cx, |frame, cx| {
         frame.change_panel(&chat, |panel| *panel = Panel::led_to(&chat, tab, at), cx);
         frame.sheet = true;
@@ -439,24 +474,21 @@ pub fn toggle_panel(window: &Window, cx: &mut App) {
 
 /// Goes to a page of Usage: `limits`, `costs`, `time` or `computer`.
 pub fn go_usage(page: impl Into<SharedString>, cx: &mut App) {
-    let model = cx.model().clone();
-    let page = page.into();
-    model.frame.update(cx, |frame, cx| {
-        frame.usage = page;
-        cx.notify();
-    });
-    model.nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));
+    let nav = cx.model().nav.clone();
+    let to = Stop::at(Place::Usage, page);
+    nav.update(cx, |nav, cx| nav.go_to(to, How::Here, cx));
 }
 
 /// Goes to a page of Settings by its name.
 pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
-    let model = cx.model().clone();
-    let page = page.into();
-    model.frame.update(cx, |frame, cx| {
-        frame.setting = page;
-        cx.notify();
-    });
-    model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
+    let nav = cx.model().nav.clone();
+    let to = Stop::at(Place::Settings, page);
+    nav.update(cx, |nav, cx| nav.go_to(to, How::Here, cx));
+}
+
+/// What showed the last time, until the tabs of that are open again.
+pub fn showed(cx: &App) -> Option<Stop> {
+    Nav::showed(cx.model().frame.read(cx).before.as_deref()?)
 }
 
 /// Opens the tabs of the last time again, once the chats are read, on what the app is to open on.
@@ -465,21 +497,19 @@ pub fn open_again(cx: &mut App) {
     let model = cx.model().clone();
     let before = model.frame.update(cx, |frame, _| frame.before.take());
     let went = !model.nav.read(cx).is_new() || !composer::is_empty(cx);
-    let stays = went.then(|| model.nav.read(cx).place().clone());
+    let stays = went.then(|| {
+        let nav = model.nav.read(cx);
+        Stop::at(nav.place().clone(), nav.page(nav.place()))
+    });
     let workspace = model.workspace.clone();
+    let began = model.nav.read(cx).tab();
     let shown = model.nav.update(cx, |nav, cx| {
-        let chats: Vec<SharedString> = {
-            let rows = workspace.read(cx).rows();
-            rows.map(|row| row.id.clone()).collect()
-        };
-        let there = |place: &Place| match place.of_chat() {
-            Some(chat) => chats.contains(chat),
-            None => true,
-        };
+        let rows = workspace.read(cx).rows();
+        let chats: HashSet<SharedString> = rows.map(|row| row.id.clone()).collect();
+        let there = |place: &Place| place.needs().is_none_or(|chat| chats.contains(chat));
         nav.read_tabs(&before?, there, cx)
     });
-    let to = match look::acts(cx).start {
-        _ if stays.is_some() => stays.clone().unwrap_or(Place::NewChat),
+    let opens = match look::acts(cx).start {
         Start::Last => {
             let first = || {
                 sidebar::active_chats(cx)
@@ -492,8 +522,13 @@ pub fn open_again(cx: &mut App) {
         Start::New => Place::NewChat,
         Start::Now => Place::Now,
     };
-    let writes = stays.is_none() && to.has_box();
-    model.nav.update(cx, |nav, cx| nav.go(to, cx));
+    let to = stays.unwrap_or_else(|| Stop::at(opens, ""));
+    let writes = !went && to.place.has_box();
+    model.nav.update(cx, |nav, cx| {
+        // Nobody was at what the window began with, so nothing leads back to that.
+        let begins = !went && nav.tab() == began;
+        nav.go_to(to, if begins { How::Turned } else { How::Here }, cx);
+    });
     if writes {
         composer::focus(cx);
     }
@@ -511,5 +546,6 @@ pub fn customize(part: &str, cx: &mut App) {
 /// Goes to `place` from a list: in a tab of its own where one asks for that.
 pub fn go(place: Place, apart: bool, cx: &mut App) {
     let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.go_as(place, How { apart }, cx));
+    let how = if apart { How::Apart } else { How::Here };
+    nav.update(cx, |nav, cx| nav.go_as(place, how, cx));
 }

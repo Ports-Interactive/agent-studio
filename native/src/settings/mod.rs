@@ -31,7 +31,7 @@ pub use played::Played;
 use crate::{
     administration, connections, frame,
     kit::{Child, El, el, icon, scrolled_by, standing, typed},
-    model::HasModel,
+    model::{HasModel, Place},
     palette::{SETTINGS, single},
     ui::{container_width_of, draws, made_of},
 };
@@ -113,8 +113,14 @@ fn found(sought: &str) -> Vec<&'static Page> {
 
 impl Settings {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let frame = cx.model().frame.clone();
-        cx.observe(&frame, |_, _, cx| cx.notify()).detach();
+        let (nav, mut shown) = (cx.model().nav.clone(), Self::now(cx));
+        cx.observe(&nav, move |_, _, cx| {
+            let before = std::mem::replace(&mut shown, Self::now(cx));
+            if shown != before {
+                cx.notify();
+            }
+        })
+        .detach();
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a setting"));
         cx.subscribe(&find, |_, find, told, cx| {
             if !matches!(told, InputEvent::Change) {
@@ -126,11 +132,7 @@ impl Settings {
             if let Some((first, ..)) = found.first()
                 && !found.iter().any(|(id, ..)| *id == now)
             {
-                let frame = cx.model().frame.clone();
-                frame.update(cx, |frame, cx| {
-                    frame.setting = (*first).into();
-                    cx.notify();
-                });
+                crate::frame::go_setting(*first, cx);
             }
             cx.notify();
         })
@@ -145,7 +147,7 @@ impl Settings {
     }
 
     fn now(cx: &App) -> &'static str {
-        let chosen = &cx.model().frame.read(cx).setting;
+        let chosen = cx.model().nav.read(cx).page(&Place::Settings);
         let known = SETTINGS.iter().find(|(id, ..)| *id == chosen.as_ref());
         known.map_or("accounts", |(id, ..)| id)
     }

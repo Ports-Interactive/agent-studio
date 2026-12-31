@@ -221,7 +221,7 @@ fn scrolling_the_tabs_draws_none_of_them(cx: &mut TestAppContext) {
         let chats: Vec<_> = chats.take(24).collect();
         model.nav.update(cx, |nav, cx| {
             for chat in chats {
-                nav.go_as(Place::Chat(chat), How { apart: true }, cx);
+                nav.go_as(Place::Chat(chat), How::Apart, cx);
             }
             nav.go(Place::Now, cx);
         });
@@ -251,7 +251,7 @@ fn a_tab_that_is_pressed_twice_comes_into_sight(cx: &mut TestAppContext) {
         let chats: Vec<_> = chats.take(24).collect();
         model.nav.update(cx, |nav, cx| {
             for chat in chats.clone() {
-                nav.go_as(Place::Chat(chat), How { apart: true }, cx);
+                nav.go_as(Place::Chat(chat), How::Apart, cx);
             }
             nav.go(Place::Chat(chats[11].clone()), cx);
             nav.tab()
@@ -1464,6 +1464,34 @@ fn the_pointer_draws_what_it_passes_over(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(words + point(px(3.), px(3.)), None, Modifiers::default());
     frames(cx);
     assert_eq!(parts(), BTreeSet::new());
+}
+
+/// So it does in the list of where its reader was, however long that is.
+#[gpui_kit::test]
+fn the_pointer_draws_the_lines_it_passes_over_in_a_list(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    let nav = cx.update(|_, cx| cx.model().nav.clone());
+    nav.update(cx, |nav, cx| {
+        for at in 1..30 {
+            nav.go(Place::Chat(format!("c{at}").into()), cx);
+        }
+    });
+    settle(cx);
+    let arrow = place("go-back", cx).unwrap().center();
+    cx.simulate_mouse_down(arrow, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(arrow, MouseButton::Right, Modifiers::default());
+    settle(cx);
+    let lines = ["menu/way/2", "menu/way/3"].map(|name| place(name, cx).unwrap().center());
+    cx.simulate_mouse_move(lines[0], None, Modifiers::default());
+    frames(cx);
+    parts();
+    cx.simulate_mouse_move(lines[1], None, Modifiers::default());
+    frames(cx);
+    let counts = counts();
+    let names: BTreeSet<String> = counts.keys().cloned().collect();
+    assert_eq!(names, are(&["way/line"]));
+    // The one it left and the one it came to.
+    assert_eq!(counts["way/line"], 2, "{counts:?}");
 }
 
 /// While a reply runs and nobody does anything, the window draws what tells the time once a second.

@@ -10,7 +10,7 @@ use crate::{
     usage::{meter, pace::Tone as Pace},
 };
 use agent_studio_core::providers::codex_usage;
-use gpui_kit::{App, AppContext as _, Entity, SharedString, Window, base::input::InputState};
+use gpui_kit::{App, AppContext as _, Entity, SharedString, base::input::InputState};
 
 /// The sizes offered beside the one a chat has.
 const SIZES: [u64; 4] = [100_000, 200_000, 500_000, 1_000_000];
@@ -20,6 +20,9 @@ const SHORT: f64 = 33_000.;
 /// itself it is that again.
 const LEAST: f64 = 0.05;
 const NEAR: f64 = 0.008;
+
+/// The field of a chat another size is typed in, while it is open.
+pub type Typed = Option<Entity<InputState>>;
 
 /// What is chosen of the size a chat is compacted at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,16 +274,15 @@ impl Shown {
     }
 
     /// What says where the chat is compacted by itself, and opens the sizes one can have it at, with the field
-    /// another is typed in below.
+    /// another is typed in below. `own` holds that field while it is open.
     pub fn compacts_at(
         &self,
         at: f64,
         off: bool,
-        window: &mut Window,
+        own: Entity<Typed>,
         cx: &mut App,
     ) -> (El, Option<El>) {
         let chosen = self.settings.auto_compact_tokens;
-        let own = window.use_keyed_state("auto-compact", cx, |_, _| None::<Entity<InputState>>);
         let typing = own.read(cx).clone();
         let value = match (&typing, chosen) {
             (Some(_), _) => Size::Custom,

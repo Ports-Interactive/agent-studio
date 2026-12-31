@@ -216,6 +216,7 @@ pub(super) fn fleet(cx: &mut App) -> El {
             .key(id.clone())
             .class(class)
             .class_if(*bad, "bad")
+            .may_move("The lamps are a small chart, each beside those of its color, and none is pressed by itself")
     });
     let on = *cx.model().nav.read(cx).place() == Place::Now;
     el("button.fleet")

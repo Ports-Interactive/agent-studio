@@ -75,15 +75,8 @@ const NOW: &str = "On Now a chat that ends, asks or gets another name takes its 
 const WORK: &str = "In Work what goes on stands above what is over, so a row goes down as its work ends and the others move up. The owner is asked whether it keeps still while somebody uses it.";
 const ENDS: &str = "As a reply ends whose reader went up in it, the line of its work history comes above what they read, and steps that were folded open: it goes down by 26 pixels, and what is below such a step by as much as that shows. It could stay as it is until they are back at the end.";
 const WEB: &str = "A page an agent made and a screen say that they load until they are there. How long that shows in a real window nobody has measured: here no page of the web is drawn.";
-const LAMPS: &str = "The lamps beside Now stand in the order of what they tell, so they change places as a reply ends.";
 const CHANNEL: &str = "The channel in About moves by 6 pixels as the button beside it gets another word. The button could have the room of its longest word.";
 const BACK: &str = "The way back to the end of a chat stands over the line that tells how long its reply takes, and comes down by 27 pixels as that goes.";
-const ALONE: &str = "A run of a comparison that was opened alone shows all of them side by side again once one was elsewhere.";
-const SIZE: &str = "The field for another size a chat compacts at is closed again as one goes elsewhere, with what was written in it. What the panel shows of the chat could keep it.";
-const BROUGHT: &str = "What a reply brought comes beside it once it is looked up, and takes room from the question. It could have its room from the first.";
-const TABS: &str = "How far a row of tabs that is too long for its panel was scrolled is forgotten as one goes elsewhere.";
-const FREE: &str =
-    "Whether two pictures of a comparison move together is forgotten as one goes elsewhere.";
 const ROOM: &str = "What its reader closed near the end of a chat whose reply works leaves its room there, which is gone as they come back: the chat stands lower by it.";
 const BEGUN: &str = "What a tidy-up of the context proposes is told a moment after its chat is begun, here within the look.";
 const TRACK: &str = "The first track of what a chat used lies 3 pixels over the button above it. The heading is as high as its text, not as that button.";
@@ -96,15 +89,6 @@ const HEADS: &str =
 const STEP: &str = "The line of a step that holds nothing more, such as an edit whose lines show already, is a button like the others, and nothing opens. It could be plain text.";
 
 const FAULTS: &[Known] = &[
-    known(Rule::Stays, "", "now", "a reply ends #", Most(64.0), LAMPS),
-    known(
-        Rule::Stays,
-        "",
-        "now",
-        "another reply fails #",
-        Most(64.0),
-        LAMPS,
-    ),
     known(Rule::Stays, "now", "now/tile/#", "", Most(541.5), NOW),
     known(Rule::Stays, "now", "now", "", Most(196.8), NOW),
     known(
@@ -141,55 +125,6 @@ const FAULTS: &[Known] = &[
     ),
     known(Rule::Whole, "result:", "result", "", Most(0.0), WEB),
     known(Rule::Whole, "screen:", "", "", Most(0.0), WEB),
-    known(Rule::Found, "runs > Open chat", "", "", Most(1160.4), ALONE),
-    known(
-        Rule::Found,
-        "> Another size…",
-        "panel/in",
-        "",
-        Most(48.5),
-        SIZE,
-    ),
-    known(
-        Rule::Found,
-        "holds > Agent and tools",
-        "panel/in",
-        "",
-        Most(134.0),
-        BROUGHT,
-    ),
-    known(
-        Rule::Found,
-        "holdsmaptracks > Agent and tools",
-        "panel/in",
-        "",
-        Most(134.0),
-        BROUGHT,
-    ),
-    known(
-        Rule::Found,
-        "holds > # memories read",
-        "panel/in",
-        "",
-        Most(0.0),
-        BROUGHT,
-    ),
-    known(
-        Rule::Found,
-        "other > #/#",
-        "panel/tabs",
-        "",
-        Most(2.7),
-        TABS,
-    ),
-    known(
-        Rule::Found,
-        "sides > Free",
-        "comparison/",
-        "",
-        Most(1.0),
-        FREE,
-    ),
     known(
         Rule::Found,
         "> Checked Git and edited # file",

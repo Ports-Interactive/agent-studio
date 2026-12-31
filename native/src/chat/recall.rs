@@ -135,6 +135,19 @@ pub fn is_open(chat: &str, key: &str, cx: &mut App) -> bool {
     recall.is_some_and(|recall| recall.open.contains(key))
 }
 
+/// Keeps that its reader has what `key` names in `chat` another way than it begins, `or` that they do no longer, for
+/// what draws itself so: nothing opens or closes by it. `is_open` tells.
+pub fn leaves(chat: &SharedString, key: &SharedString, so: bool, cx: &mut App) {
+    let recalls = Recalls::of(cx);
+    recalls.update(cx, |recalls, _| {
+        let recall = recalls.chats.entry(chat.clone()).or_default();
+        match so {
+            true => recall.open.insert(key.clone()),
+            false => recall.open.remove(key),
+        };
+    });
+}
+
 pub fn set_open(chat: &SharedString, key: &SharedString, open: bool, cx: &mut App) {
     let recalls = Recalls::of(cx);
     recalls.update(cx, |recalls, cx| {

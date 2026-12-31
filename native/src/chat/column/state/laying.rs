@@ -463,8 +463,8 @@ impl Column {
                 let Some(((at, y), _)) = self.find(place)? else {
                     return self.at_its_end();
                 };
-                let laid = self.from(at, y, Blank::UpTo(0.))?;
-                let following = self.is_at_end(&laid);
+                let laid = self.from(at, y, Blank::UpTo(place.space))?;
+                let following = place.follows || self.is_at_end(&laid);
                 return Ok(Laid { following, ..laid });
             }
             Some(Goes::Answer(reply)) => return self.at_answer(reply),

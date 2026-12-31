@@ -11,7 +11,7 @@ use crate::{
     sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A run: an agent, account, model and reasoning.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,8 +82,9 @@ pub(super) struct Comparing {
     pub preparing: Option<SharedString>,
     /// Why the task of a new chat did not go, with that chat.
     trouble: Option<(SharedString, SharedString)>,
-    /// The comparison whose first run shows as a chat of its own in the comparison's place.
-    alone: Option<SharedString>,
+    /// The comparisons whose first run shows as a chat of its own in the comparison's place, until its reader has them
+    /// all side by side again.
+    alone: HashSet<SharedString>,
     /// The comparison on screen, with the view of it.
     pub grid: Option<(SharedString, Entity<Grid>)>,
 }
@@ -105,20 +106,6 @@ impl Comparing {
                 comparing
                     .drafts
                     .retain(|id, _| scratches.iter().any(|scratch| scratch.id == *id));
-            })
-            .detach();
-            // Whoever comes back to a comparison finds it whole.
-            cx.observe(&model.nav, |comparing, nav, cx| {
-                let shown = nav.read(cx).chat().cloned();
-                let settings = cx.model().workspace.read(cx).settings();
-                let stays = shown.is_some_and(|chat| {
-                    let comparison = list::of(&settings.comparisons, &chat);
-                    let comparison = comparison.filter(|it| list::lead(it) == Some(&chat));
-                    comparison.is_some_and(|it| Some(&it.id) == comparing.alone.as_ref())
-                });
-                if !stays && comparing.alone.take().is_some() {
-                    cx.notify();
-                }
             })
             .detach();
             Self::default()
@@ -278,7 +265,10 @@ impl Comparing {
             return;
         }
         Self::of(cx).update(cx, |comparing, cx| {
-            comparing.alone = Some(comparison.id.clone());
+            // Any other run is a chat of its own wherever it shows.
+            if list::lead(&comparison) == Some(chat) {
+                comparing.alone.insert(comparison.id.clone());
+            }
             cx.notify();
         });
         model
@@ -297,8 +287,7 @@ impl Comparing {
             return;
         };
         Self::of(cx).update(cx, |comparing, cx| {
-            if comparing.alone.as_ref() == Some(&id) {
-                comparing.alone = None;
+            if comparing.alone.remove(&id) {
                 cx.notify();
             }
         });
@@ -310,8 +299,7 @@ impl Comparing {
     pub fn shown_for(chat: &str, cx: &App) -> Option<SharedString> {
         let settings = cx.model().workspace.read(cx).settings();
         let comparison = list::of(&settings.comparisons, chat)?;
-        let alone = Self::known(cx).and_then(|comparing| comparing.alone.as_ref());
-        let whole = alone != Some(&comparison.id);
+        let whole = Self::known(cx).is_none_or(|own| !own.alone.contains(&comparison.id));
         let leads = list::lead(comparison).is_some_and(|lead| lead == chat);
         (leads && whole).then(|| comparison.id.clone())
     }

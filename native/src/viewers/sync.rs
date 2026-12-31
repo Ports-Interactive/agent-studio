@@ -50,14 +50,18 @@ pub struct Sync {
 impl Default for Sync {
     /// Synced to begin with: a comparison looks at the same thing in each file.
     fn default() -> Self {
-        Self {
-            synced: true,
-            leads: [None; 3],
-        }
+        Self::of(true)
     }
 }
 
 impl Sync {
+    pub fn of(synced: bool) -> Self {
+        Self {
+            synced,
+            leads: [None; 3],
+        }
+    }
+
     /// The reader moved `pane`. Answers whether the others of its kind follow it.
     pub fn moved(&mut self, pane: usize, kind: PaneKind) -> bool {
         self.leads[kind as usize] = Some(pane);

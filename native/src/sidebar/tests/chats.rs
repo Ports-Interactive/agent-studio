@@ -942,7 +942,10 @@ fn a_comparison_is_read_as_far_as_it_shows(cx: &mut TestAppContext) {
         new,
         "and is all that was read as it was left"
     );
+    // The one alone stands there again, and tells of the others until they show.
     click("chat:a", cx);
+    assert_eq!((light("a", cx), news(cx)), (new, [false, true, true]));
+    click("of-comparison", cx);
     assert_eq!((light("a", cx), news(cx)), (None, [false; 3]));
 
     cx.update(|_, cx| {

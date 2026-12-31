@@ -501,11 +501,7 @@ impl FileViewer {
                 .key("viewer/fit")
                 .title(title)
                 .says(format!("{title}, now {share}"))
-                .child(
-                    el("span")
-                        .may_come_later("How large a picture shows is known once it is read")
-                        .child(share.clone()),
-                )
+                .child(share.clone())
                 .press(move |_, _, cx| {
                     fits.update(cx, |picture, cx| match fitted {
                         true => picture.own_size(cx),

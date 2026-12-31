@@ -4,8 +4,8 @@
 //!
 //! The composer calls `comparing`, `toggle`, `chips` and `notice` for a new chat, and `send_with` in
 //! place of sending it. The chat's page puts `grid` in the chat's place, and leads back to it with
-//! `open` where a run shows alone. The lists call `show` as one goes to a chat, and `deleted` once a
-//! comparison's chats are gone.
+//! `open` where a run shows alone. The lists call `show` where the row of a run that shows alone is pressed, and
+//! `deleted` once a comparison's chats are gone.
 mod chips;
 mod dialog;
 mod draft;
@@ -58,9 +58,8 @@ pub fn open(id: &str, cx: &mut App) {
         .update(cx, |nav, cx| nav.go(Place::Chat(lead), cx));
 }
 
-/// Shows the comparison `chat` is the first run of whole, rather than that run by itself: whatever
-/// goes to a chat calls it first, as a row of the sidebar and an alert do, since the window may show
-/// that run already.
+/// Shows the comparison `chat` is the first run of whole, rather than that run by itself: an alert does so, since it is
+/// about all of them, and a row of the sidebar that is pressed while that run shows.
 pub fn show(chat: &str, cx: &mut App) {
     Comparing::show(chat, cx);
 }

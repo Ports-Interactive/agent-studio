@@ -551,7 +551,9 @@ impl MessageList {
         if self.chat.read(cx).reading != Reading::Whole {
             return;
         }
+        // One that was left at its end goes by what came since, whatever room its reader left below that.
         let begins = self.begins.take();
+        let begins = begins.filter(|place| !place.follows || self.ended_since(cx).is_none());
         if !std::mem::replace(&mut self.opened, true) && begins.is_none() {
             self.fold_done(cx);
             // Left at its end, it shows what a reply came to since from where that begins.

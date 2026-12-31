@@ -181,6 +181,9 @@ pub struct Place {
     /// How far below the top of the view the row began, and the message.
     offset: f64,
     message_offset: f64,
+    /// The blank space there was below the chat's end, which showed, and whether the chat followed that.
+    space: f64,
+    pub follows: bool,
 }
 
 impl Place {
@@ -193,6 +196,8 @@ impl Place {
             folds: false,
             offset: 40.,
             message_offset: 40.,
+            space: 0.,
+            follows: false,
         }
     }
 }
@@ -779,6 +784,8 @@ impl Column {
             folds: false,
             offset: 40.,
             message_offset: 40.,
+            space: 0.,
+            follows: false,
         });
         self.following = false;
     }
@@ -801,7 +808,7 @@ impl Column {
         stays && self.content() - self.past - self.view > FAR
     }
 
-    /// Where the reader is, unless that is the end.
+    /// Where the reader is, unless that is the end with nothing blank below it.
     pub fn place(&self) -> Option<Place> {
         if let Some(waits) = &self.waits {
             return Some(waits.clone());
@@ -810,7 +817,8 @@ impl Column {
         let goes = self.glide.is_some() || self.comes;
         let answer = self.answer_at().filter(|_| goes);
         let answer = answer.map(|at| (at, BEGINS));
-        if answer.is_none() && self.is_at_its_end() {
+        let is_blank = self.space > HAIR;
+        if answer.is_none() && self.is_at_its_end() && !is_blank {
             return None;
         }
         let (at, offset) = answer.or(self.anchor)?;
@@ -832,6 +840,8 @@ impl Column {
             folds: piece.folds,
             offset,
             message_offset: offset - above(0),
+            space: self.space,
+            follows: is_blank && answer.is_none() && self.is_at_its_end(),
         })
     }
 
@@ -856,6 +866,8 @@ impl Column {
             folds: false,
             message_offset: offset - own.sum::<f64>(),
             offset,
+            space: 0.,
+            follows: false,
         });
         self.following = false;
     }

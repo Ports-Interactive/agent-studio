@@ -1626,7 +1626,9 @@ fn an_answer_that_shows_whole_stays_at_the_end() {
             "{first} with {steps}"
         );
         assert!(chat.follows() && !chat.column.offers_end());
-        assert_eq!(chat.column.place(), None, "it is left at its end");
+        let place = chat.column.place();
+        let is_end = place.as_ref().is_none_or(|place| place.follows);
+        assert!(is_end, "it is left at its end: {place:?}");
         // The chat goes on from there as ever, also where a button was down in it meanwhile.
         chat.column.press(250.);
         chat.frame();
@@ -4093,6 +4095,8 @@ fn a_reader_comes_back_to_where_they_were() {
         folds: false,
         offset: -20.,
         message_offset: -120.,
+        space: 0.,
+        follows: false,
     };
     closed.column.go_back(deep.clone());
     closed.frame();

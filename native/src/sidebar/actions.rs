@@ -468,11 +468,13 @@ pub fn pin(id: &SharedString, cx: &mut App) {
     });
 }
 
-/// Opens the chat, which the lists then show in its place: the first run of a comparison as the whole
-/// of it.
+/// Opens the chat, which the lists then show in its place: a comparison by the row of its first run, as it was left, or
+/// whole where that run shows by itself already.
 pub fn open(id: &SharedString, cx: &mut App) {
-    comparisons::show(id, cx);
     let nav = cx.model().nav.clone();
+    if nav.read(cx).chat() == Some(id) {
+        comparisons::show(id, cx);
+    }
     nav.update(cx, |nav, cx| nav.go(Place::Chat(id.clone()), cx));
 }
 

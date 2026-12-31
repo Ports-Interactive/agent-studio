@@ -14,7 +14,7 @@ use super::{
     zoomable::{Place, Told, Zoomable},
 };
 use crate::{
-    chat::Of,
+    chat::{Of, recall},
     model::{FileKind, SentFiles},
 };
 use gpui_kit::{
@@ -41,6 +41,11 @@ pub enum Pane {
         views: [Entity<Zoomable>; 2],
     },
     Model(Entity<Model>),
+}
+
+/// What the window recalls by that the panes of `group` move each on its own.
+fn apart(group: &SentFiles) -> SharedString {
+    format!("{}/apart", comparison_key(group)).into()
 }
 
 /// Escape was pressed in the page of one of its models.
@@ -97,11 +102,14 @@ impl Comparison {
         });
         let panes: Vec<Pane> = panes.collect();
         let has_no_model = !panes.iter().any(|pane| matches!(pane, Pane::Model(_)));
+        // As its reader left it.
+        let is_apart = recall::is_open(&of.chat_id, &apart(&group), cx);
+        let sync = || Sync::of(!is_apart);
         Self {
             of: of.clone(),
             group,
             panes,
-            syncs: Default::default(),
+            syncs: [sync(), sync()],
             zoomed: [false; 2],
             // Photos are, as they fit: what only small pictures change is drawn again for those alone.
             smallest: [has_no_model; 2],
@@ -290,6 +298,7 @@ impl Comparison {
 
     /// Has the panes of a kind move together, or each on its own, in both places.
     pub fn sync(&mut self, synced: bool, cx: &mut Context<Self>) {
+        recall::leaves(&self.of.chat_id, &apart(&self.group), !synced, cx);
         for place in Where::ALL {
             for lead in self.syncs[place as usize].choose(synced) {
                 if let Some(view) = self.view(lead, place, cx) {

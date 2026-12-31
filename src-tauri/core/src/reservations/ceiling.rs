@@ -18,8 +18,9 @@
 //! own programs is not at rest: with each of those that gave up its place, one more would wait for it. It goes on without one once it works
 //! again, for nothing is stopped that runs: for as long as that lasts, more run than may start.
 //!
-//! All that waits stands in one line, at the gate or held (`line`): a landing first, then the user's own
-//! chats, then what workflows run, and among those of one kind the chat with the fewest places.
+//! All that waits stands in one line, at the gate or held (`line`): what the chat runs that measures, then a
+//! landing, then the user's own chats, then what workflows run, and among those of one kind the chat with the
+//! fewest places.
 //!
 //! Only Windows tells of processes as they begin. What runs inside WSL, on a Mac or on Linux takes its place
 //! at the gate alone, where a project's own scripts then count by their names too.
@@ -29,7 +30,7 @@
 use super::*;
 
 mod names;
-pub(super) use names::{alike, may_weigh, says, starts};
+pub(super) use names::{alike, may_weigh, says, starts, weighs};
 
 /// What work is taken to need until a reading saw it use as much: half of all builds held less.
 const TAKES: u64 = 1536 << 20;
@@ -122,6 +123,8 @@ pub(super) struct Program {
     starved: bool,
     /// Its own process ended, and what it started works on.
     outlived: bool,
+    /// It waited for its place long enough that its user saw it wait.
+    waited: bool,
 }
 #[derive(Clone, Copy, Debug)]
 struct Used {
@@ -169,6 +172,7 @@ impl Program {
             worked: false,
             starved: false,
             outlived: false,
+            waited: false,
         })
     }
     fn id(&self) -> (u32, u64) {
@@ -649,7 +653,8 @@ pub(super) fn leaves_enough(state: &State, own: Option<u64>, now: Instant) -> bo
     memory_free(state).is_none_or(|free| free.saturating_sub(wanted) >= state.bounds.keep)
 }
 
-/// Why heavy work finds no place now; None when the next may start.
+/// Why heavy work finds no place now; None when the next may start. The same for a chat that measures, which goes
+/// first in line (`turn`): the owner agreed to one limit for all of it.
 pub(super) fn crowded(state: &State, now: Instant) -> Option<&'static str> {
     let most = state.bounds.most;
     if most > 0 && Places::now(state, now).taken() >= most {
@@ -699,6 +704,22 @@ pub(super) fn all_in_line(state: &State, now: Instant) -> Vec<(Turn, InLine)> {
     let mut all: Vec<_> = slots.chain(held).collect();
     all.sort_by_key(|(turn, _)| *turn);
     all
+}
+/// What waits at the gate (`State::slots`), each with its place in the line of all that waits, in that order. One a
+/// place is kept for already stands before the first.
+pub(super) fn in_line(state: &State, now: Instant) -> Vec<(usize, usize)> {
+    let mut place = 0;
+    let line = all_in_line(state, now).into_iter();
+    line.filter_map(|(_, one)| {
+        let slot = match one {
+            InLine::Slot(at) => Some(at),
+            InLine::Held(_) => None,
+        };
+        let kept = slot.is_some_and(|at| state.slots[at].granted.is_some());
+        place += usize::from(!kept);
+        slot.map(|at| (at, place))
+    })
+    .collect()
 }
 /// Those that wait for a place alone: whatever else keeps one from starting keeps no place from the next.
 fn line(state: &State, now: Instant) -> Vec<(Turn, InLine)> {
@@ -777,6 +798,8 @@ pub(super) struct Works {
     pub names: String,
     /// When it began, in milliseconds since 1970.
     pub since: u64,
+    /// It waited for its place before.
+    pub waited: bool,
 }
 
 /// The heavy work that has the places, earliest first: a command as its agent calls it, and what runs beyond
@@ -788,6 +811,7 @@ pub(super) fn with_places(state: &State, now: Instant) -> Vec<Works> {
         label: program.label.clone(),
         names: program.label.clone(),
         since: program.at_ms,
+        waited: program.waited,
     };
     let mut works = vec![];
     for program in state.ceiling.counted(None, now) {
@@ -806,6 +830,7 @@ pub(super) fn with_places(state: &State, now: Instant) -> Vec<Works> {
                 label: grant.label.clone().unwrap_or_default(),
                 names: called(grant),
                 since: grant.at_ms,
+                waited: grant.stood >= SHOWN_AFTER,
             });
         }
     }
@@ -818,6 +843,7 @@ pub(super) fn with_places(state: &State, now: Instant) -> Vec<Works> {
                 }),
             names: "what keeps a core busy".into(),
             since: busy.since_ms,
+            waited: false,
         });
     }
     works.sort_by(|a, b| (a.since, &a.chat).cmp(&(b.since, &b.chat)));
@@ -826,12 +852,15 @@ pub(super) fn with_places(state: &State, now: Instant) -> Vec<Works> {
 /// What other chats' agents hear of the command that took `grant`: the programs it starts by their names, or
 /// else what kind of work it is.
 fn called(grant: &Grant) -> String {
-    match &grant.names {
+    named(grant.names.as_deref(), grant.weight)
+}
+fn named(names: Option<&[String]>, weight: builds::Weight) -> String {
+    match names {
         Some(names) if !names.is_empty() => {
             let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
             names.join(", ")
         }
-        _ => format!("a {}", grant.weight.what()),
+        _ => format!("a {}", weight.what()),
     }
 }
 
@@ -867,6 +896,10 @@ impl Broker {
     /// Finds out whether `conversation` is a workflow's, whose work waits behind that of the user's own
     /// chats (`rank_of`).
     pub(super) fn knows_whose(&self, conversation: &str) {
+        // A workflow's job is one by its name (`rank_of`).
+        if is_job(conversation) {
+            return;
+        }
         let aside = (self.aside.get()).is_some_and(|aside| aside(conversation));
         let mut state = self.lock();
         state.ceiling.aside.insert(conversation.into(), aside);
@@ -1059,6 +1092,8 @@ impl Broker {
         state.ceiling.stands(&conversation, now);
         // Its chat's work was at rest because it was held, and says nothing of what comes.
         state.idle.remove(&conversation);
+        let waited = now.saturating_duration_since(waiting.program.at);
+        waiting.program.waited = waited >= SHOWN_AFTER;
         waiting.program.at = now;
         waiting.program.at_ms = epoch_ms();
         drop(waiting.held.take());
@@ -1130,24 +1165,30 @@ impl Broker {
         });
     }
 
-    /// Tells the replies of `chat` whether one of its programs waits that its own agent waits for. One at a
-    /// time, so that the last to tell has what stands now.
+    /// Tells the replies of `chat` whether its own agent waits for a place: the gate holds a call of it, or one
+    /// of its programs waits. One at a time, so that the last to tell has what stands now.
     pub(super) fn holds_reply(&self, chat: &str) {
         let _one = self.telling.lock().unwrap_or_else(|e| e.into_inner());
         let waits = {
             let state = self.lock();
             let mut held = state.ceiling.held.iter();
-            held.any(|w| w.program.conversation == chat) && waits_itself(&state, chat)
+            let program = held.any(|w| w.program.conversation == chat);
+            state.calls_held.contains_key(chat) || (program && waits_itself(&state, chat))
         };
-        self.on_hold(chat.into(), waits.then_some("slot"));
+        self.on_hold(chat, waits.then_some("slot"));
     }
 
-    /// What agents hear of the heavy work here (`pc_status`). Empty while none runs.
-    pub(super) fn heavy_text(&self, state: &State) -> String {
+    /// What agents hear of the heavy work here (`pc_status`), of what waits at the gate by `line` (`in_line`). Empty
+    /// while none runs or waits.
+    pub(super) fn heavy_text(&self, state: &State, line: &[(usize, usize)]) -> String {
         let now = Instant::now();
         let taken = Places::now(state, now).taken();
         let held = &state.ceiling.held;
-        if taken == 0 && held.is_empty() {
+        // Builds, games and test runs of an engine stand among the builds.
+        let commands = line.iter().map(|(at, place)| (&state.slots[*at], *place));
+        let commands = commands.filter(|(wait, _)| wait.weight == builds::Weight::Heavy);
+        let commands: Vec<(&SlotWait, usize)> = commands.collect();
+        if taken == 0 && held.is_empty() && commands.is_empty() {
             return String::new();
         }
         let one = |chat: &str, names: &str| format!("{}: {names}", self.chat(chat));
@@ -1164,25 +1205,51 @@ impl Broker {
             text.push_str(&format!(" ({})", running.join("; ")));
         }
         text.push('.');
-        if !held.is_empty() {
-            let held = held.iter().map(|w| &w.program);
-            let held: Vec<String> = held.map(|p| one(&p.conversation, &p.label)).collect();
-            text.push_str(&format!(
-                " Held at their start until there is a place, which they then take by themselves: {}.",
-                held.join("; ")
-            ));
+        let held = |measured: bool| {
+            let held = held.iter().filter(|w| (w.why == COMPUTER) == measured);
+            let held = held.map(|w| one(&w.program.conversation, &w.program.label));
+            held.collect::<Vec<_>>().join("; ")
+        };
+        for (held, until) in [
+            (held(true), "the measurement ends"),
+            (
+                held(false),
+                "there is a place, which they then take by themselves",
+            ),
+        ] {
+            if !held.is_empty() {
+                text.push_str(&format!(" Held until {until}: {held}."));
+            }
+        }
+        for (wait, place) in commands {
+            let names = named(starts(&wait.command).as_deref(), wait.weight);
+            let how = match wait.granted {
+                Some(_) => "a place is kept for it".into(),
+                None => waits_for(wait, place),
+            };
+            let chat = self.named(&wait.conversation);
+            text.push_str(&format!("\n- {}: {names} {how}", capitalized(&chat)));
         }
         text
     }
 }
 
+/// What `wait`, at this `place` in line, waits for and how long it has, for `pc_status`.
+pub(super) fn waits_for(wait: &SlotWait, place: usize) -> String {
+    let waited = duration(wait.since.elapsed());
+    let what = match wait.why {
+        COMPUTER => return format!("waits for the measurement to end, for {waited}"),
+        FREE => "until more memory is free",
+        _ if wait.weight == builds::Weight::Heavy => "for a place",
+        _ => "for a slot",
+    };
+    format!("waits {what} ({place} in line, for {waited})")
+}
+
 /// Whether `program`, heavy work that begins now, finds a place: that of its command, or one that nobody waits
 /// for before it.
 fn may_start(state: &mut State, program: &Program, now: Instant) -> bool {
-    // The chat that measures runs whatever it needs, and nothing else starts beside it.
-    let measures =
-        |first: &Reservation| first.opened.is_some() && first.conversation == program.conversation;
-    if state.quits || state.queue.first().is_some_and(measures) {
+    if state.quits {
         return true;
     }
     runs_its_command(state, program);

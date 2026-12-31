@@ -14,7 +14,7 @@ use serde_json::value::RawValue;
 use std::{collections::HashSet, rc::Rc, time::Duration};
 
 /// How long a build or a run goes on before it shows, so that one that ends at once never flickers.
-const SHOWN_AFTER: Millis = 2000;
+const SHOWN_AFTER: Millis = agent_studio_core::reservations::SHOWN_AFTER.as_millis() as Millis;
 
 /// What a measurement holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -290,12 +290,22 @@ pub struct Running {
     /// Among the builds: the heavy work has it as well.
     #[serde(default)]
     pub in_heavy: bool,
+    /// It waited for its place before.
+    #[serde(default)]
+    pub waited: bool,
 }
 
 impl Running {
-    /// When it shows: what ends at once never flickers.
+    /// When it shows: what ends at once never flickers, and one that waited does in the place of its wait.
     fn shows_at(&self) -> Millis {
-        self.since.map_or(0, |since| since + SHOWN_AFTER)
+        let shows = |since| {
+            if self.waited {
+                since
+            } else {
+                since + SHOWN_AFTER
+            }
+        };
+        self.since.map_or(0, shows)
     }
 }
 
@@ -582,6 +592,8 @@ mod tests {
             "heavy": { "most": 8, "running": [
                 { "conversationId": "a", "label": "`tsc`", "since": NOW - 9000 },
                 { "conversationId": "b", "label": "`eslint`", "since": NOW },
+                // Its wait stood there until now.
+                { "conversationId": "c", "label": "`jest`", "since": NOW, "waited": true },
             ] } });
         tell(state, cx);
         let waits = |cx: &mut TestAppContext| {
@@ -596,13 +608,13 @@ mod tests {
             let running = |now: &Snapshot| now.heavy.as_ref().unwrap().running.len();
             standing.read_with(cx, |standing, _| running(standing.now()))
         };
-        assert_eq!((waits(cx), runs(cx)), (vec!["builds".into()], 1));
+        assert_eq!((waits(cx), runs(cx)), (vec!["builds".into()], 2));
         let clock = cx.update(|cx| cx.model().clock.clone());
         clock.update(cx, |clock, cx| clock.put(NOW + 2000, cx));
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
         assert_eq!(waits(cx), ["tests", "builds"]);
-        assert_eq!(runs(cx), 2);
+        assert_eq!(runs(cx), 3);
         standing.read_with(cx, |standing, _| {
             assert_eq!(standing.now().slots[0].why, Some(Why::Busy));
         });

@@ -132,6 +132,9 @@ fn chats_take_no_more_of_the_computer_than_chosen(cx: &mut TestAppContext) {
         *last,
         json!({ "lullMinutes": 3.0, "heavy": 6, "freeGb": 12.0 })
     );
+    // Any small number, and what lies between the usual sizes.
+    choose("heavy", "3", cx);
+    choose("free", "6 GB", cx);
     choose("heavy", "Automatic: 8", cx);
     let asked = app.asked("set_pc_settings");
     assert!(asked.last().unwrap()["settings"]["heavy"].is_null());

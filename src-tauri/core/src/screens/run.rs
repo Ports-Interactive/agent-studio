@@ -504,14 +504,16 @@ mod distribution {
 
     /// What the fixed script reads on stdin: one line each of base64 or digits. The limit line
     /// is 0 for a command without a time limit, which the distribution then never stops itself.
-    /// An empty folder is the distribution's home folder.
+    /// An empty folder is the distribution's home folder. `below`: it gives way to the user's own programs.
     pub(super) fn input(
+        below: bool,
         folder: &str,
         script: &str,
         variables: &[(String, String)],
         limit: Option<Duration>,
     ) -> String {
         let mut lines = vec![
+            u8::from(below).to_string(),
             STANDARD.encode(folder),
             STANDARD.encode(script),
             limit
@@ -592,9 +594,9 @@ mod distribution {
         }
         let sent = match child.stdin.take() {
             Some(mut stdin) => {
-                let written = stdin
-                    .write_all(input(folder, script.text, variables, limit).as_bytes())
-                    .await;
+                // A workflow's does (`Joined`), what its user starts themselves not.
+                let input = input(joined.is_some(), folder, script.text, variables, limit);
+                let written = stdin.write_all(input.as_bytes()).await;
                 drop(stdin);
                 written.is_ok()
             }
@@ -622,25 +624,27 @@ mod distribution {
         fn the_distribution_reads_everything_as_lines_of_data() {
             let script = "echo \"$PARAM_QUERY\"\nls";
             let text = input(
+                true,
                 "/home/me/it's here",
                 script,
                 &[("PARAM_QUERY".into(), "a\nb $(x)".into())],
                 Some(Duration::from_secs(30)),
             );
             let lines: Vec<_> = text.lines().collect();
-            assert_eq!(lines.len(), 6);
-            assert_eq!(STANDARD.decode(lines[0]).unwrap(), b"/home/me/it's here");
-            assert_eq!(STANDARD.decode(lines[1]).unwrap(), script.as_bytes());
-            assert_eq!(lines[2], "40");
-            assert_eq!(lines[3], "1");
-            assert_eq!(lines[4], "PARAM_QUERY");
-            assert_eq!(STANDARD.decode(lines[5]).unwrap(), b"a\nb $(x)");
+            assert_eq!(lines.len(), 7);
+            assert_eq!(lines[0], "1");
+            assert_eq!(STANDARD.decode(lines[1]).unwrap(), b"/home/me/it's here");
+            assert_eq!(STANDARD.decode(lines[2]).unwrap(), script.as_bytes());
+            assert_eq!(lines[3], "40");
+            assert_eq!(lines[4], "1");
+            assert_eq!(lines[5], "PARAM_QUERY");
+            assert_eq!(STANDARD.decode(lines[6]).unwrap(), b"a\nb $(x)");
             assert!(text.ends_with('\n'));
             // Without a time limit the distribution leaves the command to end by itself, and
             // without a folder it runs in the home folder.
-            let unlimited = input("", script, &[], None);
-            assert_eq!(unlimited.lines().nth(2), Some("0"));
-            assert_eq!(unlimited.lines().next(), Some(""));
+            let unlimited = input(false, "", script, &[], None);
+            let first: Vec<_> = unlimited.lines().take(4).collect();
+            assert_eq!((first[0], first[1], first[3]), ("0", "", "0"));
         }
 
         pub(crate) fn first_distribution() -> String {
@@ -672,6 +676,16 @@ mod distribution {
             variables: &[(String, String)],
             timeout: u64,
         ) -> (Ended, String, String) {
+            run_as(distribution, folder, text, variables, timeout, None).await
+        }
+        async fn run_as(
+            distribution: &str,
+            folder: &str,
+            text: &str,
+            variables: &[(String, String)],
+            timeout: u64,
+            joined: Option<&Joined<'_>>,
+        ) -> (Ended, String, String) {
             let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
             let stop = CancellationToken::new();
             let script = Script {
@@ -690,7 +704,7 @@ mod distribution {
                 Instant::now(),
                 sender,
                 &stop,
-                None,
+                joined,
             )
             .await
             .unwrap();
@@ -706,6 +720,24 @@ mod distribution {
                 String::from_utf8(out).unwrap(),
                 String::from_utf8(err).unwrap(),
             )
+        }
+
+        /// What the user starts on a screen's own page runs there as their own programs do, and what a
+        /// workflow starts gives way to them.
+        #[tokio::test]
+        #[ignore = "Opt-in: runs real commands in the first WSL distribution"]
+        async fn in_wsl_only_a_workflow_s_action_gives_way() {
+            let distribution = first_distribution();
+            let stood = || Duration::ZERO;
+            let joined = Joined {
+                env: vec![],
+                started: &|_, _| {},
+                stood: &stood,
+            };
+            for (joined, below) in [(None, "0"), (Some(&joined), "5")] {
+                let (_, nice, _) = run_as(&distribution, "", "nice", &[], 60, joined).await;
+                assert_eq!(nice.trim(), below);
+            }
         }
 
         #[tokio::test]

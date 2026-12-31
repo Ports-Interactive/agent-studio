@@ -177,7 +177,7 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
 ];
 
 /// Single settings, by the page they are on.
-pub const SINGLE: [(&str, &str); 23] = [
+const SINGLE: [(&str, &str); 23] = [
     ("Builds and tests at once", "computer"),
     ("Memory kept free for you", "computer"),
     ("Compact idle chats", "agents"),
@@ -202,6 +202,12 @@ pub const SINGLE: [(&str, &str); 23] = [
     ("App updates", "about"),
     ("Changelog", "about"),
 ];
+
+/// Those this computer has: a Mac does not say how much memory is free, so none is kept there.
+pub fn single() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let lacks = |name: &str| cfg!(target_os = "macos") && name == "Memory kept free for you";
+    SINGLE.into_iter().filter(move |(name, _)| !lacks(name))
+}
 
 fn chats(cx: &mut App) -> Vec<Found> {
     let workspace = cx.model().workspace.read(cx);
@@ -322,7 +328,7 @@ fn everything(cx: &mut App) -> Vec<Found> {
             })
         });
     }
-    for (name, page) in SINGLE {
+    for (name, page) in single() {
         let Some((_, on, icon, _)) = SETTINGS.iter().find(|own| own.0 == page) else {
             continue;
         };

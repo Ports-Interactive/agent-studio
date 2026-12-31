@@ -1,14 +1,15 @@
 // Opt-in check of the ceiling for heavy work (docs/promises/reservations.md), in the real 2.0 window with
-// real agents, on a Windows desktop nobody sees (native-app.mjs). One place, and four chats that build. The
-// scripts of three each start a build, of which their commands say nothing: the second waits at its birth,
-// its chat says so and it starts by itself as the first is done, and the last starts at its user's word. The
-// command of the third says that it builds, so it waits before it starts at all, and then once. All of it
-// runs below the user's own programs, although the program asks for more. A stand-in by the name of a build
-// tool computes for a while and notes when it began and ended.
+// real agents, on a Windows desktop nobody sees (native-app.mjs). More memory is to stay free than there is, so
+// the first chat's build waits until its user has less stay free in Settings. Then there is one place, and four
+// chats that build. The scripts of three each start a build, of which their commands say nothing: the second
+// waits at its birth, its chat says so and it starts by itself as the first is done, and the last starts at its
+// user's word. The command of the third says that it builds, so it waits before it starts at all, and then once.
+// All of it runs below the user's own programs, although the program asks for more. A stand-in by the name of a
+// build tool computes for a while and notes when it began and ended.
 //
 //   node scripts/native-heavy-smoke.mjs [--built] [--keep]
 //
-// It runs four short real Claude replies (Haiku) with the CLI's own login, which CLAUDE_CONFIG_DIR names
+// It runs five short real Claude replies (Haiku) with the CLI's own login, which CLAUDE_CONFIG_DIR names
 // where it is set. All else is the check's own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -47,7 +48,7 @@ writeWorkspace(data, [], {
 mkdirSync(join(data, 'reservations'), { recursive: true });
 writeFileSync(
   join(data, 'reservations/settings.json'),
-  JSON.stringify({ lullMinutes: 3, heavy: 1, freeGb: 0 }),
+  JSON.stringify({ lullMinutes: 3, heavy: 1, freeGb: 4096 }),
 );
 
 // A build tool by its name: it asks for the highest priority there is, computes, and notes its times.
@@ -161,13 +162,32 @@ try {
     const file = join(data, 'reservations/frozen.json');
     return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).length : 0;
   };
+  const kept = await begins(asks('kept', 1, 'Kalimba'));
+  await shows('That it waits for memory', /Waiting for free memory/, 30_000);
+  await shows('Why', /Less than 4096 GB of memory would stay free for you/);
+  await until('Its program held', () => held() === 1);
+  await picture('no-memory');
+  assert.deepEqual(noted(), {});
+  await window.settings('This computer');
+  await window.find('Button', /Builds and tests at once/);
+  await window.press(await window.reach('Button', /Memory kept free for you/));
+  await window.click('RadioButton', 'Nothing');
+  await until('It went on', () => noted().kept, 30_000);
+  await window.find('Button', /Memory kept free for you.*Nothing/);
+  await picture('settings');
+  await window.click('TabItem', /^Chats/);
+  await ended(kept);
+  pass(
+    'nothing heavy starts while less memory is free than Settings keeps, and it goes on as that is less',
+  );
+
   const first = await begins(asks('first', 60, 'Marimba'));
   const second = await begins(asks('second', 4, 'Balafon'));
   await shows('That it waits', waiting, 30_000);
   await shows('Why', /One build or test runs at a time/);
   await until('Its program held', () => held() === 1);
   await picture('waits');
-  assert.deepEqual(noted(), {}, 'neither is done');
+  assert(!noted().first && !noted().second, 'neither is done');
   pass('a build that a script starts waits at its birth, and its chat says so');
 
   await window.click('Button', 'What runs');
@@ -216,11 +236,6 @@ try {
   console.log(`note - the second reply was ${slot} ms on hold, and ${commands} ms in commands`);
   assert(slot > 10_000);
   pass('every reply ends with its answer, and the second counts its wait as time on hold');
-
-  await window.settings('This computer');
-  await window.find('Button', /Builds and tests at once/);
-  await picture('settings');
-  pass('Settings has how many run at once and how much memory stays free');
 } finally {
   close();
   await leaveHome(home);

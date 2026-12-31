@@ -13,9 +13,9 @@ use serde_json::json;
 /// The minutes offered.
 const MINUTES: [f64; 8] = [0., 1., 2., 3., 5., 10., 15., 30.];
 /// How many builds and tests at once, 0 for any number.
-const AT_ONCE: [u32; 10] = [1, 2, 4, 6, 8, 10, 12, 16, 24, 0];
+const AT_ONCE: [u32; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 24, 0];
 /// The gigabytes offered to keep free.
-const GIGABYTES: [f64; 7] = [0., 2., 4., 8., 12., 16., 24.];
+const GIGABYTES: [f64; 10] = [0., 1., 2., 3., 4., 6., 8., 12., 16., 24.];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -210,7 +210,8 @@ mod tests {
         };
         assert_eq!(names(None)[..2], ["Automatic: 8", "1"]);
         assert_eq!(names(Some(0)).last().unwrap(), "Any number");
-        assert_eq!(names(Some(7))[1], "7");
+        // One set some other way.
+        assert_eq!(names(Some(9))[1], "9");
         assert_eq!(gigabytes(7.5), "7.5 GB");
     }
 }

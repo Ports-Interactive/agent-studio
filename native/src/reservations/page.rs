@@ -352,6 +352,15 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
     lines
 }
 
+/// What memory another build may take beside those that run, while any waits.
+pub(super) fn free_for_builds(now: &Snapshot) -> Option<String> {
+    let free = match now.builds.as_ref()?.available? {
+        0 => "No memory".into(),
+        free => format::bytes(free),
+    };
+    Some(format!("{free} free for more builds"))
+}
+
 /// `text` as it goes on after a comma.
 fn begins_small(text: &str) -> String {
     let mut letters = text.chars();
@@ -615,9 +624,8 @@ impl Render for Kept {
             true => Some("The history could not be read."),
             false => none.then_some("Nothing runs now."),
         };
-        let free = now.builds.as_ref().and_then(|builds| builds.available);
         let head = el("h4").child("Builds, tests and measurements");
-        let free = free.map(|free| format!("{} free for more builds", format::bytes(free)));
+        let free = free_for_builds(&now);
         let says: Vec<String> = free.into_iter().chain(self.together()).collect();
         let head = match says.is_empty() {
             true => head,

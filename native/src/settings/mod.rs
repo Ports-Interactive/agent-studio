@@ -32,7 +32,7 @@ use crate::{
     administration, connections, frame,
     kit::{Child, El, el, icon, scrolled_by, standing, typed},
     model::HasModel,
-    palette::{SETTINGS, SINGLE},
+    palette::{SETTINGS, single},
     ui::{container_width_of, draws, made_of},
 };
 use gpui_kit::{
@@ -108,7 +108,7 @@ fn found(sought: &str) -> Vec<&'static Page> {
     if !named.is_empty() {
         return named;
     }
-    pages(&|(id, ..)| SINGLE.iter().any(|(name, on)| on == id && holds(name)))
+    pages(&|(id, ..)| single().any(|(name, on)| on == *id && holds(name)))
 }
 
 impl Settings {

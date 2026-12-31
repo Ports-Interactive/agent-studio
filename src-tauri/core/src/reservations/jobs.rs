@@ -226,6 +226,13 @@ impl Jobs {
         });
     }
 
+    /// Whose programs run beside the user's own for its measurement.
+    #[cfg(test)]
+    pub fn measured(&self) -> Option<String> {
+        let beside = self.beside.lock().unwrap_or_else(|e| e.into_inner());
+        beside.measures.clone()
+    }
+
     /// Has the program `pid` of `chat`, whose window is in front, run beside the user's own with all it
     /// started, as `members` tells, and starts from now on; the rest of its chat stays below them. None once
     /// no window of a chat's is in front, or nobody looks any more. Told with every look at the computer:

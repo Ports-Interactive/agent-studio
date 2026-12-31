@@ -317,6 +317,9 @@ fn unnamed(weight: Weight) -> &'static str {
 
 fn for_room(now: &Snapshot, at: usize) -> Hold {
     let slot = &now.slots[at];
+    // One a place is kept for already is ahead of nobody.
+    let before = now.slots[..at].iter();
+    let ahead = before.filter(|slot| !slot.granted).count();
     let room = slot.weight != Weight::Build;
     // A build waits for the builds running; work short of memory for what holds it. All that ends gives
     // a place to the next, so for one its own in line says more than any of what runs.
@@ -338,7 +341,7 @@ fn for_room(now: &Snapshot, at: usize) -> Hold {
         (false, Weight::Light) => "Waiting for room for a build of a few files",
         (false, Weight::Build) => "Waiting for a build slot",
     };
-    let place = match at {
+    let place = match ahead {
         0 => "First in line".to_owned(),
         ahead => format!("{ahead} ahead in line"),
     };
@@ -385,7 +388,7 @@ fn for_room(now: &Snapshot, at: usize) -> Hold {
     };
     hold.work_heading = (!hold.work.is_empty()).then_some(named);
     hold.facts.push(wide("Waiting to run", slot.label.clone()));
-    let place = match at {
+    let place = match ahead {
         0 => "First".to_owned(),
         ahead => format!("{ahead} ahead"),
     };

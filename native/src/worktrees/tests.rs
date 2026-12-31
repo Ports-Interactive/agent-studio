@@ -997,6 +997,22 @@ fn a_branch_read_once_is_kept_for_the_next_start(cx: &mut TestAppContext) {
         serde_json::from_str::<Value>(device.get(kept::KEPT).unwrap()).unwrap()
     });
     assert_eq!(kept[&key]["current"], "develop");
+    let names = |kept: &Value| -> Vec<String> {
+        let branches = kept[&key]["branches"].as_array().unwrap().iter();
+        branches
+            .map(|branch| branch["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&kept), ["develop", "main"], "those it shows at once");
+    // The one a new chat starts from is chosen, and shows as the app starts again.
+    app.cx
+        .update(|_, cx| super::Starts::choose_branch("feature/search".into(), cx));
+    settle(app.cx);
+    let kept = app.cx.update(|_, cx| {
+        let device = cx.model().device.read(cx);
+        serde_json::from_str::<Value>(device.get(kept::KEPT).unwrap()).unwrap()
+    });
+    assert_eq!(names(&kept), ["feature/search", "develop", "main"]);
 }
 
 #[gpui_kit::test]

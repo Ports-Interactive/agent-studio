@@ -243,6 +243,11 @@ impl Last {
     fn of(known: &Known) -> Self {
         let pulls = known.pulls.iter().map(|pull| Pull {
             body: SharedString::default(),
+            // No list has those of one that is over.
+            checks: match pull.is_open() {
+                true => pull.checks.clone(),
+                false => Vec::new(),
+            },
             commits: Vec::new(),
             notes: Vec::new(),
             ..Pull::clone(pull)

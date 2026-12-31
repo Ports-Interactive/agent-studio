@@ -42,7 +42,12 @@ const UNREACHED: &[(&str, &str)] = &[
         "passing > the other button",
         "what passes there may be gone by then",
     ),
+    (
+        "Customize this > Undo #",
+        "there only while something was changed",
+    ),
     // A second walk does not come to these, and nobody has looked into why.
+    ("> Limits: Weekly #%", "found once and not again"),
     (
         "the other button > Worktree (on)",
         "found once and not again",

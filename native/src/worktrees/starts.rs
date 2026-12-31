@@ -419,6 +419,8 @@ impl Starts {
         let shown = Self::of(cx).read(cx).repository(cx);
         if let Some((folder, known)) = shown {
             keep_last(&folder, known.repository.as_last(branch.clone()), cx);
+            // The next start shows it before the folder is read again.
+            kept::keep(&folder, &known.repository, cx);
         }
         Self::change(|scratch| scratch.branch = Some(branch), cx);
     }

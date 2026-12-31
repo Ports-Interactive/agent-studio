@@ -116,6 +116,9 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 ### Chats and replies
 
 - A chat renamed on one computer can get its old name back where its reply went on on another (`same_run` in `relay_sync/chats.rs`, and `sameRun`).
+- **A sub-agent on Haiku leaves aside what its user writes to it.** It comes with the result of a call (`background_work/tells.rs`), and Haiku 5.5
+  takes it for words of that result: none of six believed it on 31 December 2026, where four of four on Sonnet 5.6 and on Opus 5.6 did. The owner had
+  2.0.5 go out so. `scripts/native-sub-agents-smoke.mjs` asks Haiku, and fails by it in most runs.
 - **A Codex chat whose session is gone can't go on at all.** Claude's and Gemini's begin anew from the saved messages (`codex_chat.rs`).
 - A chat whose last account was removed can't go on on another one: `source_profile` in `providers/sessions.rs` finds no profile. A fork of it can.
 - **A changed text under Instructions for every Claude chat** starts the CLI of every open Claude chat anew with its next message

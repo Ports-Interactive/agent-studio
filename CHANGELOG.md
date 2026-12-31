@@ -24,7 +24,8 @@ The sixth beta of 2.0, for Windows alone.
 - Customize fills the window: what you change stands in the middle, over made-up chats, and can be
   moved and zoomed as a map. Templates stand beside the choices, and you can keep your own
 - A sub-agent opens like a chat, in its chat's place, and you can write to it while it works. A line
-  above says whose it is, and a small sign tells sub-agents and sub-chats apart
+  above says whose it is, and a small sign tells sub-agents and sub-chats apart. One that runs on Haiku
+  often leaves what you write aside, since it doubts that it comes from you
 - Context, beside the chat in Memory's place, shows how full the chat's context was over time and what
   filled it. The line at which it compacts can be dragged, and it shows what Compact now would leave
 - A chat that a restart, a crash or a quit cut off waits for you, and goes on from there with Continue,

@@ -251,9 +251,13 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 
 Rare, mostly older than the change whose review found them, and here so that the next review need not find them again.
 
-- **Sync and the relay:** a queued message can reach the computer that runs its chat before the account or model that was changed with it; 64 chats
-  that wait for an image nobody here has, or one above 48 MB, hold back what else would be sent; settings changed during a first sync wait for its
-  end.
+- **Sync and the relay:** 64 chats that wait for an image nobody here has, or one above 48 MB, hold back what else would be sent; settings changed
+  during a first sync wait for its end; a chat deleted here as a sync reads it ends that sync with an error, and the next one goes on. A message that
+  waits for another computer goes twice where the relay's answer to its upload is lost, or the app ends or cannot save right after it, and that
+  computer sends it before the next sync: it could carry its id into the chat, which would tell. It can go with the account or model from before where
+  the device that wrote it, the relay or the computer that sends it runs a version from before 31 December 2026. Of two choices for one chat, made on
+  two devices that did not know of each other's, the clocks say which is the later, so one that is far behind loses. A message written there in the
+  same moment can go with the one before, where the reply it waits for ends between two uploads of one sync.
 - **Replies:** one that another turn follows within a second has no last reading of its account; a message that takes a waiting reply over and is
   refused at the limit in that moment leaves its chat without a plan to go on; a chat moved to another account whose first reply there was stopped
   before it began takes a message for the old account's session; a CLI that stops reading while it is written to hears no Stop; an edit that a

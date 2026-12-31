@@ -2,10 +2,9 @@
 //! so the merge rules ported from there decide as they do.
 use serde_json::{Map, Value};
 
-/// Whether two values hold the same data. Numbers compare by value, as JavaScript's do, and
-/// objects by their fields whatever their order: the window compares JSON texts
-/// (src/lib/json-equal.ts), whose fields every copy writes in its schema's order, while these
-/// values come from files and answers written in other orders.
+/// Whether two values hold the same data (`sameData` in src/lib/json-equal.ts). Numbers compare by
+/// value, as JavaScript's do, and objects by their fields whatever their order: these values come from
+/// files and answers written in other orders.
 pub fn same(a: &Value, b: &Value) -> bool {
     // A copy compared with itself, as the baseline is with the relay that still holds it.
     if std::ptr::eq(a, b) {

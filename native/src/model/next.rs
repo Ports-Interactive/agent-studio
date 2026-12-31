@@ -346,12 +346,12 @@ impl Next {
         match chat {
             Some(chat) => {
                 let saved = serde_json::to_value(&settings).unwrap_or_default();
-                let change = |raw: &mut Map<String, Value>| {
-                    raw.insert("settings".into(), saved);
+                let dated = |raw: &mut Map<String, Value>| {
                     raw.insert("updatedAt".into(), format::iso(format::now()).into());
                 };
                 self.workspace.update(cx, |workspace, cx| {
-                    workspace.change_chat(&chat, change, cx);
+                    workspace.choose(&chat, |settings| *settings = saved, cx);
+                    workspace.change_chat(&chat, dated, cx);
                 });
             }
             None => {

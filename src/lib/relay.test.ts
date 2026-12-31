@@ -494,6 +494,7 @@ describe('real HTTP relay', () => {
         images: 1,
         light: 1,
         pages: 1,
+        choices: 1,
         workflows: 0,
         drafts: { id: expect.any(String), revision: 0 },
         draftImages: 1,
@@ -1084,6 +1085,68 @@ describe('real HTTP relay', () => {
     const patch = { revision: 1, upsert: [{ ...plain, title: 'Renamed there' }] };
     expect((await f.call('POST', 'state/patch', patch)).status).toBe(200);
     expect(await held()).toMatchObject({ title: 'Renamed there', startedBy });
+  });
+  it('says when a chat’s settings were chosen also for an app that does not', async () => {
+    const f = await fixture();
+    const plain = conversation('Fix the login');
+    const chosenAt = '2026-12-01T12:00:00.000Z';
+    const chats = [{ ...plain, chosenAt }];
+    const workspace = { ...emptyShared(), conversations: chats };
+    await f.call('PUT', 'state', { revision: 0, workspace });
+    const upload = async (chat: object) => {
+      const { revision } = (await f.call('GET', 'state')).body;
+      expect((await f.call('POST', 'state/patch', { revision, upsert: [chat] })).status).toBe(200);
+      return (await f.call('GET', 'state')).body.workspace.conversations[0];
+    };
+    // As long as its settings are the same, they were chosen when they were.
+    const renamed = await upload({ ...plain, title: 'Renamed there' });
+    expect([renamed.title, renamed.chosenAt]).toEqual(['Renamed there', chosenAt]);
+    // Others that come without a time, or with that of those before, were chosen after them.
+    const settings = { ...plain.settings, model: 'another' };
+    const other = await upload({ ...plain, settings });
+    expect([other.settings.model, other.chosenAt]).toEqual(['another', '2026-12-01T12:00:00.001Z']);
+    const third = await upload({ ...other, settings: plain.settings });
+    expect(third.chosenAt).toBe('2026-12-01T12:00:00.002Z');
+    // One that says when is believed.
+    const later = '2026-12-02T12:00:00.000Z';
+    expect((await upload({ ...third, settings, chosenAt: later })).chosenAt).toBe(later);
+    // Those a message carries that waits in it were chosen before as well, though the chat never came
+    // with them.
+    const { revision, workspace: held } = (await f.call('GET', 'state')).body;
+    const { conversations: _, ...meta } = held;
+    const [from, at] = [f.source, '2026-12-03T12:00:00.000Z'];
+    const message = { id: crypto.randomUUID(), text: 'Next', from, at, settings, chosenAt: at };
+    const elsewhere = { ...message, id: crypto.randomUUID(), chosenAt: '2026-12-04T12:00:00.000Z' };
+    meta.queuedMessages = [
+      { ...message, conversationId: plain.id },
+      { ...elsewhere, conversationId: crypto.randomUUID() },
+    ];
+    expect((await f.call('POST', 'state/patch', { revision, meta })).status).toBe(200);
+    // An app that does not know what a message carries changes a setting: it keeps that all the same.
+    const state = async () => (await f.call('GET', 'state')).body;
+    const queue = meta.queuedMessages;
+    const bare = queue.map(({ settings: _, chosenAt: _at, ...rest }: any) => rest);
+    const claudeInstructions = 'Be brief.';
+    const older = { ...meta, claudeInstructions, queuedMessages: bare };
+    const patch = { revision: (await state()).revision, meta: older };
+    expect((await f.call('POST', 'state/patch', patch)).status).toBe(200);
+    let there = await state();
+    expect(there.workspace).toMatchObject({ claudeInstructions, queuedMessages: queue });
+    // So it does as such an app sends the whole workspace.
+    const whole = { ...there.workspace, claudeInstructions: 'Be thorough.', queuedMessages: bare };
+    const put = { revision: there.revision, workspace: whole };
+    expect((await f.call('PUT', 'state', put)).status).toBe(200);
+    there = await state();
+    expect(there.workspace).toMatchObject({
+      claudeInstructions: 'Be thorough.',
+      queuedMessages: queue,
+    });
+    // Sent on its own it says nothing new.
+    const same = { ...meta, claudeInstructions: 'Be thorough.', queuedMessages: bare };
+    const again = { revision: there.revision, meta: same };
+    const { metaRevision } = (await f.call('GET', 'state/manifest')).body;
+    expect((await f.call('POST', 'state/patch', again)).body.metaRevision).toBe(metaRevision);
+    expect((await upload(plain)).chosenAt).toBe('2026-12-03T12:00:00.001Z');
   });
   it('keeps a chat in Persistent mode, and what its agent said, when an app before it uploads the chat', async () => {
     const f = await fixture();
@@ -1999,6 +2062,7 @@ describe('real HTTP relay', () => {
       images: 1,
       light: 1,
       pages: 1,
+      choices: 1,
       workflows: 0,
       drafts: { id: expect.any(String), revision: 0 },
       draftImages: 1,
@@ -2013,6 +2077,7 @@ describe('real HTTP relay', () => {
       images: 1,
       light: 1,
       pages: 1,
+      choices: 1,
       workflows: 0,
       drafts: { id: expect.any(String), revision: 0 },
       draftImages: 1,

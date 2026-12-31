@@ -198,7 +198,9 @@ fn shows(desk: &Theater, words: &str) -> bool {
     message_text(&reply(desk)) == words
 }
 /// That the desk had the reply as running until it ended with `end`, and as nothing else.
-fn ran_until(film: &Arc<Mutex<Vec<String>>>, end: &str) {
+async fn ran_until(film: &Arc<Mutex<Vec<String>>>, end: &str) {
+    let ended = || film.lock().unwrap().iter().any(|now| now.starts_with(end));
+    until("ended", ended).await;
     let film = film.lock().unwrap();
     let else_ended = |now: &&String| !now.starts_with("running -") && !now.starts_with(end);
     assert_eq!(film.iter().find(else_ended), None, "{film:#?}");
@@ -208,7 +210,8 @@ fn ran_until(film: &Arc<Mutex<Vec<String>>>, end: &str) {
 async fn a_reply_goes_on_while_the_relay_starts_again_and_can_be_stopped_as_before() {
     let relay = TestRelay::start().await;
     let (desk, mut server) = two(&relay.url, at_once).await;
-    [&desk, &server].map(|theater| ends_abandoned(&theater.app));
+    ends_abandoned(&desk.app);
+    ends_abandoned(&server.app);
     let film = films(&desk);
     let (run, played) = sends(&desk, &mut server, "Fix the login").await;
     played.says("Reading the code");
@@ -231,7 +234,7 @@ async fn a_reply_goes_on_while_the_relay_starts_again_and_can_be_stopped_as_befo
     routed::cancel(&desk.app, &run).await.unwrap();
     server.ends(CHAT, "cancelled").await;
     until("stopped", || reply(&desk)["status"] == "cancelled").await;
-    ran_until(&film, "cancelled -");
+    ran_until(&film, "cancelled -").await;
 }
 
 /// An earlier release on the server, or as the relay: nobody tells the relay of the reply again.
@@ -240,7 +243,8 @@ async fn a_reply_the_relay_never_hears_of_again_goes_on_in_its_chat() {
     let relay = TestRelay::start().await;
     relay.held.lock().unwrap().older = true;
     let (desk, mut server) = two(&relay.url, at_once).await;
-    [&desk, &server].map(|theater| ends_abandoned(&theater.app));
+    ends_abandoned(&desk.app);
+    ends_abandoned(&server.app);
     let film = films(&desk);
     let (run, played) = sends(&desk, &mut server, "Fix the login").await;
     played.says("Reading the code");
@@ -254,7 +258,7 @@ async fn a_reply_the_relay_never_hears_of_again_goes_on_in_its_chat() {
     played.completes();
     until("over", || reply(&desk)["status"] == "complete").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    ran_until(&film, "complete -");
+    ran_until(&film, "complete -").await;
     assert!(relay.held.lock().unwrap().jobs.is_empty());
 }
 
@@ -412,5 +416,5 @@ async fn a_reply_goes_on_while_the_real_relay_is_updated() {
         shows(&desk, "Fixed.") && reply(&desk)["status"] == "complete"
     })
     .await;
-    ran_until(&film, "complete -");
+    ran_until(&film, "complete -").await;
 }

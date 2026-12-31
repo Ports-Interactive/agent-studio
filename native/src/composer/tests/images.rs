@@ -104,6 +104,42 @@ fn an_image_that_could_not_be_kept_holds_its_message_back(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn what_a_message_names_stays_with_its_account_as_its_images_are_kept(cx: &mut TestAppContext) {
+    const SPARE: &str = "00000000-0000-4000-8000-000000000124";
+    let (_folder, paths) = files();
+    let runs = chat(ONE, "Runs", codex(), json!({ "status": "running" }));
+    let mut all = workspace(vec![runs]);
+    let fleet = &mut all["fleet"];
+    let mut add = |list: &str, item: Value| fleet[list].as_array_mut().unwrap().push(item);
+    let account = json!({ "id": "spare", "name": "Spare", "provider": "codex", "purpose": "work" });
+    add("accounts", account);
+    let connection =
+        json!({ "id": SPARE, "environmentId": HERE, "accountId": "spare", "profile": "isolated" });
+    add("connections", connection);
+    let status = json!({ "id": "codex", "installed": true, "auth": "ready" });
+    all["accounts"]["statuses"][SPARE] = status;
+    let mut stand = open_with(all, Place::Chat(ONE.into()), keeps, cx);
+    stand.app.holds("store_chat_image");
+    attach(&mut stand, &paths[..1]);
+    stand.click("message");
+    stand.types("See @src");
+    stand.press("tab");
+    stand.press("enter");
+    assert!(stand.queued().is_empty(), "its image is not kept yet");
+    // Its user goes on with the other account meanwhile.
+    stand.chooses(|settings| settings.connection_id = Some(SPARE.into()));
+    stand.app.lets_go("store_chat_image");
+    settle(stand.cx);
+    let queued = stand.app.settings()["queuedMessages"][0].clone();
+    assert_eq!(queued["mentions"].as_array().unwrap().len(), 1);
+    assert_eq!(queued["mentionConnectionId"], CODEX);
+    assert_eq!(queued["settings"]["connectionId"], CODEX);
+    let chat = stand.app.chat(ONE).unwrap();
+    assert_eq!(chat["settings"]["connectionId"], SPARE);
+    assert!(chat["chosenAt"].is_string() && queued.get("chosenAt").is_none());
+}
+
+#[gpui_kit::test]
 fn images_for_another_computer_go_to_the_relay_first(cx: &mut TestAppContext) {
     let (_folder, paths) = files();
     let answers = |app: &Staged| {

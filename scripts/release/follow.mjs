@@ -161,12 +161,20 @@ async function check() {
   if (beta) expect('the Beta feed announces the beta', feed?.version === version, feed?.version);
   else say(`        the Beta feed announces ${feed?.version}`);
   const targets = Object.entries((beta ? feed : old)?.platforms ?? {});
-  if (beta)
+  if (beta) {
+    const setup = `Agent-Studio_${version}_x64-setup.exe`;
+    const all = {
+      'windows-x86_64': setup,
+      'windows-x86_64-msi': `Agent-Studio_${version}_x64_en-US.msi`,
+      'windows-x86_64-nsis': setup,
+    };
+    const found = targets.map(([target, { url }]) => [target, url.split('/').at(-1)]).sort();
     expect(
-      'for Windows alone',
-      targets.length > 0 && targets.every(([target]) => target.startsWith('windows-x86_64')),
-      targets.map(([target]) => target).join(', '),
+      'for Windows alone, each target with its own installer',
+      JSON.stringify(found) === JSON.stringify(Object.entries(all)),
+      found.map(([target]) => target).join(', '),
     );
+  }
   expect(
     'from its own release',
     targets.every(([, entry]) => entry.url.startsWith(`${from}/download/v${version}/`)),
@@ -180,20 +188,23 @@ async function check() {
     if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
     return Buffer.from(await response.arrayBuffer());
   };
-  const packages = new Map(
-    targets.map(([target, entry]) => [
-      entry.url,
-      { target, signature: async () => entry.signature },
-    ]),
-  );
-  packages.set(`${from}/download/v${version}/${server}`, {
+  const packages = targets.map(([target, { url, signature }]) => ({
+    target,
+    url,
+    signature: async () => signature,
+  }));
+  packages.push({
     target: 'server',
+    url: `${from}/download/v${version}/${server}`,
     signature: async () =>
       (await get(`${from}/download/v${version}/${server}.sig`)).toString('utf8'),
   });
-  for (const [url, { target, signature }] of packages) {
+  // Two targets have one installer, which is loaded once.
+  const loaded = new Map();
+  for (const { target, url, signature } of packages) {
     try {
-      const found = verifySignature(await get(url), await signature(), pubkey);
+      if (!loaded.has(url)) loaded.set(url, await get(url));
+      const found = verifySignature(loaded.get(url), await signature(), pubkey);
       expect(
         `the ${target} package is signed for this version by the app's key`,
         found.version === version,

@@ -15,6 +15,7 @@ use super::{
 };
 use crate::client::{Client, Host};
 use crate::start_times::mark;
+use agent_studio_core::sends::queue;
 use futures::{StreamExt, channel::mpsc, channel::oneshot, future::BoxFuture, stream};
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, SharedString, WeakEntity,
@@ -682,6 +683,24 @@ impl Workspace {
         self.changes.chats.entry(id).or_insert(Unsaved::Head);
         self.save_soon();
         cx.notify();
+    }
+
+    /// Gives the chat `id` other settings for its next message, which it says when: after all this
+    /// window knows of what was chosen for it (`queue::choose`).
+    pub fn choose(&mut self, id: &str, settings: impl FnOnce(&mut Value), cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(id) else {
+            return;
+        };
+        let mut chat = Value::Object((*row.raw).clone());
+        let mut chosen = chat["settings"].take();
+        settings(&mut chosen);
+        queue::choose(&mut chat, chosen, self.index.raw());
+        let change = |raw: &mut Map<String, Value>| {
+            for name in ["settings", "chosenAt"] {
+                raw.insert(name.into(), chat[name].take());
+            }
+        };
+        self.change_chat(id, change, cx);
     }
 
     /// Changes the workspace's settings, as they are saved.

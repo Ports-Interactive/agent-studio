@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { chatSize } from './chat-bytes';
 import type { Conversation } from './domain';
-import { jsonEqual } from './json-equal';
+import { sameData } from './json-equal';
 import {
   mergeShared,
   metaOf,
@@ -108,6 +108,22 @@ export function mergeInvolved({
   );
 }
 
+/** Whether two copies of a conversation are the same but for when their settings were chosen. */
+const sameButWhenChosen = (a: Conversation, b: Conversation) =>
+  sameData({ ...a, chosenAt: undefined }, { ...b, chosenAt: undefined });
+
+/**
+ * Conversations with each as the other side has it (`theirs`) where nothing differs but when its
+ * settings were chosen, which an older relay does not keep.
+ */
+export function asHeld(conversations: Conversation[], theirs: Conversation[]) {
+  const held = new Map(theirs.map((c) => [c.id, c]));
+  return conversations.map((conversation) => {
+    const own = held.get(conversation.id);
+    return own && sameButWhenChosen(own, conversation) ? own : conversation;
+  });
+}
+
 /** What to send the relay, and what to apply here, after merging the involved conversations. */
 export function syncPlan({
   involved,
@@ -117,6 +133,7 @@ export function syncPlan({
   localMeta,
   remoteChat,
   remoteMeta,
+  keepsChoices,
 }: {
   involved: string[];
   merged: SharedWorkspace;
@@ -125,6 +142,8 @@ export function syncPlan({
   localMeta: SharedMeta;
   remoteChat: (id: string) => Conversation | undefined;
   remoteMeta: SharedMeta;
+  /** Whether the relay keeps when a conversation's settings were chosen. */
+  keepsChoices?: boolean;
 }) {
   const mergedMeta = metaOf(merged);
   const result = new Map(merged.conversations.map((c) => [c.id, c]));
@@ -135,12 +154,15 @@ export function syncPlan({
   for (const [id, conversation] of result) {
     // Compared and measured without writing the conversation as text: its copies share what did
     // not change, and three texts of a 9.8 MB chat took a poll 130 ms
-    // (docs/standards/performance.md).
-    if (!jsonEqual(remoteChat(id), conversation)) {
+    // (docs/standards/performance.md). A relay that does not keep when its settings were chosen is not
+    // told that alone: it would come back without it as often as the reply goes on.
+    const there = remoteChat(id);
+    const alike = keepsChoices ? sameData : sameButWhenChosen;
+    if (!there || !alike(there, conversation)) {
       send.push(conversation);
       sizes.set(id, chatSize(conversation));
     }
-    if (!jsonEqual(localChat(id), conversation)) apply.push(conversation);
+    if (!sameData(localChat(id), conversation)) apply.push(conversation);
   }
   return {
     mergedMeta,
@@ -202,7 +224,7 @@ export async function shareBaseline(
     } catch {
       // A conversation this computer cannot copy fails its own sync; the checkpoint's stands.
     }
-    if (copy && jsonEqual(copy, saved)) conversations[index] = copy;
+    if (copy && sameData(copy, saved)) conversations[index] = copy;
     if (performance.now() - since < 30) continue;
     await new Promise((resolve) => setTimeout(resolve));
     if (!current()) return false;

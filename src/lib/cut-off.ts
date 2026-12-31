@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { Conversation, Message } from './domain.ts';
-import { jsonEqual } from './json-equal.ts';
 import type { QuestionRequest } from './questions.ts';
 
 /**
@@ -90,11 +89,7 @@ export function sameStops<C extends Pick<Conversation, 'messages' | 'rewind'>>(
   if (!known.size) return copies;
   const filled = (message: Message): Message => {
     const told = message.afterStop ? undefined : known.get(message.id);
-    if (!told) return message;
-    // The other copy's own, whose fields are in the order they are compared by.
-    return jsonEqual(message, { ...told, afterStop: undefined })
-      ? told
-      : { ...message, afterStop: told.afterStop };
+    return told ? { ...message, afterStop: told.afterStop } : message;
   };
   const all = (messages: Message[]) => {
     const next = messages.map(filled);

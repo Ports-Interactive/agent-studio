@@ -8,7 +8,10 @@ use super::json::{
     same_opt, text, truthy,
 };
 use super::{reply, undone};
-use crate::cut_off;
+use crate::{
+    cut_off,
+    sends::queue::{choice, choice_time},
+};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -30,6 +33,8 @@ pub struct Options<'a> {
     /// Whether this app records the reply of a run in a chat, or did since it started: what this copy says
     /// of how that goes, or how it ended, then stands. The page has no such question, since it runs none.
     pub own_run: Option<OwnRun<'a>>,
+    /// Whether the other side is what a sync merged, over what changed here since (`merge_since`).
+    pub newer_here: bool,
 }
 /// Whether this computer no longer runs a reply it runs (`Options::dead_run`).
 pub type DeadRun<'a> = &'a (dyn Fn(&Value, &Value) -> bool + Sync);
@@ -439,6 +444,7 @@ fn same_run(left: &Value, right: &Value, base: Option<&Value>, options: &Options
     };
     let mut archived = left.get("archived").cloned();
     let mut settings = left.get("settings").cloned();
+    let mut chosen_at = left.get("chosenAt").cloned();
     if archive_differs {
         // Opening an app session can archive a chat while its owning host publishes a reply:
         // the one-sided archive or restore goes with that reply's checkpoint.
@@ -456,6 +462,7 @@ fn same_run(left: &Value, right: &Value, base: Option<&Value>, options: &Options
         match before {
             Some(before) if same_opt(settings_of(left), settings_of(before)) => {
                 settings = right.get("settings").cloned();
+                chosen_at = right.get("chosenAt").cloned();
             }
             Some(before) if same_opt(settings_of(right), settings_of(before)) => {}
             _ => return None,
@@ -521,6 +528,7 @@ fn same_run(left: &Value, right: &Value, base: Option<&Value>, options: &Options
     let mut chat = object(left);
     put(&mut chat, "archived", archived);
     put(&mut chat, "settings", settings);
+    put(&mut chat, "chosenAt", chosen_at);
     put(&mut chat, "title", titled.get("title").cloned());
     put(&mut chat, "titleStatus", titled.get("titleStatus").cloned());
     put(&mut chat, "titleSource", titled.get("titleSource").cloned());
@@ -893,6 +901,50 @@ fn same_origin<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
         })
 }
 
+/// `sameChoice`: copies of one chat, each with when the settings it has were chosen: the latest time
+/// any of them names for the same ones, so that a copy does not count as edited for that alone. Where
+/// the others came from the first (`from_first`), settings that differ from its and come with no later
+/// time went through an app or a relay that does not know of it, and were chosen after all that is
+/// known.
+fn same_choice<'a>(copies: [Copy<'a>; 3], from_first: bool) -> [Copy<'a>; 3] {
+    let alike = |one: &Value, other: &Value| same_opt(one.get("settings"), other.get("settings"));
+    let at = |own: &Value| {
+        let same = copies.iter().flatten().filter(|other| alike(own, other));
+        let latest = same.map(|copy| choice(copy)).max().unwrap_or("");
+        match &copies[0] {
+            Some(first) if from_first && !alike(own, first) && latest <= choice(first) => {
+                choice_time(copies.iter().flatten().map(|copy| choice(copy)), 1)
+            }
+            _ => latest.to_owned(),
+        }
+    };
+    let times = [0, 1, 2].map(|n| copies[n].as_deref().map(at));
+    let mut times = times.into_iter().flatten();
+    copies.map(|copy| {
+        copy.map(|copy| {
+            let at = times.next().unwrap_or_default();
+            if choice(&copy) == at {
+                return copy;
+            }
+            let mut chosen = object(&copy);
+            chosen.insert("chosenAt".into(), at.into());
+            Cow::Owned(Value::Object(chosen))
+        })
+    })
+}
+
+/// Whether two copies of a chat are the same but for when their settings were chosen.
+pub fn same_but_when_chosen(a: &Value, b: &Value) -> bool {
+    let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else {
+        return false;
+    };
+    let counts = |name: &&String| *name != "chosenAt";
+    a.keys()
+        .filter(counts)
+        .all(|name| same_opt(a.get(name), b.get(name)))
+        && b.keys().filter(counts).all(|name| a.contains_key(name))
+}
+
 /// `samePersistence` in src/lib/persistent-mode.ts: copies of one chat, each with the Persistent
 /// mode any of them names for its next reply and for each of its replies.
 fn same_persistence<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
@@ -1037,6 +1089,16 @@ fn background_update(before: &Value, updated: &Value) -> bool {
         })
 }
 
+/// What a sync merged of chats (`merged`), merged again with what changed in them here since it read
+/// them.
+pub fn merge_since(read: &[&Value], now: &[&Value], merged: &[&Value]) -> Vec<Value> {
+    let options = Options {
+        newer_here: true,
+        ..Options::default()
+    };
+    merge(read, now, merged, &options)
+}
+
 /// The conversations `mergeShared` gives for three copies of a workspace's: the one both sides last
 /// agreed on (`base`), this computer's (`local`) and the relay's (`remote`), restricted to the
 /// same chats. A chat missing from a side is one that side does not hold. The copies are borrowed,
@@ -1074,7 +1136,8 @@ pub fn merge(
             l.get(key).map(|&at| Cow::Borrowed(local[at])),
             r.get(key).map(|&at| Cow::Borrowed(remote[at])),
         ];
-        let [before, left, right] = same_stops(same_persistence(same_origin(copies)));
+        let copies = same_stops(same_persistence(same_origin(copies)));
+        let [before, left, right] = same_choice(copies, !options.newer_here);
         let (before, left, right) = (before.as_deref(), left.as_deref(), right.as_deref());
         if let (Some(left_copy), Some(received_here)) = (left, options.received) {
             if !same_opt(left, right) && received_here(key) {

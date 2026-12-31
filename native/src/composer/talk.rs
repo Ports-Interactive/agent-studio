@@ -232,7 +232,7 @@ impl Composer {
             return;
         }
         self.trouble = None;
-        let post = self.post(Carried::default());
+        let post = self.post(Carried::default(), cx);
         match talk.hears {
             true => self.tells_it(chat, talk, standing.key, post, window, cx),
             false => {

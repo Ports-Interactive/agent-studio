@@ -26,9 +26,10 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
 - What two devices changed in different things comes together. Where both changed the same chat otherwise, both are kept, and one is called "(conflict
   copy)".
 - A reply that is merely further along on one device never makes a copy, and in a copy no reply goes on running.
-- A chat deleted on one device goes everywhere, unless another device wrote in it meanwhile.
+- A chat deleted on one device goes everywhere, unless another device wrote in it meanwhile. So does a computer or an account, unless another device
+  connected it meanwhile.
 - A template that two devices changed is kept twice. Where two devices changed the same computer or account, syncing stops and says so. Taking the
-  relay's settings then writes a copy of this device's first.
+  relay's settings then writes a copy of this device's first. What is changed here as the other device's change comes in counts as the later one.
 - A new computer gets the newest chats first and says how many are left. Cut short, it goes on where it stopped, and what happens there meanwhile goes
   out all the same.
 - A chat this version is too old to read stays on the relay: neither changed nor taken for deleted.

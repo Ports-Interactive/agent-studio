@@ -5,8 +5,9 @@
 //   RELAY_SYNC_CASES=<cases.jsonl> cargo test -p agent-studio-core differential -- --ignored
 //
 // It wraps `mergeShared` in src/lib/sync.ts while `vitest run src/lib` runs, so each call writes the
-// three copies it was given, what its computer-dependent questions answered and what it gave,
-// and puts the file back as it was however the run ends.
+// three copies it was given, what its computer-dependent questions answered, whether what changed
+// here changed last, and what it gave, and puts the file back as it was however the run ends. Writing
+// them down takes long beside the usual five seconds a test has, so each has a minute.
 import { execFileSync } from 'node:child_process';
 import { createReadStream, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -56,7 +57,7 @@ export function mergeShared(
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  __record(${JSON.stringify(out)}, JSON.stringify({ input: JSON.parse(input), dead, received, output, error }) + '\\n');
+  __record(${JSON.stringify(out)}, JSON.stringify({ input: JSON.parse(input), dead, received, newerHere: options?.newerHere, output, error }) + '\\n');
   if (error !== undefined) throw new Error(error);
   return output!;
 }
@@ -64,7 +65,8 @@ export function mergeShared(
 rmSync(out, { force: true });
 writeFileSync(file, wrapped);
 try {
-  execFileSync('npx', ['vitest', 'run', 'src/lib'], { stdio: 'inherit', shell: true });
+  const run = ['vitest', 'run', 'src/lib', '--testTimeout=60000'];
+  execFileSync('npx', run, { stdio: 'inherit', shell: true });
 } finally {
   writeFileSync(file, original);
 }

@@ -135,6 +135,32 @@ it('sends what the relay lacks, applies what this device lacks, and splits the d
   expect(plan.applyMeta).toBeUndefined();
 });
 
+it('tells a relay that does not keep when settings were chosen of them alone', () => {
+  // It would leave the time out each time the reply goes on. A chat has its fields in its schema's
+  // order, and one that got the time from another copy has it last.
+  const { settings: chosen, ...rest } = chat('own', 'A chat');
+  const chosenAt = '2026-12-01T12:00:00.000Z';
+  const own: Conversation = { settings: chosen, chosenAt, ...rest };
+  const plan = (there: Conversation, keepsChoices = false) =>
+    syncPlan({
+      involved: ['own'],
+      merged: { ...meta(), conversations: [own] },
+      manifest: manifest({ own: 5 }),
+      localChat: () => there,
+      localMeta: meta(),
+      remoteChat: () => there,
+      remoteMeta: meta(),
+      keepsChoices,
+    });
+  const dropped = plan(chat('own', 'A chat'));
+  expect([dropped.send, dropped.apply]).toEqual([[], [own]]);
+  const settings = { ...own.settings, model: 'another' };
+  expect(plan({ ...chat('own', 'A chat'), settings }).send).toEqual([own]);
+  // One that keeps it is told: a message queued before that choice goes with the one from before.
+  expect(plan(chat('own', 'A chat'), true).send).toEqual([own]);
+  expect(plan(own, true).send).toEqual([]);
+});
+
 it('sends and applies the replicated settings only when they differ', () => {
   const changed = { ...meta(), claudeInstructions: 'Run tests in the foreground' };
   const plan = syncPlan({

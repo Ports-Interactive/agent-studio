@@ -8,7 +8,7 @@ use super::{drafts::saved::Content, images::Attached};
 use crate::{
     format::{self, Millis},
     model::{
-        About, Mention, Message, SkillReference, new_id,
+        About, Mention, Message, Row, SkillReference, new_id,
         settings::{QueuedMessage, Settings},
     },
 };
@@ -17,6 +17,27 @@ use serde_json::{Value, json};
 
 /// How much of a message its line shows, which is a line's worth and more.
 const PREVIEW: usize = 120;
+
+/// What a chat's next message goes with, as it is saved, and when that was chosen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    settings: Option<Value>,
+    chosen_at: Option<Value>,
+}
+
+impl Choice {
+    pub fn of(row: &Row) -> Self {
+        Self {
+            settings: row.field("settings").cloned(),
+            chosen_at: row.field("chosenAt").cloned(),
+        }
+    }
+
+    pub fn connection(&self) -> Option<SharedString> {
+        let connection = self.settings.as_ref()?["connectionId"].as_str()?;
+        Some(connection.to_owned().into())
+    }
+}
 
 /// A message to queue.
 #[derive(Clone, Debug, Default)]
@@ -28,6 +49,8 @@ pub struct Waiting {
     pub mentions: Vec<Mention>,
     /// The account the mentions were chosen for.
     pub connection: Option<SharedString>,
+    /// Its chat's as its writer saw it, which it goes with unless another is made for the chat after it.
+    pub choice: Choice,
     /// The sub-agent it is about, on whose page it was written.
     pub about: Option<About>,
     /// The installation of the device that queues it.
@@ -71,6 +94,15 @@ pub fn add(list: &mut Vec<Value>, message: Waiting, now: Millis) {
     }
     if let Some(about) = message.about {
         queued["about"] = json!(about);
+    }
+    let Choice {
+        settings,
+        chosen_at,
+    } = message.choice;
+    for (name, part) in [("settings", settings), ("chosenAt", chosen_at)] {
+        if let Some(part) = part {
+            queued[name] = part;
+        }
     }
     list.push(queued);
     // The order every device keeps them in.

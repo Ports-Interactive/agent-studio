@@ -8,6 +8,7 @@ paths:
   - "src-tauri/src/updates.rs"
   - "src/lib/{app-updates,cli-updates,changelog}.ts"
   - "scripts/{release.ts,native-package.mjs,native-updates-smoke.mjs,updates-native-smoke.mjs}"
+  - "scripts/release/**"
   - "scripts/vps/**"
   - "src/lib/components/{AppUpdates,AboutSettings,CliUpdates}.svelte"
   - "native/src/settings/{about,app_updates,cli_updates,changelog}.rs"
@@ -24,7 +25,8 @@ docs/standards/releases.md has how a release or a beta is made, docs/standards/v
 **Publishing.**
 
 - **Only when the user asks for that very release.** A yes to a message with several offers is none: a release was once made by mistake that way. So never offer one beside another question.
-- A push to `main` or `beta` publishes what installed apps fetch by themselves and the VPS installs. No hosted job tests it, so the full checks run on that very commit first.
+- `scripts/release/publish.ts --publish` publishes a beta from this computer, and a push to `main` a stable release that GitHub builds. A push of an unpublished version to `beta` has GitHub build and publish that too. Installed apps fetch all of it by themselves, and the VPS installs it. No hosted job tests it, so the full checks run on that very commit first.
+- What goes out is built of the commit alone, in a copy of its own, never carries a path of whoever builds, and is signed only as it is published: nothing a build runs has the key.
 - `2.0` goes to `beta`, `development` to `main`. A push without a new version publishes nothing, but for a beta that becomes stable as it is.
 - **A published release is never replaced.** A broken one gets a new version after it.
 - 2.0 publishes nothing on `main` while it leaves out macOS and Linux: a stable release updates every one of those copies. A copy on Beta that the newest beta has no package for follows Stable.

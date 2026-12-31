@@ -3,19 +3,25 @@
 //! The merge read each chat's saved copy before its requests went out. One the window saved again
 //! since is merged again over that save, with the copy the merge read as their base, as the window
 //! merged a reply that finished meanwhile; the result goes out with the next poll.
-use super::{chats, json::same, settings, window, Sync, EVENT};
+use super::{
+    chats,
+    json::{same, same_opt},
+    settings, window, Sync, EVENT,
+};
 use crate::chat_files::{Found, WORKSPACE};
 use crate::App;
 use serde_json::{value::RawValue, Value};
 use std::collections::{HashMap, HashSet};
 
-/// What a poll saved: the chats it wrote and removed, whether it changed the settings, and the
-/// chats it merged again over a save of the window's, which the next poll publishes.
+/// What a poll saved: the chats it wrote and removed, whether it changed the settings, whether a chat
+/// got others for its next message, and the chats it merged again over a save of the window's, which
+/// the next poll publishes.
 #[derive(Default, Clone)]
 pub(super) struct Saved {
     pub written: Vec<String>,
     pub removed: Vec<String>,
     pub meta: bool,
+    pub chosen: bool,
     pub again: Vec<String>,
 }
 
@@ -124,7 +130,7 @@ fn save(
             let base: Vec<&Value> = read.get(id).into_iter().collect();
             let local: Vec<&Value> = now.into_iter().collect();
             let remote: Vec<&Value> = merged.iter().collect();
-            let results = chats::merge(&base, &local, &remote, &chats::Options::default());
+            let results = chats::merge_since(&base, &local, &remote);
             let mut ids = Vec::new();
             let mut kept = false;
             for chat in &results {
@@ -144,6 +150,11 @@ fn save(
         };
         for (id, merged) in apply {
             let now = current(&id)?;
+            // Also where the same were chosen again, which a message that waits goes with from then on.
+            saved.chosen |= ["settings", "chosenAt"].iter().any(|name| {
+                let own = now.as_ref().and_then(|(_, chat)| chat.get(*name));
+                !same_opt(own, merged.get(*name))
+            });
             before.insert(id.clone(), now.as_ref().map(|(text, _)| text.clone()));
             let unchanged = match (read.get(&id), &now) {
                 (Some(copy), Some((_, value))) => same(copy, value),
@@ -183,14 +194,8 @@ fn save(
             let next = if settings::same_meta(&saved_meta, read_meta) {
                 meta
             } else {
-                match settings::merge(read_meta, &saved_meta, &meta) {
-                    Ok(merged) => {
-                        saved.meta = true;
-                        Value::Object(merged)
-                    }
-                    // The next poll merges them with the relay's again.
-                    Err(_) => saved_meta.clone(),
-                }
+                saved.meta = true;
+                Value::Object(settings::merge_since(read_meta, &saved_meta, &meta)?)
             };
             if !settings::same_meta(&saved_meta, &next) {
                 index = window::with_shared(&listed.rest, &next);
@@ -254,9 +259,10 @@ fn save(
     let Some(saved) = told else {
         return Ok(Saved::default());
     };
-    // What another device changed may have something to send: a message it queued, or a plan to go
-    // on after a usage limit that it cancelled.
-    crate::sends::changed(app, &saved.written, saved.meta);
+    // What another device changed may have something to send: a message it queued, one that waits in a
+    // chat that got an account of this computer, or a plan to go on after a usage limit that it
+    // cancelled.
+    crate::sends::changed(app, &saved.written, saved.meta || saved.chosen);
     crate::worktrees::tending::synced(app, &saved.written);
     if let Some(records) = app.try_state::<crate::reply_record::Records>() {
         records.arrived(&saved.written);

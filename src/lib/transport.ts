@@ -175,8 +175,10 @@ import {
 import {
   emptyShared,
   mergeShared,
+  mergeSince,
   metaOf,
   onlyRepliesMoved,
+  sameMeta,
   sameShared,
   sharedChatSchema,
   sharedMetaSchema,
@@ -190,6 +192,7 @@ import {
   type RelayJob,
 } from './sync';
 import {
+  asHeld,
   chatsAnswerSchema,
   involvedChats,
   manifestSchema,
@@ -212,7 +215,7 @@ import {
   sendAhead,
   type Opened,
 } from './saved-parts';
-import { jsonEqual } from './json-equal';
+import { sameData } from './json-equal';
 import { markUndone, undoneMarksSchema, type UndoneMark } from './undone-edits';
 import {
   aheadChanges,
@@ -2099,12 +2102,15 @@ type WholeState = {
  * this device until the relay is updated.
  */
 let relayStoresImages = false;
+/** Whether it keeps when a conversation's settings were chosen (src/lib/queue.ts). */
+let relayKeepsChoices = false;
 const oldRelayImages = 'Update the relay to sync conversations with images.';
 function noteImageStore(probe: { status: number; body: any }) {
   if (probe.status !== 200) return;
   noteWorkflows(probe.body?.workflows);
   noteDrafts(probe.body?.drafts, probe.body?.draftImages === 1);
   relayStoresImages = probe.body?.images === 1;
+  relayKeepsChoices = probe.body?.choices === 1;
   relayLight = probe.body?.light === 1;
   relayPages = relayLight && probe.body?.pages === 1;
   // Uploads leave out what the relay keeps, so a relay that no longer keeps it stops the syncing.
@@ -2124,7 +2130,9 @@ async function relayIdentity(): Promise<{ instanceId: string; state?: WholeState
   }
   if (probe.status !== 200 && probe.status !== 404)
     throw new Error(probe.body?.error ?? `Relay request failed (${probe.status}).`);
-  // A relay without that route, or without an identity in it, is asked for everything.
+  // A relay without that route, or without an identity in it, is asked for everything. One this
+  // window was paired with before may have known more.
+  relayKeepsChoices = false;
   const state = await relayApi<WholeState>('GET', 'v1/state');
   return { instanceId: state.instanceId, state };
 }
@@ -2402,6 +2410,19 @@ const wholeAtOnce = 64;
 const resends = 2;
 const resendWithin = 3000;
 /**
+ * Uploads a patch: the relay's revisions once it took it, or those that made it refuse, if it named
+ * them.
+ */
+async function uploaded(patch: StatePatch): Promise<[taken?: Manifest, refused?: Manifest]> {
+  const response = await relayPatch(patch);
+  const told = manifestSchema.safeParse(response.body);
+  if (told.success && told.data.instanceId !== relayInstance) throw new Error(relayReplaced);
+  if (response.status === 409) return [undefined, told.data];
+  if (response.status === 413) throw new Error(tooLarge);
+  if (response.status !== 200) throw new Error(response.body?.error ?? 'Workspace sync failed.');
+  return [manifestSchema.parse(response.body)];
+}
+/**
  * Publishes and takes in only the conversations that moved. Returns `false` when this relay has
  * no incremental routes, so the whole-state path below runs instead; `null` when the connection
  * changed while it worked.
@@ -2659,7 +2680,7 @@ async function syncIncremental(
       } else if (storeLight) reading++;
       else {
         const own = localChat(id);
-        if (own && !heldChats.has(id) && !jsonEqual(own, remoteChat(id))) sending += chatSize(own);
+        if (own && !heldChats.has(id) && !sameData(own, remoteChat(id))) sending += chatSize(own);
       }
       part.push(id);
     }
@@ -2699,6 +2720,7 @@ async function syncIncremental(
       localMeta,
       remoteChat,
       remoteMeta,
+      keepsChoices: relayKeepsChoices,
     });
     // The relay's revisions of what this poll read, with those of what the relay took from it since.
     // Once it refused any of that, its newest too, which name what other devices wrote meanwhile.
@@ -2717,6 +2739,10 @@ async function syncIncremental(
     let metaSent = false;
     let refusals = 0;
     let waits = false;
+    // Why an upload failed after the relay took others. Those are recorded all the same: the next poll
+    // would take them for changed here since, queue again a message that was sent meanwhile, and take
+    // the choice they made for another device's.
+    let failed: unknown;
     for (let round = 0; round < rounds && !waits; round++) {
       const meta = round === 0 ? plan.sendMeta : undefined;
       let upsert = batches[round] ?? [];
@@ -2731,31 +2757,31 @@ async function syncIncremental(
         remove = remove.filter(stays);
         if (!meta && !upsert.length && !remove.length) break;
         started = performance.now();
-        const response = await relayPatch({
-          revision: (newest ?? seen).revision,
-          ...(meta ? { meta } : {}),
-          ...(upsert.length ? { upsert } : {}),
-          ...(remove.length ? { remove } : {}),
-        });
-        if (response.status === 409) {
-          const found = manifestSchema.safeParse(response.body);
-          if (found.success && found.data.instanceId !== relayInstance)
-            throw new Error(relayReplaced);
+        let told: Manifest | undefined;
+        try {
+          [answer, told] = await uploaded({
+            revision: (newest ?? seen).revision,
+            ...(meta ? { meta } : {}),
+            ...(upsert.length ? { upsert } : {}),
+            ...(remove.length ? { remove } : {}),
+          });
+        } catch (error) {
+          const replaced = error instanceof Error && error.message === relayReplaced;
+          if (replaced || (!accepted.size && !metaSent)) throw error;
+          failed = error;
+          waits = true;
+          break;
+        }
+        if (!answer) {
           // Another device wrote first. What this poll read stands, and what it sends goes again. With
           // settings it all waits for the next poll: they belong with the conversations that changed
           // with them, as a message queued as its chat's next model changed does, of which more may
           // have moved or changed since.
           const slow = performance.now() - started >= resendWithin;
-          waits = !found.success || !!meta || slow || ++refusals > resends;
+          waits = !told || !!meta || slow || ++refusals > resends;
           if (waits) break;
-          newest = found.data;
-          continue;
+          newest = told;
         }
-        if (response.status === 413) throw new Error(tooLarge);
-        if (response.status !== 200)
-          throw new Error(response.body?.error ?? 'Workspace sync failed.');
-        answer = manifestSchema.parse(response.body);
-        if (answer.instanceId !== relayInstance) throw new Error(relayReplaced);
       }
       if (!answer) continue;
       if (meta) metaSent = true;
@@ -2825,12 +2851,12 @@ async function syncIncremental(
     if (storeLight) {
       const edited = [...plan.apply.map((c) => c.id), ...plan.forget].filter((id) => {
         const live = runtime!.chat(id);
-        return !!live && !jsonEqual(read.get(id), live);
+        return !!live && !sameData(read.get(id), live);
       });
       if (edited.length) {
         // One the window only read whole, or let go light, since then holds what it held.
         for (const [id, now] of (await wholeLocal(edited)).whole)
-          if (!jsonEqual(localWhole?.get(id), now)) sinceWhole.set(id, now);
+          if (!sameData(localWhole?.get(id), now)) sinceWhole.set(id, now);
         if (generation !== relayGeneration) return null;
       }
     }
@@ -2838,7 +2864,7 @@ async function syncIncremental(
       if (storeLight) return sinceWhole.get(id);
       const live = runtime!.chat(id);
       const now = live && syncedChat(live);
-      return now && !jsonEqual(read.get(id), now) ? now : undefined;
+      return now && !sameData(read.get(id), now) ? now : undefined;
     };
     const again = (id: string, now: Conversation, remote: Conversation | undefined) => {
       const before = merging(id);
@@ -2850,7 +2876,7 @@ async function syncIncremental(
         localMeta,
         remoteChat: () => remote,
         remoteMeta: localMeta,
-        options,
+        options: { ...options, newerHere: true },
       }).conversations;
     };
     const apply: Conversation[] = [];
@@ -2875,12 +2901,17 @@ async function syncIncremental(
           since.add(result.id);
         }
     }
-    if (apply.length || plan.forget.length || plan.applyMeta || wholes.size) {
+    // So do the settings: a message queued here since would be gone.
+    let { applyMeta } = plan;
+    const metaNow = applyMeta && runtime.meta();
+    if (applyMeta && metaNow && !sameMeta(metaNow, localMeta))
+      applyMeta = mergeSince(localMeta, metaNow, applyMeta);
+    if (apply.length || plan.forget.length || applyMeta || wholes.size) {
       if (storeLight) {
         for (const conversation of apply) arrived.set(conversation.id, conversation);
         for (const id of plan.forget) arrived.delete(id);
       }
-      await runtime.applyChats(apply, plan.forget, plan.applyMeta, wholes);
+      await runtime.applyChats(apply, plan.forget, applyMeta, wholes);
       if (generation !== relayGeneration) return null;
     }
     // A change other than replies moving on goes into the checkpoint now: after a reload, what
@@ -2917,7 +2948,7 @@ async function syncIncremental(
     const moved = part.filter((id) => {
       const was = baseChats.get(id);
       const now = result.get(id);
-      return !was || !now || (was !== now && !jsonEqual(was, now));
+      return !was || !now || (was !== now && !sameData(was, now));
     });
     // What is left is at the revision it was last read at, if it was.
     const chats = { ...seen.chats };
@@ -2943,6 +2974,7 @@ async function syncIncremental(
     settledRevision = undefined;
     for (const id of fetched.keys()) caughtUp.add(id);
     leaveForNextPoll(left.size);
+    if (failed) throw failed;
     return true;
   } finally {
     if (!published) runtime.restoreUnsynced(unpublished);
@@ -3365,6 +3397,7 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
           await shared(),
           wholeBaseline,
         );
+        const kept = relayKeepsChoices ? (own: Conversation[]) => own : asHeld;
         let accepted: SharedWorkspace | undefined;
         let acceptedRevision: number | undefined;
         let acceptedManifest: Record<string, unknown> | undefined;
@@ -3374,9 +3407,11 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
           // An older relay or app drops auto-compaction defaults, app sessions, folder icons,
           // account colors, snoozes, pins, the sidebar's order, comparisons and queued messages.
           // This device keeps its own and sends them with its next other change, instead of
-          // writing them back after every write there.
+          // writing them back after every write there. So it is with when a conversation's settings
+          // were chosen.
           const unsent = {
             ...merged,
+            conversations: kept(merged.conversations, remoteShared.conversations),
             ...(!remote.workspace.autoCompactDefaults && merged.autoCompactDefaults
               ? { autoCompactDefaults: undefined }
               : {}),
@@ -3428,6 +3463,10 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
           break;
         }
         if (!accepted) throw new Error('Workspace is changing quickly. Sync will retry shortly.');
+        accepted = {
+          ...accepted,
+          conversations: kept(accepted.conversations, start.conversations),
+        };
         coveredPublished = true;
         // Their images may reach the relay later, so they are tried again on the next poll.
         syncNotice = heldNotice(waiting);
@@ -3438,7 +3477,7 @@ export async function pollRelay(urgent = false): Promise<Presence[] | null> {
         const sent = sameShared(accepted, start);
         if (!sent) {
           const current = await shared();
-          const merged = mergeShared(start, current, accepted, options);
+          const merged = mergeShared(start, current, accepted, { ...options, newerHere: true });
           if (storeLight) {
             arrived.clear();
             for (const conversation of merged.conversations)

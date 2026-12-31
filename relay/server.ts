@@ -8,13 +8,16 @@ import { browserSessions, publicFiles, servePublic } from './web.ts';
 import { serveDownloads } from './downloads.ts';
 import { siteIcons, siteOrigin, type SiteIcons } from './icons.ts';
 import {
+  sameChoice,
   sameOrigin,
   sharedSchema,
   emptyShared,
   type Presence,
   type RelayJob,
+  type SharedWorkspace,
 } from '../src/lib/sync.ts';
-import { jsonEqual } from '../src/lib/json-equal.ts';
+import { sameData } from '../src/lib/json-equal.ts';
+import { withSettings } from '../src/lib/queue.ts';
 import { savedState, type RelayState } from './saved-state.ts';
 import { stateParts, type State } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
@@ -716,7 +719,7 @@ export function createRelay({
      * worktrees or of chats agents start erase where a chat works or which chat started it, which
      * never change, or one that does not know of Codex's Persistent mode erase whether the chat, or
      * a reply of it, is in it, or one that knows of no stops which message a chat went on after one
-     * with.
+     * with. When a chat's settings were chosen stays as long as they do.
      */
     const restored = (conversations: z.infer<typeof chatSchema>[]) => {
       const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
@@ -724,13 +727,25 @@ export function createRelay({
       return conversations.map((conversation) => {
         const own = held.get(conversation.id);
         const mine = own ? messagesById([own]) : undefined;
-        const [known] = sameStops(samePersistence(sameOrigin([conversation, own])));
+        // Whoever sends it knows the messages that wait in it here, and what they carry.
+        const queue = state.workspace.queuedMessages ?? [];
+        const waiting = queue.filter((m) => m.conversationId === conversation.id);
+        const [, known] = sameChoice(
+          sameStops(samePersistence(sameOrigin([own, conversation]))),
+          true,
+          waiting.map((m) => m.chosenAt),
+        );
         return restoreChat(
           known!,
           (id) =>
             mine?.get(id) ?? (everywhere ??= messagesById(state.workspace.conversations)).get(id),
         );
       });
+    };
+    /** Settings as a device sent them, with what its app may not know of a queued message. */
+    const restoredMeta = <M extends Pick<SharedWorkspace, 'queuedMessages'>>(meta: M): M => {
+      const queue = withSettings(meta.queuedMessages, state.workspace.queuedMessages);
+      return queue ? { ...meta, queuedMessages: queue } : meta;
     };
     /** A whole workspace from an app without the incremental routes, marking what moved. */
     const replaced = (workspace: z.infer<typeof sharedSchema>): RelayState => {
@@ -741,7 +756,7 @@ export function createRelay({
       const conversations = workspace.conversations.map((conversation) => {
         const { id } = conversation;
         const own = before.get(id);
-        const kept = own && jsonEqual(own, conversation) ? own : undefined;
+        const kept = own && sameData(own, conversation) ? own : undefined;
         chatRevisions[id] = kept ? (state.chatRevisions[id] ?? revision) : revision;
         return kept ?? conversation;
       });
@@ -751,7 +766,7 @@ export function createRelay({
         revision,
         workspace: { ...workspace, conversations },
         chatRevisions,
-        metaRevision: jsonEqual(metaOf(state.workspace), metaOf(workspace))
+        metaRevision: sameData(metaOf(state.workspace), metaOf(workspace))
           ? state.metaRevision
           : revision,
       };
@@ -766,13 +781,13 @@ export function createRelay({
       for (const conversation of value.upsert ?? []) {
         const at = conversations.findIndex((c) => c.id === conversation.id);
         // Data a device already holds must not look new to the others.
-        if (at >= 0 && jsonEqual(conversations[at], conversation)) continue;
+        if (at >= 0 && sameData(conversations[at], conversation)) continue;
         if (at >= 0) conversations[at] = conversation;
         else conversations.push(conversation);
         chatRevisions[conversation.id] = revision;
       }
       const meta = metaOf(state.workspace);
-      const moved = !!value.meta && !jsonEqual(meta, value.meta);
+      const moved = !!value.meta && !sameData(meta, value.meta);
       return {
         instanceId: state.instanceId,
         version: 2,
@@ -1089,6 +1104,8 @@ export function createRelay({
             light: 1,
             // Light chats can leave out the source of their pages too, which uploads also keep.
             pages: 1,
+            // When a chat's settings were chosen stays here (src/lib/queue.ts).
+            choices: 1,
             // The workflow store's revision: it moves with every change of a workflow.
             workflows: workflows.revision(),
             // The drafts store's id and revision, which moves with every change of a draft.
@@ -1179,7 +1196,13 @@ export function createRelay({
             return;
           }
           const previous = state.workspace;
-          save(patched({ ...value, ...(value.upsert ? { upsert: restored(value.upsert) } : {}) }));
+          save(
+            patched({
+              ...value,
+              ...(value.meta ? { meta: restoredMeta(value.meta) } : {}),
+              ...(value.upsert ? { upsert: restored(value.upsert) } : {}),
+            }),
+          );
           push.changed(previous, state.workspace);
           send(200, manifest());
           return;
@@ -1198,7 +1221,7 @@ export function createRelay({
           // exactly the conversations this whole upload changed.
           save(
             replaced({
-              ...value.workspace,
+              ...restoredMeta(value.workspace),
               conversations: restored(value.workspace.conversations),
             }),
           );

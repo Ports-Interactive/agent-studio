@@ -6,7 +6,12 @@ pub(super) fn broker_with(
     history: Option<PathBuf>,
 ) -> Arc<Broker> {
     let broker = lulling(background, history);
-    broker.set_settings(Settings { lull_minutes: 0.0 }).unwrap();
+    broker
+        .set_settings(Settings {
+            lull_minutes: 0.0,
+            ..Default::default()
+        })
+        .unwrap();
     broker
 }
 
@@ -1100,6 +1105,7 @@ async fn without_a_lull_in_time_a_reservation_holds_other_chats_new_work() {
     broker
         .set_settings(Settings {
             lull_minutes: 0.0005,
+            ..Default::default()
         })
         .unwrap();
     broker.run_started("run-ui", "ui");
@@ -1123,11 +1129,15 @@ async fn without_a_lull_in_time_a_reservation_holds_other_chats_new_work() {
     assert!(report.record["lullMs"].as_u64().unwrap() >= 30);
     // A wait is a number of minutes, zero or more.
     assert!(broker
-        .set_settings(Settings { lull_minutes: -1.0 })
+        .set_settings(Settings {
+            lull_minutes: -1.0,
+            ..Default::default()
+        })
         .is_err());
     assert!(broker
         .set_settings(Settings {
-            lull_minutes: f64::NAN
+            lull_minutes: f64::NAN,
+            ..Default::default()
         })
         .is_err());
 }
@@ -1140,7 +1150,10 @@ async fn the_setting_is_kept_beside_the_history() {
     assert_eq!(broker.settings(), Settings::default());
     assert_eq!(Settings::default().lull_minutes, 3.0);
     broker
-        .set_settings(Settings { lull_minutes: 10.0 })
+        .set_settings(Settings {
+            lull_minutes: 10.0,
+            ..Default::default()
+        })
         .unwrap();
     let again = lulling(vec![], Some(history));
     assert_eq!(again.settings().lull_minutes, 10.0);
@@ -1901,6 +1914,8 @@ async fn the_work_of_each_agent_holds_its_own_memory_and_only_a_lone_one_teaches
     }
     let granting = |bytes: u64, kind: &str| Granting {
         weight: builds::Weight::Build,
+        names: None,
+        in_wsl: false,
         bytes,
         usual: steady(bytes),
         waited: Duration::ZERO,
@@ -1993,6 +2008,8 @@ async fn what_an_agent_s_work_takes_counts_from_before_its_chat_s_other_work() {
     let broker = broker_with(vec![], None);
     let granting = |base: u64| Granting {
         weight: builds::Weight::Build,
+        names: None,
+        in_wsl: false,
         bytes: 6 << 30,
         usual: steady(6 << 30),
         waited: Duration::ZERO,
@@ -2307,6 +2324,8 @@ async fn no_window_opens_beside_a_build_that_begins() {
     // It had asked just before the window opened.
     let build = Weighed {
         weight: builds::Weight::Build,
+        names: None,
+        in_wsl: false,
         renders: false,
         load: Load::Heavy,
         kind: None,
@@ -2342,9 +2361,10 @@ async fn an_agent_s_builds_and_runs_wait_in_places_of_their_own() {
             .map(|slot| (slot.conversation_id, slot.weight))
             .collect()
     };
+    // The chat that has nothing running goes before the one that has its tests.
     assert_eq!(
         line(&broker),
-        [("art".into(), "build"), ("x".into(), "build")]
+        [("x".into(), "build"), ("art".into(), "build")]
     );
     // Without room they wait in a place of their own, and its wait hears of whichever comes.
     broker.read_with(little_memory);
@@ -3843,6 +3863,11 @@ fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option
         conversation: String::new(),
         agent: None,
         alone: true,
+        top: None,
+        names: None,
+        command: String::new(),
+        sure: false,
+        in_wsl: false,
         weight,
         bytes,
         usual: steady(bytes),

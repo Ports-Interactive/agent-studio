@@ -335,10 +335,23 @@ impl Shell {
     /// time report counts it as on hold.
     pub async fn held(&self, broker: &Broker, refusal: Refusal, most: Duration) -> Option<Refusal> {
         let _on_hold = OnHold::new(broker, self.asker());
-        // A place that went with its chat's reply is asked for no more.
-        match refusal.place {
-            Some(place) if broker.room(place, most).await => self.ask(broker),
-            _ => Some(refusal),
+        let until = tokio::time::Instant::now() + most;
+        let mut refusal = refusal;
+        loop {
+            let left = until.saturating_duration_since(tokio::time::Instant::now());
+            // A place that went with its chat's reply is asked for no more.
+            let place = match refusal.place {
+                Some(place) if broker.room(place, left).await => place,
+                _ => return Some(refusal),
+            };
+            // It asks for that place itself now, and a hook of Codex's may not say which call it is.
+            broker.at_gate(place, false);
+            refusal = self.ask(broker)?;
+            // The memory a slot was kept for may be gone again, and then it waits on.
+            match refusal.place {
+                Some(place) if tokio::time::Instant::now() < until => broker.at_gate(place, true),
+                _ => return Some(refusal),
+            }
         }
     }
 }
@@ -746,6 +759,10 @@ impl Session {
             end,
         };
         let place = refusal.place;
+        // From now on: the next call of its agent comes right behind it.
+        if let Some(place) = place {
+            self.broker.at_gate(place, true);
+        }
         self.holdings().insert(key.clone(), holding);
         let (broker, holdings, tx) = (self.broker.clone(), self.holding.clone(), self.tx.clone());
         let most = self.hold;
@@ -754,8 +771,10 @@ impl Session {
                 refusal = shell.held(&broker, refusal, most) => refusal,
                 // Its CLI gave it up, or its reply let go of it.
                 keeps = &mut ends => {
-                    if let Some(place) = place.filter(|_| !keeps.unwrap_or(false)) {
-                        broker.give_up(place, false);
+                    match (place, keeps.unwrap_or(false)) {
+                        (Some(place), true) => broker.at_gate(place, false),
+                        (Some(place), false) => broker.give_up(place, false),
+                        (None, _) => {}
                     }
                     return;
                 }
@@ -2306,7 +2325,10 @@ mod tests {
             None,
         );
         broker
-            .set_settings(super::super::Settings { lull_minutes: 0.0 })
+            .set_settings(super::super::Settings {
+                lull_minutes: 0.0,
+                ..Default::default()
+            })
             .unwrap();
         broker.run_started("run-bench", "bench");
         broker.run_started("run-other", "other");

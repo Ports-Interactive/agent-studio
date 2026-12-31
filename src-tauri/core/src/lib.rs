@@ -292,6 +292,11 @@ pub fn reservations_broker(app: &App) -> std::sync::Arc<reservations::Broker> {
             .ok()
             .map(|data| data.join("reservations").join("history.jsonl")),
     );
+    // The user's own chats build and test before what workflows run.
+    let flows = app.clone();
+    broker.set_aside(Box::new(move |conversation| {
+        started_chats::of_a_workflow(&flows, conversation)
+    }));
     // pc_stop ends a chat's background work by releasing its CLI, as History does.
     broker.set_release(Box::new(move |conversation| {
         let app = pool.clone();

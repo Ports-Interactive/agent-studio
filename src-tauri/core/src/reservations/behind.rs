@@ -786,7 +786,12 @@ pub(super) mod tests {
             Box::new(move || list.lock().unwrap().clone()),
             None,
         );
-        broker.set_settings(Settings { lull_minutes }).unwrap();
+        broker
+            .set_settings(Settings {
+                lull_minutes,
+                ..Default::default()
+            })
+            .unwrap();
         (broker, listed)
     }
 

@@ -542,6 +542,18 @@ describe('where each chat stands, for its row in the sidebar and its running rep
       'It may need 9.0 GB of free memory beside the builds running',
     );
     expect(reason({ why: 'slots' })).toBe("As many builds run as this computer's cores allow");
+    expect(reason({ why: 'busy' })).toBe('As many builds and tests run as may at once');
+    expect(reason({ why: 'free', need: 8 * GB })).toBe(
+      'Less than 8.0 GB of memory would stay free for you',
+    );
+    // Whatever it is, it stands in the one line all heavy work waits in.
+    for (const weight of ['build', 'run', 'heavy'] as const) {
+      const slots = [{ ...build, weight, why: 'busy' }];
+      expect(pcHold({ ...waiting, slots }, 'builder', titles)).toMatchObject({
+        heading: 'Waiting for its turn',
+        work: [],
+      });
+    }
     expect(reason({ why: 'something new' })).toBeUndefined();
     expect(pcSlotReason({ ...game, granted: true }, waiting.slots)).toBeUndefined();
     // A slot kept for it is ready, not a wait.

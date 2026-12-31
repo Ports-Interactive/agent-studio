@@ -662,6 +662,10 @@ fn birth(chat: &str, name: &str, (pid, began): Process) -> Birth {
         name: name.into(),
         in_progress: true,
         since: None,
+        above: vec![],
+        shell: None,
+        command: None,
+        shell_line: None,
     }
 }
 

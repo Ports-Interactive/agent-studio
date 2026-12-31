@@ -62,8 +62,11 @@ export function pcTurnNote(turn: PcTurn, now: number): string | undefined {
   if (turn.stalledAt != null) return `its work used no CPU for ${minutes(now - turn.stalledAt)}`;
   return undefined;
 }
-/** What a chat's command asks of the computer: a build, a build of a few files, or a run. */
-const pcWeightSchema = z.enum(['build', 'light', 'run']).catch('build');
+/**
+ * What a chat's command asks of the computer: a build, a build of a few files, a run, or any other
+ * heavy work, as tests and checks are.
+ */
+const pcWeightSchema = z.enum(['build', 'light', 'run', 'heavy']).catch('build');
 /** A chat's build waiting for a slot beside the builds running, or its game or test run for room. */
 export const pcSlotSchema = z.object({
   /** Its place in line, of which each agent of a chat has its own. */
@@ -76,10 +79,15 @@ export const pcSlotSchema = z.object({
   /**
    * Why it waits, as it was last refused: `line` (builds before it), `slots` (as many builds run
    * as run at once here), `memory` (too little free beside them), `ramp` (the last build is still
-   * taking its memory), `compilers` (room for two compilers) or `room` (what it needs free).
+   * taking its memory), `compilers` (room for two compilers), `room` (what it needs free), `busy`
+   * (as much heavy work runs as may at once), `free` or `kept` (it would leave less memory free than
+   * stays for the user), `turn` (others go before it) or `computer` (another chat measures).
    */
   why: z.string().optional(),
-  /** The free memory it needs to start, where it waits for memory. */
+  /**
+   * The free memory it needs to start, where it waits for memory, or what stays free for the user,
+   * where it waits for that.
+   */
   need: z.number().optional(),
 });
 export type PcSlot = z.infer<typeof pcSlotSchema>;
@@ -405,10 +413,25 @@ export function pcSlotReason(slot: PcSlot, slots: readonly PcSlot[]): string | u
       return 'It waits a few minutes for memory for two compilers, then starts with what there is';
     case 'room':
       return `It needs ${need ?? 'more'} of free memory to start`;
+    case 'busy':
+      return 'As many builds and tests run as may at once';
+    case 'turn':
+      return 'Others go before it';
+    case 'free':
+    case 'kept':
+      return need
+        ? `Less than ${need} of memory would stay free for you`
+        : 'Too little memory would stay free for you';
+    case 'computer':
+      return 'Another chat measures this computer';
     default:
       return undefined;
   }
 }
+
+/** Why work waits for memory, and for a place among the heavy work here (`PcSlot.why`). */
+const ROOM = ['memory', 'compilers', 'room'];
+const PLACES = ['busy', 'free', 'kept', 'turn', 'computer'];
 
 /** What `conversationId` waits for on this computer now, with why and on whose work. */
 export function pcHold(
@@ -518,48 +541,60 @@ export function pcHold(
   const slot = snapshot.slots.find((s) => s.conversationId === conversationId);
   if (slot) {
     const run = slot.weight === 'run';
-    const room = run || slot.weight === 'light';
+    const room = slot.weight !== 'build';
     const ahead = snapshot.slots.findIndex((s) => s === slot);
     const builds = snapshot.builds;
-    // A build waits for the builds running; work short of memory for what holds it.
-    const memory = room || slot.why === 'memory' || slot.why === 'compilers';
-    const work: PcWork[] = slot.granted
-      ? []
-      : memory
-        ? (snapshot.grants ?? []).map((grant) => ({
-            conversationId: grant.conversationId,
-            label:
-              grant.label ??
-              { build: 'A build', light: 'A build of a few files', run: 'A game or test run' }[
-                grant.weight
-              ],
-            since: grant.since,
-            bytes: grant.bytes,
-          }))
-        : (builds?.running ?? []).map((build) => ({
-            conversationId: build.conversationId,
-            label: build.label,
-          }));
+    // A build waits for the builds running; work short of memory for what holds it. All that ends
+    // gives a place to the next, so for one its own in line says more than any of what runs.
+    const place = slot.weight === 'heavy' || PLACES.includes(slot.why ?? '');
+    const memory = !place && (room || slot.why === 'memory' || slot.why === 'compilers');
+    const work: PcWork[] =
+      slot.granted || place
+        ? []
+        : memory
+          ? (snapshot.grants ?? []).map((grant) => ({
+              conversationId: grant.conversationId,
+              label:
+                grant.label ??
+                {
+                  build: 'A build',
+                  light: 'A build of a few files',
+                  run: 'A game or test run',
+                  heavy: 'A build or test run',
+                }[grant.weight],
+              since: grant.since,
+              bytes: grant.bytes,
+            }))
+          : (builds?.running ?? []).map((build) => ({
+              conversationId: build.conversationId,
+              label: build.label,
+            }));
     return {
       kind: room ? 'room' : 'slot',
       heading: slot.granted
         ? run
           ? 'Room for its run is free'
-          : 'A build slot is free'
-        : run
-          ? 'Waiting for room for a game or test run'
-          : room
-            ? 'Waiting for room for a build of a few files'
-            : 'Waiting for a build slot',
+          : slot.weight === 'heavy'
+            ? 'Its turn has come'
+            : 'A build slot is free'
+        : slot.why === 'free' || slot.why === 'kept'
+          ? 'Waiting for free memory'
+          : slot.why === 'computer'
+            ? 'Waiting for the computer'
+            : place
+              ? 'Waiting for its turn'
+              : run
+                ? 'Waiting for room for a game or test run'
+                : room
+                  ? 'Waiting for room for a build of a few files'
+                  : 'Waiting for a build slot',
       detail: [
         ahead > 0 ? `${ahead} ahead in line` : 'First in line',
         slot.label.replace(/`/g, ''),
       ].join(' · '),
       since: slot.since,
       ready: slot.granted || undefined,
-      reason: slot.granted
-        ? 'Kept for it for two minutes'
-        : pcSlotReason(slot, snapshot.slots),
+      reason: slot.granted ? 'Kept for it for two minutes' : pcSlotReason(slot, snapshot.slots),
       work,
       workHeading: work.length ? (memory ? 'Memory held by' : 'Builds running') : undefined,
       facts: facts(
@@ -722,8 +757,7 @@ export function pcActive(snapshot: PcHoldSnapshot, conversationId: string): PcAc
         works.filter((task) => task.weight === 'build').length +
         (snapshot.builds?.running.filter((build) => !build.conversationId).length ?? 0);
       const waiting = snapshot.slots.filter(
-        (slot) =>
-          !slot.granted && (slotted || ['memory', 'compilers', 'room'].includes(slot.why ?? '')),
+        (slot) => !slot.granted && (slotted || [...ROOM, ...PLACES].includes(slot.why ?? '')),
       );
       active.push({
         id: kind,

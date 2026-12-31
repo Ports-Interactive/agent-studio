@@ -1392,6 +1392,48 @@ fn never_woken(app: &App, chat: &str) -> bool {
     supervisor::run_chats(&flows).contains(chat) || supervisor::orchestrates(&flows, chat)
 }
 
+/// Whether `chat` is a workflow's: one a run works in, or one that such a chat's agent started, or that
+/// one's, and so on.
+pub fn of_a_workflow(app: &App, chat: &str) -> bool {
+    let Some(flows) = app.try_state::<Workflows>() else {
+        return false;
+    };
+    let own = supervisor::run_chats(&flows);
+    let works = |chat: &str| own.contains(chat) || supervisor::orchestrates(&flows, chat);
+    comes_from(chat, works, |chat| saved_starter(app, chat))
+}
+
+/// Whether `is` picks `chat`, its `starter`, or one further up.
+fn comes_from(
+    chat: &str,
+    is: impl Fn(&str) -> bool,
+    starter: impl Fn(&str) -> Option<String>,
+) -> bool {
+    // A file may say anything, also that two chats started each other.
+    let mut seen = HashSet::new();
+    let mut at = Some(chat.to_string());
+    while let Some(chat) = at.filter(|chat| seen.insert(chat.clone())) {
+        if is(&chat) {
+            return true;
+        }
+        at = starter(&chat);
+    }
+    false
+}
+
+/// The chat whose agent started `chat`, as that was saved. It never changes, and reading a chat takes up to
+/// a second: each is read once.
+fn saved_starter(app: &App, chat: &str) -> Option<String> {
+    static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+    if let Some(known) = lock(&KNOWN).get(chat) {
+        return known.clone();
+    }
+    let root = app.path().app_local_data_dir().ok()?;
+    let starter = crate::saved::starter(&root, chat)?;
+    lock(&KNOWN).insert(chat.into(), starter.clone());
+    starter
+}
+
 /// The started chats that work for their starters, which no Chat trigger takes for the user's: those
 /// whose latest message is their starter's, at work or ended, as the window's `startedChats` tells
 /// them (`worksForStarter`). A chat that ended its work for a workflow's agent would otherwise start
@@ -1663,6 +1705,19 @@ mod tests {
         after_stop,
         tests::{answered, chat, cut, said, saved_now, Theater, ACCOUNT, CHAT, OTHER},
     };
+
+    #[test]
+    fn a_chat_is_a_workflow_s_however_many_started_one_another_below_it() {
+        let above = |chat: &str| match chat {
+            "0" => None,
+            "a" => Some("b".into()),
+            "b" => Some("a".into()),
+            chat => Some((chat.parse::<u32>().unwrap() - 1).to_string()),
+        };
+        assert!(comes_from("40", |chat| chat == "0", above));
+        assert!(!comes_from("40", |chat| chat == "41", above));
+        assert!(!comes_from("a", |chat| chat == "0", above));
+    }
 
     /// A tool call of a reply of the chat CHAT, as its CLI makes it.
     fn call(tool: &str, input: Value) -> Call {

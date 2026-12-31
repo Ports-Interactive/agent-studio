@@ -114,6 +114,29 @@ fn a_measurement_waits_as_long_as_chosen(cx: &mut TestAppContext) {
     assert!(says("Not here.", cx));
 }
 
+#[gpui_kit::test]
+fn chats_take_no_more_of_the_computer_than_chosen(cx: &mut TestAppContext) {
+    let (Behind { app, .. }, cx) = open("computer", computer(), cx);
+    let suits = json!({ "heavy": 8, "freeGb": 8 });
+    app.answers("set_pc_settings", move |asked| {
+        let mut settings = asked["settings"].clone();
+        settings["suits"] = suits.clone();
+        Ok(settings)
+    });
+    choose("heavy", "6", cx);
+    choose("free", "12 GB", cx);
+    // Each keeps what the others say.
+    let asked = app.asked("set_pc_settings");
+    let last = &asked.last().unwrap()["settings"];
+    assert_eq!(
+        *last,
+        json!({ "lullMinutes": 3.0, "heavy": 6, "freeGb": 12.0 })
+    );
+    choose("heavy", "Automatic: 8", cx);
+    let asked = app.asked("set_pc_settings");
+    assert!(asked.last().unwrap()["settings"]["heavy"].is_null());
+}
+
 /// tests/worktrees.spec.ts
 #[gpui_kit::test]
 fn worktrees_go_back_to_the_apps_own_folder(cx: &mut TestAppContext) {

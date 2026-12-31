@@ -5,6 +5,8 @@
 # when it is done, when its time is up or when Agent Studio stops it (wsl-cancel.sh, through the
 # marker of this job).
 set -u
+# It gives way to the user's own programs in this distribution (reservations/jobs.rs).
+renice -n 5 -p $$ > /dev/null 2>&1 || true
 namespace=$1
 job=$2
 fail() {

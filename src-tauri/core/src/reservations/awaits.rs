@@ -351,6 +351,7 @@ impl Broker {
             };
             let free = match wait.weight {
                 builds::Weight::Run => format!("Room for your game or test run is free{after}: run it now. The room waits {left} for it."),
+                builds::Weight::Heavy => format!("There is a place for your command{after}: run it now. The place waits {left} for it."),
                 _ => format!("A build slot is free for you{after}: run your build now. The slot waits {left} for it."),
             };
             if heard {
@@ -640,6 +641,7 @@ impl Broker {
             }
             let waiting = match wait.weight {
                 builds::Weight::Run => "your game or test run still waits for room",
+                builds::Weight::Heavy => "your command still waits for a place",
                 _ => "your build still waits for a slot",
             };
             waits.push((waiting.into(), " before running it"));

@@ -59,7 +59,12 @@ impl Forgotten {
         );
         let _ = made.set(broker.clone());
         broker.read_with(machine::read);
-        broker.set_settings(Settings { lull_minutes: 0.0 }).unwrap();
+        broker
+            .set_settings(Settings {
+                lull_minutes: 0.0,
+                ..Default::default()
+            })
+            .unwrap();
         broker.run_started("run-bench", "bench");
         broker.run_started(run, chat);
         let (began, seen) = (Instant::now(), Arc::<Mutex<Vec<_>>>::default());

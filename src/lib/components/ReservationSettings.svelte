@@ -36,7 +36,7 @@
     busy = true;
     error = '';
     try {
-      settings = await savePcSettings({ lullMinutes: Number(value) });
+      settings = await savePcSettings({ ...settings, lullMinutes: Number(value) });
     } catch (e) {
       error = String(e);
     } finally {

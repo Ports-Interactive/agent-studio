@@ -499,6 +499,7 @@ async fn answer(
                         place: Some(place), ..
                     },
                 )) => {
+                    broker.at_gate(place, true);
                     let mut end = [0u8; 1];
                     tokio::select! {
                         refusal = shell.held(broker, refusal, hold()) => refusal.map(|r| r.reason),
@@ -1206,7 +1207,10 @@ mod tests {
             Box::new(Vec::new),
             None,
         );
-        let settings = super::super::Settings { lull_minutes: 0.0 };
+        let settings = super::super::Settings {
+            lull_minutes: 0.0,
+            ..Default::default()
+        };
         broker.set_settings(settings).unwrap();
         broker.run_started("run-ui", "ui");
         let (fuzz, _) = super::super::tests::command("fuzz", "node fuzz.mjs");

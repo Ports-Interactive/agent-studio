@@ -29,8 +29,10 @@ const BUILTINS: &[&str] = &[
     "wait",
 ];
 /// Programs that run the command after their own options and times: `time ls`, `timeout 5s cat f`,
-/// `xargs -0 grep x`.
-const WRAPPERS: &[&str] = &["builtin", "command", "nice", "time", "timeout", "xargs"];
+/// `xargs -0 grep x`, `wsl.exe -d Ubuntu --exec cargo test`.
+const WRAPPERS: &[&str] = &[
+    "builtin", "command", "nice", "time", "timeout", "wsl", "xargs",
+];
 /// PowerShell cmdlets that only read, look up or format: their verb or their whole name. A loop's
 /// or a filter's own cmdlet is light once its block is (`without_blocks`).
 const CMDLETS: &[&str] = &[
@@ -534,11 +536,15 @@ fn parts(command: &str) -> Vec<Vec<String>> {
 /// slot, 2,738 in a month. A variable stands for the path or name it was given, and a text the
 /// command writes (a heredoc) is no command of its own unless a shell runs it.
 pub(crate) fn statements(command: &str) -> Vec<Vec<String>> {
+    statements_of(command, true)
+}
+/// The same, without those it hands to WSL unless `in_wsl`.
+pub(super) fn statements_of(command: &str, in_wsl: bool) -> Vec<Vec<String>> {
     let mut texts = std::collections::VecDeque::from([command.to_string()]);
     let mut named: Vec<(String, String)> = vec![];
     let mut found = vec![];
     while let Some(text) = texts.pop_front() {
-        let (text, run) = without_texts(&text);
+        let (text, run) = without_texts(&text, in_wsl);
         texts.extend(run);
         let nested = Nested::of(&uncommented(&text));
         texts.extend(nested.inside);
@@ -556,6 +562,9 @@ pub(crate) fn statements(command: &str) -> Vec<Vec<String>> {
                     continue;
                 }
                 _ => {}
+            }
+            if !in_wsl && goes_into_wsl(&words) {
+                continue;
             }
             let stands_for = |word: &String| {
                 let name = word.starts_with('$').then(|| word.to_lowercase())?;
@@ -576,16 +585,36 @@ pub(crate) fn statements(command: &str) -> Vec<Vec<String>> {
 
 /// `words` without what only stands before the command they run.
 pub(super) fn bare(mut words: &[String]) -> &[String] {
-    loop {
-        words = match words {
-            [first, rest @ ..] if OPENERS.contains(&first.as_str()) || assignment(first) => rest,
-            [name, equals, rest @ ..] if name.starts_with('$') && equals == "=" => rest,
-            [first, ..] if WRAPPERS.contains(&program_name(first).as_str()) => {
-                wrapped(words).unwrap_or_default()
-            }
-            _ => return words,
+    while let Some(rest) = behind(words) {
+        words = rest;
+    }
+    words
+}
+/// `words` without the first thing that only stands before the command they run; None where that comes first.
+fn behind(words: &[String]) -> Option<&[String]> {
+    match words {
+        [first, rest @ ..] if OPENERS.contains(&first.as_str()) || assignment(first) => Some(rest),
+        [name, equals, rest @ ..] if name.starts_with('$') && equals == "=" => Some(rest),
+        [first, ..] if WRAPPERS.contains(&program_name(first).as_str()) => {
+            Some(wrapped(words).unwrap_or_default())
+        }
+        _ => None,
+    }
+}
+/// Whether `words` hand their command to WSL.
+pub(super) fn goes_into_wsl(mut words: &[String]) -> bool {
+    let wsl = |words: &[String]| {
+        words
+            .first()
+            .is_some_and(|first| program_name(first) == "wsl")
+    };
+    while !wsl(words) {
+        match behind(words) {
+            Some(rest) => words = rest,
+            None => return false,
         }
     }
+    true
 }
 
 /// Shells, by the names a command line calls them, which run a text they are given.
@@ -662,14 +691,17 @@ pub(crate) fn handed(command: &str) -> (String, Vec<(String, String)>) {
 }
 
 /// The same with those of the texts a shell runs: handed to one, or written to a script the command names
-/// again.
-fn without_texts(command: &str) -> (String, Vec<String>) {
+/// again. One inside WSL counts only with `in_wsl`.
+fn without_texts(command: &str, in_wsl: bool) -> (String, Vec<String>) {
     let (out, texts) = handed(command);
     let named = out.to_lowercase();
     let run = texts
         .into_iter()
         .filter(|(taker, _)| {
             let taken = parts(taker).into_iter().next().unwrap_or_default();
+            if !in_wsl && goes_into_wsl(&taken) {
+                return false;
+            }
             let shell = |word: &String| SHELLS.contains(&program_name(word).as_str());
             let into = taken.iter().position(|word| word.ends_with('>'));
             let file = into
@@ -860,6 +892,10 @@ fn light_part(words: &[String], rules: Rules) -> bool {
                 }
         });
     }
+    // Whatever it runs, it may have to start all of WSL first.
+    if program == "wsl" {
+        return false;
+    }
     if WRAPPERS.contains(&program.as_str()) {
         // `command -v rg` says where a program is, and runs none.
         return match wrapped(words) {
@@ -908,6 +944,15 @@ fn wrapped(words: &[String]) -> Option<&[String]> {
         "timeout" => &["-k", "-s", "--kill-after", "--signal"],
         "nice" => &["-n", "--adjustment"],
         "time" => &["-f", "-o", "--format", "--output"],
+        "wsl" => &[
+            "-d",
+            "-u",
+            "--cd",
+            "--distribution",
+            "--distribution-id",
+            "--shell-type",
+            "--user",
+        ],
         _ => &[],
     };
     let mut at = 1;

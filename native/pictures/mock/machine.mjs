@@ -151,7 +151,7 @@ export const answersOf = (world, now, id) => ({
   pc_state: reservations(world, now, id),
   pc_history: measured(id, now),
   background_work: world.CHATS.filter((own) => own.watch).map((own) => ({ kind: 'snapshot', conversationId: id(own.id), monitored: true, runs: own.back.map((run) => ({ id: run.id, runId: id(`run ${own.log.at(-1).id}`), kind: 'monitor', label: own.watch, elapsedMs: run.t * 1000 })) })),
-  pc_settings: { lullMinutes: 3 },
+  pc_settings: { lullMinutes: 3, heavy: null, freeGb: null, suits: { heavy: 8, freeGb: 8 } },
   worktree_folder: { chosen: 'C:\\Projects', path: 'C:\\Projects\\worktrees' },
   desktop_notification_settings: { enabled: true, sound: true },
   window_behavior: { closeToTray: true, starts: false },

@@ -418,6 +418,8 @@ impl Call {
     pub(super) fn of(command: &str, weight: Option<builds::Weight>) -> Self {
         Self {
             label: command_label(command),
+            command: command.into(),
+            silent: false,
             light: false,
             renders: builds::renders(command),
             weight,
@@ -512,7 +514,12 @@ mod tests {
             Box::new(Vec::new),
             history,
         );
-        broker.set_settings(Settings { lull_minutes: 0.0 }).unwrap();
+        broker
+            .set_settings(Settings {
+                lull_minutes: 0.0,
+                ..Default::default()
+            })
+            .unwrap();
         broker
     }
     /// Has `chat` run `run` as its call `id`: how it ended, later.
@@ -728,7 +735,12 @@ mod tests {
                 Box::new(move || list.lock().unwrap().clone()),
                 None,
             );
-            broker.set_settings(Settings { lull_minutes: 3.0 }).unwrap();
+            broker
+                .set_settings(Settings {
+                    lull_minutes: 3.0,
+                    ..Default::default()
+                })
+                .unwrap();
             for chat in ["bench", "ui", "api"] {
                 broker.run_started(&format!("run-{chat}"), chat);
             }

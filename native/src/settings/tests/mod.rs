@@ -37,7 +37,8 @@ fn computer() -> Value {
         "conversations": [],
         "answers": {
             "desktop_notification_settings": { "enabled": true, "sound": true },
-            "pc_settings": { "lullMinutes": 3 },
+            "pc_settings": { "lullMinutes": 3, "heavy": null, "freeGb": null,
+                "suits": { "heavy": 8, "freeGb": 8 } },
             "worktree_folder": { "path": "C:\\Data\\worktrees" },
             "cli_update_status": {
                 "automatic": { "claude": true, "codex": true, "gemini": true }, "statuses": [],

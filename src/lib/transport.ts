@@ -1506,8 +1506,13 @@ export async function readResourceUsage(
 }
 
 /** This computer's settings of reservations (Settings → Reservations), desktop only. */
-export type PcSettings = { lullMinutes: number };
-const pcSettingsSchema = z.object({ lullMinutes: z.number().nonnegative() });
+/** `heavy` and `freeGb` are 2.0's window's to change: kept as they came. */
+export type PcSettings = { lullMinutes: number; heavy?: number | null; freeGb?: number | null };
+const pcSettingsSchema = z.object({
+  lullMinutes: z.number().nonnegative(),
+  heavy: z.number().nullish(),
+  freeGb: z.number().nullish(),
+});
 export async function readPcSettings(): Promise<PcSettings> {
   return pcSettingsSchema.parse(await invoke<unknown>('pc_settings'));
 }

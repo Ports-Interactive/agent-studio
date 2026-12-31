@@ -119,8 +119,12 @@ async fn admitted(
     id: &str,
     script: &str,
     live: &Live,
+    inside_wsl: bool,
 ) -> Option<crate::reservations::Ticket> {
     let ticket = gate.broker.ticket(id);
+    if inside_wsl {
+        ticket.inside_wsl();
+    }
     let waiting = |what: &'static str| *lock(&live.waiting) = Some(what);
     loop {
         match ticket.admit(script) {
@@ -517,7 +521,10 @@ impl Jobs {
                 .as_ref()
                 .map(|gate| format!("{}{screen}:{}", gate.prefix, finished.id));
             let ticket = match (&spec.gate, &id) {
-                (Some(gate), Some(id)) => Some(admitted(gate, id, &spec.script, &live).await),
+                (Some(gate), Some(id)) => {
+                    let inside_wsl = spec.site.distribution.is_some();
+                    Some(admitted(gate, id, &spec.script, &live, inside_wsl).await)
+                }
                 _ => None,
             };
             let outcome = match (&ticket, &spec.gate, &id) {
@@ -534,6 +541,7 @@ impl Jobs {
                         |child: &tokio::process::Child, launch: Option<&crate::wsl::Launch>| {
                             gate.broker.jobs.adopt_command(id, child, launch);
                         };
+                    let stood = || gate.broker.stood(id);
                     let joined = run::Joined {
                         env: vec![
                             (crate::reservations::CHAT_ENV.into(), id.clone()),
@@ -545,6 +553,7 @@ impl Jobs {
                             ),
                         ],
                         started: &started,
+                        stood: &stood,
                     };
                     run::execute(
                         &root,
@@ -964,7 +973,10 @@ mod tests {
             None,
         );
         broker
-            .set_settings(crate::reservations::Settings { lull_minutes: 0.0 })
+            .set_settings(crate::reservations::Settings {
+                lull_minutes: 0.0,
+                ..Default::default()
+            })
             .unwrap();
         let gated = |script: &str| Spec {
             gate: Some(Gate {

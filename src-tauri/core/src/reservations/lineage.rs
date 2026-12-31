@@ -24,6 +24,8 @@ pub struct Born {
     pub outside: bool,
     /// Since when it has been in the job that lets its own processes leave; None when it is not.
     pub free: Option<u64>,
+    /// It is a shell, which runs commands.
+    pub shell: bool,
 }
 
 #[derive(Debug)]
@@ -38,6 +40,8 @@ struct Kept {
     free: Option<u64>,
     /// It left its chat on purpose, or what started it did.
     left: bool,
+    /// The topmost shell on the way to it, itself where it is that.
+    shell: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -52,14 +56,16 @@ pub struct Lineage {
 }
 
 impl Lineage {
-    /// Of the CLI `pid`, which began at `began`, on Git Bash's runtime or not (`Born::msys`).
-    pub fn new(pid: u32, began: u64, msys: bool) -> Self {
+    /// Of the CLI `pid`, which began at `began`, on Git Bash's runtime or not (`Born::msys`), or of a
+    /// workflow's command, which is a `shell` itself.
+    pub fn new(pid: u32, began: u64, msys: bool, shell: bool) -> Self {
         let mut lineage = Self::default();
         lineage.began(Born {
             pid,
             began,
             msys,
             free: Some(0),
+            shell,
             ..Born::default()
         });
         lineage.root = lineage.running.get(&pid).copied();
@@ -85,10 +91,12 @@ impl Lineage {
                     && !parent.msys
                     && parent.free.is_some_and(|since| since < born.began))
         });
+        self.next += 1;
+        let mut shell = born.shell.then_some(self.next);
         if let Some(parent) = parent.and_then(|id| self.kept.get_mut(&id)) {
             parent.started += 1;
+            shell = parent.shell.or(shell);
         }
-        self.next += 1;
         self.running.insert(born.pid, self.next);
         self.kept.insert(
             self.next,
@@ -101,6 +109,7 @@ impl Lineage {
                 msys: born.msys,
                 free: born.free,
                 left,
+                shell,
             },
         );
     }
@@ -153,6 +162,27 @@ impl Lineage {
     /// Whether `pid` left its chat on purpose, or what started it did.
     pub fn left(&self, pid: u32) -> bool {
         self.running.get(&pid).is_some_and(|id| self.kept[id].left)
+    }
+
+    /// What runs below the process `of`, by its id and when it began, which may have ended itself.
+    pub fn below(&self, of: (u32, u64)) -> Vec<(u32, u64)> {
+        let runs = self
+            .running
+            .iter()
+            .map(|(pid, id)| (*pid, self.kept[id].began));
+        runs.filter(|(pid, _)| {
+            let above = self.above(*pid).unwrap_or_default();
+            above.iter().any(|one| (one.pid, one.began) == of)
+        })
+        .collect()
+    }
+
+    /// The shell that a CLI ran the command with that `pid` is part of, by its id and when it began: the
+    /// topmost above it. None for what the CLI starts for itself, as the servers of its tools.
+    pub fn command(&self, pid: u32) -> Option<(u32, u64)> {
+        let parent = self.kept.get(self.running.get(&pid)?)?.parent?;
+        let shell = self.kept.get(&self.kept.get(&parent)?.shell?)?;
+        Some((shell.pid, shell.began))
     }
 
     /// What is above `pid`, nearest first, those that ended included: what started it, what started
@@ -218,7 +248,7 @@ mod tests {
     /// whose own copy (15) became node (16), with a browser (17). Each copy ended as its program
     /// began.
     fn suite() -> Lineage {
-        let mut lineage = Lineage::new(10, 1, false);
+        let mut lineage = Lineage::new(10, 1, false, false);
         for (pid, msys) in [
             (11, false),
             (12, true),
@@ -266,7 +296,7 @@ mod tests {
     fn what_a_process_that_ended_started_is_let_go_of() {
         // A CLI of npm's is a script (10) that runs the program itself (11), whose command's
         // shell (12) opened an editor (13).
-        let mut lineage = Lineage::new(10, 1, false);
+        let mut lineage = Lineage::new(10, 1, false, false);
         for pid in [11, 12, 13] {
             lineage.began(born(pid, pid - 1, u64::from(pid), false));
         }
@@ -298,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_workflow_s_command_may_be_a_shell_of_git_bash_s_itself() {
-        let mut lineage = Lineage::new(10, 1, true);
+        let mut lineage = Lineage::new(10, 1, true, false);
         lineage.began(born(11, 10, 11, true));
         lineage.began(born(12, 11, 12, false));
         lineage.ended(11);
@@ -352,7 +382,7 @@ mod tests {
 
     #[test]
     fn only_a_program_that_asks_to_leave_does() {
-        let mut lineage = Lineage::new(10, 1, false);
+        let mut lineage = Lineage::new(10, 1, false, false);
         let born = |pid, parent, began, msys, outside| Born {
             outside,
             free: Some(began),

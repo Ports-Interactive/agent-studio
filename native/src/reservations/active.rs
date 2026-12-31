@@ -183,12 +183,15 @@ fn facts_of(now: &Snapshot, chat: &str, works: &[Work]) -> Vec<(&'static str, Sa
     facts.says("Builds running", beside);
     let waited = only.and_then(|work| work.waited_ms).map(format::elapsed);
     facts.says("Waited", waited);
-    let for_memory =
-        |why: Option<Why>| matches!(why, Some(Why::Memory | Why::Compilers | Why::Room));
+    // For the memory it holds, or the place.
+    let for_room = |why: Option<Why>| {
+        let memory = matches!(why, Some(Why::Memory | Why::Compilers | Why::Room));
+        memory || matches!(why, Some(Why::Busy | Why::Free))
+    };
     let waiting = now
         .slots
         .iter()
-        .filter(|slot| !slot.granted && (slotted || for_memory(slot.why)));
+        .filter(|slot| !slot.granted && (slotted || for_room(slot.why)));
     let waiting = waiting.map(|slot| &slot.conversation_id);
     facts.names("Waiting for room", waiting, chat);
     facts.0

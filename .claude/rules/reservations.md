@@ -47,6 +47,6 @@ Chats run side by side, and only a measurement takes the computer for itself. do
 - Ask `Reservation::holds` with the work's `Load` who a measurement holds, never the first in line alone: a place it holds must not stand before the measuring chat's own build.
 - `scope: "gpu"` is for the GPU's own clock alone. Frame times need the whole computer, since the processor feeds the GPU.
 
-**Whose a program is.** Each chat's CLI runs in a Windows job of its own that limits nothing and lets nothing leave, or a chat's browser tests read as the user's programs. Git Bash's programs leave a job that lets them: put them back as they begin, and tell who started whom from what was told then, never from the parents that still run.
+**Whose a program is.** Each chat's CLI runs in a Windows job of its own that lets nothing leave and limits nothing but its priority, below the user's own programs (`Jobs::measures` and `Jobs::in_front` are the two exceptions), or a chat's browser tests read as the user's programs. Git Bash's programs leave a job that lets them: put them back as they begin, and tell who started whom from what was told then, never from the parents that still run.
 
 **What agents read** says what waits at that moment, and never how to get a longer command through. After a change to these texts or to a rule, replay real reservations with what the held agents ran next, and count the measuring chat's waiting too.

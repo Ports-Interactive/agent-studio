@@ -120,6 +120,9 @@ pub enum Weight {
     Light,
     /// A game, an editor or a test run.
     Run,
+    /// Any heavy work, which waits for one of the places this computer has for it: a build, a test run or a
+    /// check, held as its program began or as its command was asked for.
+    Heavy,
     #[default]
     #[serde(other)]
     Build,
@@ -143,6 +146,16 @@ pub enum Why {
     Compilers,
     /// What it needs is not free.
     Room,
+    /// As much heavy work runs as may at once.
+    Busy,
+    /// It would leave less memory free than stays for the user: by what is free now, or by what a build of its
+    /// kind takes.
+    #[serde(alias = "kept")]
+    Free,
+    /// Others go before it.
+    Turn,
+    /// Another chat measures this computer.
+    Computer,
 }
 
 /// A chat's build waiting for a slot beside the builds running, or its game or test run for room.
@@ -162,9 +175,31 @@ pub struct Slot {
     pub granted: bool,
     #[serde(default, deserialize_with = "maybe")]
     pub why: Option<Why>,
-    /// The free memory it needs to start, where it waits for memory.
+    /// The free memory it needs to start, where it waits for memory, or what stays free for the user, where
+    /// it waits for that.
     #[serde(default)]
     pub need: Option<u64>,
+}
+
+impl Slot {
+    /// When it shows: heavy work often waits for a moment alone, and then says nothing of it.
+    fn shows_at(&self) -> Millis {
+        match self.weight {
+            Weight::Heavy => self.since + SHOWN_AFTER,
+            _ => self.since,
+        }
+    }
+}
+
+/// What has the places for heavy work, while anything has or waits for one.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Heavy {
+    /// How many run at once, 0 for any number.
+    #[serde(default)]
+    pub most: usize,
+    #[serde(default, deserialize_with = "each")]
+    pub running: Vec<Running>,
 }
 
 /// Memory a chat's build or run was granted as it started, held until it ends.
@@ -249,6 +284,19 @@ pub struct Running {
     #[serde(default)]
     pub conversation_id: Option<SharedString>,
     pub label: SharedString,
+    /// When it began, where that is known.
+    #[serde(default)]
+    pub since: Option<Millis>,
+    /// Among the builds: the heavy work has it as well.
+    #[serde(default)]
+    pub in_heavy: bool,
+}
+
+impl Running {
+    /// When it shows: what ends at once never flickers.
+    fn shows_at(&self) -> Millis {
+        self.since.map_or(0, |since| since + SHOWN_AFTER)
+    }
 }
 
 /// A repository's merge train: the branches chats queued, landed together by the repository's own
@@ -305,7 +353,7 @@ pub struct Snapshot {
     /// Each name's holder before those waiting for it.
     #[serde(default, deserialize_with = "each")]
     pub turns: Vec<Turn>,
-    /// First come first served.
+    /// In the order they go.
     #[serde(default, deserialize_with = "each")]
     pub slots: Vec<Slot>,
     /// The chats waiting for a reservation of the computer to end.
@@ -323,6 +371,8 @@ pub struct Snapshot {
     pub trains: Vec<Train>,
     #[serde(default, deserialize_with = "maybe")]
     pub builds: Option<Builds>,
+    #[serde(default, deserialize_with = "maybe")]
+    pub heavy: Option<Heavy>,
     /// Oldest first.
     #[serde(default, deserialize_with = "each")]
     pub messages: Vec<Message>,
@@ -348,7 +398,7 @@ impl Snapshot {
 pub struct Reservations {
     /// As the app told it last.
     told: Rc<Snapshot>,
-    /// What shows of it: a build that only just began does not yet.
+    /// What shows of it: a build that only just began, or waits only just now, does not yet.
     shown: Rc<Snapshot>,
     named: HashSet<SharedString>,
     /// Shows what was held back once its time comes.
@@ -406,6 +456,9 @@ impl Reservations {
     fn show(&mut self, cx: &mut Context<Self>) {
         let now = cx.now();
         let young = self.told.works.iter().map(Work::shows_at);
+        let young = young.chain(self.told.slots.iter().map(Slot::shows_at));
+        let heavy = self.told.heavy.iter().flat_map(|heavy| &heavy.running);
+        let young = young.chain(heavy.map(Running::shows_at));
         let next = young.filter(|at| *at > now).min();
         self.held_back = next.map(|at| {
             let wait = Duration::from_millis((at - now).max(1) as u64);
@@ -419,6 +472,10 @@ impl Reservations {
             Some(_) => {
                 let mut shown = (*self.told).clone();
                 shown.works.retain(|work| work.shows_at() <= now);
+                shown.slots.retain(|slot| slot.shows_at() <= now);
+                if let Some(heavy) = &mut shown.heavy {
+                    heavy.running.retain(|one| one.shows_at() <= now);
+                }
                 Rc::new(shown)
             }
         };
@@ -512,6 +569,43 @@ mod tests {
         });
         tell(json!({ "revision": 6, "waiting": [] }), cx);
         assert_eq!(waiting(cx), 0);
+    }
+
+    #[gpui_kit::test]
+    fn heavy_work_that_waits_a_moment_alone_says_nothing_of_it(cx: &mut TestAppContext) {
+        let standing = standing(cx);
+        let slot = |chat: &str, weight: &str| {
+            json!({ "conversationId": chat, "weight": weight, "label": "`make`", "since": NOW,
+                "why": "busy" })
+        };
+        let state = json!({ "slots": [slot("tests", "heavy"), slot("builds", "build")],
+            "heavy": { "most": 8, "running": [
+                { "conversationId": "a", "label": "`tsc`", "since": NOW - 9000 },
+                { "conversationId": "b", "label": "`eslint`", "since": NOW },
+            ] } });
+        tell(state, cx);
+        let waits = |cx: &mut TestAppContext| {
+            standing.read_with(cx, |standing, _| {
+                let slots = standing.now().slots.iter();
+                slots
+                    .map(|slot| slot.conversation_id.to_string())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let runs = |cx: &mut TestAppContext| {
+            let running = |now: &Snapshot| now.heavy.as_ref().unwrap().running.len();
+            standing.read_with(cx, |standing, _| running(standing.now()))
+        };
+        assert_eq!((waits(cx), runs(cx)), (vec!["builds".into()], 1));
+        let clock = cx.update(|cx| cx.model().clock.clone());
+        clock.update(cx, |clock, cx| clock.put(NOW + 2000, cx));
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(waits(cx), ["tests", "builds"]);
+        assert_eq!(runs(cx), 2);
+        standing.read_with(cx, |standing, _| {
+            assert_eq!(standing.now().slots[0].why, Some(Why::Busy));
+        });
     }
 
     #[gpui_kit::test]

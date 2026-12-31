@@ -214,6 +214,21 @@ pub fn title(root: &Path, id: &str) -> Option<String> {
     let titled: Titled = serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()?;
     titled.title
 }
+/// The chat whose agent started a saved conversation, if one did. None for one that is not saved.
+pub fn starter(root: &Path, id: &str) -> Option<Option<String>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Started {
+        started_by: Option<By>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct By {
+        chat_id: String,
+    }
+    let started: Started = serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()?;
+    Some(started.started_by.map(|by| by.chat_id))
+}
 /// The ids of the saved conversations.
 pub fn ids(root: &Path) -> HashSet<String> {
     match WORKSPACE.read(root) {

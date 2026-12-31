@@ -96,7 +96,10 @@ impl Busy {
         );
         broker.tool("run-bench", &build);
         if measured {
-            let settings = super::Settings { lull_minutes: 0.0 };
+            let settings = super::Settings {
+                lull_minutes: 0.0,
+                ..Default::default()
+            };
             broker.set_settings(settings).unwrap();
             broker.run_started("run-frames", "frames");
             broker.reserve("run-frames", "frames", "Frame times", None);

@@ -263,10 +263,11 @@ Rare, mostly older than the change whose review found them, and here so that the
   that chat; the badge is blurred on a second display of another scale until the next count.
 - **Usage:** an attempt at a reset credit whose outcome is unclear is known only while the app is open; only Codex says that another login took an
   account's place.
-- **Reservations:** a Codex build whose question ran out of time holds no memory; what a sub-agent sends to the background after a message took over
-  its reply is followed by nobody; a message between chats that nobody read is lost without a word where its sender's reply has ended too; an agent
-  whose own call hangs hears that its work may have stalled only once that call ends; the history keeps every merge train and every wait for a slot,
-  and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
+- **Reservations:** what a script starts inside WSL is not seen, and to Windows all of WSL has the priority of a program of the user's; a measurement
+  can begin beside a build that gets no processor on a full computer; a Codex build whose question ran out of time holds no memory; what a sub-agent
+  sends to the background after a message took over its reply is followed by nobody; a message between chats that nobody read is lost without a word
+  where its sender's reply has ended too; an agent whose own call hangs hears that its work may have stalled only once that call ends; the history
+  keeps every merge train and every wait for a slot, and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
 - **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys sorted
   in the app and as they came in the page.
 - **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own; what the pointer lit in a page stays lit beneath a

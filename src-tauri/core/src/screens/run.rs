@@ -41,6 +41,9 @@ pub struct Script<'a> {
 pub struct Joined<'a> {
     pub env: Vec<(String, String)>,
     pub started: &'a (dyn Fn(&tokio::process::Child, Option<&crate::wsl::Launch>) + Send + Sync),
+    /// How long a program of it has waited for a place among the heavy work here
+    /// (`reservations::Broker::stood`), which is no part of its time.
+    pub stood: &'a (dyn Fn() -> Duration + Send + Sync),
 }
 
 /// How a command ended.
@@ -344,7 +347,8 @@ async fn native(
             if let Some(joined) = joined {
                 (joined.started)(&child, None);
             }
-            let mut collected = collect(&mut child, limit, chunks, stop).await;
+            let stood = || joined.map_or(Duration::ZERO, |joined| (joined.stood)());
+            let mut collected = collect(&mut child, limit, &stood, chunks, stop).await;
             if collected.timed_out || collected.stopped || !collected.drained {
                 // Whatever it left running goes with it.
                 crate::runner::kill_tree(&mut child).await;
@@ -412,10 +416,11 @@ async fn pump(pipe: impl AsyncRead + Unpin, stream: Stream, chunks: Chunks) {
 }
 
 /// Follows both streams while the command runs, until it ends and they close, its time, when it
-/// has one, is up, or it is stopped.
+/// has one, is up beside what it `stood` still, or it is stopped.
 async fn collect(
     child: &mut tokio::process::Child,
     limit: Option<Duration>,
+    stood: &(dyn Fn() -> Duration + Send + Sync),
     chunks: Chunks,
     stop: &CancellationToken,
 ) -> Collected {
@@ -434,10 +439,17 @@ async fn collect(
     let mut timed_out = false;
     let mut stopped = false;
     {
+        let began = tokio::time::Instant::now();
         let deadline = async {
-            match limit {
-                Some(limit) => tokio::time::sleep(limit).await,
-                None => std::future::pending().await,
+            let Some(limit) = limit else {
+                return std::future::pending().await;
+            };
+            loop {
+                let left = (limit + stood()).saturating_sub(began.elapsed());
+                if left.is_zero() {
+                    return;
+                }
+                tokio::time::sleep(left).await;
             }
         };
         tokio::pin!(deadline);
@@ -591,7 +603,9 @@ mod distribution {
             crate::runner::kill_tree(&mut child).await;
             return Err(format!("Could not send the command to {distribution}."));
         }
-        let mut collected = collect(&mut child, limit, chunks, stop).await;
+        // Nothing of it is held there.
+        let stood = || Duration::ZERO;
+        let mut collected = collect(&mut child, limit, &stood, chunks, stop).await;
         if collected.timed_out || collected.stopped || !collected.drained {
             launch.cancel().await;
             crate::runner::kill_tree(&mut child).await;
@@ -910,6 +924,41 @@ pub(super) mod tests {
         assert_eq!(ended.exit_code, None);
         assert!(stdout.contains("started") && !stdout.contains("never"));
         assert!(ended.duration_ms < 15_000, "{}", ended.duration_ms);
+    }
+
+    /// A program of it waited for its turn among the heavy work here: its time goes on once that has.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn what_a_command_stood_still_is_no_part_of_its_time() {
+        let root = tempfile::tempdir().unwrap();
+        let script = Script {
+            name: "probe",
+            shell: Shell::Powershell,
+            text: "Start-Sleep -Seconds 6\nWrite-Output 'done'",
+            timeout: Some(2),
+        };
+        for (stood, timed_out) in [(0, true), (60, false)] {
+            let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let stood = move || Duration::from_secs(stood);
+            let joined = Joined {
+                env: vec![],
+                started: &|_, _| {},
+                stood: &stood,
+            };
+            let (site, stop) = (site(root.path()), CancellationToken::new());
+            let joined = Some(&joined);
+            let ended = execute(
+                root.path(),
+                "test",
+                &site,
+                &script,
+                vec![],
+                sender,
+                &stop,
+                joined,
+            );
+            assert_eq!(ended.await.unwrap().timed_out, timed_out);
+        }
     }
 
     #[cfg(windows)]

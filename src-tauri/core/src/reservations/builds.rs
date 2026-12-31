@@ -41,6 +41,8 @@ pub enum Weight {
     Light,
     /// A game, an editor or a test run of an engine: one program of several gigabytes.
     Run,
+    /// What tests, checks or bundles a project (`ceiling::names::says`): it asks for a place alone.
+    Heavy,
 }
 impl Weight {
     pub fn name(self) -> &'static str {
@@ -48,6 +50,7 @@ impl Weight {
             Weight::Build => "build",
             Weight::Light => "light",
             Weight::Run => "run",
+            Weight::Heavy => "heavy",
         }
     }
     /// What the agent's command is called in what it is told.
@@ -56,11 +59,12 @@ impl Weight {
             Weight::Build => "build",
             Weight::Light => "build of a few files",
             Weight::Run => "game or test run",
+            Weight::Heavy => "heavy command",
         }
     }
     fn rank(self) -> u8 {
         match self {
-            Weight::Light => 0,
+            Weight::Light | Weight::Heavy => 0,
             Weight::Run => 1,
             Weight::Build => 2,
         }
@@ -145,6 +149,7 @@ pub fn grant(weight: Weight, available: Option<u64>, need: u64) -> u64 {
         Weight::Build => left(GRANT_MOST),
         Weight::Light => left(LIGHT_GRANT),
         Weight::Run => need,
+        Weight::Heavy => 0,
     }
 }
 
@@ -202,6 +207,12 @@ const RUNNERS: &[&str] = &[
     "start",
 ];
 const SCRIPTS: &[&str] = &[".ps1", ".bat", ".cmd", ".sh"];
+/// Whether the program `name` builds what it is given, always or with one of its subcommands.
+pub(super) fn builder(name: &str) -> bool {
+    name == "cmake"
+        || BUILDERS.contains(&name)
+        || SUBCOMMANDS.iter().any(|(program, _)| *program == name)
+}
 
 /// Scripts that run a game, an editor or tests of an engine, by their name: bluevox's runners.
 const RUN_SCRIPTS: &[&str] = &["run-game", "run-net", "run-tests", "run-editor"];
@@ -233,13 +244,21 @@ fn few_files(word: &str) -> bool {
 
 /// What a part of a command line runs once its shells and runners are taken off: its words from
 /// the program or script on, or a command line of its own that a shell runs.
-enum Core<'a> {
+pub(super) enum Core<'a> {
     Words(Vec<&'a String>),
     /// `pwsh -Command "..."` and `bash -c "..."` run a command line of their own.
     Line(&'a str),
 }
 
-fn core(words: &[String]) -> Option<Core<'_>> {
+pub(super) fn core(words: &[String]) -> Option<Core<'_>> {
+    core_of(words, true)
+}
+/// The same, and nothing for what goes into WSL unless `in_wsl`.
+pub(super) fn core_of(words: &[String], in_wsl: bool) -> Option<Core<'_>> {
+    let leaves = |words: &[String]| !in_wsl && light::goes_into_wsl(words);
+    if leaves(words) {
+        return None;
+    }
     let mut words = light::bare(words);
     // `& "Tools/Build.ps1"`, `pwsh -File Tools/Build.ps1`, `cmd /c build.bat`, `sudo make`.
     while let Some((first, rest)) = words.split_first() {
@@ -253,6 +272,9 @@ fn core(words: &[String]) -> Option<Core<'_>> {
             break;
         }
         let options = rest.iter().take_while(|w| option(w)).count();
+        if leaves(&rest[options..]) {
+            return None;
+        }
         words = light::bare(&rest[options..]);
         if let [line] = words {
             if line.contains(char::is_whitespace) {
@@ -263,11 +285,24 @@ fn core(words: &[String]) -> Option<Core<'_>> {
     (!words.is_empty()).then(|| Core::Words(words.iter().collect()))
 }
 
-fn part_weight(words: &[String]) -> Option<Weight> {
+pub(super) fn part_weight(words: &[String]) -> Option<Weight> {
     match core(words)? {
         Core::Line(line) => weight(line),
         Core::Words(words) => core_weight(&words),
     }
+}
+
+/// What a part builds or runs, by the name of its program and what that does, and nothing else it was
+/// given: `cargo test`, `unrealeditor-cmd`. None for a part that weighs nothing.
+pub(super) fn part_name(words: &[String]) -> Option<String> {
+    let Core::Words(words) = core(words)? else {
+        return None;
+    };
+    let kind = match core_weight(&words)? {
+        Weight::Run => None,
+        _ => driver_kind(&words),
+    };
+    Some(kind.unwrap_or_else(|| stem(&light::program_name(words[0])).into()))
 }
 
 /// Flags of a run that change what it takes, which its signature keeps (`signature`): every other
@@ -523,14 +558,16 @@ fn driver_kind(words: &[&String]) -> Option<String> {
 
 /// Whether `command` draws on the GPU while it runs (requested 2026-11-27): a game, an editor or a
 /// run of an engine not given `-NullRHI` (bluevox's `Run-Tests` runs its editor under it), or
-/// browser tests (Playwright, and `npm run verify`, which runs them). A measurement of GPU work
-/// alone (`pc_reserve` with `scope: "gpu"`) holds only these of other chats' work.
+/// browser tests (Playwright, Cypress, Vitest in a browser, and `npm run verify`, which runs them). A
+/// measurement of GPU work alone (`pc_reserve` with `scope: "gpu"`) holds only these of other chats' work.
 pub fn renders(command: &str) -> bool {
     let lower = command.to_ascii_lowercase();
     let run = weight(command) == Some(Weight::Run)
         && !lower.contains("-nullrhi")
         && signature(command).is_none_or(|kind| !kind.starts_with("run-tests"));
     run || lower.contains("playwright")
+        || lower.contains("cypress")
+        || (lower.contains("vitest") && lower.contains("--browser"))
         || lower.contains("test:e2e")
         || lower.contains("npm run verify")
 }
@@ -678,7 +715,7 @@ pub fn lasts(command: &str) -> Option<bool> {
 }
 
 /// `lasts`, of the words of one command once its shells and runners are taken off (`core`).
-fn words_last(words: &[&String]) -> Option<bool> {
+pub(super) fn words_last(words: &[&String]) -> Option<bool> {
     let first = words.first()?;
     let program = light::program_name(first);
     let rest: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
@@ -867,8 +904,9 @@ const DRIVERS: &[&str] = &[
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compiling {
     pub owner: Owner,
-    /// What drives it, such as UnrealBuildTool.exe or cargo.exe.
+    /// What drives it, such as UnrealBuildTool.exe or cargo.exe, and its process.
     pub name: String,
+    pub process: (u32, u64),
     pub compilers: usize,
 }
 
@@ -914,6 +952,7 @@ pub fn compiling(reading: &Reading, owners: &Owners) -> Vec<Compiling> {
                 Compiling {
                     owner: owners.of(root.pid),
                     name: root.name.clone(),
+                    process: (root.pid, root.began),
                     compilers: 1,
                 },
             )),

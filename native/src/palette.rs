@@ -177,7 +177,9 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
 ];
 
 /// Single settings, by the page they are on.
-pub const SINGLE: [(&str, &str); 19] = [
+pub const SINGLE: [(&str, &str); 21] = [
+    ("Builds and tests at once", "computer"),
+    ("Memory kept free for you", "computer"),
     ("Compact idle chats", "agents"),
     ("Compact Claude chats at", "agents"),
     ("Instructions for every chat", "agents"),

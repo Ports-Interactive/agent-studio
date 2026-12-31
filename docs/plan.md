@@ -62,6 +62,11 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
   phone every column but the first shows its run without the work it recorded.
 - **Worktrees:** fetching before a start; submodules, which Git leaves empty in a new one; a command before a chat starts. 1.x and the phone have
   neither a new branch to start on nor a way to move a chat that has begun into one.
+- **Which command of a chat works,** as a measurement waits for it. A reading tells of a whole chat. So where one runs two long jobs at once, others may
+  wait with long work for half an hour in vain. And a long job may be let in that the measurement then waits for: beside a poll of half an hour whose
+  chat started `vitest --watch` before the measurement asked, or beside a script that waits while a second one works and pauses for a moment. The app
+  knows since 31 December for which command a program runs (`ceiling::names::given`), so each could be read by itself, but not inside WSL nor for what
+  Claude Code runs in PowerShell.
 - **1.x and the phone:** a run that failed goes on from its failed step in 2.0 alone.
 - Nothing tells an agent that its own account nears its limit. It learns so only from `chat_accounts`.
 
@@ -200,6 +205,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - The desktop asks for the icon of any site a reply links to, also at an address of the own network, without a press (`site_icons.rs`). The relay
   refuses such addresses.
 - While Claude plans, a command that writes runs without a question: only its own tools for editing are refused.
+- A tool of another server that an agent reaches through Agent Studio's own `call_mcp_tool` is no work that a measurement waits for: that call has no
+  id, and its server runs outside the chat's programs (`screens/tools.rs`).
 - A command that gets no processor on a full computer counts as idle (`machine::IDLE_CORE`), so a measurement may open beside it. An app that was made
   to stand still during one stays so while its chat is asked to hand over (`Reservation::frozen`).
 - Opening a chat (1.7 to 2.6% of its frames) and resizing (2 to 3.2%, a third over Connections) are later than 1 in 100. Each start works for some
@@ -350,8 +357,10 @@ They hold until the owner says otherwise. Ask before you take one for their wish
 - **After a limit:** a minute past the reset, and twice as long each time it comes to nothing, to 32 minutes.
 - **Time and costs:** what comes first where several things hold a reply up at once: its user, a compaction, the model, hooks, calls and sub-agents,
   background work. Hours against normal are read with 100 points of normal use beside each.
-- **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, a build is held without a word
-  for two minutes (20 seconds in Codex), and a forgotten server is told of after 20 seconds.
+- **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, only games and editors wait once
+  what it waits for has run for half an hour, and longer in each round for what was let in meanwhile, which lets a measurement begin later (four
+  minutes on average, two and a half hours at worst), a build is held without a word for two minutes (20 seconds in Codex), and a forgotten server is
+  told of after 20 seconds.
 - **Workflows:** an orchestrator at its limit goes on with another account of its agent, also where the user chose its account, and may read and write
   to every chat. In 2.0 deleting a run takes its chats along unless one turns that off. A workflow's chat in a narrow panel has its row of tools go on
   in a second line.

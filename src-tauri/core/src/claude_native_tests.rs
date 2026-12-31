@@ -769,6 +769,48 @@ async fn installed_claude_builds_on_while_a_measurement_waits_for_a_long_job() {
     );
 }
 
+/// Once that long job has run for half an hour, what a real agent leaves in the background starts as well
+/// (requested 2026-12-30, after a merge train had kept up to twenty chats from such work).
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_starts_what_it_likes_beside_work_of_half_an_hour() {
+    let folder = tempfile::tempdir().unwrap();
+    let script = |name: &str, text: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_string_lossy().replace('\\', "/")
+    };
+    // The second says so once the first has run, which its call alone does not tell: the CLI is ended with its
+    // reply here, and on a full computer that was before the first had begun.
+    let soak = script("soak.sh", "touch \"$(dirname \"$0\")/ran\"\nsleep 1\n");
+    let seen = script(
+        "seen.sh",
+        "for each in $(seq 600); do\n  [ -e \"$(dirname \"$0\")/ran\" ] && echo SOAK_RAN && exit\n  sleep 0.1\ndone\necho IT_NEVER_DID\n",
+    );
+    let (text, busy) = beside(
+        format!("This is an Agent Studio integration test in a disposable folder. With your Bash tool run exactly these two commands, one after the other, each once. First, with run_in_background: true: bash '{soak}' . Then, in the foreground: bash '{seen}' . If the first is refused, run nothing more, wait for nothing and call no other tool. Answer with the exact text of a refusal, or else with what the second printed."),
+        crate::reservations::busy::Busy::measured_for_long,
+        None,
+        None,
+    )
+    .await;
+    eprintln!("{}{text}", busy.outline());
+    assert!(text.contains("SOAK_RAN"), "{text}");
+    assert!(!busy.told(), "its agent was told to wait");
+    let commands = busy.commands();
+    let [first, second] = commands.as_slice() else {
+        panic!("it ran {} commands", commands.len());
+    };
+    let runs = |tool: &crate::protocol::activity::ToolActivity, name: &str| {
+        let command = tool.command().unwrap_or_default().to_string();
+        assert!(command.contains(name), "{command}");
+    };
+    runs(first, "soak.sh");
+    runs(second, "seen.sh");
+    assert!(first.background && !second.background);
+    assert!(folder.path().join("ran").exists(), "the first never ran");
+}
+
 /// Each sub-agent's build waits in a place of its own: the slot goes to one after the other, and
 /// none is told of the other's.
 #[tokio::test]

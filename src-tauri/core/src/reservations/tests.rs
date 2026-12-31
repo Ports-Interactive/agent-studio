@@ -31,6 +31,13 @@ fn lulling(background: Vec<BackgroundWork>, history: Option<PathBuf>) -> Arc<Bro
 
 /// A wait for the computer that does not tell what it waits for.
 pub(super) fn quiet(_: Option<&'static str>) {}
+/// The random days to play: as many as `AGENT_STUDIO_DAYS` says, or those from one to another, as
+/// `2345-2345`. None where it says nothing.
+pub(super) fn random_days() -> Option<std::ops::RangeInclusive<u64>> {
+    let days = std::env::var("AGENT_STUDIO_DAYS").ok()?;
+    let (first, last) = days.split_once('-').unwrap_or(("1", &days));
+    Some(first.parse().unwrap()..=last.parse().unwrap())
+}
 
 /// A Claude command `id` that runs `command`, then the same call once it ended.
 pub(crate) fn command(id: &str, command: &str) -> (ToolActivity, ToolActivity) {
@@ -440,8 +447,13 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         asked_at: 0,
         first: Some(t0),
         holding: Some(at(3)),
-        older: HashSet::new(),
-        alone: HashMap::new(),
+        lets: Lets::default(),
+        rounds: HashMap::new(),
+        round: 1,
+        age: None,
+        seen: HashMap::new(),
+        ended: HashMap::new(),
+        looked: HashMap::new(),
         had_opened: true,
         opened: Some(at(6)),
         opened_at: None,
@@ -1047,7 +1059,7 @@ pub(super) fn little_memory() -> Option<machine::Reading> {
     Some(reading(Instant::now(), 0, 32, 6 << 30, vec![]))
 }
 /// Thirty-two cores with room.
-fn roomy() -> Option<machine::Reading> {
+pub(super) fn roomy() -> Option<machine::Reading> {
     Some(reading(Instant::now(), 0, 32, 40 << 30, vec![]))
 }
 
@@ -2553,8 +2565,10 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
     ] {
         let reason = asked(heavy, "claude:2", awaited).unwrap();
         assert!(
-            reason.contains("what may take other chats more than five minutes waits until it ends, this among it")
-                && reason.contains("commands, builds and tests that usually end sooner still run for now"),
+            reason.contains(
+                "what may take other chats more than five minutes waits for now, this among it"
+            ) && reason
+                .contains("commands, builds and tests that usually end sooner still run for now"),
             "{reason}"
         );
     }
@@ -2563,7 +2577,7 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
         .is_some());
     let status = broker.status("art", None);
     assert!(
-        status.contains("What may take other chats more than five minutes waits until it ends: call pc_wait before running that."),
+        status.contains("What may take other chats more than five minutes waits for now: call pc_wait before running that."),
         "{status}"
     );
     // One that runs as the older work ends keeps the window closed until it ends, and no other
@@ -2574,7 +2588,7 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
     assert_eq!(broker.snapshot().reservations[0].phase, "draining");
     let reason = asked("node other.mjs", "claude:4", true).unwrap();
     assert!(
-        reason.contains("other chats' commands and MCP tool calls wait until it ends")
+        reason.contains("other chats' commands and MCP tool calls wait for now")
             && reason.contains("light commands such as git status, ls and rg still run"),
         "{reason}"
     );
@@ -4821,7 +4835,7 @@ async fn a_chat_holding_its_landing_turn_runs_git_s_landing_steps_while_another_
 async fn a_workflow_s_command_waits_for_a_measurement_and_keeps_its_window_closed_while_it_runs() {
     let broker = broker_with(vec![], None);
     let tests = broker.ticket("workflow:run-1:job-1");
-    assert_eq!(tests.admit("npm test"), Ok(()));
+    assert_eq!(tests.admit("npm test", ""), Ok(()));
     // A measurement waits for it as for a chat's command, and names it.
     broker.run_started("run-bench", "bench");
     let text = broker.reserve("run-bench", "bench", "Frame timing", None);
@@ -4852,10 +4866,12 @@ async fn a_workflow_s_command_waits_for_a_measurement_and_keeps_its_window_close
     drop(tests);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
     let build = broker.ticket("workflow:run-1:job-2");
-    assert_eq!(build.admit("cargo build"), Err("computer"));
+    assert_eq!(build.admit("cargo build", ""), Err("computer"));
     // A light one runs.
     assert_eq!(
-        broker.ticket("workflow:run-1:job-3").admit("git status"),
+        broker
+            .ticket("workflow:run-1:job-3")
+            .admit("git status", ""),
         Ok(())
     );
     let told = Arc::new(Mutex::new(vec![]));
@@ -4896,7 +4912,7 @@ async fn a_workflow_s_command_waits_for_a_measurement_and_keeps_its_window_close
         "the wait returns once the measurement ends"
     );
     assert_eq!(*told.lock().unwrap(), ["computer"]);
-    assert_eq!(build.admit("cargo build"), Ok(()));
+    assert_eq!(build.admit("cargo build", ""), Ok(()));
     assert!(broker.lock().runs.contains_key("workflow:run-1:job-2"));
     drop(build);
     assert!(!broker.lock().runs.contains_key("workflow:run-1:job-2"));
@@ -4911,7 +4927,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     broker.tool("run-ui", &build);
     // One build at a time on eight cores: the workflow's waits for a slot.
     let ticket = broker.ticket("workflow:run-2:job-1");
-    assert_eq!(ticket.admit("cargo build"), Err("build"));
+    assert_eq!(ticket.admit("cargo build", ""), Err("build"));
     assert_eq!(
         broker.snapshot().slots[0].conversation_id,
         "workflow:run-2:job-1"
@@ -4938,7 +4954,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     assert!(waited.unwrap().starts_with("A build slot is free"));
     assert_eq!(*told.lock().unwrap(), ["build"]);
     // It takes its slot and holds the memory it was granted, named by its command.
-    assert_eq!(ticket.admit("cargo build"), Ok(()));
+    assert_eq!(ticket.admit("cargo build", ""), Ok(()));
     let grants = broker.snapshot().grants;
     assert_eq!(grants[0].conversation_id, "workflow:run-2:job-1");
     assert_eq!(grants[0].weight, "build");
@@ -4963,7 +4979,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     let (art, _) = command("art", "dotnet build");
     broker.tool("run-art", &art);
     let stopped = broker.ticket("workflow:run-2:job-2");
-    assert_eq!(stopped.admit("cargo build"), Err("build"));
+    assert_eq!(stopped.admit("cargo build", ""), Err("build"));
     let stop = CancellationToken::new();
     stop.cancel();
     assert!(stopped.wait(&stop, &|_| {}).await.is_err());

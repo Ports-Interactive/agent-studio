@@ -6,7 +6,7 @@
 use super::tests::{birth, filetime, limited, line_of, program};
 use super::*;
 use crate::protocol::activity::ToolActivity;
-use crate::reservations::tests::{asks, command};
+use crate::reservations::tests::{asks, command, random_days};
 
 const GB: u64 = 1 << 30;
 const KEEP: u64 = 8 * GB;
@@ -608,12 +608,10 @@ impl Day {
     }
 }
 
-/// So many days as `AGENT_STUDIO_DAYS` says, or those from one to another, as `2345-2345`.
+/// As many as asked for (`random_days`).
 #[test]
 fn random_days_keep_what_is_promised() {
-    let days = std::env::var("AGENT_STUDIO_DAYS").unwrap_or("150".into());
-    let (first, last) = days.split_once('-').unwrap_or(("1", &days));
-    for seed in first.parse().unwrap()..=last.parse().unwrap() {
+    for seed in random_days().unwrap_or(1..=150) {
         let mut day = Day::new(seed);
         for _ in 0..120 {
             day.step();

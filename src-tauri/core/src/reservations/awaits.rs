@@ -31,7 +31,7 @@ impl TurnedAway {
     /// build turned back stays what its agent waits for while a command that builds nothing runs, and a
     /// long one while one that soon ends does.
     fn like(&self, other: &TurnedAway) -> bool {
-        let as_heavy = self.load == other.load || other.load == Load::Heavy;
+        let as_heavy = other.load.as_heavy_as(self.load);
         self.weight == other.weight && as_heavy && (other.renders || !self.renders)
     }
 }
@@ -96,7 +96,7 @@ fn refused_of(state: &State, asker: Asker) -> Vec<TurnedAway> {
 fn refused(state: &State, asker: Asker) -> Vec<TurnedAway> {
     let in_line = |one: &TurnedAway| {
         places(state, asker).any(|wait| {
-            let as_heavy = wait.load == one.load || wait.load == Load::Heavy;
+            let as_heavy = wait.load.as_heavy_as(one.load);
             one.weight == Some(wait.weight) && as_heavy
         })
     };
@@ -110,10 +110,10 @@ fn holds(state: &State, asker: Asker, one: &TurnedAway) -> bool {
     first.is_some_and(|r| r.holds(asker.chat, one.renders, one.load))
 }
 /// Whether a measurement holds whatever `asker` may want to run: one of GPU work alone lets most of it,
-/// and turns the rest back.
+/// and turns the rest back, and so does one while older work keeps its window closed.
 fn holds_all(state: &State, asker: Asker) -> bool {
     let first = state.queue.first();
-    first.is_some_and(|r| r.holds(asker.chat, false, Load::Heavy))
+    first.is_some_and(|r| r.holds(asker.chat, false, Load::SOON))
 }
 fn holds_place(state: &State, wait: &SlotWait) -> bool {
     let first = state.queue.first();
@@ -373,7 +373,7 @@ impl Broker {
         // It hears of these once.
         no_longer(state, asker.who(), |one| {
             let slot = |(weight, load): &(builds::Weight, Load)| {
-                one.weight == Some(*weight) && (one.load == *load || *load == Load::Heavy)
+                one.weight == Some(*weight) && load.as_heavy_as(one.load)
             };
             free.contains(one) || told.iter().any(slot)
         });
@@ -531,7 +531,9 @@ impl Broker {
                 rest: "This chat no longer waits for a build slot or a turn.".into(),
             };
         }
-        // Nothing of its was turned back: it waits for whatever it may want to run.
+        // Nothing of its was turned back: it waits for whatever it may want to run, but only while nothing
+        // may. Agents call pc_wait with the edit before their build, out of habit: in five days of December 34
+        // such waits lasted seven hours, for a third of which what they ran next might have started.
         if holds_all(state, asker) {
             return Look::Waits {
                 what: "held",
@@ -581,12 +583,14 @@ impl Broker {
             (Some(first), _) if first.conversation == asker.chat => {
                 "This chat holds the computer: run your command or tool call now.".into()
             }
-            // Older work goes on, so what ends soon may start again.
+            // Other work keeps its window closed, beside which some may start.
             (Some(first), _) if first.holding.is_some() => {
-                format!(
-                    "Your command may run now, though the computer is still reserved: run it. {} until the measurement ends.",
-                    capitalized(waiting_work(first.scope, true))
-                )
+                let waits = waiting_work(first.scope, first.lets);
+                let ends = held_until(first, first.lets, "the measurement");
+                match refused_of(state, asker).is_empty() {
+                    true => format!("Nothing of yours waits: run your command or tool call, and call pc_wait again if it is refused. The computer is still reserved, and {waits} {ends}."),
+                    false => format!("Your command may run now, though the computer is still reserved: run it. {} {ends}.", capitalized(waits)),
+                }
             }
             (_, Some(after)) => {
                 format!("The computer is free again after {after}: run your command or tool call now.")
@@ -1315,7 +1319,7 @@ mod tests {
     async fn a_wait_ends_for_all_the_gate_turned_back_until_the_like_of_it_ran() {
         let broker = in_line_and_refused("art".into());
         let build = TurnedAway {
-            load: Load::Heavy,
+            load: Load::UNKNOWN,
             weight: Some(builds::Weight::Build),
             renders: false,
         };
@@ -1342,7 +1346,7 @@ mod tests {
         assert_eq!(refused(&broker), [build]);
         // The build outlives work of another kind, and a build that soon ends.
         broker.went_ahead("art".into(), Load::Heavy, Some(builds::Weight::Run), true);
-        broker.went_ahead("art".into(), Load::Soon, build.weight, false);
+        broker.went_ahead("art".into(), Load::SOON, build.weight, false);
         assert_eq!(refused(&broker), [build]);
         assert_eq!(
             answer(waits(&broker, "art".into()).0).await,
@@ -1352,14 +1356,46 @@ mod tests {
         // One that weighs nothing is kept while a measurement holds it still, as one of GPU work alone
         // holds a tool call and no build.
         broker.reserve_scoped("run-bench", "bench", "GPU passes", None, Scope::Gpu);
-        broker.turned_away("art".into(), Load::Heavy, None, true);
-        broker.turned_away("art".into(), Load::Heavy, None, false);
+        broker.turned_away("art".into(), Load::UNKNOWN, None, true);
+        broker.turned_away("art".into(), Load::UNKNOWN, None, false);
         broker.went_ahead("art".into(), Load::Heavy, build.weight, false);
         assert_eq!(refused(&broker), [tool]);
         broker.went_ahead("art".into(), Load::Heavy, None, false);
         assert_eq!(refused(&broker), [tool]);
         broker.went_ahead("art".into(), Load::Heavy, None, true);
         assert_eq!(refused(&broker), []);
+    }
+
+    /// Agents called pc_wait with the edit before their build, out of habit, and waited for all of another
+    /// chat's measurement, though nothing of theirs had been turned back and that build might have started.
+    #[tokio::test]
+    async fn an_agent_nothing_was_turned_back_from_waits_only_while_nothing_may_start() {
+        let broker = broker_with(vec![], None);
+        broker.run_started("run-ui", "ui");
+        let (suite, passed) = command("suite", "npm run verify");
+        broker.tool("run-ui", &suite);
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Frame timing", None);
+        broker.run_started("run-art", "art");
+        let (waiting, _) = waits(&broker, "art".into());
+        let heard = tokio::time::timeout(Duration::from_secs(5), answer(waiting)).await;
+        let heard = heard.expect("older work runs, and what ends soon may start beside it");
+        assert!(heard.starts_with("Nothing of yours waits"), "{heard}");
+        // As the last of what was let in ends, and while the other chat measures, nothing may start.
+        let (late, ended) = command("late", "node patch.mjs");
+        broker.tool("run-art", &late);
+        broker.tool("run-ui", &passed);
+        broker.run_started("run-api", "api");
+        let (waiting, _) = waits(&broker, "api".into());
+        a_moment().await;
+        assert!(!waiting.is_finished());
+        broker.tool("run-art", &ended);
+        assert_eq!(broker.snapshot().reservations[0].phase, "open");
+        a_moment().await;
+        assert!(!waiting.is_finished());
+        broker.release("bench").unwrap();
+        let heard = answer(waiting).await;
+        assert!(heard.starts_with("The computer is free again"), "{heard}");
     }
 
     /// Git's landing step was refused before its chat held the turn, which lets it run: its next wait
@@ -1511,7 +1547,7 @@ mod tests {
         // Nothing of another's was turned back: it may try.
         broker.run_started("run-new", "new");
         let free = answer(waits(&broker, "new".into()).0).await;
-        assert!(free.starts_with("Your command may run now"), "{free}");
+        assert!(free.starts_with("Nothing of yours waits"), "{free}");
         // What it did turn back waits.
         let play = broker.gate_call("new", "unreal-mcp", "play", Some("claude:9"), "pc_wait");
         assert!(play.is_some());
@@ -1560,14 +1596,14 @@ mod tests {
         assert!(asks(&broker, "art".into(), "cargo test", "claude:1").is_some());
         {
             let mut state = broker.lock();
-            state.slots[0].load = Load::Soon;
+            state.slots[0].load = Load::SOON;
             state.slots[0].granted = Some(Instant::now());
         }
         let build = Some(builds::Weight::Build);
-        broker.turned_away("art".into(), Load::Heavy, build, false);
+        broker.turned_away("art".into(), Load::UNKNOWN, build, false);
         let refused = |broker: &Broker| refused(&broker.lock(), "art".into()).len();
         assert_eq!(refused(&broker), 1);
-        broker.lock().slots[0].load = Load::Heavy;
+        broker.lock().slots[0].load = Load::UNKNOWN;
         assert_eq!(refused(&broker), 0);
     }
 

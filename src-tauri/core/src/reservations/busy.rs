@@ -59,6 +59,22 @@ impl Busy {
         Self::beside(run, chat, "node fuzz.mjs", true)
     }
 
+    /// The same, where that job has run for more than half an hour by now.
+    pub fn measured_for_long(run: &str, chat: &str) -> Self {
+        let busy = Self::measured(run, chat);
+        busy.has_run(Duration::from_secs(35 * 60));
+        busy
+    }
+
+    /// The other chat's work began that much earlier.
+    pub fn has_run(&self, ran: Duration) {
+        let mut state = self.broker.lock();
+        for call in state.runs.get_mut("run-bench").unwrap().calls.values_mut() {
+            let begun = call.begun.checked_sub(ran);
+            call.begun = begun.expect("a computer on for that long");
+        }
+    }
+
     fn beside(run: &str, chat: &str, other: &str, measured: bool) -> Self {
         let (most, own) = (Arc::new(AtomicUsize::new(0)), chat.to_string());
         let ran = most.clone();

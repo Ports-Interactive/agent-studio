@@ -27,8 +27,10 @@ Chats run side by side, and only a measurement takes the computer for itself. do
 **When the window opens.**
 
 - At the first moment no other chat runs heavy work. Idle work does not count: a chat's work under a quarter of a core for ten seconds. A reading that failed or is old tells nothing.
-- For three minutes, unless Settings says otherwise, it waits for such a lull and holds nobody. Only then do the others start no more than what usually ends within five minutes, by how long its kind took before, and once the older work has ended nothing but light commands.
-- Nothing begun later ever counts as older work, and nothing at all once the window opened. Older work counts only while it works by itself, told by readings made while its chat ran nothing newer, or windows would never open.
+- For three minutes, unless Settings says otherwise, it waits for such a lull and holds nobody. Only then do the others start no more than what usually ends within five minutes, by how long its kind took before. Once the older work has ended nothing but light commands, and short work while something let in usually takes five minutes more.
+- Once what keeps a window closed has run for half an hour, it holds nobody but games and editors: sixteen chats, and then twenty, lost thirteen hours to one merge train. What its agent hears says that this may take long.
+- What was let in lets others start in its turn, each round of it only after twice as long as the one before (`lets_after`), or a chain of jobs keeps a window closed for good, those too whose kind usually ends soon.
+- Older work counts only while it works, or windows would never open, and not at all once the window opened. A reading tells of a whole chat, so each command keeps a record (`Seen`): an idle chat tells that all of them rest, a busy one that the one begun last works and the others may (`says`). Never rank them by what they did before: a pause, a server or a poll made the wrong one the worker for hours.
 - A window never opens beside what the gate has let start, which counts from the gate's answer on.
 - A light command only reads. Whoever adds to `light.rs` puts a month's real commands through the rule: no build or run may turn light. `light::statements` and `builds` see through the same constructs: what one learns, the other learns.
 - A call that has not begun is no work: a `pc_wait` and a build in one message once held every slot for two hours.
@@ -43,10 +45,10 @@ Chats run side by side, and only a measurement takes the computer for itself. do
 **Who waits for what.**
 
 - Each agent has its own place, slot and grant, a sub-agent too, and they go as it ends. A sub-agent never hears of or gives back its chat's turn.
-- A wait ends with whichever comes first of what its agent waits for, and the rest keeps its place. The answer names what still waits.
+- A wait ends with whichever comes first of what its agent waits for, and the rest keeps its place. The answer names what still waits. With nothing turned back it lasts only while nothing may start: agents call `pc_wait` out of habit.
 - Ask `Reservation::holds` with the work's `Load` who a measurement holds, never the first in line alone: a place it holds must not stand before the measuring chat's own build.
 - `scope: "gpu"` is for the GPU's own clock alone. Frame times need the whole computer, since the processor feeds the GPU.
 
 **Whose a program is.** Each chat's CLI runs in a Windows job of its own that lets nothing leave and limits nothing but its priority, below the user's own programs (`Jobs::measures` and `Jobs::in_front` are the two exceptions), or a chat's browser tests read as the user's programs. Git Bash's programs leave a job that lets them: put them back as they begin, and tell who started whom from what was told then, never from the parents that still run.
 
-**What agents read** says what waits at that moment, and never how to get a longer command through. After a change to these texts or to a rule, replay real reservations with what the held agents ran next, and count the measuring chat's waiting too.
+**What agents read** says what waits at that moment, and never how to get a longer command through. After a change to these texts or to a rule, replay real reservations with what the held agents ran next, and count the measuring chat's waiting too. Then play some random days, which find in a minute what no single case shows: `AGENT_STUDIO_DAYS=2000 cargo test --lib whatever_chats_run`.

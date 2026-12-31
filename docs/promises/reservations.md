@@ -32,11 +32,15 @@ part](#on-a-mac-and-on-linux) says what a Mac and Linux lack.
 - **It holds the others as late as it can.** At first everybody works on, and it begins at the first moment at which nothing heavy runs. Only when
   none came for three minutes are the others held. Settings changes that time, from at once to 30 minutes.
 - **2.0: then short work goes on for as long as something long keeps the measurement waiting:** what usually ends within five minutes, by how long its
-  kind took before. Nothing new starts once that long work has ended. In **1.x** nothing new but reading starts from the moment the others are held.
+  kind took before. **Once that long work has run for half an hour, nobody waits but with a game or an editor.** Nothing new starts once it has ended,
+  but short work while something begun meanwhile still has long to go. That holds others back for half an hour in its turn, then for an hour, and so on,
+  so that the measurement comes to its turn as well. How long a server has run, or what rests most of the time, counts for nothing here. In **1.x**
+  nothing new but reading starts from the moment the others are held.
 - **What only waits holds nobody up.** A watcher between two looks or a server nobody asks anything does not keep a measurement from beginning.
-- **2.0: a server that somebody forgot does not hold the others up unnoticed.** After 20 seconds the chat it belongs to hears that a measurement waits
-  for nothing else, and a minute later the chat that measures does. In both windows the chat that measures hears every ten minutes, while it holds
-  others, what it still waits for, and goes on waiting or gives up.
+- **2.0: a server that somebody forgot does not hold the others up unnoticed.** After 20 seconds the chat it belongs to hears that it keeps a
+  measurement from beginning, and a minute later the chat that measures does. In both windows the chat that measures hears every ten minutes, while it
+  holds others, what it still waits for, and goes on waiting or gives up. In **2.0** it also hears, from the start and in line as well, when that may
+  take long.
 - **First come, first served.** A chat that asks again keeps its place.
 - **It ends when the chat gives it back or its reply ends.** A message of yours that takes over a reply which only waits for its background work ends
   that reply, and the measurement's hold with it.

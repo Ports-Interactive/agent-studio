@@ -116,6 +116,8 @@ pub struct Running {
     pub cars: Vec<Car>,
     pub started: Instant,
     pub started_at: u64,
+    /// How long those of its repository usually take at most (`soon::train_load`).
+    pub takes: Duration,
     pub dir: PathBuf,
 }
 

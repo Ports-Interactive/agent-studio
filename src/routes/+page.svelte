@@ -668,6 +668,7 @@
     type StoredImage,
   } from '$lib/images';
   import {
+    choiceTime,
     composerMessage,
     enqueueMessage,
     holdQueued,
@@ -4504,10 +4505,10 @@
         });
         if (!result.ok) throw new Error('The workflow could not be saved.');
         workflows.own(conversation.id);
-        conversation.settings = {
+        choose(conversation, {
           ...conversation.settings,
           instructions: instructions(assistantInstructions(workflowId)),
-        };
+        });
         workflowChatOpen[workflowId] = true;
         await workflows.refresh();
         await sendWorkflowMessage(conversation.id, STATIC_FROM_CHAT);
@@ -4538,7 +4539,7 @@
         });
         workflows.own(conversation.id);
         workflowChatOpen[runId] = true;
-        conversation.settings = { ...settings, instructions: instructions(ORCHESTRATOR_INSTRUCTIONS) };
+        choose(conversation, { ...settings, instructions: instructions(ORCHESTRATOR_INSTRUCTIONS) });
         await sendWorkflowMessage(conversation.id, DYNAMIC_FROM_CHAT);
       }
     } catch (error) {
@@ -4877,7 +4878,7 @@
     switchAccount(id, connectionId) {
       const conversation = workspace.conversations.find((c) => c.id === id);
       if (!conversation) return;
-      conversation.settings = { ...conversation.settings, connectionId };
+      choose(conversation, { ...conversation.settings, connectionId });
       void persistChat(id);
     },
     readiness: workflowReadiness,
@@ -5010,7 +5011,7 @@
       const now = new Date().toISOString();
       if (conversation.archived) conversation.archived = false;
       endRewind(conversation);
-      conversation.settings = settings;
+      choose(conversation, settings);
       const senders = [{ chatId: from.id, name: from.title }];
       addUserMessage(conversation, { text, images: [], senders }, now);
       beginWorkflowReply(conversation, now);
@@ -7409,6 +7410,15 @@
       ? `${persistentName} reasoning for the next reply.`
       : `This model has no ${persistentName} reasoning.`;
   }
+  /**
+   * Gives a chat other settings for its next message, and says when (src/lib/queue.ts): after those of
+   * each message that waits in it, which another device may have chosen by a clock that is ahead.
+   */
+  function choose(conversation: Conversation, settings: ChatSettings) {
+    const waiting = queued[conversation.id] ?? [];
+    conversation.settings = settings;
+    conversation.chosenAt = choiceTime([conversation, ...waiting].map((of) => of.chosenAt));
+  }
   // `picked` names what the user chose in the Agent, Model or Reasoning picker, which new chats
   // then start with. Nothing else is remembered (requested 2026-12-20: "The app shouldn't update
   // the last selected option (model and reasoning) just because I went to a chat with a different
@@ -7459,7 +7469,7 @@
     // An account chosen for a new chat stays, whatever the accounts' usage.
     if (picked === 'agent' && !active) followBalance(false);
     if (active) {
-      active.settings = settings;
+      choose(active, settings);
       active.updatedAt = new Date().toISOString();
       saveSoon(active.id);
     } else {
@@ -8247,9 +8257,14 @@
       return;
     }
     const location = selectedLocation ? structuredClone($state.snapshot(selectedLocation)) : undefined;
-    for (const choice of choices)
-      if (!readyToSend({ settings: choice.settings, location } as Conversation)) {
-        attachmentError = `${runLabel(choice.settings).label} cannot run on this computer now.`;
+    // One chosen before another computer was is not of this one, also without a folder.
+    const here = location && locationConnections(workspace.fleet, location).map((c) => c.id);
+    for (const { settings } of choices)
+      if (
+        (here && !here.includes(settings.connectionId ?? '')) ||
+        !readyToSend({ settings, location } as Conversation)
+      ) {
+        attachmentError = `${runLabel(settings).label} cannot run on this computer now.`;
         return;
       }
     const id = crypto.randomUUID();
@@ -9706,13 +9721,16 @@
     marks.meta();
   }
   /**
-   * Queues the composer's message behind the open chat's running reply. Its images go to the image
-   * stores first, the relay's too when another computer runs the chat, and the draft stays as it
-   * was when they cannot.
+   * Queues the composer's message behind the open chat's running reply, with the settings its writer
+   * saw as they sent it. Its images go to the image stores first, the relay's too when another
+   * computer runs the chat, and the draft stays as it was when they cannot.
    */
   async function queueMessage(
     id: string,
-    message: Pick<QueuedMessage, 'text' | 'skills' | 'mentions'> & { images: DraftImage[] },
+    message: Pick<QueuedMessage, 'text' | 'skills' | 'mentions' | 'chosenAt'> & {
+      images: DraftImage[];
+      settings: ChatSettings;
+    },
   ) {
     const conversation = workspace.conversations.find((c) => c.id === id);
     if (!conversation || !installation) return;
@@ -9739,16 +9757,13 @@
       // A draft edited while its images were kept is queued when it is sent again.
       if (prompt.trim() !== message.text || attachedImages !== message.images) return;
     }
-    const connectionId = selectedSettings.connectionId;
     changeQueue(
       (list) =>
         enqueueMessage(list, {
+          ...message,
           conversationId: id,
-          text: message.text,
           images,
-          skills: message.skills,
-          mentions: message.mentions,
-          mentionConnectionId: connectionId,
+          mentionConnectionId: message.settings.connectionId,
           from,
         }).queue,
     );
@@ -9817,7 +9832,11 @@
       if (takingOver[id] || stopping[id]) continue;
       const conversation = workspace.conversations.find((c) => c.id === id);
       if (!conversation) continue;
-      const mine = items.filter((item) => !takingBack[item.id] && windowSends(conversation, item));
+      // This window sends with its own copy of the chat, and holds what was chosen for another account
+      // than that has, whatever settings a message carries for the app.
+      const mine = items
+        .filter((item) => !takingBack[item.id] && windowSends(conversation, item))
+        .map(({ settings: _, chosenAt: _at, ...item }): QueuedMessage => item);
       const step = queueStep(conversation, mine, conversationRunning(conversation));
       if (step.kind === 'hold' || (step.kind === 'send' && canSendQueued(conversation)))
         steps.push({ conversation, step });
@@ -10029,6 +10048,8 @@
     if (!retry && !compactRequest && compareDraft) return void sendComparison();
     if (preparingCommand) return;
     const session = workspaceSession;
+    // Another account may be chosen as the message is prepared, which is not the one its mentions are of.
+    const seen = { settings: $state.snapshot(selectedSettings), chosenAt: active?.chosenAt };
     let command: Awaited<ReturnType<ComposerCommands['submission']>>;
     if (!retry && !compactRequest) {
       const draft = prompt,
@@ -10075,12 +10096,12 @@
       // The reply is still running: the message waits for it in the chat's queue, which every
       // device shows and the computer running the chat sends from once the reply completes.
       if (!canQueue) return;
-      return void queueMessage(activeId, { text, images, skills, mentions });
+      return void queueMessage(activeId, { ...seen, text, images, skills, mentions });
     }
     // This computer's app sends what the chat queued before this as it ends a reply, so a message
     // written in that moment goes behind it.
     if (!retry && !compact && active && appSendsNext(active))
-      return void queueMessage(active.id, { text, images, skills, mentions });
+      return void queueMessage(active.id, { ...seen, text, images, skills, mentions });
     if (!canSend || (!retry && !text && !images.length)) return;
     // The images go to the image store before the message names them: this computer's on the
     // desktop, the relay's in a browser. A failure keeps them where they were.
@@ -10593,6 +10614,7 @@
     const responseSettings = structuredClone(
       $state.snapshot(resume?.settings ?? conversation.settings),
     );
+    const { chosenAt } = conversation;
     // An orchestrator's turns end, for its workflow to wake it with what happened.
     if (mission && !resume) delete responseSettings.persistent;
     const runId = resume?.runId ?? crypto.randomUUID();
@@ -10701,6 +10723,8 @@
               skills,
               mentions,
               mentionConnectionId: responseSettings.connectionId,
+              settings: responseSettings,
+              chosenAt,
               from,
             }).queue,
         );
@@ -11097,7 +11121,7 @@
     }
     endRewind(conversation);
     settingsRevision++;
-    conversation.settings = { ...conversation.settings, planMode: false };
+    choose(conversation, { ...conversation.settings, planMode: false });
     conversation.updatedAt = now;
     addUserMessage(conversation, { text: implementPlanText, images: [] }, now);
     void startReply(conversation, { now, modelName: sentModelName(conversation.settings) });

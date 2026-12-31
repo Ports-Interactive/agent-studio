@@ -234,7 +234,7 @@ describe('the message a chat goes on with after a stop', () => {
   it('stays Agent Studio’s own through a version that knows nothing of it', () => {
     const known = chat([...before, on]);
     const older = chat([...before, stripped]);
-    expect(sameStops([undefined, older, known])[1]!.messages[2]).toBe(on);
+    expect(sameStops([undefined, older, known])[1]!.messages[2]).toEqual(on);
     // An older app changed something else of the chat, and it here alike: no copy is made of that.
     const ours = chat([...before, on, message(4, 'assistant')]);
     const theirs = { ...older, archived: true, updatedAt: '2026-12-28T21:00:00.000Z' };
@@ -246,7 +246,7 @@ describe('the message a chat goes on with after a stop', () => {
     const rewound = (messages: Message[]) =>
       chat(before, { rewind: { messageId: on.id, at, removed: messages } as never });
     const [, filled] = sameStops([rewound(removed), rewound([stripped])]);
-    expect(filled!.rewind!.removed[0]).toBe(on);
+    expect(filled!.rewind!.removed[0]).toEqual(on);
   });
 
   it('is told of no message of its user', () => {

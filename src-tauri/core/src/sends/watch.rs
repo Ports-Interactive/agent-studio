@@ -170,9 +170,9 @@ impl Watch {
         }
         self.wake();
     }
-    pub fn changed(&self, chats: &[String], settings: bool) {
+    pub fn changed(&self, chats: &[String], now: bool) {
         self.lock().changed.extend(chats.iter().cloned());
-        if settings {
+        if now {
             self.wake();
         }
     }
@@ -609,7 +609,9 @@ pub(super) async fn step(app: &App, chat: &str, read: &Map<String, Value>) {
         // The chat no longer goes on from it.
         reply.remove(cut_off::MARK);
         let reply = Value::Object(reply);
-        if let Next::Hold(ids) = queue::step(Some(&reply), standing.connection(), &mine, false) {
+        let (settings, chosen_at) = (&standing.settings, &*standing.chosen_at);
+        let next = queue::step(Some(&reply), settings, chosen_at, &mine, false);
+        if let Next::Hold(ids) = next {
             mine.retain(|message| !text(message, "id").is_some_and(|id| ids.contains(id)));
             hold(app, ids).await;
         }
@@ -628,14 +630,17 @@ pub(super) async fn step(app: &App, chat: &str, read: &Map<String, Value>) {
     }
     match queue::step(
         Some(&standing.last).filter(|last| !last.is_null()),
-        standing.connection(),
+        &standing.settings,
+        &standing.chosen_at,
         &mine,
         standing.running,
     ) {
         Next::Wait => {}
         Next::Hold(ids) => hold(app, ids).await,
         Next::Send(message) => {
-            send_queued(app, chat, &standing, &fleet, &message).await;
+            // The chat as the message goes with it, whose settings may have come before the chat's.
+            let goes = standing.with(&message);
+            send_queued(app, chat, &goes, &fleet, &message).await;
             return;
         }
     }
@@ -698,6 +703,16 @@ fn letter(app: &App, chat: &str, message: Option<Value>, at: String) -> Letter {
     }
 }
 
+/// The letter a queued message becomes, with the settings its writer saw.
+fn waited(app: &App, chat: &str, queued: &Value) -> Letter {
+    let at = now_iso();
+    Letter {
+        settings: get(queued, "settings").cloned(),
+        chosen_at: Some(queue::choice(queued).to_owned()),
+        ..letter(app, chat, Some(letter::queued_message(queued, &at)), at)
+    }
+}
+
 /// Whether a chat still ends in the message it was decided by, and no stop cut that off, from which its
 /// user alone has it go on.
 fn ends_in(standing: &Standing, last: &Value) -> bool {
@@ -707,7 +722,7 @@ fn ends_in(standing: &Standing, last: &Value) -> bool {
 }
 
 /// Sends a chat's next queued message, once the account it goes to can take it.
-async fn send_queued(
+pub(super) async fn send_queued(
     app: &App,
     chat: &str,
     standing: &Standing,
@@ -720,13 +735,18 @@ async fn send_queued(
     let Some(id) = text(queued, "id").map(str::to_owned) else {
         return false;
     };
-    let at = now_iso();
-    let letter = letter(app, chat, Some(letter::queued_message(queued, &at)), at);
+    let letter = waited(app, chat, queued);
     let (last, waits) = (standing.last.clone(), id.clone());
+    // Another account may be chosen as this one is asked whether it can take it, and what the message
+    // mentions was looked at for this one.
+    let (message, account) = (queued.clone(), standing.connection().map(str::to_owned));
     let own = Own {
         queued: Some(id),
         still: Box::new(move |standing, index| {
-            ends_in(standing, &last) && !standing.running && queue::waits(index, &waits)
+            ends_in(standing, &last)
+                && !standing.running
+                && queue::waits(index, &waits)
+                && standing.with(&message).connection() == account.as_deref()
         }),
     };
     deliver(app, chat, letter, Ok(own)).await.is_ok()
@@ -773,9 +793,10 @@ async fn take_over(
     let Some((now, body)) = saved(app, chat).await else {
         return;
     };
+    let goes = now.with(message);
     if text(&now.last, "runId") != Some(run.as_str())
-        || !queue::hands_over(&now.last, &now.settings)
-        || !queue::mentions_fit(message, now.connection())
+        || !queue::hands_over(&now.last, &goes.settings)
+        || !queue::mentions_fit(message, goes.connection())
         || standing.connection() != now.connection()
     {
         return;
@@ -783,8 +804,7 @@ async fn take_over(
     let (Some(reply), Some(id)) = (text(&now.last, "id"), text(message, "id")) else {
         return;
     };
-    let at = now_iso();
-    let mut letter = letter(app, chat, Some(letter::queued_message(message, &at)), at);
+    let mut letter = waited(app, chat, message);
     letter.takes_over = Some((
         reply.to_owned(),
         Target {

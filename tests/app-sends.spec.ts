@@ -163,6 +163,32 @@ test('the app sends what waits in a chat’s queue, and the window follows it', 
   expect(await called(page, 'send_message')).toHaveLength(1);
 });
 
+test('a queued message carries the model chosen for it, whatever the app has of its chat', async ({
+  page,
+}) => {
+  const workspace = await desktop(page);
+  await page.goto('/');
+  const chat = workspace.conversations[1];
+  await openChat(page, chat);
+  await send(page, 'Run the tests');
+  await expect(page.getByRole('button', { name: 'Stop response' })).toBeVisible();
+  await send(page, 'Then document it');
+  await page.getByRole('combobox', { name: 'Model', exact: true }).click();
+  await page.getByRole('option', { name: 'CLI default' }).click();
+  await send(page, 'And ship it');
+  const saved = () =>
+    page.evaluate((id) => {
+      const { chats, index } = (window as any).store;
+      const { settings, chosenAt } = chats.get(id);
+      const waiting = (index.queuedMessages ?? []).map((m: any) => [m.settings.model, m.chosenAt]);
+      return { chat: [settings.model, chosenAt], waiting };
+    }, chat.id);
+  await expect.poll(async () => (await saved()).chat[0]).toBe('');
+  const now = await saved();
+  expect(now.chat[1]).toMatch(/^20/);
+  expect(now.waiting).toEqual([['opus', undefined], now.chat]);
+});
+
 test('the next reply may begin before the window hears that the last one ended', async ({
   page,
 }) => {

@@ -13,6 +13,10 @@ export type { QueuedMessage } from './domain';
  * device wrote it. When that reply stops or fails, the messages waiting for it are held: they no
  * longer go by themselves, and the device that queued each one takes it back into its composer
  * once the chat is open there.
+ *
+ * A message carries its chat's settings as its writer saw them, and when those were chosen: the chat
+ * itself travels apart from the queue and can come later, and the message then ran with the account
+ * or model from before. It goes with whichever were chosen later, its own or its chat's.
  */
 
 /** A message on its way back to a composer, its images' bytes in memory, as a rewind returns it. */
@@ -51,6 +55,9 @@ export function enqueueMessage(
     skills?: SkillReference[];
     mentions?: Mention[];
     mentionConnectionId?: string;
+    /** Its chat's, as its writer sees them. */
+    settings?: ChatSettings;
+    chosenAt?: string;
     from: string;
   },
   now = new Date(),
@@ -81,6 +88,8 @@ export function enqueueMessage(
     ...(mentions && message.mentionConnectionId
       ? { mentionConnectionId: message.mentionConnectionId }
       : {}),
+    ...(message.settings ? { settings: { ...message.settings } } : {}),
+    ...(message.chosenAt ? { chosenAt: message.chosenAt } : {}),
     from: message.from,
     at,
   });
@@ -113,6 +122,35 @@ export const holdQueued = (
   );
 };
 
+/**
+ * A queue as an app sent it whose messages have the settings they are `known` to carry: one that does
+ * not know of those leaves them out, and they never change.
+ */
+export function withSettings(queue?: QueuedMessage[], known: readonly QueuedMessage[] = []) {
+  const carried = new Map(known.map((m) => [m.id, m]));
+  return queue?.map((message) => {
+    const own = message.settings ? undefined : carried.get(message.id);
+    return own?.settings
+      ? { ...message, settings: own.settings, ...(own.chosenAt ? { chosenAt: own.chosenAt } : {}) }
+      : message;
+  });
+}
+
+/** When a choice of a chat's settings is made now: after all it is `known` to follow. */
+export const choiceTime = (known: readonly (string | undefined)[], now = new Date()) =>
+  new Date(
+    Math.max(now.getTime(), ...known.map((at) => (at ? Date.parse(at) + 1 : 0))),
+  ).toISOString();
+
+/** The settings a queued message goes with: those its writer saw, or its chat's if chosen later. */
+export const goesWith = (
+  message: Pick<QueuedMessage, 'settings' | 'chosenAt'>,
+  conversation: Pick<Conversation, 'settings' | 'chosenAt'>,
+) =>
+  message.settings && (message.chosenAt ?? '') >= (conversation.chosenAt ?? '')
+    ? (message.settings as ChatSettings)
+    : conversation.settings;
+
 /** Whether a queued message's mentions may go with the chat's account. */
 export const mentionsFit = (message: QueuedMessage, connectionId?: string) =>
   !message.mentions?.length || message.mentionConnectionId === connectionId;
@@ -134,7 +172,7 @@ export function queueStep(
   const last = conversation.messages.at(-1);
   if (last?.role !== 'assistant' || last.status !== 'complete')
     return { kind: 'hold', ids: open.map((m) => m.id) };
-  const misfit = open.filter((m) => !mentionsFit(m, conversation.settings.connectionId));
+  const misfit = open.filter((m) => !mentionsFit(m, goesWith(m, conversation).connectionId));
   if (misfit.length) return { kind: 'hold', ids: misfit.map((m) => m.id) };
   return { kind: 'send', message: open[0] };
 }

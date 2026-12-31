@@ -228,6 +228,49 @@ test('Standalone runs one at a time start each after the one before it', async (
   await expect(page.locator('#conversation-panel-active .conversation-item')).toHaveCount(1);
 });
 
+test('every run is of the computer the comparison starts on, also without a folder', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  await chooseTestFolder(page);
+  // A WSL distribution stands among the computers as one of its own, with accounts of its own.
+  await page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+    const { environments, connections } = workspace.fleet;
+    const [{ id: discoveredOn, computerId }] = environments;
+    const environmentId = crypto.randomUUID();
+    const distribution = { name: 'Ubuntu', platform: 'wsl', distribution: 'Ubuntu' };
+    environments.push({ id: environmentId, computerId, discoveredOn, ...distribution });
+    const own = connections.filter((c: any) => c.environmentId === discoveredOn);
+    for (const connection of own)
+      connections.push({ ...connection, id: crypto.randomUUID(), environmentId });
+    localStorage.setItem('test-workspace', JSON.stringify(workspace));
+  });
+  await page.reload();
+  const picks = async (name: string, option: string | RegExp) => {
+    await page.getByRole('combobox', { name, exact: true }).click();
+    await page.getByRole('option', { name: option }).click();
+  };
+  const computer = page.getByRole('combobox', { name: 'Computer', exact: true });
+  const here = (await computer.textContent())!.trim();
+  await picks('Folder', 'Standalone');
+  await compare(page).click();
+  await runsPicker(page)
+    .getByRole('button', { name: /One run more/ })
+    .click();
+  await picks('Computer', /Ubuntu/);
+  await composer(page).fill('Model a lantern');
+  await send(page).click();
+  // Their account is the other computer's, whose chats these would not be.
+  await expect(page.getByText(/cannot run on this computer now\./)).toBeVisible();
+  expect(await heldRuns(page)).toEqual([]);
+  await expect(composer(page)).toHaveValue('Model a lantern');
+  await picks('Computer', here);
+  await send(page).click();
+  await expect.poll(() => heldRuns(page).then((runs) => runs.length)).toBe(2);
+});
+
 test('Enter on One at a time starts nothing @webkit', async ({ page }) => {
   await mockDesktop(page, 'capabilities');
   await page.goto('/');

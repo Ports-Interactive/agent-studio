@@ -334,10 +334,9 @@ fn orchestrate(chat: &SharedString, cx: &mut App) -> Made {
 fn add_instructions(chat: &SharedString, more: &str, cx: &mut App) {
     let workspace = cx.model().workspace.clone();
     workspace.update(cx, |workspace, cx| {
-        workspace.change_chat(
+        workspace.choose(
             chat,
-            |raw| {
-                let settings = raw.entry("settings").or_insert_with(|| json!({}));
+            |settings| {
                 let own = settings["instructions"].as_str().unwrap_or_default();
                 let all: Vec<&str> = [own.trim(), more]
                     .into_iter()

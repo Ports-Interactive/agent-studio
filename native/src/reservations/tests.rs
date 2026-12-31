@@ -307,6 +307,18 @@ fn the_page_tells_who_holds_the_computer_and_what_waits(cx: &mut TestAppContext)
     assert_eq!(opened.place(), Place::Chat("bench".into()));
 }
 
+#[test]
+fn the_page_says_what_memory_is_free_for_more_builds() {
+    let says = |available: Value| {
+        let mut state = busy();
+        state["builds"]["available"] = available;
+        super::page::free_for_builds(&serde_json::from_value(state).unwrap())
+    };
+    assert_eq!(says(json!(6 * GB)).unwrap(), "6.0 GB free for more builds");
+    assert_eq!(says(json!(0)).unwrap(), "No memory free for more builds");
+    assert_eq!(says(Value::Null), None);
+}
+
 #[gpui_kit::test]
 fn each_measurement_it_kept_opens_and_tells_why_it_waited(cx: &mut TestAppContext) {
     let mut opened = page(json!({}), history(), cx);

@@ -95,6 +95,9 @@ const TICK: Duration = Duration::from_secs(2);
 /// How long a window or a turn a sub-agent asked for goes unheard before its chat's own agent hears
 /// of it: that sub-agent may be gone, of which Codex says nothing.
 const UNHEARD: Duration = Duration::from_secs(60);
+/// How long work goes on, or waits for its place, before the windows show it, so that what ends at once never
+/// flickers. What waited longer shows as it starts, where its wait stood.
+pub const SHOWN_AFTER: Duration = Duration::from_secs(2);
 /// How long a build slot a chat was given waits for its build to start.
 const GRANT: Duration = Duration::from_secs(120);
 /// How long other chats' work in progress must stay idle (`machine::IDLE_CORE`) before a window
@@ -351,6 +354,9 @@ pub struct RunningView {
     /// Among the builds: `HeavyView::running` has it as well, by its program or its command.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub in_heavy: bool,
+    /// It waited for its place before it began.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waited: bool,
 }
 impl From<ceiling::Works> for RunningView {
     fn from(works: ceiling::Works) -> Self {
@@ -359,6 +365,7 @@ impl From<ceiling::Works> for RunningView {
             label: works.label,
             since: Some(works.since),
             in_heavy: false,
+            waited: works.waited,
         }
     }
 }
@@ -618,6 +625,8 @@ struct State {
     /// The memory each build or run was granted as it started, held until it ends, so that what
     /// starts beside it leaves it room (`builds::grant`, requested 2026-11-26), oldest first.
     grants: Vec<Grant>,
+    /// How many calls of a chat's own agent the gate holds (`Broker::holds_call`), where any.
+    calls_held: HashMap<String, usize>,
     /// What replies left running in the background as they ended, which the window shows until
     /// their chats' CLIs no longer list it (`works`).
     left: Vec<Left>,
@@ -900,6 +909,24 @@ impl SlotWait {
     fn is_for(&self, asker: Asker, weight: builds::Weight) -> bool {
         self.of(asker) && self.weight == weight
     }
+    /// What its agent hears once a slot, room or a place is kept for it, which came `after` a while and stays for
+    /// `left`.
+    fn came(&self, after: &str, left: &str) -> String {
+        match self.weight {
+            builds::Weight::Run => format!("Room for your game or test run is free{after}: run it now. The room waits {left} for it."),
+            builds::Weight::Heavy => format!("There is a place for {}{after}: run it now. The place waits {left} for it.", self.which()),
+            _ => format!("A build slot is free for you{after}: run your build now. The slot waits {left} for it."),
+        }
+    }
+    /// Its command, as its agent tells it from others it waits with: what is kept for one the others can't take.
+    fn which(&self) -> String {
+        let heavy = ceiling::weighs(&self.command).map(|part| format!("`{part}`"));
+        format!("your command ({})", heavy.unwrap_or(self.label.clone()))
+    }
+    /// Memory is kept for it, as `Grant::sized`.
+    fn keeps_memory(&self) -> bool {
+        self.granted.is_some() && self.weight != builds::Weight::Heavy
+    }
     /// What its work is taken to use once it starts on the slot kept for it.
     fn takes(&self) -> Usual {
         Usual::granted(self.weight, self.bytes, self.usual)
@@ -939,8 +966,10 @@ struct Grant {
     used: Use,
     at: Instant,
     at_ms: u64,
-    /// How long its work waited for its slot, or for room, before it started.
+    /// How long its work waited for its slot, or for room, before it started, and how long it stood in line
+    /// until its agent came for that.
     waited: Duration,
+    stood: Duration,
     /// The call that asked for it, which may be reported as running only later.
     asked: Option<String>,
     /// The call that took it, once it reported running.
@@ -976,6 +1005,7 @@ struct Granting {
     bytes: u64,
     usual: Usual,
     waited: Duration,
+    stood: Duration,
     signature: Option<String>,
     pace: Option<String>,
     base: Option<u64>,
@@ -1011,6 +1041,10 @@ impl Grant {
     /// How long its work waited before it started, for the window: a second or more.
     fn waited_ms(&self) -> Option<u64> {
         (self.waited >= Duration::from_secs(1)).then(|| ms(self.waited))
+    }
+    /// It was granted memory: what asked for a place alone holds none.
+    fn sized(&self) -> bool {
+        self.weight != builds::Weight::Heavy
     }
 }
 /// A build running on the computer now.
@@ -1715,17 +1749,31 @@ impl Broker {
         }
     }
 
-    /// The gate holds a call of `asker` for `reason`, or no longer: the chat's reply counts the time
-    /// its own agent waits so. A sub-agent's is that sub-agent's time.
-    pub fn on_hold(&self, asker: Asker, reason: Option<&'static str>) {
+    /// The gate `holds` one more call of `asker`, or one less. A sub-agent's is that sub-agent's time.
+    fn holds_call(&self, asker: Asker, holds: bool) {
         if asker.agent.is_some() {
             return;
         }
+        {
+            let mut state = self.lock();
+            let calls = state.calls_held.entry(asker.chat.into()).or_default();
+            match holds {
+                true => *calls += 1,
+                false => *calls -= 1,
+            }
+            if *calls == 0 {
+                state.calls_held.remove(asker.chat);
+            }
+        }
+        self.holds_reply(asker.chat);
+    }
+    /// `chat`'s own agent waits for `reason`, or for nothing any more: its reply counts the time it does.
+    fn on_hold(&self, chat: &str, reason: Option<&'static str>) {
         let heard: Vec<tools::Held> = self
             .lock()
             .readers
             .values()
-            .filter(|r| r.conversation == asker.chat)
+            .filter(|r| r.conversation == chat)
             .filter_map(|r| r.held.clone())
             .collect();
         for held in heard {
@@ -1821,10 +1869,6 @@ impl Broker {
     /// waits reads a message as soon as it wakes, and the window is to hear that it was sent before
     /// it hears that it was read.
     fn publish(&self, snapshot: Snapshot) {
-        let first = snapshot.reservations.first();
-        let measures = first.filter(|first| first.phase == "open");
-        let measures = measures.map(|first| first.conversation_id.as_str());
-        self.jobs.measures(measures);
         self.tell(&snapshot);
         self.version.send_modify(|version| *version += 1);
     }
@@ -1838,6 +1882,10 @@ impl Broker {
         let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
         if snapshot.revision > *told {
             *told = snapshot.revision;
+            let first = snapshot.reservations.first();
+            let measures = first.filter(|first| first.phase == "open");
+            let measures = measures.map(|first| first.conversation_id.as_str());
+            self.jobs.measures(measures);
             let heavy = snapshot.heavy.iter().flat_map(|heavy| &heavy.running);
             *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = heavy.cloned().collect();
             (self.emit)(snapshot);
@@ -2578,17 +2626,7 @@ impl Broker {
             let Some(at) = wait.granted else { continue };
             wait.told = true;
             let left = duration(GRANT.saturating_sub(at.elapsed()));
-            news.push(match wait.weight {
-                builds::Weight::Run => format!(
-                    "Room for your game or test run is free: run it now. The room waits {left} for it."
-                ),
-                builds::Weight::Heavy => format!(
-                    "There is a place for your command: run it now. The place waits {left} for it."
-                ),
-                _ => format!(
-                    "A build slot is free for you: run your build now. The slot waits {left} for it."
-                ),
-            });
+            news.push(wait.came("", &left));
         }
         if own && !listens {
             news.extend(ceiling::held_news(state, conversation));
@@ -4094,7 +4132,7 @@ impl Broker {
         let renders = !light && builds::renders(&own);
         let weight = (!light).then(|| builds::weight(&own)).flatten();
         // What a project's own script does its name alone tells where nothing tells of its programs.
-        let in_wsl = own.to_ascii_lowercase().contains("wsl");
+        let in_wsl = builds::into_wsl(&own);
         let blind = || in_wsl || self.unseen(conversation);
         let heavy = || ceiling::says(&own, false) || (ceiling::says(&own, true) && blind());
         let heavy = !light && weight.is_none() && heavy();
@@ -4286,7 +4324,7 @@ impl Broker {
             let build = weight == builds::Weight::Build;
             let running = running_builds(&state, reading.as_ref().zip(owners.as_ref()), call);
             let mut room = Self::finds(&state, reading.as_ref(), owners.as_ref(), running.len());
-            let others = |w: &&SlotWait| w.granted.is_some() && Some(w.id) != own_place;
+            let others = |w: &&SlotWait| w.keeps_memory() && Some(w.id) != own_place;
             let kept: Vec<&SlotWait> = state.slots.iter().filter(others).collect();
             for kept in &kept {
                 room.takes(&kept.takes(), kept.weight == builds::Weight::Build);
@@ -4314,8 +4352,8 @@ impl Broker {
             let available = room.free(0);
             // Other agents' work holding memory that may soon free, which a build short of room
             // for two compilers waits a while for.
-            let others_hold =
-                state.grants.iter().any(|g| !g.of(asker)) || kept.iter().any(|w| !w.of(asker));
+            let others_hold = state.grants.iter().any(|g| g.sized() && !g.of(asker))
+                || kept.iter().any(|w| !w.of(asker));
             let since = state.last_build.map(|at| now.saturating_duration_since(at));
             // A run's kind, or a build's in its repository, whose last ones tell what it takes.
             let signature = match weight {
@@ -4336,6 +4374,8 @@ impl Broker {
                 |usual| usual.bytes,
             );
             let waited = mine.map_or(Duration::ZERO, |at| state.slots[at].waited(now));
+            let stood = mine.map(|at| now.saturating_duration_since(state.slots[at].since));
+            let stood = stood.unwrap_or_default();
             let short = usual.and_then(|usual| room.short_of(&usual));
             // Of one a slot is kept for, only what was free may be gone since.
             let fits = match &usual {
@@ -4374,6 +4414,7 @@ impl Broker {
                     bytes,
                     usual: Usual::granted(weight, bytes, usual),
                     waited,
+                    stood,
                     signature,
                     pace: work.pace.clone(),
                     base,
@@ -4692,6 +4733,7 @@ impl Broker {
             bytes,
             usual,
             waited,
+            stood,
             signature,
             pace,
             mut base,
@@ -4726,6 +4768,7 @@ impl Broker {
             at: now,
             at_ms: epoch_ms(),
             waited,
+            stood,
             asked: None,
             call: None,
             ended: false,
@@ -4737,18 +4780,20 @@ impl Broker {
             pace,
             label: None,
         });
-        self.write_grant(state, asker.chat);
+        if weight != builds::Weight::Heavy {
+            self.write_grant(state, asker.chat);
+        }
     }
 
-    /// Writes what `chat`'s newest work was granted where its build scripts read it
+    /// Writes what memory `chat`'s newest work was granted where its build scripts read it
     /// (`grant_file`), and takes that file away once the chat's work holds nothing.
     fn write_grant(&self, state: &State, chat: &str) {
         let Some(folder) = self.grants_folder() else {
             return;
         };
         let file = folder.join(format!("{}.json", file_safe(chat)));
-        let newest = state.grants.iter().rfind(|g| g.conversation == chat);
-        let Some(grant) = newest else {
+        let own = |g: &&Grant| g.conversation == chat && g.sized();
+        let Some(grant) = state.grants.iter().rfind(own) else {
             let _ = std::fs::remove_file(file);
             return;
         };
@@ -4757,9 +4802,13 @@ impl Broker {
             "weight": grant.weight.name(),
             "grantedAt": grant.at_ms,
         });
-        if std::fs::create_dir_all(&folder).is_ok() {
-            let _ = std::fs::write(file, record.to_string());
-        }
+        // Whole at any moment, since a build's script may be reading it: but for one that lets nobody replace it
+        // meanwhile.
+        let (record, whole) = (record.to_string(), file.with_extension("json.partial"));
+        let _ = std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(&whole, &record))
+            .and_then(|()| std::fs::rename(&whole, &file))
+            .or_else(|_| std::fs::write(&file, &record));
     }
 
     /// Lets go of the grants whose work ended: its call ended, or went with the reply that reported
@@ -4860,7 +4909,8 @@ impl Broker {
             .partition(|grant| over(grant));
         state.grants = kept;
         let (now, ended) = (Instant::now(), !gone.is_empty());
-        let chats: HashSet<String> = gone.iter().map(|g| g.conversation.clone()).collect();
+        let sized = gone.iter().filter(|grant| grant.sized());
+        let chats: HashSet<String> = sized.map(|g| g.conversation.clone()).collect();
         for grant in gone {
             self.keep_peak(state, grant, now);
         }
@@ -5000,7 +5050,7 @@ impl Broker {
             wait.told = false;
             wait.why = ceiling::COMPUTER;
         }
-        for kept in state.slots.iter().filter(|w| w.granted.is_some()) {
+        for kept in state.slots.iter().filter(|w| w.keeps_memory()) {
             room.takes(&kept.takes(), kept.weight == builds::Weight::Build);
         }
         // Builds take their turns; a run or a build of a few files behind one that waits starts
@@ -5062,11 +5112,8 @@ impl Broker {
                 chat: &asking.conversation,
                 agent: asking.agent.as_deref(),
             };
-            let others_hold = state.grants.iter().any(|g| !g.of(asker))
-                || state
-                    .slots
-                    .iter()
-                    .any(|w| w.granted.is_some() && !w.of(asker));
+            let others_hold = state.grants.iter().any(|g| g.sized() && !g.of(asker))
+                || state.slots.iter().any(|w| w.keeps_memory() && !w.of(asker));
             let waited = now.saturating_duration_since(state.slots[index].since);
             if build && usual.is_none() && builds::waits_for_more(bytes, others_hold, waited) {
                 state.slots[index].why = "compilers";
@@ -5080,7 +5127,9 @@ impl Broker {
             if build && usual.is_none() {
                 state.last_build = Some(now);
             }
-            room.takes(&state.slots[index].takes(), build);
+            if state.slots[index].keeps_memory() {
+                room.takes(&state.slots[index].takes(), build);
+            }
             changed = true;
         }
         changed
@@ -5616,6 +5665,7 @@ impl Broker {
                 let mut grants: Vec<GrantView> = state
                     .grants
                     .iter()
+                    .filter(|grant| grant.sized())
                     .map(|grant| GrantView {
                         conversation_id: grant.conversation.clone(),
                         weight: grant.weight.name(),
@@ -5901,7 +5951,8 @@ impl Broker {
                     }
                 }
             }
-            text.push_str(&self.heavy_text(&state));
+            let line = ceiling::in_line(&state, Instant::now());
+            text.push_str(&self.heavy_text(&state, &line));
             let unread = state
                 .messages
                 .iter()
@@ -5940,7 +5991,13 @@ impl Broker {
             text.push_str(&self.turns_text(&state, conversation));
             text.push_str(&self.trains_text(&state, conversation));
             let builds = running_builds(&state, None, None);
-            if !builds.is_empty() || !state.slots.is_empty() {
+            // What waits for a place alone is told among the heavy work.
+            let slots = line.into_iter();
+            let slots = slots.map(|(at, place)| (&state.slots[at], place));
+            let slots: Vec<(&SlotWait, usize)> = slots
+                .filter(|(wait, _)| wait.weight != builds::Weight::Heavy)
+                .collect();
+            if !builds.is_empty() || !slots.is_empty() {
                 text.push_str(
                     "\nBuilds of chats now (one starts beside others once what builds of its kind usually take is free):",
                 );
@@ -5955,7 +6012,7 @@ impl Broker {
                         build.label
                     ));
                 }
-                for (index, wait) in state.slots.iter().enumerate() {
+                for (wait, place) in slots {
                     let who = if wait.conversation == conversation {
                         "this chat".to_string()
                     } else {
@@ -5965,10 +6022,9 @@ impl Broker {
                         format!("\n- A slot is kept for {who}'s build {}", wait.label)
                     } else {
                         format!(
-                            "\n- {} waits for a slot ({} in line, for {}): {}",
+                            "\n- {} {}: {}",
                             capitalized(&who),
-                            index + 1,
-                            duration(wait.since.elapsed()),
+                            ceiling::waits_for(wait, place),
                             wait.label
                         )
                     });
@@ -6828,6 +6884,7 @@ impl Broker {
                 bytes: kept.bytes,
                 usual: kept.takes(),
                 waited: kept.waited(now),
+                stood: now.saturating_duration_since(kept.since),
                 signature: None,
                 pace: None,
                 base: None,
@@ -7753,6 +7810,7 @@ fn note_builds(state: &mut State, running: &[Running], available: Option<u64>) -
                 label: build.label.clone(),
                 since: None,
                 in_heavy: build.known,
+                waited: false,
             })
             .collect(),
         available,
@@ -8426,7 +8484,7 @@ fn available(
     // What each chat's work was granted together, what of it that work usually takes, and what its
     // processes used before the first of it began: which of its agents took what, nothing tells.
     let mut chats: HashMap<&str, (u64, u64, u64)> = HashMap::new();
-    for grant in &state.grants {
+    for grant in state.grants.iter().filter(|grant| grant.sized()) {
         let its = chats.entry(&grant.conversation).or_insert((0, 0, u64::MAX));
         its.0 += grant.usual.bytes;
         its.1 += if grant.usual.measured {

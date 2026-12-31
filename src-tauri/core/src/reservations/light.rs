@@ -540,45 +540,53 @@ pub(crate) fn statements(command: &str) -> Vec<Vec<String>> {
 }
 /// The same, without those it hands to WSL unless `in_wsl`.
 pub(super) fn statements_of(command: &str, in_wsl: bool) -> Vec<Vec<String>> {
-    let mut texts = std::collections::VecDeque::from([command.to_string()]);
     let mut named: Vec<(String, String)> = vec![];
+    let mut found = vec![];
+    for words in written(command, in_wsl) {
+        // `$build = 'Tools/Build.ps1'` runs nothing, and `& $build` runs that.
+        match words.as_slice() {
+            [name, equals, value] if name.starts_with('$') && equals == "=" => {
+                named.push((name.to_lowercase(), value.clone()));
+                continue;
+            }
+            [set] if assignment(set) => {
+                if let Some((name, value)) = set.split_once('=') {
+                    named.push((format!("${}", name.to_lowercase()), value.into()));
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if !in_wsl && goes_into_wsl(&words) {
+            continue;
+        }
+        let stands_for = |word: &String| {
+            let name = word.starts_with('$').then(|| word.to_lowercase())?;
+            let given = named.iter().rev().find(|(known, _)| *known == name)?;
+            Some(given.1.clone())
+        };
+        let words: Vec<String> = bare(&words)
+            .iter()
+            .map(|word| stands_for(word).unwrap_or_else(|| word.clone()))
+            .collect();
+        if !words.is_empty() {
+            found.push(words);
+        }
+    }
+    found
+}
+
+/// Each statement as `command` writes it, those of nested commands and of the texts its shells run among
+/// them, inside WSL only with `in_wsl`.
+pub(super) fn written(command: &str, in_wsl: bool) -> Vec<Vec<String>> {
+    let mut texts = std::collections::VecDeque::from([command.to_string()]);
     let mut found = vec![];
     while let Some(text) = texts.pop_front() {
         let (text, run) = without_texts(&text, in_wsl);
         texts.extend(run);
         let nested = Nested::of(&uncommented(&text));
         texts.extend(nested.inside);
-        for words in parts(&opened(&nested.around)) {
-            // `$build = 'Tools/Build.ps1'` runs nothing, and `& $build` runs that.
-            match words.as_slice() {
-                [name, equals, value] if name.starts_with('$') && equals == "=" => {
-                    named.push((name.to_lowercase(), value.clone()));
-                    continue;
-                }
-                [set] if assignment(set) => {
-                    if let Some((name, value)) = set.split_once('=') {
-                        named.push((format!("${}", name.to_lowercase()), value.into()));
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            if !in_wsl && goes_into_wsl(&words) {
-                continue;
-            }
-            let stands_for = |word: &String| {
-                let name = word.starts_with('$').then(|| word.to_lowercase())?;
-                let given = named.iter().rev().find(|(known, _)| *known == name)?;
-                Some(given.1.clone())
-            };
-            let words: Vec<String> = bare(&words)
-                .iter()
-                .map(|word| stands_for(word).unwrap_or_else(|| word.clone()))
-                .collect();
-            if !words.is_empty() {
-                found.push(words);
-            }
-        }
+        found.extend(parts(&opened(&nested.around)));
     }
     found
 }
@@ -699,7 +707,13 @@ fn without_texts(command: &str, in_wsl: bool) -> (String, Vec<String>) {
         .into_iter()
         .filter(|(taker, _)| {
             let taken = parts(taker).into_iter().next().unwrap_or_default();
-            if !in_wsl && goes_into_wsl(&taken) {
+            // `cat <<'EOF' | bash`: its line goes on with a shell.
+            let piped = taker
+                .split_once("''")
+                .and_then(|(_, next)| next.trim_start().strip_prefix('|'))
+                .and_then(|next| parts(next).into_iter().next())
+                .unwrap_or_default();
+            if !in_wsl && (goes_into_wsl(&taken) || goes_into_wsl(&piped)) {
                 return false;
             }
             let shell = |word: &String| SHELLS.contains(&program_name(word).as_str());
@@ -712,12 +726,7 @@ fn without_texts(command: &str, in_wsl: bool) -> (String, Vec<String>) {
                 known.iter().any(|kind| file.ends_with(kind))
                     && named.matches(file.as_str()).count() > 1
             });
-            // `cat <<'EOF' | bash`: its line goes on with a shell.
-            let piped = taker
-                .split_once("''")
-                .and_then(|(_, next)| next.trim_start().strip_prefix('|'))
-                .and_then(|next| parts(next).into_iter().next());
-            taken.iter().chain(piped.iter().flatten()).any(shell) || script
+            taken.iter().chain(&piped).any(shell) || script
         })
         .map(|(_, text)| text)
         .collect();

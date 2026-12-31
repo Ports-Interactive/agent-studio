@@ -323,3 +323,26 @@ fn a_chat_waits_for_its_turn_and_its_train() {
     let art = hold(&now, "art", &title).unwrap();
     assert!(art.detail.starts_with("1 ahead in line"), "{}", art.detail);
 }
+
+/// One a place is kept for already is ahead of nobody, as `pc_status` tells it.
+#[test]
+fn what_has_its_place_already_stands_ahead_of_nobody() {
+    let slot = |chat: &str, weight: &str, granted: bool| {
+        json!({ "conversationId": chat, "weight": weight, "label": "`make`", "since": 5,
+            "granted": granted, "why": "busy" })
+    };
+    let now = read(json!({ "slots": [
+        slot("art", "heavy", true), slot("ui", "build", false), slot("sea", "heavy", false),
+    ] }));
+    let detail = |chat: &str| hold(&now, chat, &title).unwrap().detail;
+    assert!(
+        detail("ui").starts_with("First in line"),
+        "{}",
+        detail("ui")
+    );
+    assert!(
+        detail("sea").starts_with("1 ahead in line"),
+        "{}",
+        detail("sea")
+    );
+}

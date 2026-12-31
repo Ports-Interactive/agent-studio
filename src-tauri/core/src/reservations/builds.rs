@@ -255,9 +255,23 @@ pub(super) fn core(words: &[String]) -> Option<Core<'_>> {
 }
 /// The same, and nothing for what goes into WSL unless `in_wsl`.
 pub(super) fn core_of(words: &[String], in_wsl: bool) -> Option<Core<'_>> {
+    core_or_wsl(words, in_wsl).ok()?
+}
+/// Whether something of `command` goes into WSL, by itself or through a shell: `cmd /c wsl.exe -- make`. What only
+/// names it does not: `cargo test wsl`.
+pub(super) fn into_wsl(command: &str) -> bool {
+    let goes = |words: &Vec<String>| match core_or_wsl(words, false) {
+        Err(IntoWsl) => true,
+        Ok(Some(Core::Line(line))) => into_wsl(line),
+        Ok(_) => false,
+    };
+    light::written(command, false).iter().any(goes)
+}
+struct IntoWsl;
+fn core_or_wsl(words: &[String], in_wsl: bool) -> Result<Option<Core<'_>>, IntoWsl> {
     let leaves = |words: &[String]| !in_wsl && light::goes_into_wsl(words);
     if leaves(words) {
-        return None;
+        return Err(IntoWsl);
     }
     let mut words = light::bare(words);
     // `& "Tools/Build.ps1"`, `pwsh -File Tools/Build.ps1`, `cmd /c build.bat`, `sudo make`.
@@ -266,23 +280,25 @@ pub(super) fn core_of(words: &[String], in_wsl: bool) -> Option<Core<'_>> {
         if !RUNNERS.contains(&program.as_str()) {
             break;
         }
-        // What a shell runs is its first script, else what follows its options.
-        if let Some(at) = rest.iter().position(|w| script(w)) {
-            words = &rest[at..];
-            break;
-        }
         let options = rest.iter().take_while(|w| option(w)).count();
         if leaves(&rest[options..]) {
-            return None;
+            return Err(IntoWsl);
+        }
+        // What a shell runs is its first script, else what follows its options. A line of commands is none,
+        // though it ends with one's name: `bash -lc 'cargo build && ./deploy.sh'`.
+        let file = |w: &String| script(w) && !w.contains([';', '&', '|', '\n']);
+        if let Some(at) = rest.iter().position(file) {
+            words = &rest[at..];
+            break;
         }
         words = light::bare(&rest[options..]);
         if let [line] = words {
             if line.contains(char::is_whitespace) {
-                return Some(Core::Line(line));
+                return Ok(Some(Core::Line(line)));
             }
         }
     }
-    (!words.is_empty()).then(|| Core::Words(words.iter().collect()))
+    Ok((!words.is_empty()).then(|| Core::Words(words.iter().collect())))
 }
 
 pub(super) fn part_weight(words: &[String]) -> Option<Weight> {
@@ -573,21 +589,86 @@ pub fn renders(command: &str) -> bool {
 }
 
 /// Programs that run a package's scripts and tools, by the name a command line calls them.
-const PACKAGES: &[&str] = &["bun", "bunx", "npm", "npx", "pnpm", "pnpx", "yarn"];
-/// Their words before the script or the tool, and their options whose value is a word of its own.
-const PACKAGE_RUNS: &[&str] = &["dlx", "exec", "run", "run-script", "x"];
-const PACKAGE_VALUES: &[&str] = &[
+pub(super) const PACKAGERS: &[&str] = &[
+    "bun", "bunx", "corepack", "npm", "npx", "pnpm", "pnpx", "yarn",
+];
+/// Their options whose value is a word of its own.
+const PACKAGER_VALUES: &[&str] = &[
+    "--cache",
     "--cwd",
     "--dir",
     "--filter",
+    "--globalconfig",
+    "--jobs",
+    "--loglevel",
+    "--node-options",
     "--package",
     "--prefix",
+    "--registry",
+    "--reporter",
+    "--script-shell",
+    "--store-dir",
+    "--userconfig",
     "--workspace",
+    "--workspace-concurrency",
+    "-C",
+    "-F",
     "-c",
-    "-f",
+    "-j",
     "-p",
     "-w",
 ];
+/// What a package manager runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Packaged {
+    /// A script of the project's: `npm run lint`.
+    Script,
+    /// A package's own program: `npx eslint`.
+    Tool,
+    /// Either: `yarn eslint`.
+    Any,
+}
+/// What the package manager `program` runs, and where the word that names it stands among what it is `given`.
+/// None where it is given nothing to run.
+pub(super) fn packaged<W: AsRef<str>>(program: &str, given: &[W]) -> Option<(Packaged, usize)> {
+    let mut runs = match program {
+        "bunx" | "npx" | "pnpx" => Packaged::Tool,
+        _ => Packaged::Any,
+    };
+    let mut at = 0;
+    loop {
+        let word = given.get(at)?.as_ref();
+        // npm's `-w` names a workspace and pnpm's its root, npx's `-p` a package and Yarn's side by side.
+        let alone = matches!((word, program), ("-w", "pnpm") | ("-p", "yarn"));
+        let named = PACKAGER_VALUES.contains(&word) && !alone;
+        at += match (word, runs) {
+            _ if named => 2,
+            _ if word.starts_with('-') => 1,
+            ("workspace", Packaged::Any) if program == "yarn" => 2,
+            ("workspaces" | "foreach", Packaged::Any) if program == "yarn" => 1,
+            ("dlx" | "exec" | "x", Packaged::Any) => {
+                runs = Packaged::Tool;
+                1
+            }
+            ("run" | "run-script", Packaged::Any) => {
+                runs = Packaged::Script;
+                1
+            }
+            _ => return Some((runs, at)),
+        };
+    }
+}
+/// A package's name without the version it is asked for, `vitest@3`, but with the @ of a scope.
+pub(super) fn package(word: &str) -> &str {
+    let name = word.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let mut letters = word[name..].char_indices().skip(1);
+    let version = letters.find(|(_, letter)| *letter == '@');
+    version.map_or(word, |(at, _)| &word[..name + at])
+}
+/// Whether a script of the project's by this `name` goes on until it is stopped, as `dev`, and not `build:dev`.
+pub(super) fn script_lasts(name: &str) -> bool {
+    name_lasts(name, LASTING) == Some(true)
+}
 /// What a package's script or a tool's subcommand is called that goes on until it is stopped: a
 /// server, or what works again whenever files change. By the words of its name: `start:dev`.
 const LASTING: &[&str] = &[
@@ -655,6 +736,10 @@ const ENDERS: &[&str] = &[
     "vue-tsc",
     "webpack",
 ];
+/// Those that watch by a short `-w`: Jest takes how many workers it runs with it, Prettier writes.
+pub(super) const WATCH_BY_W: &[&str] = &[
+    "ava", "mocha", "rollup", "tsc", "tsup", "vitest", "vue-tsc", "webpack",
+];
 /// Programs that serve whatever they are given.
 const SERVERS: &[&str] = &[
     "gunicorn",
@@ -717,22 +802,13 @@ pub fn lasts(command: &str) -> Option<bool> {
 /// `lasts`, of the words of one command once its shells and runners are taken off (`core`).
 pub(super) fn words_last(words: &[&String]) -> Option<bool> {
     let first = words.first()?;
-    let program = light::program_name(first);
+    let program = light::program_name(package(first));
     let rest: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
-    if PACKAGES.contains(&program.as_str()) {
+    if PACKAGERS.contains(&program.as_str()) {
         // The script or the tool it runs: `npm --prefix web run dev`, `npx vite preview`.
-        let mut at = 0;
-        while let Some(word) = rest.get(at) {
-            if PACKAGE_VALUES.contains(&word.as_str()) {
-                at += 2;
-            } else if word.starts_with('-') || PACKAGE_RUNS.contains(&word.as_str()) {
-                at += 1;
-            } else {
-                break;
-            }
-        }
+        let (_, at) = packaged(&program, &words[1..])?;
         // A package's script answers to its name, and a tool to what it does with it.
-        return name_lasts(rest.get(at)?, LASTING).or_else(|| words_last(&words[at + 1..]));
+        return name_lasts(&rest[at], LASTING).or_else(|| words_last(&words[at + 1..]));
     }
     // `gh pr checks --watch` ends as the checks do.
     if program == "gh" {
@@ -743,14 +819,10 @@ pub(super) fn words_last(words: &[&String]) -> Option<bool> {
     {
         return Some(true);
     }
-    // `-w` watches for these alone: Jest takes how many workers it runs with it, Prettier writes.
-    const WATCHING: &[&str] = &[
-        "ava", "mocha", "rollup", "tsc", "tsup", "vitest", "vue-tsc", "webpack",
-    ];
     let ends = |tool: &str| {
         ENDERS.contains(&tool).then(|| {
             rest.iter()
-                .any(|w| (w == "-w" && WATCHING.contains(&tool)) || w == "watch" || w == "serve")
+                .any(|w| (w == "-w" && WATCH_BY_W.contains(&tool)) || w == "watch" || w == "serve")
         })
     };
     if let Some(watches) = ends(&program) {
@@ -843,10 +915,7 @@ fn core_weight(words: &[&String]) -> Option<Weight> {
     } else if program == "dotnet" && rest.iter().any(|w| w.ends_with("unrealbuildtool.dll")) {
         // `dotnet ...UnrealBuildTool.dll`, as Build.bat and bluevox's script run it.
         true
-    } else if matches!(
-        program.as_str(),
-        "npm" | "npx" | "pnpm" | "yarn" | "bun" | "bunx"
-    ) {
+    } else if PACKAGERS.contains(&program.as_str()) {
         // `npm run tauri build`, `npx tauri build`, `cargo tauri build`.
         rest.windows(2)
             .any(|pair| pair[0] == "tauri" && pair[1] == "build")
@@ -1079,6 +1148,8 @@ mod tests {
             "npx tsc --noEmit --watch",
             "npx tsc -w",
             "npx webpack serve --port 8080",
+            // The @ of a scope in a path is no version's.
+            "./node_modules/@org/web/node_modules/.bin/vite",
         ] {
             assert_eq!(lasts(command), Some(true), "{command}");
         }
@@ -1207,6 +1278,16 @@ mod tests {
             (r".\Tools\Build.ps1 -Candidate -WhatIf", None),
             (r"& .\Tools\Build.ps1 -WhatIf:$true", None),
             (r".\Tools\Build.ps1 -WhatIf:$false", Some(Weight::Build)),
+            // A line that a shell is given is no script, though it ends with one's name.
+            ("bash -lc 'cargo build && ./deploy.sh'", Some(Weight::Build)),
+            (
+                r#"powershell -Command "cargo build; .\deploy.ps1""#,
+                Some(Weight::Build),
+            ),
+            (
+                r#"powershell -File "D:\My Games\Tools\Build.ps1""#,
+                Some(Weight::Build),
+            ),
             (r".\Tools\Build.ps1 -Check", Some(Weight::Light)),
             (
                 r#"& "D:\p\Tools\Build.ps1" -SingleFile "D:\p\Source\A.cpp""#,

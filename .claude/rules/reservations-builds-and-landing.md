@@ -15,7 +15,7 @@ paths:
 
 - A command whose words say it is heavy takes its place at the gate, where its own time limit does not run, and what it runs one after another stays in it. Programs count besides, as they begin: most heavy work begins in scripts agents just wrote. A new tool goes into `TOOLS` (`ceiling/names.rs`), with the subcommands that load the computer.
 - All that waits stands in one line, in one order (`ceiling::turn`). A second one, however alike, once let a free place stay empty for good.
-- Nothing heavy starts while less memory is free than stays for the user, not even alone: the owner's words.
+- Nothing heavy starts while less memory is free than stays for the user, not even alone: the owner's words. What a chat measures is bound by both limits too, and goes first.
 - What a heavy program starts is part of it. Never hold one of those: a browser waits only so long for its own processes. Nor what a CLI starts for itself, as the servers of its tools.
 - A script is known by what its last run did, and its first is never held.
 - What hears of births waits for nobody, not even for the state's lock: it holds what may have to wait and hands it on (`Broker::follows_programs`). Whatever stays held is in `frozen.json` before anything else, or a crash leaves it standing for good.

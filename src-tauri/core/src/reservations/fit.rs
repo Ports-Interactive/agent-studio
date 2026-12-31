@@ -186,10 +186,10 @@ impl Room {
         self.ram.is_some_and(|ram| ram < KEEP)
     }
 
-    /// The memory new work may start on, as the window shows it.
+    /// The memory new work may start on, as the window shows it: of the RAM what does not stay for the user.
     pub fn shown(&self) -> Option<u64> {
-        let ram = self.ram.unwrap_or(u64::MAX);
-        self.free(0).map(|free| free.min(ram))
+        let ram = self.ram.map(|ram| ram.saturating_sub(self.keep));
+        self.free(0).map(|free| free.min(ram.unwrap_or(u64::MAX)))
     }
 
     /// What a build that usually takes `usual` waits for; None when it may start.
@@ -311,7 +311,7 @@ impl Broker {
         let begun = state.grants.iter().filter(begun).count();
         let mut room = Room::new(running.max(begun), commit, ram, cores);
         room.keep = state.bounds.keep;
-        for grant in &state.grants {
+        for grant in state.grants.iter().filter(|grant| grant.sized()) {
             room.beside(&grant.usual);
         }
         room
@@ -453,6 +453,13 @@ mod tests {
         assert_eq!((keeping(8, 1), keeping(9, 1)), (None, Some(Short::Kept)));
         assert_eq!(keeping(9, 0), None);
         assert_eq!(beside(60, 14).why(Some(Short::Kept)), "kept");
+        // What new work may start on leaves the user's out of the RAM, not of what Windows can still promise.
+        let shown = |commit: u64, ram: u64| {
+            let mut room = Room::new(1, Some(commit * GB), Some(ram * GB), 32);
+            room.keep = 8 * GB;
+            room.shown().unwrap() / GB
+        };
+        assert_eq!((shown(6, 19), shown(60, 14), shown(60, 7)), (6, 6, 0));
         // Two that want twice the processor each take their turns, and a small one starts beside.
         let whole = kind(3.0, 3.0, 64);
         let mut room = free_room(60 * GB);
@@ -655,6 +662,7 @@ mod tests {
             bytes: 28 * GB,
             usual: Usual::granted(builds::Weight::Build, 28 * GB, None),
             waited: Duration::ZERO,
+            stood: Duration::ZERO,
             signature: None,
             pace: None,
             base: None,

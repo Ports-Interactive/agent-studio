@@ -349,11 +349,7 @@ impl Broker {
                 true => format!(" after {after}"),
                 false => String::new(),
             };
-            let free = match wait.weight {
-                builds::Weight::Run => format!("Room for your game or test run is free{after}: run it now. The room waits {left} for it."),
-                builds::Weight::Heavy => format!("There is a place for your command{after}: run it now. The place waits {left} for it."),
-                _ => format!("A build slot is free for you{after}: run your build now. The slot waits {left} for it."),
-            };
+            let free = wait.came(&after, &left);
             if heard {
                 again.push(free);
             } else {
@@ -644,11 +640,11 @@ impl Broker {
                 continue;
             }
             let waiting = match wait.weight {
-                builds::Weight::Run => "your game or test run still waits for room",
-                builds::Weight::Heavy => "your command still waits for a place",
-                _ => "your build still waits for a slot",
+                builds::Weight::Run => "your game or test run still waits for room".into(),
+                builds::Weight::Heavy => format!("{} still waits for a place", wait.which()),
+                _ => "your build still waits for a slot".into(),
             };
-            waits.push((waiting.into(), " before running it"));
+            waits.push((waiting, " before running it"));
         }
         for turn in state.turns.iter().filter(|t| now.turns.contains(&t.id)) {
             let waiting = format!("your turn at {} has not come yet", turn.name);

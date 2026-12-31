@@ -49,12 +49,52 @@ const PACKAGES: &[(&str, &str)] = &[
     ("@playwright/test", "playwright"),
     ("playwright-core", "playwright"),
 ];
-/// Options by which a tool or a script goes on until it is stopped, wherever they stand, the subcommands
-/// that say so, and the tools that watch by a short `-w`.
+/// Options by which a tool or a script goes on until it is stopped, wherever they stand, and the subcommands
+/// that say so.
 const STAYING: &[&str] = &["--lsp", "--mcp", "--stdio", "--watch", "--watchall"];
 const STAYS: &[&str] = &["dev", "preview", "serve", "watch"];
-const WATCH_BY_W: &[&str] = &[
-    "ava", "mocha", "rollup", "tsc", "tsup", "vitest", "vue-tsc", "webpack",
+/// Docker's options, and those of its `compose`, that take the next word with them.
+const DOCKER_TAKES_ONE: &[&str] = &[
+    "--ansi",
+    "--builder",
+    "--config",
+    "--context",
+    "--env-file",
+    "--file",
+    "--host",
+    "--log-level",
+    "--parallel",
+    "--profile",
+    "--progress",
+    "--project-directory",
+    "--project-name",
+    "-H",
+    "-c",
+    "-f",
+    "-l",
+    "-p",
+];
+
+/// The same of `docker compose run`.
+const DOCKER_RUN_TAKES_ONE: &[&str] = &[
+    "--cap-add",
+    "--cap-drop",
+    "--entrypoint",
+    "--env",
+    "--env-from-file",
+    "--label",
+    "--name",
+    "--publish",
+    "--pull",
+    "--user",
+    "--volume",
+    "--workdir",
+    "-e",
+    "-l",
+    "-p",
+    "-u",
+    "-v",
+    "-w",
 ];
 
 /// What a program is to the ceiling.
@@ -215,7 +255,7 @@ fn subcommand(given: &[String]) -> String {
 fn goes_on(named: &str, given: &[String]) -> bool {
     let stays = |word: &String| {
         let word = word.to_ascii_lowercase();
-        STAYING.contains(&word.as_str()) || (word == "-w" && WATCH_BY_W.contains(&named))
+        STAYING.contains(&word.as_str()) || (word == "-w" && builds::WATCH_BY_W.contains(&named))
     };
     STAYS.contains(&subcommand(given).as_str()) || given.iter().any(stays)
 }
@@ -232,7 +272,7 @@ fn script_name(program: &str, script: &str, given: &[String]) -> Option<String> 
         builds::words_last(&line) == Some(true)
     };
     let (runtime, file) = (program.to_string(), script.to_string());
-    if PACKAGERS.contains(&named.as_str())
+    if builds::PACKAGERS.contains(&named.as_str())
         || goes_on(&named, given)
         || serves(&[&runtime, &file])
         || serves(&[&named])
@@ -257,12 +297,6 @@ fn script_name(program: &str, script: &str, given: &[String]) -> Option<String> 
     Some(format!("{program} {path}{does}"))
 }
 
-/// Programs that run a package's program, or a script of the project's by its name.
-const PACKAGERS: &[&str] = &[
-    "bun", "bunx", "corepack", "npm", "npx", "pnpm", "pnpx", "yarn",
-];
-/// Their options that take the next word with them.
-const PACKAGERS_TAKE_ONE: &[&str] = &["--cwd", "--dir", "--filter", "--prefix", "-C", "-F", "-p"];
 /// What the name of a project's script holds where it tests, checks or builds.
 const SCRIPT_WORDS: &[&str] = &[
     "build", "check", "e2e", "lint", "spec", "test", "tsc", "verify",
@@ -288,14 +322,20 @@ pub fn says(command: &str, scripts: bool) -> bool {
     })
 }
 
+/// The first of `command` that tests, checks or bundles, as its agent wrote it.
+pub fn weighs(command: &str) -> Option<String> {
+    let heavy = |part: &Vec<String>| named(part).is_some();
+    let part = parts(command, true).into_iter().find(heavy)?;
+    Some(shortened(&part.join(" "), 160))
+}
+
 /// The programs `command` starts on this computer that weigh, by the names `what` gives them, and so nothing of
 /// what it hands to WSL. None where something in it weighs that does not say what it starts, as a project's
 /// build script does not.
 pub fn starts(command: &str) -> Option<Vec<String>> {
     names(command, false)
 }
-/// Whether two commands do the same heavy work, by the names of all of it, what runs inside WSL or by Docker
-/// too.
+/// Whether two commands do the same heavy work, by the names of all of it, what runs inside WSL too.
 pub fn alike(one: &str, other: &str) -> bool {
     let all = |command: &str| {
         let sorted = |in_wsl: bool| {
@@ -310,14 +350,15 @@ pub fn alike(one: &str, other: &str) -> bool {
     };
     all(one).is_some_and(|names| all(other) == Some(names))
 }
-/// `starts`, and with `everywhere` also what runs where nothing here tells of it.
+/// `starts`, and with `everywhere` also what runs inside WSL.
 fn names(command: &str, everywhere: bool) -> Option<Vec<String>> {
     let mut names = vec![];
     for part in parts(command, everywhere) {
         let first = light::program_name(part.first()?);
         match named(&part) {
             Some(Part::Tool(name)) => names.push(name),
-            Some(Part::Elsewhere) if everywhere => names.push("docker build".into()),
+            // Nothing tells what it runs, so it is like no other.
+            Some(Part::Elsewhere) if everywhere => return None,
             Some(Part::Elsewhere) => {}
             Some(Part::Script) => return None,
             None if builds::part_weight(&part).is_none() => {}
@@ -346,9 +387,8 @@ fn named(words: &[String]) -> Option<Part> {
     let (first, given) = words.split_first()?;
     let program = light::program_name(first);
     let program = program.strip_suffix(".cmd").unwrap_or(&program);
-    if program == "docker" {
-        let builds = given.iter().take(2).any(|word| word == "build");
-        return builds.then_some(Part::Elsewhere);
+    if let "docker" | "docker-compose" = program {
+        return docker_builds(program, given).then_some(Part::Elsewhere);
     }
     if RUNTIMES.contains(&program) {
         let heavy = |(script, given)| tool_run(program, script, given);
@@ -356,49 +396,62 @@ fn named(words: &[String]) -> Option<Part> {
             return Some(Part::Tool(name));
         }
     }
-    if PACKAGERS.contains(&program) {
+    if builds::PACKAGERS.contains(&program) {
         return packaged(program, given);
     }
     tool(program, given).map(Part::Tool)
 }
-fn packaged(program: &str, mut given: &[String]) -> Option<Part> {
-    // `npx <tool>`, `pnpm exec <tool>`: the rest is a tool's own command.
-    let mut tools_only = matches!(program, "bunx" | "npx" | "pnpx");
-    loop {
-        let (word, rest) = given.split_first()?;
-        given = rest;
-        match word.as_str() {
-            option if PACKAGERS_TAKE_ONE.contains(&option) => {
-                given = given.get(1..).unwrap_or_default();
-            }
-            option if option.starts_with('-') => {}
-            "exec" | "dlx" | "x" if !tools_only => tools_only = true,
-            "run" | "run-script" if !tools_only => {
-                let named = given.iter().find(|word| !word.starts_with('-'))?;
-                return says_script(named).then_some(Part::Script);
-            }
-            word => {
-                // `vitest@3 run`, but not the @ of a scope.
-                let name = match word
-                    .char_indices()
-                    .skip(1)
-                    .find(|(_, letter)| *letter == '@')
-                {
-                    Some((at, _)) => &word[..at],
-                    None => word,
-                };
-                let tool = tool(&program_of(name), given).or_else(|| tool(name, given));
-                let script = !tools_only && says_script(word);
-                return tool.map(Part::Tool).or(script.then_some(Part::Script));
-            }
+fn packaged(program: &str, given: &[String]) -> Option<Part> {
+    let (runs, at) = builds::packaged(program, given)?;
+    let (word, given) = (&given[at], &given[at + 1..]);
+    let name = builds::package(word);
+    // `npx corepack pnpm@9 test`: one passes on to the next.
+    if builds::PACKAGERS.contains(&name) {
+        return packaged(name, given);
+    }
+    if runs != builds::Packaged::Script {
+        if let Some(tool) = tool(&program_of(name), given).or_else(|| tool(name, given)) {
+            return Some(Part::Tool(tool));
         }
+    }
+    (runs != builds::Packaged::Tool && says_script(word)).then_some(Part::Script)
+}
+/// Whether Docker builds an image with what it is `given`: `docker compose -f api.yml build`.
+fn docker_builds(program: &str, given: &[String]) -> bool {
+    let mut words = vec![];
+    // `docker-compose`, as it was once called.
+    words.extend((program == "docker-compose").then_some("compose"));
+    let mut at = 0;
+    while let Some(word) = given.get(at).filter(|_| words.len() < 2) {
+        if !word.starts_with('-') {
+            words.push(word);
+        }
+        at += 1 + usize::from(DOCKER_TAKES_ONE.contains(&word.as_str()));
+    }
+    let builds = |word: &String| matches!(word.as_str(), "--build" | "--build=true");
+    match words[..] {
+        ["build", ..] | ["builder" | "buildx" | "compose" | "image", "build"] => true,
+        ["buildx", "bake"] => true,
+        ["compose", "create" | "up"] => given[at..].iter().any(builds),
+        // What follows its service is for the program there.
+        ["compose", "run"] => {
+            let mut rest = given[at..].iter();
+            while let Some(word) = rest.next().filter(|word| word.starts_with('-')) {
+                if builds(word) {
+                    return true;
+                }
+                if DOCKER_RUN_TAKES_ONE.contains(&word.as_str()) {
+                    rest.next();
+                }
+            }
+            false
+        }
+        _ => false,
     }
 }
 fn says_script(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let mut parts = name.split([':', '-', '_', '.']);
-    let stays = parts.any(|part| matches!(part, "dev" | "serve" | "start" | "watch"));
-    !stays && SCRIPT_WORDS.iter().any(|word| name.contains(word))
+    !builds::script_lasts(&name) && SCRIPT_WORDS.iter().any(|word| name.contains(word))
 }
 
 /// What a script's path names: the package it lies in, or else its file.
@@ -655,6 +708,17 @@ mod tests {
             "timeout 900 npx eslint src",
             "bun test",
             "docker compose build api",
+            "docker compose -f api.yml --profile dev build api",
+            "docker compose -f api.yml up -d --build",
+            "docker-compose -f api.yml build",
+            "docker buildx build -t api .",
+            "docker buildx --builder default build .",
+            "docker compose up --build=true",
+            "docker compose run --rm -e CI=1 --build web pytest",
+            "npm --workspace web exec vitest run",
+            "npx -p vitest vitest run",
+            "yarn workspace web vitest run",
+            "npx -y corepack pnpm vitest run",
             "wsl.exe -d Ubuntu --exec npx vitest run",
             "wsl -u root --cd /srv/app -- bash -lc 'npx playwright test'",
         ];
@@ -667,6 +731,17 @@ mod tests {
             "pnpm -C apps/web test -- --run",
             "npm run build && echo done",
             "yarn e2e",
+            "npm --workspace web run build:dev",
+            "npm --cache /tmp/pkg run test",
+            "corepack pnpm@9.15.9 run build",
+            "yarn workspaces foreach -A run build",
+            "yarn workspaces foreach -Ap --jobs 4 run build",
+            "yarn workspaces foreach -A -p run build",
+            "npm --workspace web run test",
+            "npm run --workspace web test",
+            "npm -w web test",
+            "pnpm -w test",
+            "yarn workspace web test",
             "wsl.exe -d Ubuntu --exec bash -lc 'pnpm run check'",
         ];
         for command in scripts {
@@ -682,6 +757,12 @@ mod tests {
             "grep -rn vitest src",
             "git commit -m 'test: build'",
             "docker compose up -d",
+            "docker compose -f build.yml up -d",
+            "docker compose run -d api echo --build",
+            "npm run build:watch",
+            "docker run build",
+            "docker image ls build",
+            "npm --workspace test run dev",
             "wsl --shutdown",
             "wsl.exe -l -v",
             "echo test",
@@ -714,7 +795,15 @@ mod tests {
                 "powershell.exe -Command \"wsl --exec npm run test\"",
                 named(&[]),
             ),
+            (
+                "@'\ncargo test\n'@ | wsl.exe -d Ubuntu --exec bash -s",
+                named(&[]),
+            ),
             ("cmd /c wsl.exe -d Ubuntu --exec npm run test", named(&[])),
+            (
+                "cmd /c wsl.exe -d Ubuntu --exec bash ./build.sh",
+                named(&[]),
+            ),
             (
                 "UnrealEditor-Cmd.exe game.uproject -game",
                 named(&["unrealeditor-cmd"]),
@@ -740,8 +829,33 @@ mod tests {
             assert_eq!(alike(test, other), like, "{other}");
             assert_eq!(alike(other, test), like, "{other}");
         }
-        assert!(alike("docker build .", "docker build -t x ."));
+        // Nothing tells what Docker runs: like that is no other command.
+        for (one, other) in [
+            ("docker build .", "docker compose up --build -d"),
+            ("cd web; docker build .", "cd api; docker build ."),
+            ("docker build .", "docker build .; docker build ."),
+        ] {
+            assert!(!alike(one, other), "{one} / {other}");
+        }
         assert!(!alike("echo a", "echo b") && !alike("npm run lint", "npm run lint"));
+        // What goes into WSL, and what only names it.
+        for (command, goes) in [
+            ("wsl.exe -d Ubuntu --exec npm test", true),
+            ("cd app; timeout 600 wsl -- bash -lc 'npx jest'", true),
+            ("powershell.exe -Command \"wsl --exec npm run test\"", true),
+            (
+                "@'\ncargo test\n'@ | wsl.exe -d Ubuntu --exec bash -s",
+                true,
+            ),
+            ("wsl.exe -d Ubuntu --exec bash -s < steps.sh", true),
+            ("cmd /c wsl.exe -d Ubuntu --exec bash ./build.sh", true),
+            ("MSYS_NO_PATHCONV=1 wsl.exe -e bash -lc 'ldd app'", true),
+            ("cargo test --lib wsl", false),
+            ("echo \"WSL: $(cat out.txt)\" # wsl.exe -- make", false),
+            ("npx vitest run src/wsl.test.ts", false),
+        ] {
+            assert_eq!(builds::into_wsl(command), goes, "{command}");
+        }
         // A build inside WSL is a build.
         let weight = builds::weight("wsl.exe -d Ubuntu --exec bash -lc 'cd app && cargo test'");
         assert_eq!(weight, Some(builds::Weight::Build));

@@ -4,8 +4,10 @@ Holds since 31 December 2026, in 2.0. 1.x holds back builds alone, one for each 
 
 **What the owner decided.** Everything chats start gives way to the user's own programs. So many builds, test runs and checks of all chats run at
 once and no more: "about 8 commands at once, which is where the computer still stays quick". The rest waits in line, "your chats before a workflow's".
-And "nothing heavy starts with less than 8 GB free". Settings changes both numbers. On another computer it is one place for each four threads of the
-processor, and an eighth of the memory.
+And "nothing heavy starts with less than 8 GB free". Settings changes both numbers.
+
+**What an agent chose, and nobody confirmed.** On another computer than the owner's it is one place for each four threads of the processor, two at
+least, and an eighth of the memory in whole gigabytes, which come to 8 and 8 on theirs.
 
 **Why.** On 30 December 2026 up to 21 chats of a benchmark worked beside 17 of the owner's. Windows ran out of memory three times, nine of ten small
 commands took up to 29 seconds instead of 3, and 14 commits landed instead of 57 to 78 a day. "What can be done to prevent overloading the computer to
@@ -63,6 +65,9 @@ its user presses Run it now. A build whose kind was measured starts beside other
 programs that already run, as an operating system does: a test's own time limits run on meanwhile. A priority of its own for heavy programs below the
 chats' other commands: Windows has one for a whole job alone, and without that a browser's graphics process raises itself above everything. One heavy
 program at a time however little memory is free, so that nothing waits for good: the owner had said otherwise.
+
+**A chat that measures** is bound by both, since the owner agreed to one limit for all heavy work, and goes first in line. At first its programs,
+though not its commands, went past both.
 
 **What it costs.** With many chats at work each of them waits a little over a minute before a build or a test. While a chat runs any command that does
 more than read, the computer is looked at every two seconds: 13 ms on one core, 0.7% of it.

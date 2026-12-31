@@ -1948,6 +1948,7 @@ async fn the_work_of_each_agent_holds_its_own_memory_and_only_a_lone_one_teaches
         bytes,
         usual: steady(bytes),
         waited: Duration::ZERO,
+        stood: Duration::ZERO,
         signature: Some(kind.into()),
         pace: None,
         base: Some(1 << 30),
@@ -2042,6 +2043,7 @@ async fn what_an_agent_s_work_takes_counts_from_before_its_chat_s_other_work() {
         bytes: 6 << 30,
         usual: steady(6 << 30),
         waited: Duration::ZERO,
+        stood: Duration::ZERO,
         signature: None,
         pace: None,
         base: Some(base << 30),
@@ -3265,9 +3267,32 @@ async fn work_holds_the_memory_it_was_granted_and_a_run_beside_it_needs_room() {
     let (build, built) = command("build", candidate);
     broker.tool("run-ui", &build);
     let file = grant_file(folder.path(), "ui");
-    let grant: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let read = || -> Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    let grant = read();
     assert_eq!(grant["bytes"], 17u64 << 30);
     assert_eq!(grant["weight"], "build");
+    // A checker beside it asks for a place alone: nobody touches the build's file, which that may read any time.
+    let lint = "npx eslint src";
+    std::fs::write(&file, "as it was").unwrap();
+    assert!(broker
+        .gate("ui", lint, Some("claude:lint"), "pc_wait")
+        .is_none());
+    let checks =
+        |grant: &Grant| grant.conversation == "ui" && grant.weight == builds::Weight::Heavy;
+    broker.end_grants(&mut broker.lock(), checks);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "as it was");
+    broker.write_grant(&broker.lock(), "ui");
+    assert_eq!(read(), grant);
+    broker.run_started("run-web", "web");
+    assert!(broker
+        .gate("web", lint, Some("claude:web"), "pc_wait")
+        .is_none());
+    assert!(!grant_file(folder.path(), "web").exists());
+    broker.run_ended("run-web");
+    broker
+        .lock()
+        .grants
+        .retain(|grant| grant.weight != builds::Weight::Heavy);
     let granted = broker.snapshot().grants;
     assert_eq!(granted.len(), 1);
     assert_eq!(
@@ -3906,6 +3931,7 @@ fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option
         at: now.checked_sub(ago).unwrap_or(now),
         at_ms: epoch_ms(),
         waited: Duration::ZERO,
+        stood: Duration::ZERO,
         asked: None,
         call: None,
         ended: false,
@@ -4305,6 +4331,52 @@ async fn a_grant_counts_as_taken_only_what_its_chat_uses_beyond_what_it_used_as_
         available(&state, Some(&later), Some(&owners)),
         Some((7 << 30, 7 << 30))
     );
+    // Its chat's checker, which was given no memory, makes none of what the CLI uses the build's.
+    drop(state);
+    let mut state = broker.lock();
+    state.grants.push(Grant {
+        conversation: "art".into(),
+        base: None,
+        ..grant_of(builds::Weight::Heavy, 0, Duration::ZERO, None)
+    });
+    assert_eq!(
+        available(&state, Some(&later), Some(&owners)),
+        Some((7 << 30, 7 << 30))
+    );
+}
+
+/// A checker was given a place and no memory: a game beside it starts as one alone does, and is told of no memory
+/// that a checker holds.
+#[tokio::test]
+async fn what_was_given_no_memory_holds_none_back() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(five_free);
+    broker.run_started("run-web", "web");
+    broker.run_started("run-art", "art");
+    assert!(broker
+        .gate("web", "npx eslint .", None, "pc_wait")
+        .is_none());
+    assert_eq!(broker.snapshot().grants, []);
+    let game = "UnrealEditor.exe Game.uproject -game";
+    assert!(broker.gate("art", game, None, "pc_wait").is_none());
+    assert_eq!(broker.snapshot().grants.len(), 1);
+}
+
+/// Two changes can be told in either order: the older one, told last, left the chat that had measured running
+/// beside the user's own programs until something else changed.
+#[tokio::test]
+async fn a_chat_that_measured_gives_way_again_whatever_is_told_late() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Pass times", None);
+    let open = broker.snapshot();
+    assert_eq!(open.reservations[0].phase, "open");
+    broker.publish(open.clone());
+    assert_eq!(broker.jobs.measured().as_deref(), Some("bench"));
+    broker.release("bench").unwrap();
+    assert_eq!(broker.jobs.measured(), None);
+    broker.publish(open);
+    assert_eq!(broker.jobs.measured(), None);
 }
 
 #[tokio::test]

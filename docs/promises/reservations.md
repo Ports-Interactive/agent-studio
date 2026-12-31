@@ -64,12 +64,12 @@ part](#on-a-mac-and-on-linux) says what a Mac and Linux lack.
 
 ## Builds, tests and games
 
-- **2.0: so many builds, tests and checks of all chats run at once and no more:** one for each four threads of the processor, 8 of 32. Settings changes
-  it. It holds for whatever a chat's scripts start as well, and for a script itself once one run of it kept a core busy.
-- **2.0: nothing heavy starts while less memory is free than is kept for you,** an eighth of it, 8 GB of 64, or what Settings says. Not even where
-  nothing else runs: then it waits until you close something or press Run it now. What already runs may still take more.
-- **2.0: what finds no place waits in line and starts by itself:** first a chat that lands, for which others wait, then your own chats, then what
-  workflows run, and among those of one kind the chat with the fewest under way, then the one that came first.
+- **2.0: so many builds, tests and checks of all chats run at once and no more:** one for each four threads of the processor, 8 of 32, and never fewer
+  than two unless Settings says so. It holds for whatever a chat's scripts start as well, and for a script itself once one run of it kept a core busy.
+- **2.0: nothing heavy starts while less memory is free than is kept for you,** an eighth of it in whole gigabytes, 8 of 64, or what Settings says. Not
+  even where nothing else runs: then it waits until you close something or press Run it now. What already runs may still take more.
+- **2.0: what finds no place waits in line and starts by itself:** first what a chat runs that measures, then a chat that lands, for which others wait,
+  then your own chats, then what workflows run, and among those of one kind the chat with the fewest under way, then the one that came first.
 - **2.0: what does nothing for ten seconds gives its place to the next,** as a server does that a build started. Once it works again it goes on, so for a
   while more may run than may start. What only waits for the processor, because your own programs use it, keeps its place.
 - **Beside other builds one starts once there is memory for it.** **2.0:** as much as builds of its kind usually take, beside what is kept for you.
@@ -115,7 +115,9 @@ Scripts outside this repository read these, so a changed name or form breaks the
 ## What shows it
 
 - **A chat that waits says for what, since when and on whose work,** at the end of its running reply and as a mark in its row. What it holds that
-  others wait for shows the same way. **1.x** has a card for its builds, tests and games too; in **2.0** their own step says it.
+  others wait for shows the same way. **1.x** has a card for its builds, tests and games too; in **2.0** their own step says it. Where one waits in
+  **2.0** for its turn among all that builds and tests, it says why, and What runs shows what has the places. A test run or a check of its own marks no
+  row.
 - **Everything that runs, waits and was measured on this computer is in one place:** Reservations in **1.x**, Usage → Computer in **2.0**.
   `/reservations` opens it.
 - **Every past measurement and turn is kept,** without an end, with why it waited, what ran beside it, whom it asked to hand over and how long others

@@ -1215,12 +1215,184 @@ fn what_runs_shows_by_its_command_to_its_user_and_by_its_name_to_others() {
         &mut state,
         &birth("b", 5, "cargo test --token EXAMPLE42", &[]),
     );
-    let text = broker.heavy_text(&state);
+    let text = broker.heavy_text(&state, &in_line(&state, Instant::now()));
     assert!(
         text.contains("`cypress run`") && text.contains("`cargo test`"),
         "{text}"
     );
     assert!(!text.contains("EXAMPLE42"), "{text}");
+}
+
+/// A checker that waits is no build, and is not said to wait for a build slot.
+#[test]
+fn what_waits_for_a_place_is_told_apart_from_the_builds() {
+    let broker = limited(1);
+    broker.run_started("run-a", "a");
+    let gate = |chat: &str, command: &str| broker.gate(chat, command, Some(chat), "pc_wait");
+    assert!(gate("a", "npx vitest run").is_none());
+    broker.run_started("run-b", "b");
+    assert!(gate("b", "npx eslint . --token EXAMPLE42").is_some());
+    let told = broker.status("c", None);
+    assert!(!told.contains("Builds of chats now"), "{told}");
+    assert!(told.contains("waits for a place (1 in line"), "{told}");
+    broker.run_started("run-d", "d");
+    assert!(gate("d", "cargo build").is_some());
+    let told = broker.status("c", None);
+    let (places, builds) = told.split_once("Builds of chats now").unwrap();
+    assert!(
+        places.contains("(1 in line") && builds.contains("(2 in line"),
+        "{told}"
+    );
+    // By its program: a password may stand in a command.
+    assert!(
+        places.contains("`eslint`") && !builds.contains("eslint"),
+        "{told}"
+    );
+    assert!(!told.contains("EXAMPLE42"), "{told}");
+    assert!(
+        builds.contains("waits for a slot") && builds.contains("cargo build"),
+        "{told}"
+    );
+    // What a measurement holds waits as well, though nothing runs, and each says so.
+    broker.run_ended("run-a");
+    broker.lock().grants.clear();
+    holds(&mut broker.lock(), &birth("e", 9, "ninja", &[]));
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Pass times", None);
+    broker.grant(&mut broker.lock(), None, None, Instant::now());
+    assert_eq!(broker.lock().slots[0].why, COMPUTER);
+    broker.let_in(&mut broker.lock(), Instant::now());
+    let told = broker.status("c", None);
+    assert!(
+        told.contains("`eslint` waits for the measurement to end"),
+        "{told}"
+    );
+    assert!(
+        told.contains("(id d) waits for the measurement to end"),
+        "{told}"
+    );
+    assert!(
+        told.contains("Held until the measurement ends: another chat: `ninja`"),
+        "{told}"
+    );
+    assert!(
+        !told.contains("waits for a slot") && !told.contains("until there is a place"),
+        "{told}"
+    );
+    // And what waits for memory names that.
+    broker.release("bench").unwrap();
+    let mut state = broker.lock();
+    (state.bounds.keep, state.ceiling.free) = (8 * GB, Some(GB));
+    // The one held at its birth has the place by now, and ends.
+    state.ceiling.running.clear();
+    broker.grant(&mut state, None, None, Instant::now());
+    drop(state);
+    let told = broker.status("c", None);
+    assert_eq!(
+        told.matches("waits until more memory is free").count(),
+        2,
+        "{told}"
+    );
+}
+
+/// A checker takes no memory: a game that waits behind one starts with it, as soon as there is a place for each.
+#[test]
+fn a_checker_that_starts_leaves_the_memory_to_what_starts_with_it() {
+    let broker = limited(2);
+    for pid in [1, 2] {
+        runs(&mut broker.lock(), &birth("x", pid, "ninja", &[]), 60);
+    }
+    let game = "UnrealEditor.exe Game.uproject -game";
+    for (chat, command) in [("a", "npx eslint ."), ("b", game)] {
+        broker.run_started(&format!("run-{chat}"), chat);
+        assert!(broker.gate(chat, command, Some(chat), "pc_wait").is_some());
+    }
+    let mut state = broker.lock();
+    ends(&mut state, 1);
+    ends(&mut state, 2);
+    let now = Instant::now();
+    let found = machine::Reading {
+        commit_available: Some(6 * GB),
+        ..reading(now, vec![])
+    };
+    let members = jobs::Members::default();
+    let owners = machine::Owners::new(&found, &members, 1);
+    broker.grant(&mut state, Some(&found), Some(&owners), now);
+    assert!(state.slots.iter().all(|wait| wait.granted.is_some()));
+}
+
+/// Of two commands one agent waits with, it hears which may run and which still waits: it ran the other, and was
+/// turned back again.
+#[tokio::test]
+async fn an_agent_hears_which_of_its_commands_has_a_place() {
+    let broker = limited(1);
+    runs(&mut broker.lock(), &birth("x", 1, "ninja", &[]), 0);
+    broker.run_started("run-a", "a");
+    // The gate holds both at once, and then turns both back. They begin alike.
+    let both = [("cd app\nnpx eslint .", "1"), ("cd app\nnpx jest", "2")];
+    let places = both.map(|(command, call)| {
+        let refused = super::super::tests::asks(&broker, "a".into(), command, call);
+        let place = refused.unwrap().place.unwrap();
+        broker.at_gate(place, true);
+        place
+    });
+    for place in places {
+        broker.at_gate(place, false);
+    }
+    let mut state = broker.lock();
+    ends(&mut state, 1);
+    broker.grant(&mut state, None, None, Instant::now());
+    let granted: Vec<bool> = state.slots.iter().map(|w| w.granted.is_some()).collect();
+    assert_eq!(granted, [true, false]);
+    drop(state);
+    let told = broker.deliver("a").unwrap();
+    assert!(
+        told.contains("There is a place for your command (`npx eslint .`)"),
+        "{told}"
+    );
+    let still = broker.wait_status("a".into(), false);
+    assert!(
+        still.contains("Your command (`npx jest`) still waits for a place"),
+        "{still}"
+    );
+}
+
+/// A program that waited shows as running at once, where its wait stood: what begins at once shows only after
+/// a moment, so its row was gone for that long.
+#[test]
+fn what_waited_is_told_as_that_once_it_runs() {
+    let broker = limited(1);
+    broker.run_started("run-a", "a");
+    runs(&mut broker.lock(), &birth("x", 1, "ninja", &[]), 0);
+    holds(&mut broker.lock(), &birth("y", 2, "ninja", &[]));
+    assert!(broker
+        .gate("a", "npx vitest run", Some("t"), "pc_wait")
+        .is_some());
+    // One that waited a moment alone never showed.
+    let since = Instant::now().checked_sub(SHOWN_AFTER).unwrap();
+    broker.lock().ceiling.held[0].program.at = since;
+    broker.lock().slots[0].since = since;
+    let waited = || {
+        let running = broker.snapshot().heavy.unwrap().running.into_iter();
+        let running = running.map(|one| (one.conversation_id.unwrap(), one.waited));
+        running.collect::<Vec<_>>()
+    };
+    assert_eq!(waited(), [("x".to_string(), false)]);
+    let next = |pid: u32| {
+        let mut state = broker.lock();
+        ends(&mut state, pid);
+        broker.let_in(&mut state, Instant::now());
+        broker.grant(&mut state, None, None, Instant::now());
+    };
+    next(1);
+    assert_eq!(waited(), [("y".to_string(), true)]);
+    next(2);
+    // It stood there until its agent came for the place, however early that was kept for it.
+    broker.lock().slots[0].granted = Some(since);
+    assert!(broker
+        .gate("a", "npx vitest run", Some("t"), "pc_wait")
+        .is_none());
+    assert_eq!(waited(), [("a".to_string(), true)]);
 }
 
 /// A workflow's step has a time limit of its own, of which waiting for a place is no part.
@@ -1251,10 +1423,9 @@ fn how_long_a_workflow_s_job_stood_still_is_told() {
     assert_eq!(broker.stood("another"), Duration::ZERO);
 }
 
-/// The chat that measures runs what it needs once its window is open, not before, and what draws waits for
-/// the end of a measurement of the GPU, though its place is free.
+/// What draws waits for the end of a measurement of the GPU, though its place is free.
 #[test]
-fn a_measurement_holds_what_waits_and_its_own_chat_waits_until_it_is_open() {
+fn a_measurement_holds_what_waits_and_its_own_chat_goes_first() {
     let broker = limited(1);
     broker.run_started("run-bench", "bench");
     broker.reserve_scoped("run-bench", "bench", "Pass times", None, Scope::Gpu);
@@ -1278,10 +1449,10 @@ fn a_measurement_holds_what_waits_and_its_own_chat_waits_until_it_is_open() {
         .run_now(&id)
         .unwrap_err()
         .contains("reserved for a measurement"));
-    // While its window is still closed, its own work waits like any other's, but first in line.
+    // Its own work waits like any other's, but first in line, before its window opens too.
     let mut state = broker.lock();
     runs(&mut state, &birth("other", 5, "ninja", &[]), 0);
-    assert!(starts(&mut state, &birth("bench", 7, "ninja", &[])));
+    assert!(!starts(&mut state, &birth("bench", 7, "ninja", &[])));
     state.queue[0].opened = None;
     state.queue[0].holding = Some(Instant::now());
     assert!(!starts(&mut state, &birth("bench", 7, "ninja", &[])));
@@ -1289,6 +1460,66 @@ fn a_measurement_holds_what_waits_and_its_own_chat_waits_until_it_is_open() {
     ends(&mut state, 5);
     broker.let_in(&mut state, Instant::now());
     assert_eq!(running(&state), ["bench"]);
+}
+
+/// The owner agreed to one limit for all heavy work: what a chat measures is bound by both, by its programs as by
+/// its commands, also where others build beside a measurement of the GPU. It goes first in line.
+#[test]
+fn what_a_chat_measures_is_bound_as_all_heavy_work() {
+    let broker = limited(2);
+    runs(&mut broker.lock(), &birth("other", 1, "ninja", &[]), 60);
+    broker.run_started("run-bench", "bench");
+    broker.reserve_scoped("run-bench", "bench", "Pass times", None, Scope::Gpu);
+    assert!(broker.lock().queue[0].opened.is_some());
+    let gate = |command: &str| broker.gate("bench", command, Some(command), "pc_wait");
+    assert!(gate("npx tsc").is_none());
+    assert!(gate("npx vitest run")
+        .unwrap()
+        .contains("as may at once (2)"));
+    let mut state = broker.lock();
+    assert!(!starts(&mut state, &birth("bench", 2, "ninja", &[])));
+    // Before one that came earlier.
+    state.slots.clear();
+    holds(&mut state, &birth("ui", 3, "ninja", &[]));
+    holds(&mut state, &birth("bench", 4, "ninja", &[]));
+    ends(&mut state, 1);
+    broker.let_in(&mut state, Instant::now());
+    assert_eq!(running(&state), ["bench"]);
+    // Nor does it go into the memory that stays for the user.
+    state.ceiling.held.clear();
+    state.bounds = Bounds {
+        most: 9,
+        keep: 8 * GB,
+    };
+    state.ceiling.free = Some(7 * GB);
+    assert!(!starts(&mut state, &birth("bench", 5, "ninja", &[])));
+    drop(state);
+    assert!(gate("npx eslint .")
+        .unwrap()
+        .contains("stays free for the user"));
+}
+
+/// A workflow's job is one by its name: nobody has to look for whose it is, nor keep that.
+#[test]
+fn whose_a_workflow_s_job_is_its_name_says() {
+    let broker = limited(1);
+    let asked = Arc::new(Mutex::new(vec![]));
+    let heard = asked.clone();
+    broker.set_aside(Box::new(move |chat| {
+        heard.lock().unwrap().push(chat.to_string());
+        false
+    }));
+    let job = "workflow:run:job";
+    for chat in [job, "own"] {
+        assert!(
+            broker
+                .gate(chat, "npx vitest run", Some(chat), "pc_wait")
+                .is_some()
+                == (chat == "own")
+        );
+    }
+    assert_eq!(*asked.lock().unwrap(), ["own"]);
+    assert_eq!(rank_of(&broker.lock(), job), Some(LAST));
 }
 
 fn process(id: (u32, u64), cpu_ms: u64) -> machine::Process {
@@ -1886,6 +2117,8 @@ mod real {
     struct Chats {
         broker: Arc<Broker>,
         folder: tempfile::TempDir,
+        /// What the CLI of each reads, and so its shell.
+        inputs: Mutex<HashMap<String, std::io::PipeWriter>>,
     }
     impl Chats {
         /// Their programs only wait, each Windows' ping by another name, but for a shell.
@@ -1903,7 +2136,11 @@ mod real {
             let history = folder.path().join("reservations").join("history.jsonl");
             let broker = broker_with(vec![], Some(history));
             broker.set_settings(at_most(most)).unwrap();
-            Self { broker, folder }
+            Self {
+                broker,
+                folder,
+                inputs: Mutex::default(),
+            }
         }
         /// The program `name` by its whole path: some have cmd.exe look for none in the folder it runs in.
         fn own(&self, name: &str) -> String {
@@ -1918,6 +2155,8 @@ mod real {
         /// The CLI of `chat` has its shell run `command`, says in a file once that is done, then waits.
         fn run(&self, chat: &str, command: &str) {
             let run = self.written(command);
+            let (reads, input) = std::io::pipe().unwrap();
+            self.inputs.lock().unwrap().insert(chat.into(), input);
             let mut cli = std::process::Command::new("cmd.exe");
             cli.raw_arg(format!(
                 "/S /C \"{} /S /C \"{run}\" >NUL & echo done>\"{}\" & ping -n 90 127.0.0.1 >NUL\"",
@@ -1925,11 +2164,18 @@ mod real {
                 self.done(chat).display()
             ))
             .current_dir(self.folder.path())
+            .stdin(reads)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .creation_flags(0x08000000);
             let cli = tokio::process::Command::from(cli).spawn().unwrap();
             self.broker.jobs.adopt(chat, &cli, None);
+        }
+        /// Has what `chat` runs go on that waits for a line: `set /p go=`.
+        fn goes_on(&self, chat: &str) {
+            use std::io::Write;
+            let mut inputs = self.inputs.lock().unwrap();
+            inputs.get_mut(chat).unwrap().write_all(b"go\r\n").unwrap();
         }
         fn done(&self, chat: &str) -> PathBuf {
             self.folder.path().join(format!("{chat}.done"))
@@ -1995,7 +2241,7 @@ mod real {
         let chats = Chats::new(1);
         let broker = &chats.broker;
         broker.set_aside(Box::new(|chat| chat == "flow"));
-        chats.run("first", "ninja -n 7 127.0.0.1");
+        chats.run("first", MINUTE);
         until("the first runs", || chats.taken() == 1).await;
         chats.run("flow", MOMENT);
         until("the workflow's waits", || chats.waits().len() == 1).await;
@@ -2010,16 +2256,15 @@ mod real {
         );
         let running = told.heavy.unwrap();
         assert_eq!((running.most, running.running.len()), (1, 1));
-        assert!(broker.status("first", None).contains("Held at their start"));
+        let told = broker.status("first", None);
+        assert!(told.contains("Held until there is a place"), "{told}");
         // A start after a crash would let them go on.
         assert_eq!(chats.frozen().matches('[').count(), 3, "{}", chats.frozen());
         // Held, it does nothing: a ping of a moment is not done while the first runs.
         tokio::time::sleep(Duration::from_secs(2)).await;
-        assert!(!["first", "second", "flow"]
-            .iter()
-            .any(|chat| chats.is_done(chat)));
+        assert!(!["second", "flow"].iter().any(|chat| chats.is_done(chat)));
+        chats.end(Some("first"));
         until("the second is done", || chats.is_done("second")).await;
-        assert!(chats.is_done("first"));
         until("the workflow's is done", || chats.is_done("flow")).await;
         until("nothing waits", || chats.waits().is_empty()).await;
         assert_eq!(chats.frozen(), "");
@@ -2214,16 +2459,21 @@ mod real {
     async fn what_a_measurement_held_waits_for_a_place_once_that_ends() {
         let chats = Chats::new(1);
         let broker = &chats.broker;
-        // Left running by chats that do not reply: one builds, and two will.
+        // Left running by chats that do not reply: one builds, and two will once it is said.
         chats.run("first", MINUTE);
         until("the first runs", || chats.taken() == 1).await;
         for chat in ["b", "c"] {
-            chats.run(chat, &format!("ping -n 5 127.0.0.1 & {MOMENT}"));
+            chats.run(chat, &format!("set /p go= & {MOMENT}"));
+            // Beside its CLI and that one's console: a shell begun once the window is open runs on.
             until("its shell runs", || chats.pids(Some(chat)).len() >= 3).await;
         }
+        // Nor in the very millisecond in which it opens.
+        tokio::time::sleep(Duration::from_millis(2)).await;
         broker.run_started("run-bench", "bench");
         broker.reserve("run-bench", "bench", "Frame times", None);
         assert!(broker.lock().queue[0].opened.is_some());
+        chats.goes_on("b");
+        chats.goes_on("c");
         until("both are held", || broker.lock().queue[0].frozen.len() == 2).await;
         broker.release("bench").unwrap();
         until("both wait", || chats.waits().len() == 2).await;

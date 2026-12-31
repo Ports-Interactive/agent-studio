@@ -379,13 +379,13 @@ struct OnHold<'a> {
 }
 impl<'a> OnHold<'a> {
     fn new(broker: &'a Broker, asker: Asker<'a>) -> Self {
-        broker.on_hold(asker, Some("slot"));
+        broker.holds_call(asker, true);
         Self { broker, asker }
     }
 }
 impl Drop for OnHold<'_> {
     fn drop(&mut self) {
-        self.broker.on_hold(self.asker, None);
+        self.broker.holds_call(self.asker, false);
     }
 }
 
@@ -1485,6 +1485,40 @@ mod tests {
             Box::new(Vec::new),
             None,
         )
+    }
+    /// Two calls held at once: the first to go on ended the time on hold of both.
+    #[test]
+    fn a_reply_is_on_hold_until_the_last_of_its_calls_goes_on() {
+        let broker = broker();
+        broker.run_started("run-a", "a");
+        let told = Arc::new(std::sync::Mutex::new(vec![]));
+        let hears = told.clone();
+        broker.attach("run-a", "a", None);
+        broker.hears(
+            "run-a",
+            Arc::new(move |why| hears.lock().unwrap().push(why)),
+        );
+        let last = || *told.lock().unwrap().last().unwrap();
+        let (one, two) = (
+            OnHold::new(&broker, "a".into()),
+            OnHold::new(&broker, "a".into()),
+        );
+        assert_eq!(last(), Some("slot"));
+        drop(one);
+        assert_eq!(last(), Some("slot"));
+        // What its programs wait for tells nothing of its calls.
+        broker.holds_reply("a");
+        assert_eq!(last(), Some("slot"));
+        drop(two);
+        assert_eq!(last(), None);
+        // What a sub-agent's calls wait for is its own time, and says nothing of the reply's.
+        let said = told.lock().unwrap().len();
+        let sub = Asker {
+            chat: "a",
+            agent: Some("one"),
+        };
+        drop(OnHold::new(&broker, sub));
+        assert_eq!(told.lock().unwrap().len(), said);
     }
     fn hook(command: &str) -> Value {
         json!({"type":"control_request","request_id":"hook-7","request":{"subtype":"hook_callback","callback_id":GATE,"input":{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":command},"tool_use_id":"toolu_1"},"tool_use_id":"toolu_1"}})

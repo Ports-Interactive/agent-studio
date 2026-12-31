@@ -1,12 +1,11 @@
 # Screens (screens/run.rs): runs one command of a screen inside this distribution. What it runs
-# arrives on stdin as lines of base64 or digits, never on a command line: the folder (empty for
+# arrives on stdin as lines of base64 or digits, never on a command line: whether it gives way to
+# the user's own programs (1 for a workflow's, 0 for what its user starts), the folder (empty for
 # the home folder), the script, the time limit (0 for none), then each parameter's variable and
 # value. The script runs in a process group of its own, in the folder, with stdin closed, and ends
 # when it is done, when its time is up or when Agent Studio stops it (wsl-cancel.sh, through the
 # marker of this job).
 set -u
-# It gives way to the user's own programs in this distribution (reservations/jobs.rs).
-renice -n 5 -p $$ > /dev/null 2>&1 || true
 namespace=$1
 job=$2
 fail() {
@@ -15,6 +14,9 @@ fail() {
 }
 unreadable='Agent Studio could not read this command.'
 decode() { printf '%s' "$1" | base64 -d 2>/dev/null; }
+IFS= read -r below || fail "$unreadable"
+# As what chats run in this distribution does (reservations/jobs.rs).
+if [ "$below" = 1 ]; then renice -n 5 -p $$ > /dev/null 2>&1 || true; fi
 IFS= read -r folder64 || fail "$unreadable"
 IFS= read -r script64 || fail "$unreadable"
 IFS= read -r limit || fail "$unreadable"

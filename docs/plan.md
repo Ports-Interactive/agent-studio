@@ -279,6 +279,14 @@ Rare, mostly older than the change whose review found them, and here so that the
   sends to the background after a message took over its reply is followed by nobody; a message between chats that nobody read is lost without a word
   where its sender's reply has ended too; an agent whose own call hangs hears that its work may have stalled only once that call ends; the history
   keeps every merge train and every wait for a slot, and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
+- **The limit for heavy work of 2.0:** where Windows does not say how much memory is free, heavy work starts all the same, and where it says nothing
+  as the app starts, none is kept free until Settings changes it or the next start; a script goes by the name its command gives it (`node run.mjs`), so
+  those of two projects by one name go by what the last run of either did, until something tells the folder of a program as it begins; what a check
+  takes beside a build of its own chat counts as that build's growth, so another may start on memory the first has yet to take; a program that a
+  measurement holds in the moment another reason held it too stays still if the app crashes right then; a reply that waits in `pc_wait` beside a call
+  the gate holds counts as on hold only until the first of the two ends; where Windows cannot tell of a chat's programs,
+  what its commands say of themselves is all that counts; `pc_status` tells every agent the commands of the others as they were written, builds that
+  wait among them, and a password may stand in one.
 - **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys sorted
   in the app and as they came in the page.
 - **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own; what the pointer lit in a page stays lit beneath a
@@ -332,6 +340,9 @@ What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing
 
 They hold until the owner says otherwise. Ask before you take one for their wish.
 
+- **The limit for heavy work:** a chat's own tests and checks mark no row and have no card while others wait for their place, as builds, games and turns
+  do; the numbers in Settings are lists to choose from rather than fields; on another computer than the owner's it begins with one place for each four
+  threads, two at least, and an eighth of the memory.
 - **Memories of a reply:** a folder's list counts for none; one both read and written counts as written; Edit changes a file whole.
 - **A chat's context:** the two pictures and the two lists are switched by icons and begin with 1B and 2A; Compact now looks at the last reply and
   always asks; replies that only compacted have no number; closing the panel leaves an opened page. In the web of memories a project's name brings it

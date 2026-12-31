@@ -1,7 +1,10 @@
 //! Which chat a process belongs to. On Windows each chat's CLI runs in a job object of its own,
 //! which every process it starts joins, an editor it leaves open included, so a reservation can
 //! tell a chat's processes from the user's and from Windows' own however they were started. Jobs
-//! limit nothing, never end their processes, and go once none of their processes runs.
+//! never end their processes, and go once none of their processes runs. All they limit is the
+//! priority: what chats run gives way to the user's own programs (requested 2026-12-30, after a day on
+//! which 20 chats' builds and tests had left those no processor time), but for the chat that measures
+//! (`Jobs::measures`) and the program whose window the user works with (`Jobs::in_front`).
 //!
 //! A job that lets its processes leave loses what Git Bash runs: its programs start theirs outside
 //! the job by themselves whenever the job lets them (found 2026-12-16, when a chat's browser suite
@@ -81,6 +84,22 @@ pub struct Birth {
     /// When the process the CLI started on the way to it began, itself when the CLI started it.
     /// None once the CLI ended.
     pub since: Option<u64>,
+    /// What started it, nearest first, up to its chat's CLI: each by its process id and when it began.
+    pub above: Vec<(u32, u64)>,
+    /// The shell of the command it is part of (`lineage::Lineage::command`); None for a helper that the CLI
+    /// started for itself, such as the server of its tools.
+    pub shell: Option<(u32, u64)>,
+    /// The command line it was given, where its name says that it may be heavy work
+    /// (`ceiling::names::may_weigh`), and there also that of its shell, which tells what command that runs.
+    pub command: Option<String>,
+    pub shell_line: Option<String>,
+}
+
+/// What a chat's job tells of its processes (`Jobs::watch`).
+pub enum News {
+    Began(Birth),
+    /// The process of this id ended.
+    Ended(u32),
 }
 
 /// What a chat's job ran: its processes now, and the CPU time of every process it ever held,
@@ -93,6 +112,10 @@ pub struct JobTime {
     pub cpu_ms: u64,
 }
 
+/// How much a chat's CLI and all it starts give way where no job does it, as `nice` counts.
+#[cfg(unix)]
+const NICE: i32 = 5;
+
 #[derive(Default)]
 pub struct Jobs {
     jobs: Arc<Mutex<Vec<Arc<Job>>>>,
@@ -100,6 +123,16 @@ pub struct Jobs {
     #[cfg(windows)]
     port: std::sync::OnceLock<windows::Port>,
     keys: AtomicUsize,
+    /// What of the chats' runs beside the user's own programs, where all else runs below them.
+    beside: Mutex<Beside>,
+}
+
+#[derive(Default)]
+struct Beside {
+    /// The chat whose measurement has the computer: what it times is to run as it does for the user.
+    measures: Option<String>,
+    /// The program whose window is in front, by its chat and its process, with all it started.
+    front: Option<(String, u32, Vec<u32>)>,
 }
 
 /// A chat CLI launched inside a WSL distribution this computer manages, by the `wsl.exe` in the
@@ -126,11 +159,28 @@ struct Job {
     /// Its root process is itself the work (`adopt_command`).
     command: bool,
 }
+#[cfg(windows)]
+impl Job {
+    /// Has what it runs stand to the user's own programs as `beside` says.
+    fn stand(&self, beside: &Beside) {
+        let own = |chat: &String| *chat == self.conversation;
+        let front = beside.front.as_ref().filter(|(chat, pid, _)| {
+            let runs = |pids: Vec<u32>| pids.contains(pid);
+            own(chat) && self.nest.pids().is_some_and(runs)
+        });
+        self.nest.stand(match front {
+            _ if beside.measures.as_ref().is_some_and(own) => windows::Stands::Beside,
+            Some((_, _, raised)) => windows::Stands::BelowBut(raised),
+            None => windows::Stands::Below,
+        });
+    }
+}
 
 impl Jobs {
-    /// Follows what starts what in the jobs adopted from now on, and tells `births` of each
-    /// process that begins in one (`hold`), but for what left its chat on purpose. Windows only.
-    pub fn watch(&self, births: impl Fn(Birth) + Send + 'static) {
+    /// Follows what starts what in the jobs adopted from now on, and tells `news` of each process that
+    /// begins in one (`hold`, `ceiling`), but for what left its chat on purpose, and of each that ends.
+    /// Windows only.
+    pub fn watch(&self, news: impl Fn(News) + Send + 'static) {
         #[cfg(windows)]
         {
             let jobs = self.jobs.clone();
@@ -152,8 +202,9 @@ impl Jobs {
                 let Some(job) = job else { return };
                 if !began {
                     job.nest.ended(pid);
+                    news(News::Ended(pid));
                 } else if let Some(birth) = job.nest.began(&job.conversation, pid, &mut runtimes) {
-                    births(birth);
+                    news(News::Began(birth));
                 }
             });
             if let Some(port) = port {
@@ -161,7 +212,56 @@ impl Jobs {
             }
         }
         #[cfg(not(windows))]
-        let _ = births;
+        let _ = news;
+    }
+
+    /// Has the programs of `chat`, whose measurement has the computer, run beside the user's own, and those
+    /// of the chat that measured before below them again. On Windows only: elsewhere a program once lowered
+    /// cannot be raised, so there each chat's stay a little below (`join`).
+    pub fn measures(&self, chat: Option<&str>) {
+        self.stand(|beside| {
+            let changed = beside.measures.as_deref() != chat;
+            beside.measures = chat.map(String::from);
+            changed
+        });
+    }
+
+    /// Whose programs run beside the user's own for its measurement.
+    #[cfg(test)]
+    pub fn measured(&self) -> Option<String> {
+        let beside = self.beside.lock().unwrap_or_else(|e| e.into_inner());
+        beside.measures.clone()
+    }
+
+    /// Has the program `pid` of `chat`, whose window is in front, run beside the user's own with all it
+    /// started, as `members` tells, and starts from now on; the rest of its chat stays below them. None once
+    /// no window of a chat's is in front, or nobody looks any more. Told with every look at the computer:
+    /// a job sets one priority for all in it or none, so what raised itself meanwhile is lowered by hand.
+    pub fn in_front(&self, front: Option<(&str, u32)>, members: &Members) {
+        self.stand(|beside| {
+            let none = front.is_none() && beside.front.is_none();
+            beside.front = front.map(|(chat, pid)| {
+                let of_it = |above: &Vec<Ancestor>| above.iter().any(|one| one.pid == pid);
+                let started = members.above.iter().filter(|(_, above)| of_it(above));
+                let tree = std::iter::once(pid).chain(started.map(|(pid, _)| *pid));
+                (chat.into(), pid, tree.collect())
+            });
+            !none
+        });
+    }
+
+    /// Changes what runs beside the user's own programs, where `change` says that it did.
+    fn stand(&self, change: impl FnOnce(&mut Beside) -> bool) {
+        let mut beside = self.beside.lock().unwrap_or_else(|e| e.into_inner());
+        if !change(&mut beside) {
+            return;
+        }
+        #[cfg(windows)]
+        if let Ok(jobs) = self.jobs.lock() {
+            for job in jobs.iter() {
+                job.stand(&beside);
+            }
+        }
     }
 
     /// A chat's CLI started: what it runs belongs to the chat, inside WSL too when `wsl` names
@@ -194,7 +294,14 @@ impl Jobs {
         command: bool,
     ) {
         let Some(pid) = child.id() else { return };
+        // Below the user's own programs, as Windows' job does it, with all it starts from now on.
+        #[cfg(unix)]
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS as _, pid, NICE);
+        }
         let key = self.keys.fetch_add(1, Ordering::Relaxed) + 1;
+        #[cfg(windows)]
+        let beside = self.beside.lock().unwrap_or_else(|e| e.into_inner());
         // Held until the job is among them, so that what its port tells finds it.
         let Ok(mut jobs) = self.jobs.lock() else {
             return;
@@ -208,7 +315,7 @@ impl Jobs {
         else {
             return;
         };
-        jobs.push(Arc::new(Job {
+        let job = Job {
             key,
             conversation: conversation.into(),
             pid,
@@ -222,7 +329,10 @@ impl Jobs {
                 command,
             }),
             command,
-        }));
+        };
+        #[cfg(windows)]
+        job.stand(&beside);
+        jobs.push(Arc::new(job));
     }
 
     /// The chats' processes now. A chat whose CLI ended and left nothing running goes.
@@ -259,6 +369,17 @@ impl Jobs {
             }
         });
         members
+    }
+
+    /// What runs below the process `of` of `chat`, by its id and when it began, which may have ended.
+    pub fn below(&self, chat: &str, of: (u32, u64)) -> Vec<(u32, u64)> {
+        #[cfg(windows)]
+        if let Ok(jobs) = self.jobs.lock() {
+            let own = jobs.iter().filter(|job| job.conversation == chat);
+            return own.flat_map(|job| job.nest.lineage().below(of)).collect();
+        }
+        let _ = (chat, of);
+        vec![]
     }
 
     /// The chats' launches inside WSL distributions whose `wsl.exe` still runs.
@@ -298,8 +419,24 @@ impl Jobs {
     }
 }
 
+/// Has this thread go ahead of the compilers it tells of: what it does for a process is worth doing as that
+/// begins, and little.
+pub fn goes_ahead() {
+    #[cfg(windows)]
+    windows::goes_ahead();
+}
+
+/// The process whose window is in front. None where this computer does not tell.
+pub fn in_front() -> Option<u32> {
+    #[cfg(windows)]
+    return windows::in_front();
+    #[cfg(not(windows))]
+    None
+}
+
 #[cfg(windows)]
 mod windows {
+    use super::super::light;
     use super::super::lineage::{Born, Lineage};
     use super::Birth;
     use std::collections::HashMap;
@@ -316,14 +453,15 @@ mod windows {
         JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
     };
     use windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, GetExitCodeProcess, GetProcessTimes, OpenProcess,
-        QueryFullProcessImageNameW, SetThreadPriority, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
-        THREAD_PRIORITY_HIGHEST,
+        GetCurrentThread, GetExitCodeProcess, GetPriorityClass, GetProcessTimes, OpenProcess,
+        QueryFullProcessImageNameW, SetPriorityClass, SetThreadPriority,
+        BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
+        PROCESS_TERMINATE, THREAD_PRIORITY_HIGHEST,
     };
     use windows_sys::Win32::System::IO::{
         CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus,
@@ -381,9 +519,7 @@ mod windows {
             std::thread::Builder::new()
                 .name("chat-job-births".into())
                 .spawn(move || {
-                    // Ahead of the compilers it tells of: what it does for a process is worth
-                    // doing as the process begins, and little.
-                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+                    goes_ahead();
                     loop {
                         let (mut message, mut key, mut overlapped) =
                             (0u32, 0usize, std::ptr::null_mut());
@@ -432,11 +568,19 @@ mod windows {
             (!job.is_null()).then_some(Handle(job))
         }
 
-        /// Lets this job's processes start theirs outside it when they ask to.
-        fn let_leave(&self) -> bool {
+        /// Whether this job's processes may start theirs outside it when they ask to, and the priority
+        /// class all of them run in where the job sets it.
+        fn limit(&self, leave: bool, class: Option<u32>) -> bool {
             unsafe {
                 let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+                let basic = &mut limits.BasicLimitInformation;
+                if leave {
+                    basic.LimitFlags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+                }
+                if let Some(class) = class {
+                    basic.LimitFlags |= JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+                    basic.PriorityClass = class;
+                }
                 SetInformationJobObject(
                     self.0,
                     JobObjectExtendedLimitInformation,
@@ -475,7 +619,8 @@ mod windows {
         pub fn of(process: RawHandle, pid: u32, port: Option<&Port>, key: usize) -> Option<Nest> {
             let process = process as HANDLE;
             let began = began(process)?;
-            let msys = Runtimes::default().msys(&path(process));
+            let own = path(process);
+            let (msys, shell) = (Runtimes::default().msys(&own), shell(&file_name(&own)));
             let job = Handle::new_job()?;
             // Before the CLI joins, so that its first processes are told of too. A job that
             // tells nothing still says whose its processes are.
@@ -496,17 +641,47 @@ mod windows {
             if !job.take(process) {
                 return None;
             }
-            let inner = Handle::new_job().filter(|inner| inner.let_leave() && inner.take(process));
+            let inner =
+                Handle::new_job().filter(|inner| inner.limit(true, None) && inner.take(process));
             if inner.is_none() {
                 // Then the chat's own lets them, so that no program is refused.
-                job.let_leave();
+                job.limit(true, None);
             }
             Some(Nest {
                 job,
                 inner,
                 cli: (pid, began),
-                lineage: Mutex::new(Lineage::new(pid, began, msys)),
+                lineage: Mutex::new(Lineage::new(pid, began, msys, shell)),
             })
+        }
+
+        /// Has all the chat runs give way to the user's own programs, or run beside them. The job sets it
+        /// for every process in it, so none raises itself above them, as the graphics process of a test's
+        /// browser does. It cannot set it for some alone: beside a program that is raised, the others keep
+        /// what they were set to and hand it on to what they start, until one asks for more.
+        pub fn stand(&self, stands: Stands) {
+            let limit = |class: Option<u32>| self.job.limit(self.inner.is_none(), class);
+            let raised = match stands {
+                Stands::Beside => {
+                    limit(Some(NORMAL_PRIORITY_CLASS));
+                    return;
+                }
+                Stands::Below => {
+                    limit(Some(BELOW_NORMAL_PRIORITY_CLASS));
+                    return;
+                }
+                Stands::BelowBut(raised) => raised,
+            };
+            limit(None);
+            for pid in pids(&self.job).unwrap_or_default() {
+                sets(
+                    pid,
+                    match raised.contains(&pid) {
+                        true => NORMAL_PRIORITY_CLASS,
+                        false => BELOW_NORMAL_PRIORITY_CLASS,
+                    },
+                );
+            }
         }
 
         pub fn lineage(&self) -> MutexGuard<'_, Lineage> {
@@ -538,6 +713,7 @@ mod windows {
                 }
             };
             let path = path(process.0);
+            let name = file_name(&path);
             let born = Born {
                 pid,
                 began,
@@ -545,22 +721,32 @@ mod windows {
                 msys: runtimes.msys(&path),
                 outside: outside.is_some(),
                 free,
+                shell: shell(&name),
             };
             let mut lineage = self.lineage();
             lineage.began(born);
             if lineage.left(pid) {
                 return None;
             }
+            let above = lineage.above(pid).unwrap_or_default();
+            let above: Vec<(u32, u64)> = above.iter().map(|one| (one.pid, one.began)).collect();
+            let shell = lineage.command(pid);
+            let weighs = super::super::ceiling::may_weigh(&name);
+            let line_of = |(pid, began): (u32, u64)| {
+                let shell = open(pid).filter(|shell| self::began(shell.0) == Some(began))?;
+                command_line(shell.0)
+            };
             Some(Birth {
                 conversation: conversation.into(),
                 pid,
                 began,
-                name: path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
                 in_progress: lineage.in_progress(pid),
                 since: lineage.since(pid),
+                above,
+                shell,
+                command: weighs.then(|| command_line(process.0)).flatten(),
+                shell_line: shell.filter(|_| weighs).and_then(line_of),
+                name,
             })
         }
 
@@ -584,6 +770,41 @@ mod windows {
         pub fn cpu_ms(&self) -> Option<u64> {
             cpu_ms(&self.job)
         }
+    }
+
+    /// How what a chat runs stands to the user's own programs.
+    pub enum Stands<'a> {
+        Below,
+        Beside,
+        /// Below them, but for these processes.
+        BelowBut(&'a [u32]),
+    }
+
+    /// Has the process `pid` run in the priority `class`, where it does not.
+    fn sets(pid: u32, class: u32) {
+        let access = PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
+        let process = unsafe { OpenProcess(access, 0, pid) };
+        if !process.is_null() {
+            let process = Handle(process);
+            unsafe {
+                if GetPriorityClass(process.0) != class {
+                    SetPriorityClass(process.0, class);
+                }
+            }
+        }
+    }
+
+    fn file_name(path: &Path) -> String {
+        let name = path.file_name();
+        name.map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Whether the program `name` is a shell that CLIs run their commands with. Not cmd.exe, by which they
+    /// start what comes as a script of its own, such as npx, for themselves as well.
+    fn shell(name: &str) -> bool {
+        const SHELLS: &[&str] = &["bash", "dash", "fish", "powershell", "pwsh", "sh", "zsh"];
+        SHELLS.contains(&light::program_name(name).as_str())
     }
 
     /// Which folders hold programs of Git Bash's runtime (MSYS) or of Cygwin's, beside which they
@@ -671,6 +892,65 @@ mod windows {
             length: u32,
             returned: *mut u32,
         ) -> i32;
+    }
+
+    /// ntdll's `UNICODE_STRING`: how many bytes its letters take, and where they stand.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct Text {
+        length: u16,
+        most: u16,
+        letters: *const u16,
+    }
+    /// `ProcessCommandLineInformation`: a `Text` with its letters after it.
+    const COMMAND_LINE: u32 = 60;
+
+    /// The command line a process was started with.
+    fn command_line(process: HANDLE) -> Option<String> {
+        // Whole words of 8 bytes, as the text's own address needs.
+        let mut buffer = vec![0u64; 512];
+        loop {
+            let size = std::mem::size_of_val(buffer.as_slice()) as u32;
+            let mut needed = 0;
+            let status = unsafe {
+                NtQueryInformationProcess(
+                    process,
+                    COMMAND_LINE,
+                    buffer.as_mut_ptr().cast(),
+                    size,
+                    &mut needed,
+                )
+            };
+            if status >= 0 {
+                break;
+            }
+            // A command line has 32,767 letters at most.
+            if needed <= size || needed > 1 << 17 {
+                return None;
+            }
+            buffer = vec![0; needed as usize / 8 + 1];
+        }
+        let text = unsafe { &*buffer.as_ptr().cast::<Text>() };
+        if text.letters.is_null() {
+            return None;
+        }
+        let letters =
+            unsafe { std::slice::from_raw_parts(text.letters, usize::from(text.length) / 2) };
+        Some(String::from_utf16_lossy(letters))
+    }
+
+    pub fn goes_ahead() {
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+    }
+
+    /// The process whose window is in front, which the user works with.
+    pub fn in_front() -> Option<u32> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+        (pid != 0).then_some(pid)
     }
 
     /// winternl.h's `PROCESS_BASIC_INFORMATION`, whose `Reserved3` holds the parent's id.
@@ -794,12 +1074,13 @@ mod tests {
         Some((jobs, cli))
     }
 
-    /// Waits until `found` tells something of a reading of the computer.
+    /// Waits until `found` tells something of a reading of the computer, of which a full one takes long to
+    /// start a program.
     async fn eventually<T>(
         jobs: &Jobs,
         mut found: impl FnMut(&machine::Reading, &Members) -> Option<T>,
     ) -> T {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(60);
         loop {
             let (reading, members) = (machine::read().unwrap(), jobs.members());
             if let Some(found) = found(&reading, &members) {
@@ -840,7 +1121,7 @@ mod tests {
         std::fs::write(
             folder.path().join("script.sh"),
             // Ends by itself when a failure leaves it running.
-            "#!/usr/bin/env bash\npowershell.exe -NoProfile -NonInteractive -Command '$end = (Get-Date).AddSeconds(40); while ((Get-Date) -lt $end -and -not (Test-Path done)) { }'\ntrue\n",
+            "#!/usr/bin/env bash\npowershell.exe -NoProfile -NonInteractive -Command '$end = (Get-Date).AddSeconds(120); while ((Get-Date) -lt $end -and -not (Test-Path done)) { }'\ntrue\n",
         )
         .unwrap();
         let Some((jobs, mut cli)) = cli_in_git_bash(
@@ -856,17 +1137,24 @@ mod tests {
             named(reading, "powershell.exe", |pid| ours(members, pid))
         })
         .await;
-        let first = (machine::read().unwrap(), jobs.members());
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let second = (machine::read().unwrap(), jobs.members());
-        let owners = Owners::new(&second.0, &second.1, std::process::id());
-        assert_eq!(owners.of(busy), Owner::Chat("chat-a".into()));
-        // What its loop used is the chat's work, however much of a core the computer gave it, and
-        // nothing was left running. The two are read one after the other.
         let cpu_ms = |reading: &machine::Reading| {
             let process = reading.processes.iter().find(|p| p.pid == busy).unwrap();
             process.cpu_ms as f64
         };
+        let first = (machine::read().unwrap(), jobs.members());
+        // Until it was given some of a core, of which a full computer had none for two seconds.
+        let mut second = (machine::read().unwrap(), jobs.members());
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            second = (machine::read().unwrap(), jobs.members());
+            if cpu_ms(&second.0) > cpu_ms(&first.0) {
+                break;
+            }
+        }
+        let owners = Owners::new(&second.0, &second.1, std::process::id());
+        assert_eq!(owners.of(busy), Owner::Chat("chat-a".into()));
+        // What its loop used is the chat's work, however much of a core the computer gave it, and
+        // nothing was left running. The two are read one after the other.
         let seconds = (second.0.at - first.0.at).as_secs_f64();
         let used = (cpu_ms(&second.0) - cpu_ms(&first.0)) / 1000.0 / seconds;
         let work = machine::work((&first.0, &first.1), (&second.0, &second.1));
@@ -961,9 +1249,9 @@ mod tests {
             .unwrap();
         let jobs = Jobs::default();
         jobs.adopt("chat-a", &child, None);
-        // The ping cmd.exe started joins the job too.
+        // The ping cmd.exe started joins the job too, on a full computer after more than five seconds.
         let mut members = jobs.members();
-        for _ in 0..50 {
+        for _ in 0..600 {
             if members.chats.len() >= 2 {
                 break;
             }
@@ -976,7 +1264,7 @@ mod tests {
         assert!(members.chats.len() >= 2, "{members:?}");
         crate::runner::kill_tree(&mut child).await;
         // Once nothing of the chat runs, it is no longer followed.
-        for _ in 0..50 {
+        for _ in 0..600 {
             if jobs.members().roots.is_empty() {
                 break;
             }

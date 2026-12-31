@@ -161,9 +161,23 @@ async fn resource_usage(app: App, call: Call) -> Result<Answer, String> {
 
 /// This computer's settings of reservations (Settings → Reservations).
 async fn pc_settings(app: App, _call: Call) -> Result<Answer, String> {
-    json(Ok(broker(&app)
-        .map(|broker| broker.settings())
-        .unwrap_or_default()))
+    json(Ok(Chosen::of(broker(&app).map(|broker| broker.settings()))))
+}
+
+/// The settings, with what suits this computer where they leave it open.
+#[derive(serde::Serialize)]
+struct Chosen {
+    #[serde(flatten)]
+    settings: reservations::Settings,
+    suits: reservations::Suits,
+}
+impl Chosen {
+    fn of(settings: Option<reservations::Settings>) -> Self {
+        Self {
+            settings: settings.unwrap_or_default(),
+            suits: reservations::Settings::suits(),
+        }
+    }
 }
 
 async fn set_pc_settings(app: App, call: Call) -> Result<Answer, String> {
@@ -172,7 +186,8 @@ async fn set_pc_settings(app: App, call: Call) -> Result<Answer, String> {
     json(
         panics::spawn_blocking(move || broker.set_settings(settings))
             .await
-            .map_err(|error| error.to_string())?,
+            .map_err(|error| error.to_string())?
+            .map(|settings| Chosen::of(Some(settings))),
     )
 }
 

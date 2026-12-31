@@ -14,6 +14,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, Global, SharedString, Task, Window,
     base::input::InputState,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -29,9 +30,18 @@ struct Known {
 /// branch meanwhile.
 type Stamp = (SharedString, usize, bool);
 
+/// What the computer of a chat says of its worktree, by the chat (the core's worktrees/chats.rs).
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct About {
+    /// Its user keeps it for the chat, though that is closed.
+    kept: bool,
+    /// It goes to another chat or is removed once the chat is finished, unless it is kept.
+    goes: bool,
+}
+
 /// What is known of the folders chats work in.
 #[derive(Default)]
-struct Folders(HashMap<SharedString, Known>);
+struct Folders(HashMap<SharedString, Known>, HashMap<SharedString, About>);
 
 struct Shared(Entity<Folders>);
 
@@ -76,6 +86,49 @@ impl Folders {
         })
         .detach();
     }
+}
+
+/// Asks whether the worktree of a chat is kept, as its menu opens.
+fn ask_about(row: &Row, cx: &mut App) {
+    let id = row
+        .worktree
+        .as_ref()
+        .and_then(|worktree| worktree.id.clone());
+    let (Some(id), Some(folder)) = (id, folder(row)) else {
+        return;
+    };
+    let asked = repository::ask::<Option<About>>(
+        &folder.environment_id,
+        json!({ "op": "own", "id": id }),
+        cx,
+    );
+    let (own, chat) = (folders(cx), row.id.clone());
+    cx.spawn(async move |cx| {
+        // A computer of before says nothing of it.
+        let about = asked.await.ok().flatten();
+        cx.update(|cx| {
+            own.update(cx, |folders, cx| {
+                match about {
+                    Some(about) => drop(folders.1.insert(chat, about)),
+                    None => drop(folders.1.remove(&chat)),
+                }
+                cx.notify();
+            });
+        });
+    })
+    .detach();
+}
+
+/// Keeps the worktree `id` for its chat once that is finished, or no longer.
+pub fn keep(environment: &str, id: &SharedString, kept: bool, cx: &mut App) {
+    let request = json!({ "op": "keep", "id": id, "kept": kept });
+    let saved = repository::ask::<Value>(environment, request, cx);
+    cx.spawn(async move |cx| {
+        if let Err(why) = saved.await {
+            cx.update(|cx| kit::tell(why, cx));
+        }
+    })
+    .detach();
 }
 
 /// Looks at the folder of the chat that shows, once for each message and as its reply ends.
@@ -124,6 +177,9 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
 }
 
 fn open(chat: &SharedString, press: &Press, window: &mut Window, cx: &mut App) {
+    if let Some(row) = cx.model().workspace.read(cx).row(chat).cloned() {
+        ask_about(&row, cx);
+    }
     let finds = cx.new(|cx| InputState::new(window, cx).placeholder("Find a branch"));
     let first = finds.focus_handle(cx);
     let chat = chat.clone();
@@ -189,6 +245,20 @@ fn listed(
     if let Some(on) = on {
         let copies = item("Copy the name").icon("copy");
         all.push(copies.press(move |_, cx| copy(on.to_string(), cx)).into());
+    }
+    let about = folders(cx).read(cx).1.get(&row.id).copied();
+    let id = row
+        .worktree
+        .as_ref()
+        .and_then(|worktree| worktree.id.clone());
+    if let Some((about, id)) = about.zip(id).filter(|(own, _)| own.goes || own.kept) {
+        let environment = folder.environment_id.clone();
+        let keeps = item("Keep this worktree").icon("pin").on(about.kept);
+        all.push(
+            keeps
+                .press(move |_, cx| keep(&environment, &id, !about.kept, cx))
+                .into(),
+        );
     }
     if row.worktree.is_none() && !runs {
         let chat = chat.clone();

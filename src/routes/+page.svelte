@@ -512,6 +512,7 @@
     asLastBranch,
     askedBranch,
     lostWork,
+    sameWork,
     movedMentions,
     startingBranch,
     worktreeAt,
@@ -1625,7 +1626,13 @@
   let deleting = $state(false);
   let deletionError = $state('');
   // What goes with the worktree of the chat to be deleted: unread yet, what it holds, or unknown.
-  let deletionWork = $state<{ chat: string; held?: HeldWork; unknown?: boolean } | null>(null);
+  // `again`: it asked anew, which it does once, since something may go on writing there.
+  let deletionWork = $state<{
+    chat: string;
+    held?: HeldWork;
+    unknown?: boolean;
+    again?: boolean;
+  } | null>(null);
   let conversationMenu = $state<{
     id: string;
     scratch?: boolean;
@@ -4666,7 +4673,7 @@
     if (storeKeepsWork()) await persistSettings();
     else await persist();
     // A worktree one of them worked in goes too, unless it holds work nobody was asked about.
-    for (const conversation of deleted) void dropWorktree(conversation, false).catch(() => {});
+    for (const conversation of deleted) void dropWorktree(conversation).catch(() => {});
   }
   // A chat a workflow starts: an ordinary conversation, sent its first message through the reply
   // path the composer uses, without a title request.
@@ -7979,7 +7986,8 @@
         );
         if (!wanted()) {
           if (session === workspaceSession)
-            void removeWorktree(folder.environmentId, id, { discard: true, forget: true }).catch(
+            // Nobody saw it yet: whatever is in it goes.
+            void removeWorktree(folder.environmentId, id, { lost: {}, forget: true }).catch(
               () => {},
             );
           return;
@@ -8062,13 +8070,15 @@
       void persistChat(chat.id);
     }
   }
-  // The worktree of a chat that was deleted goes with it, unless another chat works in it.
+  // The worktree of a chat that was deleted goes with it, unless another chat works in it, and with
+  // what its user agreed to lose of it.
   async function dropWorktree(
     { worktree, location }: Pick<Conversation, 'worktree' | 'location'>,
-    discard: boolean,
+    held?: HeldWork,
   ) {
     if (!worktree?.id || !location || worktreeChats(worktree.id).length) return;
-    await removeWorktree(location.environmentId, worktree.id, { discard, forget: true });
+    const lost = held && lostWork(held) ? held : undefined;
+    await removeWorktree(location.environmentId, worktree.id, { lost, forget: true });
   }
   // A chat deleted on another device: the computer that made its worktree removes it, unless it
   // holds work nobody was asked about.
@@ -8079,7 +8089,7 @@
         chat.location &&
         executionHost(workspace.fleet, chat.location.environmentId) === installation?.id
       )
-        void dropWorktree(chat, false).catch(() => {});
+        void dropWorktree(chat).catch(() => {});
   }
   const activeComparison = $derived(active ? comparisonsByChat.get(active.id) : undefined);
   const comparisonGrid = $derived(
@@ -9068,15 +9078,23 @@
     void readDeletionWork(menuConversation);
     closeConversationMenu();
   }
-  async function readDeletionWork(chat: Conversation) {
+  /** Asks what goes with the worktree of a chat that is deleted, where one goes: its computer may not say. */
+  function heldWith(chat: Conversation): (() => Promise<HeldWork | undefined>) | undefined {
     const { id, worktree, location } = chat;
-    deletionWork = null;
     if (!worktree?.id || !location) return;
     // It stays while a chat that is not deleted with this one works in it.
     const gone = new Set([id, ...deletedWith(chat).map((c) => c.id)]);
     if (worktreeChats(worktree.id).some((c) => !gone.has(c.id))) return;
+    const { id: own } = worktree;
+    return () => inspectWorktree(location.environmentId, own).catch(() => undefined);
+  }
+  async function readDeletionWork(chat: Conversation) {
+    const { id } = chat;
+    deletionWork = null;
+    const read = heldWith(chat);
+    if (!read) return;
     deletionWork = { chat: id };
-    const held = await inspectWorktree(location.environmentId, worktree.id).catch(() => undefined);
+    const held = await read();
     if (deletion?.id === id) deletionWork = { chat: id, ...(held ? { held } : { unknown: true }) };
   }
   function requestScratchDiscard() {
@@ -9156,11 +9174,37 @@
     deleting = true;
     deletionError = '';
     // What its worktree holds was shown; work done there since then keeps it.
-    const discard =
-      deletionWork?.chat === target.id && !!deletionWork.held && !!lostWork(deletionWork.held);
+    let held = deletionWork?.chat === target.id ? deletionWork.held : undefined;
     const compared = comparisonsByChat.get(target.id);
     const started = deletedWith(target);
     try {
+      // No reply works there any more as its worktree is looked at once more, and nothing is deleted
+      // before that. Where it holds anything but what was told, that is asked about first.
+      for (const c of started) {
+        const own = c.messages.find((m) => m.status === 'running');
+        const account = own?.settings?.connectionId ?? c.settings.connectionId;
+        if (own?.runId) await cancelRun(own.runId, account, true).catch(() => {});
+      }
+      if (session !== workspaceSession) return;
+      if (ownedRun) stopping[target.id] = true;
+      if (runId)
+        await cancelRun(runId, reply?.settings?.connectionId ?? target.settings.connectionId, true);
+      if (session !== workspaceSession) return;
+      const looks = heldWith(target);
+      // The programs an agent left at work there end with its CLI.
+      for (const c of looks ? [...started, target] : [])
+        await releaseChatProcess(c.id, c.settings.connectionId).catch(() => {});
+      if (session !== workspaceSession) return;
+      const now = await looks?.();
+      if (session !== workspaceSession) return;
+      const isMore = !!now && !!lostWork(now) && !(held && sameWork(now, held));
+      if (isMore && !(deletionWork?.chat === target.id && deletionWork.again)) {
+        deletionWork = { chat: target.id, held: now, again: true };
+        deletionError = 'Its worktree holds more than when you were asked.';
+        return;
+      }
+      // What nobody was told of keeps the worktree.
+      if (!isMore) held = now ?? held;
       // The chats agents started for it go first.
       if (started.length) {
         forgetPlaces(started.map((c) => c.id));
@@ -9172,10 +9216,6 @@
       if (session !== workspaceSession) return;
       // A comparison goes whole: its other runs first, its first run's chat below.
       if (compared) await deleteComparisonRuns(compared, target.id, session);
-      if (session !== workspaceSession) return;
-      if (ownedRun) stopping[target.id] = true;
-      if (runId)
-        await cancelRun(runId, reply?.settings?.connectionId ?? target.settings.connectionId, true);
       if (session !== workspaceSession) return;
       dropQueue(target.id);
       await releaseConversation(target.id, target.settings.connectionId, true).catch(() => {});
@@ -9190,7 +9230,7 @@
       if (session !== workspaceSession) return;
       // Its worktrees go with it, once no CLI of its runs holds them.
       if (compared) removeWorktreesOf(compared);
-      void dropWorktree(target, discard).catch((e) => {
+      void dropWorktree(target, held).catch((e) => {
         if (session === workspaceSession)
           notice = `The worktree of “${target.title}” was kept: ${String(e).replace(/^Error: /, '')}`;
       });

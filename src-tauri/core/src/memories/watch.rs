@@ -438,10 +438,10 @@ impl Watch {
         match &self.wsl {
             None => Some(PathBuf::from(path)),
             Some(distribution) => path.starts_with('/').then(|| {
-                PathBuf::from(format!(
+                crate::folders::reached(Path::new(&format!(
                     "\\\\wsl.localhost\\{distribution}{}",
                     path.replace('/', "\\")
-                ))
+                )))
             }),
         }
     }

@@ -86,7 +86,7 @@ impl Usual {
     /// compiler, and a game or a test run what it needs.
     pub fn granted(weight: builds::Weight, bytes: u64, measured: Option<Self>) -> Self {
         let threads = match weight {
-            builds::Weight::Run => 0,
+            builds::Weight::Run | builds::Weight::Heavy => 0,
             _ => bytes / (builds::COMPILER / 1000),
         };
         measured.unwrap_or(Self {
@@ -113,6 +113,8 @@ fn average(all: &[u64]) -> Option<f64> {
 pub(super) enum Short {
     /// What its kind takes is not free beside what the work under way may still take.
     Memory,
+    /// It is, but what its kind holds would leave less RAM than stays for the user.
+    Kept,
     /// The builds under way usually want `threads` thousandths of a processor thread, too many with those
     /// it wants.
     Processor { threads: u64 },
@@ -132,6 +134,9 @@ pub(super) struct Room {
     /// None where it cannot be read.
     pub commit: Option<u64>,
     pub ram: Option<u64>,
+    /// The RAM that stays for the user (`ceiling::Bounds::keep`), into which no build goes that starts
+    /// beside others. Whatever starts finds as much free (`ceiling::crowded`).
+    pub keep: u64,
     pub cores: u32,
     /// The squares of its spreads, and the thousandths of threads it usually wants.
     strays: f64,
@@ -144,6 +149,7 @@ impl Room {
             holding: false,
             commit,
             ram,
+            keep: 0,
             cores,
             strays: 0.0,
             threads: 0,
@@ -180,10 +186,10 @@ impl Room {
         self.ram.is_some_and(|ram| ram < KEEP)
     }
 
-    /// The memory new work may start on, as the window shows it.
+    /// The memory new work may start on, as the window shows it: of the RAM what does not stay for the user.
     pub fn shown(&self) -> Option<u64> {
-        let ram = self.ram.unwrap_or(u64::MAX);
-        self.free(0).map(|free| free.min(ram))
+        let ram = self.ram.map(|ram| ram.saturating_sub(self.keep));
+        self.free(0).map(|free| free.min(ram.unwrap_or(u64::MAX)))
     }
 
     /// What a build that usually takes `usual` waits for; None when it may start.
@@ -196,6 +202,10 @@ impl Room {
         };
         if free < usual.bytes + KEEP || self.out_of_ram() {
             return Some(Short::Memory);
+        }
+        let leaves = |ram: u64| ram.saturating_sub(usual.bytes);
+        if self.ram.is_some_and(|ram| leaves(ram) < self.keep) {
+            return Some(Short::Kept);
         }
         let threads = self.threads;
         let over = threads + usual.threads > u64::from(self.cores) * THREADS_WANTED;
@@ -210,6 +220,7 @@ impl Room {
             Some(Short::Processor { .. }) => "processor",
             Some(Short::Slots) => "slots",
             Some(Short::Memory) => "memory",
+            Some(Short::Kept) => "kept",
             None if self.commit.is_none() && self.builds >= builds::slots(self.cores) => "slots",
             None if self.out_of_ram() || self.free(0).is_some_and(few) => "memory",
             None => "ramp",
@@ -231,6 +242,8 @@ impl Room {
             }
             builds::Weight::Light => !self.holding || free(builds::LIGHT_FREE),
             builds::Weight::Run => !self.holding || free(need),
+            // It waits for a place alone (`ceiling::waits`).
+            builds::Weight::Heavy => true,
         }
     }
 }
@@ -297,7 +310,8 @@ impl Broker {
         };
         let begun = state.grants.iter().filter(begun).count();
         let mut room = Room::new(running.max(begun), commit, ram, cores);
-        for grant in &state.grants {
+        room.keep = state.bounds.keep;
+        for grant in state.grants.iter().filter(|grant| grant.sized()) {
             room.beside(&grant.usual);
         }
         room
@@ -430,6 +444,22 @@ mod tests {
         assert_eq!(beside(60, 4).short_of(&usual), None);
         assert_eq!(beside(60, 3).short_of(&usual), Some(Short::Memory));
         assert_eq!(beside(60, 3).shown(), Some(0));
+        // But for what stays for the user, into which it goes only alone.
+        let keeping = |keep: u64, builds: usize| {
+            let mut room = beside(60, 14);
+            (room.keep, room.builds) = (keep * GB, builds);
+            room.short_of(&usual)
+        };
+        assert_eq!((keeping(8, 1), keeping(9, 1)), (None, Some(Short::Kept)));
+        assert_eq!(keeping(9, 0), None);
+        assert_eq!(beside(60, 14).why(Some(Short::Kept)), "kept");
+        // What new work may start on leaves the user's out of the RAM, not of what Windows can still promise.
+        let shown = |commit: u64, ram: u64| {
+            let mut room = Room::new(1, Some(commit * GB), Some(ram * GB), 32);
+            room.keep = 8 * GB;
+            room.shown().unwrap() / GB
+        };
+        assert_eq!((shown(6, 19), shown(60, 14), shown(60, 7)), (6, 6, 0));
         // Two that want twice the processor each take their turns, and a small one starts beside.
         let whole = kind(3.0, 3.0, 64);
         let mut room = free_room(60 * GB);
@@ -627,9 +657,12 @@ mod tests {
         let mut state = broker.lock();
         let granting = Granting {
             weight: builds::Weight::Build,
+            names: None,
+            in_wsl: false,
             bytes: 28 * GB,
             usual: Usual::granted(builds::Weight::Build, 28 * GB, None),
             waited: Duration::ZERO,
+            stood: Duration::ZERO,
             signature: None,
             pace: None,
             base: None,

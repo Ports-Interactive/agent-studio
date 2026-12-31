@@ -57,6 +57,20 @@ pub struct ContextSnapshot {
     context_window: Option<u64>,
 }
 
+impl ContextSnapshot {
+    /// The same by the names of the chat's own folder, which whoever keeps a skill's path finds it by later.
+    fn called(mut self, names: Option<&crate::worktrees::names::Names>) -> Self {
+        if let Some(names) = names {
+            let called = |path: &mut String| *path = names.outward(path).into_owned();
+            called(&mut self.folder);
+            self.entries
+                .iter_mut()
+                .for_each(|own| called(&mut own.path));
+        }
+        self
+    }
+}
+
 /// Codex's own `project_doc_max_bytes` where its configuration sets none (Codex 0.178).
 const CODEX_INSTRUCTION_BYTES: u64 = 32 * 1024;
 
@@ -1083,7 +1097,11 @@ pub async fn read(
         (home, config, None, runtime.to_string_lossy().to_string())
     };
     let has_location = location.is_some();
-    let mut folder = location.map(|l| l.path).unwrap_or(fallback);
+    let own = location.as_ref();
+    let names = own.and_then(|own| crate::worktrees::names_of(&data, own));
+    let mut folder = location
+        .map(|own| crate::worktrees::works_in(&data, &own))
+        .unwrap_or(fallback);
     if exe.wsl.is_none() {
         if let Some(distro) = profile
             .folder_distribution
@@ -1134,7 +1152,7 @@ pub async fn read(
     if quick {
         return crate::panics::spawn_blocking_tokio(move || {
             scan.measure();
-            scan.snapshot
+            scan.snapshot.called(names.as_ref())
         })
         .await
         .map_err(|_| "Context inspection failed".into());
@@ -1218,7 +1236,7 @@ pub async fn read(
             scan.note("The shared source has no instructions or memories for this folder.");
         }
     }
-    Ok(scan.snapshot)
+    Ok(scan.snapshot.called(names.as_ref()))
 }
 
 type ContextPaths = (PathBuf, PathBuf, Option<PathBuf>, String);

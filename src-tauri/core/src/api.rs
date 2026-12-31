@@ -295,6 +295,7 @@ pub const EVENTS: &[&str] = &[
     "studio-sync",
     "studio-workflow-call",
     "studio-workflows",
+    "studio-worktrees",
 ];
 
 /// An interface connected to the app: it hears what the app tells and makes its calls through this,

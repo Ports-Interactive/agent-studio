@@ -307,7 +307,7 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
     {
         let chat = build.conversation_id.as_ref();
         let told = |chat: &SharedString| now.works.iter().any(|work| work.conversation_id == *chat);
-        if chat.is_some_and(told) {
+        if build.in_heavy || chat.is_some_and(told) {
             continue;
         }
         let whose = chat.map(|chat| title(chat, cx)).unwrap_or_default();
@@ -315,11 +315,33 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
         line.chat = chat.cloned();
         lines.push(line.draw(format!("pc/build/{at}"), cx));
     }
+    // And what else has a place among the heavy work: tests, checks and what hides in scripts.
+    for (at, one) in now
+        .heavy
+        .iter()
+        .flat_map(|heavy| &heavy.running)
+        .enumerate()
+    {
+        let chat = one.conversation_id.as_ref();
+        let told = |chat: &SharedString| {
+            let mut works = now.works.iter();
+            works.any(|work| work.conversation_id == *chat && work.label == one.label)
+        };
+        if chat.is_some_and(told) {
+            continue;
+        }
+        let whose = chat.map(|chat| title(chat, cx)).unwrap_or_default();
+        let mut line = Line::new(sign("cpu"), &one.label, whose)
+            .stands("Runs")
+            .since(one.since, cx);
+        line.chat = chat.cloned();
+        lines.push(line.draw(format!("pc/heavy/{at}"), cx));
+    }
     for (at, slot) in now.slots.iter().enumerate() {
         let whose = title(&slot.conversation_id, cx);
         let why = match slot.granted {
             true => Some("room is kept for it".to_owned()),
-            false => slot_reason(slot, &now.slots),
+            false => slot_reason(slot, now),
         };
         let why = why.unwrap_or_else(|| "waits for a build slot".into());
         let mut line = Line::new(
@@ -329,11 +351,20 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
         )
         .of(&slot.conversation_id)
         .since(Some(slot.since), cx);
-        let act = super::run_it_now(&slot.conversation_id, format!("pc/slot/{at}/run"), cx);
-        line.act = act.filter(|_| !slot.granted).map(|act| act.class("small"));
+        let act = super::run_slot_now(slot, format!("pc/slot/{at}/run"), cx);
+        line.act = act.map(|act| act.class("small"));
         lines.push(line.draw(format!("pc/slot/{at}"), cx));
     }
     lines
+}
+
+/// What memory another build may take beside those that run, while any waits.
+pub(super) fn free_for_builds(now: &Snapshot) -> Option<String> {
+    let free = match now.builds.as_ref()?.available? {
+        0 => "No memory".into(),
+        free => format::bytes(free),
+    };
+    Some(format!("{free} free for more builds"))
 }
 
 /// `text` as it goes on after a comma.
@@ -623,9 +654,8 @@ impl Render for Kept {
             true => Some("The history could not be read."),
             false => none.then_some("Nothing runs now."),
         };
-        let free = now.builds.as_ref().and_then(|builds| builds.available);
         let head = el("h4").child("Builds, tests and measurements");
-        let free = free.map(|free| format!("{} free for more builds", format::bytes(free)));
+        let free = free_for_builds(&now);
         let says: Vec<String> = free.into_iter().chain(self.together()).collect();
         let head = match says.is_empty() {
             true => head,

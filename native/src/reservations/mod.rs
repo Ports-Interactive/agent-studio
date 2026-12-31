@@ -78,17 +78,30 @@ pub fn waiting(cx: &App) -> usize {
 }
 
 /// The button that has what the chat `chat` waits to build or run start at once, beside whatever runs:
-/// none where it waits for something else, or for a measurement to end.
+/// none where it waits for something else, or for a measurement to end. Of several, the one that goes next.
 pub fn run_it_now(chat: &str, key: impl Into<SharedString>, cx: &App) -> Option<El> {
+    let now = cx.model().reservations.read(cx).now();
+    let mut slots = now.slots.iter();
+    let next = slots.find(|slot| slot.conversation_id == chat && !slot.granted)?;
+    run_slot_now(next, key, cx)
+}
+
+/// The same for the one that waits in the place `slot`, and no other of its chat.
+pub fn run_slot_now(
+    slot: &reservations::Slot,
+    key: impl Into<SharedString>,
+    cx: &App,
+) -> Option<El> {
     let now = cx.model().reservations.read(cx).now();
     let measured = now.reservations.iter();
     let mut measured = measured.filter(|own| own.phase == reservations::Phase::Open);
-    if measured.any(|own| own.scope == reservations::Scope::Computer && own.conversation_id != chat)
-    {
+    let holds = |own: &reservations::Reservation| {
+        let another = own.conversation_id != slot.conversation_id;
+        another && own.scope == reservations::Scope::Computer
+    };
+    if slot.granted || slot.why == Some(reservations::Why::Computer) || measured.any(holds) {
         return None;
     }
-    let mut slots = now.slots.iter();
-    let slot = slots.find(|slot| slot.conversation_id == chat && !slot.granted)?;
     let id = Some(slot.id.clone()).filter(|id| !id.is_empty())?;
     let runs = move |_: &kit::Press, _: &mut gpui_kit::Window, cx: &mut App| {
         let asked = serde_json::json!({ "id": id });

@@ -41,6 +41,9 @@ pub struct Script<'a> {
 pub struct Joined<'a> {
     pub env: Vec<(String, String)>,
     pub started: &'a (dyn Fn(&tokio::process::Child, Option<&crate::wsl::Launch>) + Send + Sync),
+    /// How long a program of it has waited for a place among the heavy work here
+    /// (`reservations::Broker::stood`), which is no part of its time.
+    pub stood: &'a (dyn Fn() -> Duration + Send + Sync),
 }
 
 /// How a command ended.
@@ -104,6 +107,7 @@ pub(super) async fn execute(
     joined: Option<&Joined<'_>>,
 ) -> Result<Ended, String> {
     available(site, script.shell)?;
+    let site = &site.lies(root);
     let limit = script.timeout.map(Duration::from_secs);
     let started = Instant::now();
     if let Some(distribution) = &site.distribution {
@@ -344,7 +348,8 @@ async fn native(
             if let Some(joined) = joined {
                 (joined.started)(&child, None);
             }
-            let mut collected = collect(&mut child, limit, chunks, stop).await;
+            let stood = || joined.map_or(Duration::ZERO, |joined| (joined.stood)());
+            let mut collected = collect(&mut child, limit, &stood, chunks, stop).await;
             if collected.timed_out || collected.stopped || !collected.drained {
                 // Whatever it left running goes with it.
                 crate::runner::kill_tree(&mut child).await;
@@ -412,10 +417,11 @@ async fn pump(pipe: impl AsyncRead + Unpin, stream: Stream, chunks: Chunks) {
 }
 
 /// Follows both streams while the command runs, until it ends and they close, its time, when it
-/// has one, is up, or it is stopped.
+/// has one, is up beside what it `stood` still, or it is stopped.
 async fn collect(
     child: &mut tokio::process::Child,
     limit: Option<Duration>,
+    stood: &(dyn Fn() -> Duration + Send + Sync),
     chunks: Chunks,
     stop: &CancellationToken,
 ) -> Collected {
@@ -434,10 +440,17 @@ async fn collect(
     let mut timed_out = false;
     let mut stopped = false;
     {
+        let began = tokio::time::Instant::now();
         let deadline = async {
-            match limit {
-                Some(limit) => tokio::time::sleep(limit).await,
-                None => std::future::pending().await,
+            let Some(limit) = limit else {
+                return std::future::pending().await;
+            };
+            loop {
+                let left = (limit + stood()).saturating_sub(began.elapsed());
+                if left.is_zero() {
+                    return;
+                }
+                tokio::time::sleep(left).await;
             }
         };
         tokio::pin!(deadline);
@@ -491,14 +504,16 @@ mod distribution {
 
     /// What the fixed script reads on stdin: one line each of base64 or digits. The limit line
     /// is 0 for a command without a time limit, which the distribution then never stops itself.
-    /// An empty folder is the distribution's home folder.
+    /// An empty folder is the distribution's home folder. `below`: it gives way to the user's own programs.
     pub(super) fn input(
+        below: bool,
         folder: &str,
         script: &str,
         variables: &[(String, String)],
         limit: Option<Duration>,
     ) -> String {
         let mut lines = vec![
+            u8::from(below).to_string(),
             STANDARD.encode(folder),
             STANDARD.encode(script),
             limit
@@ -579,9 +594,9 @@ mod distribution {
         }
         let sent = match child.stdin.take() {
             Some(mut stdin) => {
-                let written = stdin
-                    .write_all(input(folder, script.text, variables, limit).as_bytes())
-                    .await;
+                // A workflow's does (`Joined`), what its user starts themselves not.
+                let input = input(joined.is_some(), folder, script.text, variables, limit);
+                let written = stdin.write_all(input.as_bytes()).await;
                 drop(stdin);
                 written.is_ok()
             }
@@ -591,7 +606,9 @@ mod distribution {
             crate::runner::kill_tree(&mut child).await;
             return Err(format!("Could not send the command to {distribution}."));
         }
-        let mut collected = collect(&mut child, limit, chunks, stop).await;
+        // Nothing of it is held there.
+        let stood = || Duration::ZERO;
+        let mut collected = collect(&mut child, limit, &stood, chunks, stop).await;
         if collected.timed_out || collected.stopped || !collected.drained {
             launch.cancel().await;
             crate::runner::kill_tree(&mut child).await;
@@ -607,25 +624,27 @@ mod distribution {
         fn the_distribution_reads_everything_as_lines_of_data() {
             let script = "echo \"$PARAM_QUERY\"\nls";
             let text = input(
+                true,
                 "/home/me/it's here",
                 script,
                 &[("PARAM_QUERY".into(), "a\nb $(x)".into())],
                 Some(Duration::from_secs(30)),
             );
             let lines: Vec<_> = text.lines().collect();
-            assert_eq!(lines.len(), 6);
-            assert_eq!(STANDARD.decode(lines[0]).unwrap(), b"/home/me/it's here");
-            assert_eq!(STANDARD.decode(lines[1]).unwrap(), script.as_bytes());
-            assert_eq!(lines[2], "40");
-            assert_eq!(lines[3], "1");
-            assert_eq!(lines[4], "PARAM_QUERY");
-            assert_eq!(STANDARD.decode(lines[5]).unwrap(), b"a\nb $(x)");
+            assert_eq!(lines.len(), 7);
+            assert_eq!(lines[0], "1");
+            assert_eq!(STANDARD.decode(lines[1]).unwrap(), b"/home/me/it's here");
+            assert_eq!(STANDARD.decode(lines[2]).unwrap(), script.as_bytes());
+            assert_eq!(lines[3], "40");
+            assert_eq!(lines[4], "1");
+            assert_eq!(lines[5], "PARAM_QUERY");
+            assert_eq!(STANDARD.decode(lines[6]).unwrap(), b"a\nb $(x)");
             assert!(text.ends_with('\n'));
             // Without a time limit the distribution leaves the command to end by itself, and
             // without a folder it runs in the home folder.
-            let unlimited = input("", script, &[], None);
-            assert_eq!(unlimited.lines().nth(2), Some("0"));
-            assert_eq!(unlimited.lines().next(), Some(""));
+            let unlimited = input(false, "", script, &[], None);
+            let first: Vec<_> = unlimited.lines().take(4).collect();
+            assert_eq!((first[0], first[1], first[3]), ("0", "", "0"));
         }
 
         pub(crate) fn first_distribution() -> String {
@@ -657,6 +676,16 @@ mod distribution {
             variables: &[(String, String)],
             timeout: u64,
         ) -> (Ended, String, String) {
+            run_as(distribution, folder, text, variables, timeout, None).await
+        }
+        async fn run_as(
+            distribution: &str,
+            folder: &str,
+            text: &str,
+            variables: &[(String, String)],
+            timeout: u64,
+            joined: Option<&Joined<'_>>,
+        ) -> (Ended, String, String) {
             let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
             let stop = CancellationToken::new();
             let script = Script {
@@ -675,7 +704,7 @@ mod distribution {
                 Instant::now(),
                 sender,
                 &stop,
-                None,
+                joined,
             )
             .await
             .unwrap();
@@ -691,6 +720,24 @@ mod distribution {
                 String::from_utf8(out).unwrap(),
                 String::from_utf8(err).unwrap(),
             )
+        }
+
+        /// What the user starts on a screen's own page runs there as their own programs do, and what a
+        /// workflow starts gives way to them.
+        #[tokio::test]
+        #[ignore = "Opt-in: runs real commands in the first WSL distribution"]
+        async fn in_wsl_only_a_workflow_s_action_gives_way() {
+            let distribution = first_distribution();
+            let stood = || Duration::ZERO;
+            let joined = Joined {
+                env: vec![],
+                started: &|_, _| {},
+                stood: &stood,
+            };
+            for (joined, below) in [(None, "0"), (Some(&joined), "5")] {
+                let (_, nice, _) = run_as(&distribution, "", "nice", &[], 60, joined).await;
+                assert_eq!(nice.trim(), below);
+            }
         }
 
         #[tokio::test]
@@ -910,6 +957,41 @@ pub(super) mod tests {
         assert_eq!(ended.exit_code, None);
         assert!(stdout.contains("started") && !stdout.contains("never"));
         assert!(ended.duration_ms < 15_000, "{}", ended.duration_ms);
+    }
+
+    /// A program of it waited for its turn among the heavy work here: its time goes on once that has.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn what_a_command_stood_still_is_no_part_of_its_time() {
+        let root = tempfile::tempdir().unwrap();
+        let script = Script {
+            name: "probe",
+            shell: Shell::Powershell,
+            text: "Start-Sleep -Seconds 6\nWrite-Output 'done'",
+            timeout: Some(2),
+        };
+        for (stood, timed_out) in [(0, true), (60, false)] {
+            let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let stood = move || Duration::from_secs(stood);
+            let joined = Joined {
+                env: vec![],
+                started: &|_, _| {},
+                stood: &stood,
+            };
+            let (site, stop) = (site(root.path()), CancellationToken::new());
+            let joined = Some(&joined);
+            let ended = execute(
+                root.path(),
+                "test",
+                &site,
+                &script,
+                vec![],
+                sender,
+                &stop,
+                joined,
+            );
+            assert_eq!(ended.await.unwrap().timed_out, timed_out);
+        }
     }
 
     #[cfg(windows)]

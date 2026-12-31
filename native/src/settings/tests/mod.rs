@@ -2,6 +2,7 @@
 //! tests/appearance.spec.ts and the other specs that open Settings check of 1.x's.
 mod accounts;
 mod cards;
+mod trees;
 
 use super::{Played, page};
 use crate::{
@@ -37,8 +38,13 @@ fn computer() -> Value {
         "conversations": [],
         "answers": {
             "desktop_notification_settings": { "enabled": true, "sound": true },
-            "pc_settings": { "lullMinutes": 3 },
+            "pc_settings": { "lullMinutes": 3, "heavy": null, "freeGb": null,
+                "suits": { "heavy": 8, "freeGb": 8 } },
             "worktree_folder": { "path": "C:\\Data\\worktrees" },
+            "manage_worktrees": {
+                "keepFree": 50, "days": 3, "agreed": false, "hasRead": true, "cleans": false,
+                "projects": [],
+            },
             "cli_update_status": {
                 "automatic": { "claude": true, "codex": true, "gemini": true }, "statuses": [],
             },

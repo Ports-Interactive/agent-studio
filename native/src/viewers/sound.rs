@@ -152,6 +152,7 @@ impl Sound {
             name: self.name().to_string(),
             url,
             time: self.time,
+            ended: false,
         };
         let page = WebPage::new(Source::App(content), cx);
         cx.subscribe(&page, |sound, _, event: &PageEvent, cx| {

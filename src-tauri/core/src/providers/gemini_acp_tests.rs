@@ -462,6 +462,52 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         );
     }
 
+    /// A chat that has another worktree says that it goes on with all its session holds once Antigravity took that on.
+    #[tokio::test]
+    async fn a_chat_says_where_its_session_goes_on_once_it_does() {
+        use crate::worktrees::{names::Names, Place};
+        let (own, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+        let session = "7c2d9e10-4b3a-4f6c-8d1e-2a5b7c9d0e13";
+        for (mode, says) in [
+            ("silent", "studio-moved"),
+            ("missing", "studio-session-missing"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let app = crate::App::headless(root.path());
+            let conversation = uuid::Uuid::new_v4().to_string();
+            let works_at = |at: &str, messages: &[(&str, &str)]| {
+                let messages = messages.iter();
+                let messages = messages.map(|(role, text)| json!({"role": role, "text": text}));
+                let request = json!({"runId": uuid::Uuid::new_v4(), "conversationId": conversation,
+                    "agent": {"provider": "gemini", "model": "gemini-4-neon", "instructions": ""},
+                    "messages": messages.collect::<Vec<_>>()});
+                let mut request: RunRequest = serde_json::from_value(request).unwrap();
+                let place = json!({"computerId": "pc", "environmentId": "pc", "path": own});
+                request.location = serde_json::from_value(place).ok();
+                let names = Names::new(&Place::Here, own, at, &[one.into()]);
+                request.names = names.map(std::sync::Arc::new);
+                let session = crate::providers::sessions::Session::prepare(root.path(), &request);
+                request.native_session = session.unwrap();
+                request
+            };
+            let asked = ("user", "Name a colour");
+            let first = works_at(one, &[asked]);
+            drop(reply_to("silent", None, first, session).await);
+            let mut second = works_at(two, &[asked, ("assistant", "Blue."), ("user", "More")]);
+            let mut native = second.native_session.take().unwrap();
+            native.prepare_transfer(&app, &second).await.unwrap();
+            assert!(native.resumed && native.took_another());
+            second.native_session = Some(native);
+            let (run, _) =
+                reply_to(mode, None, second, "8d3e0f21-5c4b-4a7d-9e2f-3b6c8d0e1f24").await;
+            let told = run.events.iter().filter_map(|event| match event {
+                RunEvent::Progress { id, .. } if id.starts_with("studio-") => Some(id.as_str()),
+                _ => None,
+            });
+            assert_eq!(told.collect::<Vec<_>>(), [says]);
+        }
+    }
+
     #[tokio::test]
     async fn a_reply_opens_its_session_selects_its_model_and_answers_after_its_last_call() {
         let run = reply("answer", None).await;

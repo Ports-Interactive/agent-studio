@@ -247,6 +247,13 @@ impl Context {
             Some(&self.conversation_id),
         )
         .await?;
+        // Whoever keeps it finds the chat's files by it, wherever those are by then.
+        let own = self.location.as_ref();
+        let names = own.and_then(|own| crate::worktrees::names_of(&self.data, own));
+        let folder = match names {
+            Some(names) => names.outward(&folder).into_owned(),
+            None => folder,
+        };
         Ok(Site {
             environment_id,
             distribution: profile.distribution,
@@ -313,6 +320,13 @@ fn saved_text(screen: &Screen, caller: Option<&str>) -> String {
         "Saved the screen \"{}\" (id {}, revision {}). The user opens it from Screens in Agent Studio's sidebar, and this reply shows a card that opens it; a page already open loads this revision.{runs}{caller} Nothing waits for the user to allow it. To change it later, call save_screen with this id and the complete screen.",
         screen.title, screen.id, screen.revision
     )
+}
+
+/// Has a conversation of a test save the screen `args` tells of, and answers its id.
+#[cfg(test)]
+pub(crate) async fn saves_for_test(context: &Context, args: &Value) -> Result<String, String> {
+    let (_, card) = save(context, args).await?;
+    Ok(card.id)
 }
 
 async fn save(context: &Context, args: &Value) -> Result<(String, Card), String> {

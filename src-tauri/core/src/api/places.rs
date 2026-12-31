@@ -11,6 +11,7 @@ pub(super) const CALLS: &[Entry] = entries![
     Acts comparison_changes,
     Acts remove_comparison_worktrees,
     Acts manage_repository,
+    Reads manage_worktrees,
     Acts manage_pulls,
     Reads read_project,
     Acts manage_memories,
@@ -62,6 +63,17 @@ async fn remove_comparison_worktrees(app: App, call: Call) -> Result<Answer, Str
 async fn manage_repository(app: App, call: Call) -> Result<Answer, String> {
     arguments!(call, environment_id: String, request: worktrees::chats::Request);
     json(worktrees::chats::manage(app, environment_id, request).await)
+}
+
+/// The worktrees of this computer's chats: which there are, whether chats have them by turns, and what
+/// becomes of those of finished ones (worktrees/tending.rs).
+async fn manage_worktrees(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, request: worktrees::tending::Request);
+    if request.acts() {
+        let work = async { json(worktrees::tending::manage(app.clone(), request).await) };
+        return call.once(&app, work).await;
+    }
+    json(worktrees::tending::manage(app, request).await)
 }
 
 /// The pull requests of a chat on GitHub (worktrees/pulls.rs).

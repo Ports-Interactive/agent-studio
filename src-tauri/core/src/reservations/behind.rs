@@ -18,7 +18,8 @@
 use super::*;
 use std::collections::BTreeMap;
 
-/// How long a window waits for nothing but work that goes on before the chats it is of hear so.
+/// How long a window waits only for work that goes on, but for what ends within minutes, before the chats
+/// it is of hear so.
 pub(super) const STUCK: Duration = Duration::from_secs(20);
 /// How long they have to stop it before the chat that measures hears of it.
 pub(super) const UNANSWERED: Duration = Duration::from_secs(60);
@@ -72,7 +73,7 @@ struct Work {
     key: String,
     label: String,
 }
-/// A chat told that a window waits for nothing but what it runs in the background.
+/// A chat told that a window waits only for what it runs in the background.
 struct Told {
     conversation: String,
     works: HashSet<String>,
@@ -200,9 +201,9 @@ pub(super) fn waiting(state: &State) -> HashSet<String> {
 
 impl Reservation {
     /// Notes whether nothing of `blocking`, which keeps its window closed at `now`, ends by itself.
-    /// Commands begun since it holds the others end soon (`soon`), so they say nothing, and a chat asked
-    /// to hand over is at it. Nor does a server beside other work of its chat: that may be all that
-    /// works, since a reading tells of a chat alone.
+    /// Those begun since it holds the others that end soon (`soon`) say nothing until they have run for
+    /// longer than that, and a chat asked to hand over is at it. Nor does a server beside other work of its chat: that may be all that works, since a
+    /// reading tells of a chat alone.
     pub(super) fn note_stuck(
         &mut self,
         blocking: &[&Item],
@@ -221,11 +222,12 @@ impl Reservation {
             .filter(|item| item.goes_on(waiting) && alone(item))
             .collect();
         let asked = self.asks.iter().any(|ask| ask.ended.is_none());
+        let ends_soon = |item: &Item| self.let_in(item) && item.takes <= SOON && item.ran < SOON;
         let stuck = !asked
             && !works.is_empty()
             && blocking
                 .iter()
-                .all(|item| item.goes_on(waiting) || self.let_in(item));
+                .all(|item| item.goes_on(waiting) || ends_soon(item));
         self.stuck.note(stuck, works, now);
     }
 
@@ -300,6 +302,7 @@ fn behind(
                 lasts: call.lasts,
                 monitor: call.monitor,
                 task: known.and_then(|work| work.task.clone()),
+                ran: call.begun.elapsed(),
             });
         }
     }
@@ -388,7 +391,7 @@ impl Broker {
             match first.stuck.told.iter_mut().find(its) {
                 None => {
                     said.push(message(&chat, None, format!(
-                        "{} reserved this computer for a performance measurement ({}), and its window waits for nothing but what you run in the background: {what}. If you no longer need it, stop it now, or call pc_release with background: true (Claude: mcp__agent_studio__pc_release), which has Agent Studio stop it. If you still use it, or it soon ends by itself, go on.",
+                        "{} reserved this computer for a performance measurement ({}), and what you run in the background keeps its window closed: {what}. If you no longer need it, stop it now, or call pc_release with background: true (Claude: mcp__agent_studio__pc_release), which has Agent Studio stop it. If you still use it, or it soon ends by itself, go on.",
                         capitalized(&self.named(&holder)),
                         first.purpose,
                     )));
@@ -420,7 +423,7 @@ impl Broker {
         }
         if !unanswered.is_empty() {
             said.push(message(&holder, first.agent.clone(), format!(
-                "Your window waits for nothing but what other chats run in the background, which may go on until somebody stops it. Ask the chat to hand over with chat_message and hand_over: true, which has Agent Studio stop that work, or call pc_release if the measurement can wait:{}",
+                "What other chats run in the background keeps your window closed, and it may go on until somebody stops it. Ask the chat to hand over with chat_message and hand_over: true, which has Agent Studio stop that work, or call pc_release if the measurement can wait:{}",
                 unanswered.concat()
             )));
         }
@@ -684,7 +687,7 @@ impl Broker {
             };
             Some(match stop.told {
                 true => format!(
-                    "Agent Studio told {chat} that the window waited for nothing but what it ran in the background: {what}, {after} later."
+                    "Agent Studio told {chat} that what it ran in the background kept the window closed: {what}, {after} later."
                 ),
                 false => format!(
                     "{} had what it ran in the background stopped: {what}.",
@@ -786,7 +789,12 @@ pub(super) mod tests {
             Box::new(move || list.lock().unwrap().clone()),
             None,
         );
-        broker.set_settings(Settings { lull_minutes }).unwrap();
+        broker
+            .set_settings(Settings {
+                lull_minutes,
+                ..Default::default()
+            })
+            .unwrap();
         (broker, listed)
     }
 
@@ -820,6 +828,7 @@ pub(super) mod tests {
             lasts: tool.command().and_then(builds::lasts),
             monitor: tool.is_monitor(),
             task: Some(task.into()),
+            ..Default::default()
         }
     }
 
@@ -1003,6 +1012,9 @@ pub(super) mod tests {
         let (build, built) = command("build", "cargo build --release");
         broker.tool("run-api", &build);
         broker.reserve("run-bench", "bench", "Frame times", None);
+        assert!(broker
+            .gate("ui", "Tools/Run-Game.ps1", None, "pc_wait")
+            .is_some());
         let wait = |chat: &'static str| {
             let broker = broker.clone();
             tokio::spawn(async move { broker.wait(chat, &CancellationToken::new(), &quiet).await })
@@ -1020,7 +1032,7 @@ pub(super) mod tests {
         let read = waits.await.unwrap().unwrap();
         assert_eq!(
             read,
-            format!("Agent Studio: The chat \"Chunk benchmark\" (id bench) reserved this computer for a performance measurement (Frame times), and its window waits for nothing but what you run in the background: Serve the page `{SERVE}`. If you no longer need it, stop it now, or call pc_release with background: true (Claude: mcp__agent_studio__pc_release), which has Agent Studio stop it. If you still use it, or it soon ends by itself, go on.\n\nThe computer is still reserved: call pc_wait again before running what waits for it.")
+            format!("Agent Studio: The chat \"Chunk benchmark\" (id bench) reserved this computer for a performance measurement (Frame times), and what you run in the background keeps its window closed: Serve the page `{SERVE}`. If you no longer need it, stop it now, or call pc_release with background: true (Claude: mcp__agent_studio__pc_release), which has Agent Studio stop it. If you still use it, or it soon ends by itself, go on.\n\nThe computer is still reserved: call pc_wait again before running what waits for it.")
         );
         assert!(!measures.is_finished());
         // It left it at that for a minute: the chat that measures hears so, once.
@@ -1028,7 +1040,7 @@ pub(super) mod tests {
         broker.version.send_modify(|version| *version += 1);
         let heard = measures.await.unwrap().unwrap();
         assert!(
-            heard.starts_with("Agent Studio: Your window waits for nothing but what other chats run in the background, which may go on until somebody stops it. Ask the chat to hand over with chat_message and hand_over: true"),
+            heard.starts_with("Agent Studio: What other chats run in the background keeps your window closed, and it may go on until somebody stops it. Ask the chat to hand over with chat_message and hand_over: true"),
             "{heard}"
         );
         assert!(
@@ -1060,7 +1072,7 @@ pub(super) mod tests {
         );
         let report = broker.release("bench").unwrap();
         assert!(
-            report.text.contains(&format!("Agent Studio told the chat \"Fix inventory UI\" that the window waited for nothing but what it ran in the background: Serve the page `{SERVE}` stopped, ")),
+            report.text.contains(&format!("Agent Studio told the chat \"Fix inventory UI\" that what it ran in the background kept the window closed: Serve the page `{SERVE}` stopped, ")),
             "{}",
             report.text
         );
@@ -1241,6 +1253,7 @@ pub(super) mod tests {
             lasts: builds::lasts(run),
             monitor: true,
             task: Some(id.into()),
+            ..Default::default()
         };
         *list.lock().unwrap() = vec![
             watch(

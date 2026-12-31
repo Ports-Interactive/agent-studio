@@ -1,6 +1,7 @@
 # Builds start beside others by what their kind took before
 
-Holds since 26 December 2026, in 2.0. 1.x still runs one build for each eight cores.
+Holds since 26 December 2026, in 2.0. 1.x still runs one build for each eight cores. Since 31 December it holds beneath [one ceiling for all heavy
+work](one-ceiling-for-heavy-work.md), and what a build usually takes has to leave the user the memory that is kept free.
 
 **What was decided.** No number says how many builds run at once. One starts beside others when the memory that builds of its kind hold on average is
 free, with some to spare, beside what the work under way may still take. A kind that nobody measured yet needs 10 GB free, and so do a project's own

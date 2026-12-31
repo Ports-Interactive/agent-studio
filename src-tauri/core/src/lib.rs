@@ -145,6 +145,7 @@ pub fn manage_states(app: &App) {
     app.manage(workflows::calls::Waits::default());
     app.manage(started_chats::StartedChats::default());
     app.manage(worktrees::making::Makings::default());
+    app.manage(worktrees::tending::Tending::default());
 }
 
 /// Starts what the app does for its life, whatever interface shows it: a window (src-tauri/src) or
@@ -171,6 +172,11 @@ pub fn start(app: &App) {
     reservations::codex_gate::serve(reservations);
     #[cfg(not(windows))]
     drop(reservations);
+    // The worktrees of finished chats are free for others, or go (worktrees/tending.rs).
+    worktrees::tending::keep_tending(app);
+    if let Ok(data) = app.path().app_local_data_dir() {
+        panics::spawn_blocking(move || worktrees::chats::learn_all(&data));
+    }
     // PowerShell may stop starting on this computer, which chats' commands would wait for in silence.
     powershell::keep_watching(app);
     // Remove kept tool results of deleted chats and old runs once startup settles.
@@ -292,6 +298,11 @@ pub fn reservations_broker(app: &App) -> std::sync::Arc<reservations::Broker> {
             .ok()
             .map(|data| data.join("reservations").join("history.jsonl")),
     );
+    // The user's own chats build and test before what workflows run.
+    let flows = app.clone();
+    broker.set_aside(Box::new(move |conversation| {
+        started_chats::of_a_workflow(&flows, conversation)
+    }));
     // pc_stop ends a chat's background work by releasing its CLI, as History does.
     broker.set_release(Box::new(move |conversation| {
         let app = pool.clone();

@@ -7,6 +7,8 @@ part](#on-a-mac-and-on-linux) says what a Mac and Linux lack.
 
 ## What is never touched
 
+- **2.0: your own programs come first.** Whatever chats run gets the processor only where yours leave it, also a program that asks for more. A program a
+  chat opened for you is one of yours while its window is in front, and the rest of that chat is not. What a chat measures runs as your own do.
 - **Your own programs are never held back, stopped or closed,** whatever a chat measures or builds. An agent that finds them in its way is told to ask
   you, and to ask before it reserves, so that no chat waits for your answer.
 - **A build or a test you start yourself never waits.** It counts for the others, which leave it the memory it holds.
@@ -30,23 +32,28 @@ part](#on-a-mac-and-on-linux) says what a Mac and Linux lack.
 - **It holds the others as late as it can.** At first everybody works on, and it begins at the first moment at which nothing heavy runs. Only when
   none came for three minutes are the others held. Settings changes that time, from at once to 30 minutes.
 - **2.0: then short work goes on for as long as something long keeps the measurement waiting:** what usually ends within five minutes, by how long its
-  kind took before. Nothing new starts once that long work has ended. In **1.x** nothing new but reading starts from the moment the others are held.
+  kind took before. **Once that long work has run for half an hour, nobody waits but with a game or an editor.** Nothing new starts once it has ended,
+  but short work while something begun meanwhile still has long to go. That holds others back for half an hour in its turn, then for an hour, and so on,
+  so that the measurement comes to its turn as well. How long a server has run, or what rests most of the time, counts for nothing here. In **1.x**
+  nothing new but reading starts from the moment the others are held.
 - **What only waits holds nobody up.** A watcher between two looks or a server nobody asks anything does not keep a measurement from beginning.
-- **2.0: a server that somebody forgot does not hold the others up unnoticed.** After 20 seconds the chat it belongs to hears that a measurement waits
-  for nothing else, and a minute later the chat that measures does. In both windows the chat that measures hears every ten minutes, while it holds
-  others, what it still waits for, and goes on waiting or gives up.
+- **2.0: a server that somebody forgot does not hold the others up unnoticed.** After 20 seconds the chat it belongs to hears that it keeps a
+  measurement from beginning, and a minute later the chat that measures does. In both windows the chat that measures hears every ten minutes, while it
+  holds others, what it still waits for, and goes on waiting or gives up. In **2.0** it also hears, from the start and in line as well, when that may
+  take long.
 - **First come, first served.** A chat that asks again keeps its place.
 - **It ends when the chat gives it back or its reply ends.** A message of yours that takes over a reply which only waits for its background work ends
   that reply, and the measurement's hold with it.
 - **The result says whether other heavy work ran beside it, and whose:** another chat's, Agent Studio's, that of Claude Code or Codex outside it, the
   system's or your own. The agent is told to tell you so and to offer to measure again.
 - **What a chat left open starts nothing while another measures.** An editor that a chat opened may stand still in the middle of compiling. It goes on
-  by itself as the measurement ends, as the app quits, and after a crash as the app starts again. Programs inside WSL are not held so.
+  by itself as the measurement ends, a build of its own once there is a place for it, as the app quits, and after a crash as the app starts again.
+  Programs inside WSL are not held so.
 - **A measurement of the graphics card's own times holds only games, editors, browser tests and tools that may drive one.** Builds and tests without a
   picture run on beside it. For frame times the whole computer has to be held: **2.0** tells its agents so, **1.x** still offers them the card alone.
 - **It holds one computer,** Windows together with its WSL distributions. Chats that run elsewhere go on.
-- **Gemini chats take no part.** Nothing holds their commands and builds, and they cannot reserve. A measurement waits for what they run, and its
-  report names what ran beside it.
+- **Gemini chats cannot reserve, and nothing holds their commands.** A measurement waits for what they run, and its report names what ran beside it.
+  **2.0:** the builds and tests they start take places like those of any chat, as they begin.
 
 ## Chats that need the same thing
 
@@ -57,12 +64,22 @@ part](#on-a-mac-and-on-linux) says what a Mac and Linux lack.
 
 ## Builds, tests and games
 
-- **A build always starts when no other runs.** **2.0:** beside others it starts once the memory that builds of its kind usually take is free, and no
-  number says how many run at once. **1.x:** at most one runs for each eight cores, and each beside others needs the most its kind took to be free.
-- **First come, first served among builds.** A test run, a game or a check of a few files starts past a build that waits, as soon as there is room.
+- **2.0: so many builds, tests and checks of all chats run at once and no more:** one for each four threads of the processor, 8 of 32, and never fewer
+  than two unless Settings says so. It holds for whatever a chat's scripts start as well, and for a script itself once one run of it kept a core busy.
+- **2.0: nothing heavy starts while less memory is free than is kept for you,** an eighth of it in whole gigabytes, 8 of 64, or what Settings says. Not
+  even where nothing else runs: then it waits until you close something or press Run it now. What already runs may still take more.
+- **2.0: what finds no place waits in line and starts by itself:** first what a chat runs that measures, then a chat that lands, for which others wait,
+  then your own chats, then what workflows run, and among those of one kind the chat with the fewest under way, then the one that came first.
+- **2.0: what does nothing for ten seconds gives its place to the next,** as a server does that a build started. Once it works again it goes on, so for a
+  while more may run than may start. What only waits for the processor, because your own programs use it, keeps its place.
+- **Beside other builds one starts once there is memory for it.** **2.0:** as much as builds of its kind usually take, beside what is kept for you.
+  **1.x:** the most its kind took, and at most one build runs for each eight cores.
+- **Builds wait for that in line,** in **1.x** in the order they came. A test run, a game or a check of a few files starts past a build that waits, as
+  soon as there is room.
 - **2.0: a short wait is not told to the agent.** For up to two minutes, 20 seconds in Codex, a build, a test run or a game simply starts later, and
-  you see it as Waiting to run. After that its agent hears why it waits and can work on something else. In **1.x** it hears so at once.
-- **2.0:** Run it now starts a build or a run that waits at once, however little memory is free, but not while another chat measures.
+  you see it as Waiting to run. After that its agent hears why it waits and can work on something else. In **1.x** it hears so at once. Of one that
+  a script started its agent hears after a minute, with whatever it does next.
+- **2.0:** Run it now starts what waits so at once, however much runs and however little memory is free, but not while another chat measures.
 - **Room that is free for a chat is kept for two minutes** and goes to the next then.
 - **2.0:** each sub-agent waits in a place of its own, and that place goes with it, a Codex one's with its chat's reply. In **1.x** the agents of a
   chat share one place.
@@ -98,7 +115,9 @@ Scripts outside this repository read these, so a changed name or form breaks the
 ## What shows it
 
 - **A chat that waits says for what, since when and on whose work,** at the end of its running reply and as a mark in its row. What it holds that
-  others wait for shows the same way. **1.x** has a card for its builds, tests and games too; in **2.0** their own step says it.
+  others wait for shows the same way. **1.x** has a card for its builds, tests and games too; in **2.0** their own step says it. Where one waits in
+  **2.0** for its turn among all that builds and tests, it says why, and What runs shows what has the places. A test run or a check of its own marks no
+  row.
 - **Everything that runs, waits and was measured on this computer is in one place:** Reservations in **1.x**, Usage → Computer in **2.0**.
   `/reservations` opens it.
 - **Every past measurement and turn is kept,** without an end, with why it waited, what ran beside it, whom it asked to hand over and how long others
@@ -113,11 +132,14 @@ Scripts outside this repository read these, so a changed name or form breaks the
   What runs in WSL counts for its chat, but for the graphics card.
 - **Compact is what one begins with.** There is Full, a row of its own, and Off, which reads nothing. **1.x** also has a button alone, **2.0** the
   full bars on the same row as the buttons, and Off there is to take the meters out of the foot of the sidebar.
-- **The computer is read only while the window can be seen.** Nothing of it is saved.
+- **For them the computer is read only while the window can be seen.** Nothing of it is saved.
 - **2.0:** they have their room before the first reading, so nothing moves as it comes.
 
 ## On a Mac and on Linux
 
+- **Inside WSL, on a Mac and on Linux nobody tells of a program as it begins.** There a build, a test run or a check takes its place by its command
+  alone, and what a script starts is not seen. A Mac keeps no memory free, since it tells nothing of it. Your own programs come first on each, those
+  inside WSL before what chats run there: to Windows all of WSL is one program.
 - **Nothing tells there which work only waits.** A measurement begins only once no other chat runs a command, a server included.
 - **Codex chats are not held,** neither by a measurement nor for a build. Claude's are.
 - **What a chat left open is not known:** nothing lists it, makes it stand still or closes it. A turn whose work hangs goes on until it is given back,

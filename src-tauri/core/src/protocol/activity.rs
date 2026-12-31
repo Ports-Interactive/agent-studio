@@ -174,6 +174,10 @@ impl ToolActivity {
         self.detail.as_deref()
     }
     /// The script a shell call runs, whole.
+    /// The kind of shell that runs its command, where the call says so: `bash` or `powershell`.
+    pub fn shell(&self) -> Option<&'static str> {
+        self.shell
+    }
     pub fn command(&self) -> Option<&str> {
         self.command.as_deref()
     }

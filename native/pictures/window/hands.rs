@@ -612,6 +612,7 @@ async fn a_video_answers_a_press(say: &impl Fn(&str), scale: f32, cx: &mut Async
         name: "clip.webm".into(),
         url: format!("http://studio-file.localhost/{RUN}/0/{TOOL}"),
         time: 0.,
+        ended: false,
     };
     let shown = Shown::of(vec![film], scale, cx).await?;
     let stage = &shown.stage;

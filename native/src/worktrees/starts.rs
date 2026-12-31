@@ -5,7 +5,7 @@
 //! which its computer makes as the chat's first reply begins.
 use super::{
     removal::Leaving,
-    repository::{self, Changes, Repository, Switched, worktree_name},
+    repository::{self, Changes, Held, Repository, Switched, worktree_name},
     switch::SwitchBranch,
 };
 use crate::{
@@ -116,6 +116,15 @@ impl Begun {
     }
 }
 
+/// A free worktree its user begins a new chat in, which waits for that (the core's worktrees/slots.rs).
+struct Within {
+    slot: SharedString,
+    /// The id the chat will have, by which the worktree is known to be its.
+    chat: SharedString,
+    /// The folder it is a worktree of, by its key.
+    folder: String,
+}
+
 pub(super) struct Starts {
     /// By folder. A reading stays until the next one, in this window's memory alone.
     known: HashMap<String, Known>,
@@ -125,12 +134,41 @@ pub(super) struct Starts {
     /// The folder of the new chat shown, whose repository was read as it came to show.
     shown: Option<String>,
     starting: HashMap<SharedString, Starting>,
+    /// By the new chat that is being written.
+    within: HashMap<SharedString, Within>,
     pub leaving: Leaving,
 }
 
 struct Own(Entity<Starts>);
 
 impl Global for Own {}
+
+/// Has the free worktree `slot` wait for the chat `chat` to begin in it, or no longer.
+pub(super) fn waits(
+    slot: &SharedString,
+    chat: &SharedString,
+    begins: bool,
+    cx: &App,
+) -> impl Future<Output = Result<Value, String>> + use<> {
+    let request = json!({ "op": "next", "slot": slot, "chat": chat, "begins": begins });
+    let client = &cx.model().client;
+    client.call("manage_worktrees", json!({ "request": request }))
+}
+
+impl Within {
+    /// Its new chat is written no more: it was sent, and takes the worktree with its first reply, or it was discarded
+    /// or went without one or to another folder, and nobody waits for that any longer.
+    fn is_left(&self, cx: &App) {
+        let workspace = cx.model().workspace.read(cx);
+        let row = workspace.row(&self.chat);
+        let takes = row.and_then(|row| row.worktree.as_ref()?.id.as_ref());
+        if takes != Some(&self.chat) {
+            let told = waits(&self.slot, &self.chat, false, cx);
+            cx.background_spawn(async move { drop(told.await) })
+                .detach();
+        }
+    }
+}
 
 impl Starts {
     /// The window's own.
@@ -174,6 +212,7 @@ impl Starts {
             let scratches = next.read(cx).scratches();
             let there: HashSet<_> = scratches.iter().map(|scratch| scratch.id.clone()).collect();
             starts.starting.retain(|scratch, _| there.contains(scratch));
+            starts.lets_go(cx);
         })
         .detach();
         let mut leaving = Leaving::default();
@@ -184,7 +223,42 @@ impl Starts {
             moved: 0,
             shown: None,
             starting: HashMap::new(),
+            within: HashMap::new(),
             leaving,
+        }
+    }
+
+    /// The new chat the window shows is to have the free worktree `slot` of the folder `folder`, which waits for the chat
+    /// `chat`.
+    pub fn begins_in((slot, folder): (SharedString, String), chat: SharedString, cx: &mut App) {
+        let scratch = cx.model().next.read(cx).scratch();
+        let Some(scratch) = scratch.map(|scratch| scratch.id.clone()) else {
+            return;
+        };
+        let starts = Self::of(cx);
+        let within = Within { slot, chat, folder };
+        starts.update(cx, |starts, _| {
+            starts.within.insert(scratch, within);
+        });
+        Self::choose_worktree(true, cx);
+    }
+
+    /// Lets go of the free worktrees whose new chats are written no more, or are to begin in another folder by now.
+    fn lets_go(&mut self, cx: &mut Context<Self>) {
+        if self.within.is_empty() {
+            return;
+        }
+        let scratches = cx.model().next.read(cx).scratches();
+        let is_there = |id: &SharedString, own: &Within| {
+            let mut all = scratches.iter().filter(|scratch| scratch.id == *id);
+            all.any(|scratch| {
+                let folder = scratch.location.as_ref();
+                folder.is_some_and(|folder| folder.key() == own.folder)
+            })
+        };
+        let left = self.within.extract_if(|id, own| !is_there(id, own));
+        for own in left.map(|(_, own)| own).collect::<Vec<_>>() {
+            own.is_left(cx);
         }
     }
 
@@ -407,7 +481,10 @@ impl Starts {
         }
         let begun = Begun {
             scratch: scratch.id.clone(),
-            id: new_id(),
+            id: match self.within.get(&scratch.id) {
+                Some(own) => own.chat.clone(),
+                None => new_id(),
+            },
             folder,
             apart,
             chosen: scratch.branch,
@@ -628,10 +705,11 @@ async fn apart(
         .update(cx, |starts, _| starts.wants(begun))
         .unwrap_or(false)
     {
-        // What was made meanwhile goes.
+        // What was made meanwhile goes, whatever is in it: nobody saw it yet.
         if made.is_ok() {
+            let all = Some(&Held::default());
             let removed =
-                cx.update(|cx| repository::remove(&folder.environment_id, id, true, true, cx));
+                cx.update(|cx| repository::remove(&folder.environment_id, id, all, true, cx));
             let _ = removed.await;
         }
         return Ok(None);

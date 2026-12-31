@@ -824,6 +824,10 @@ pub struct RunRequest {
     /// comparison run's, from this computer's record of the worktrees it made (worktrees.rs).
     #[serde(skip)]
     pub worktree: Option<String>,
+    /// The two names of the folder it works in, where it has one of the worktrees chats have by turns
+    /// (worktrees/names.rs): `location` is the chat's own, and its CLI works in the other.
+    #[serde(skip)]
+    pub names: Option<std::sync::Arc<crate::worktrees::names::Names>>,
     /// What its agent hears of the stop that cut the reply before off, where the user goes on with words
     /// of their own (sends/after_stop.rs).
     #[serde(skip)]
@@ -978,6 +982,22 @@ fn without_claude_names(text: &str) -> String {
 }
 
 impl RunRequest {
+    /// The folder its CLI works in, which can be another than the chat's own (`names`).
+    pub fn folder(&self) -> Option<String> {
+        let own = &self.location.as_ref()?.path;
+        Some(match &self.names {
+            Some(names) => names.real(own),
+            None => own.clone(),
+        })
+    }
+    /// What its CLI says on another way than its pipe, which names the folder as the chat does.
+    pub fn said(&self, said: serde_json::Value) -> serde_json::Value {
+        let told = self.names.as_ref().map(|names| {
+            let told = names.said(said.to_string());
+            serde_json::from_str(&told).ok()
+        });
+        told.flatten().unwrap_or(said)
+    }
     pub fn validate(&self) -> Result<(), String> {
         if self.agent.fast_mode.is_some()
             && (self.conversation_only
@@ -1481,6 +1501,7 @@ impl RunRequest {
                 context.push(crate::reservations::tools::guidance_added());
             }
             context.extend(session.notes.iter().map(|note| note.to_string()));
+            context.extend(session.told().cloned());
             if session.instructions_changed {
                 context.push(format!("Current user instructions for this conversation (replace earlier conversation instructions): {}", serde_json::to_string(&self.agent.instructions).unwrap()));
             }
@@ -1690,10 +1711,8 @@ pub async fn chat_command(
     if dedicated.is_some() && exe.wsl.is_none() {
         std::fs::create_dir_all(runtime).map_err(|_| "Cannot create this chat's working folder")?;
     }
-    let selected = request
-        .location
-        .as_ref()
-        .map(|location| location.path.as_str());
+    let folder = request.folder();
+    let selected = folder.as_deref();
     let profile = crate::profiles::current();
     let folder_in_wsl =
         profile.provider == request.agent.provider && profile.folder_distribution.is_some();
@@ -1778,9 +1797,15 @@ pub async fn chat_command(
                     (request.conversation_id.as_deref(), data.as_deref())
                 {
                     let folder = request.location.as_ref().map(|own| own.path.as_str());
-                    let gate =
-                        crate::reservations::codex_gate::launch(exe, conversation, data, folder)
-                            .await;
+                    let names = request.names.as_deref();
+                    let gate = crate::reservations::codex_gate::launch(
+                        exe,
+                        conversation,
+                        data,
+                        folder,
+                        names.is_some_and(|names| !names.before.is_empty()),
+                    )
+                    .await;
                     // One that makes a proposal does not start without what keeps it to its copies.
                     if gate.is_none() && folder.is_some_and(crate::context_files::is_proposal) {
                         return Err(crate::context_files::UNKEPT.into());
@@ -2273,6 +2298,7 @@ mod tests {
             shared_context: Default::default(),
             claude_default_model: None,
             worktree: None,
+            names: None,
             stopped: None,
             own_worktree: None,
             workflow: None,

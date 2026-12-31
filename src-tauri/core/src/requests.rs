@@ -349,6 +349,8 @@ pub async fn release(app: &App, conversation: &str, closed: bool) -> Result<(), 
         if let Some(broker) = app.try_state::<Arc<crate::reservations::Broker>>() {
             broker.chat_closed(conversation);
         }
+        // Its worktree is free for another chat once its work is safe.
+        crate::worktrees::tending::soon(app);
     }
     Ok(())
 }

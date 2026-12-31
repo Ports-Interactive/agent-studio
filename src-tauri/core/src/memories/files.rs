@@ -217,7 +217,7 @@ fn lies(place: &Path) -> Option<String> {
 }
 
 /// A path without the mark Windows puts before a long one.
-fn as_written(path: &str) -> String {
+pub(crate) fn as_written(path: &str) -> String {
     match path.strip_prefix(r"\\?\UNC\") {
         Some(share) => format!(r"\\{share}"),
         None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),

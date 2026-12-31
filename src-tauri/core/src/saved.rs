@@ -12,7 +12,7 @@ use crate::parts::Split;
 use crate::protocol::plan::{self, Plans, Step};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{value::RawValue, Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -214,6 +214,21 @@ pub fn title(root: &Path, id: &str) -> Option<String> {
     let titled: Titled = serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()?;
     titled.title
 }
+/// The chat whose agent started a saved conversation, if one did. None for one that is not saved.
+pub fn starter(root: &Path, id: &str) -> Option<Option<String>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Started {
+        started_by: Option<By>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct By {
+        chat_id: String,
+    }
+    let started: Started = serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()?;
+    Some(started.started_by.map(|by| by.chat_id))
+}
 /// The ids of the saved conversations.
 pub fn ids(root: &Path) -> HashSet<String> {
     match WORKSPACE.read(root) {
@@ -227,6 +242,33 @@ pub fn ids(root: &Path) -> HashSet<String> {
             .collect(),
         _ => HashSet::new(),
     }
+}
+/// The ids of the saved conversations, each with whether its file is gone for now. `None` unless their list could be
+/// read: whoever it did not name then must never pass for deleted.
+pub fn named(root: &Path) -> Option<HashMap<String, bool>> {
+    let listed = match WORKSPACE.read(root).ok()? {
+        Found::Listed(listed) => listed,
+        Found::Whole => {
+            // One that holds no such list tells of nobody, whatever else it is.
+            #[derive(Deserialize)]
+            struct Saved {
+                version: u64,
+                conversations: Vec<Conversation>,
+            }
+            let saved: Saved = parse(&bytes(root).ok()?)?;
+            if saved.version >= crate::chat_files::VERSION {
+                return None;
+            }
+            let ids = saved.conversations.into_iter();
+            let ids = ids.map(|own| own.id.as_str().map(String::from));
+            return ids.map(|id| Some((id?, false))).collect();
+        }
+        Found::Nothing => return None,
+    };
+    let gone = listed.missing().map(|id| (id.to_owned(), true));
+    let mut named: HashMap<String, bool> = gone.collect();
+    named.extend(listed.chats.into_iter().map(|chat| (chat.id, false)));
+    Some(named)
 }
 /// Hands the text of every saved conversation to `visit`, and returns everything else the workspace
 /// holds. `None` unless all of it could be read: what was not must never pass for gone.
@@ -413,6 +455,47 @@ mod tests {
                 assert_eq!(lookup.join().unwrap(), Ok(workspace()["fleet"].clone()));
             }
         });
+    }
+
+    /// Whoever removes what belongs to no chat asks first who there is.
+    #[test]
+    fn everybody_is_named_or_nobody() {
+        let root = saved(&workspace());
+        let of = |ids: &[(&str, bool)]| {
+            let all = ids.iter().map(|(id, gone)| (id.to_string(), *gone));
+            Some(all.collect::<HashMap<_, _>>())
+        };
+        assert_eq!(
+            named(root.path()),
+            of(&[("chat", false), ("standalone", false)])
+        );
+        let list = root.path().join("workspace.json");
+        let one = |id: &str| json!([{"id": id, "file": format!("{id}.1.json"), "bytes": 1}]);
+        let (chats, missing) = (
+            one("6f1c1a52-7d0b-4a0e-9c1f-1f1f1f1f1f1f"),
+            one("7f1c1a52-7d0b-4a0e-9c1f-1f1f1f1f1f1f"),
+        );
+        let split =
+            format!(r#"{{"version":4,"saves":1,"chats":{chats},"missing":{missing},"rest":{{}}}}"#);
+        std::fs::write(&list, split).unwrap();
+        let ids = [&chats, &missing].map(|own| own[0]["id"].as_str().unwrap().to_owned());
+        assert_eq!(named(root.path()), of(&[(&ids[0], false), (&ids[1], true)]));
+        let unread = format!(r#"{{"chats":{chats},"version":4,"saves":1,"rest":{{}}}}"#);
+        for unreadable in [
+            "{",
+            "",
+            "[]",
+            "{}",
+            r#"{"version":3}"#,
+            r#"{"version":3,"conversations":null}"#,
+            r#"{"version":5,"conversations":[],"chats":[]}"#,
+            &unread,
+        ] {
+            std::fs::write(&list, unreadable).unwrap();
+            assert_eq!(named(root.path()), None, "{unreadable}");
+        }
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(named(root.path()), None);
     }
 
     #[test]

@@ -27,7 +27,7 @@ use std::{
 };
 
 /// The version of a file that lists its conversations. Workspaces that hold theirs go up to 3.
-const VERSION: u64 = 4;
+pub(crate) const VERSION: u64 = 4;
 
 /// A file that lists conversations, and the folder beside it that holds them.
 pub struct Store {
@@ -76,6 +76,11 @@ pub struct Listed {
 }
 
 impl Listed {
+    /// The ids of the conversations that were left out because their files were gone, which may come back.
+    pub fn missing(&self) -> impl Iterator<Item = &str> {
+        self.missing.iter().map(|chat| &*chat.id)
+    }
+
     /// A list of no conversations yet, holding `rest`.
     pub fn empty(rest: Map<String, Value>) -> Self {
         Self {

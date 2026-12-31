@@ -257,6 +257,7 @@ fn save(
     // What another device changed may have something to send: a message it queued, or a plan to go
     // on after a usage limit that it cancelled.
     crate::sends::changed(app, &saved.written, saved.meta);
+    crate::worktrees::tending::synced(app, &saved.written);
     if let Some(records) = app.try_state::<crate::reply_record::Records>() {
         records.arrived(&saved.written);
     }

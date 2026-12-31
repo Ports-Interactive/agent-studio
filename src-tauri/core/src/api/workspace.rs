@@ -5,7 +5,7 @@
 use super::{arguments, bytes, entries, json, Answer, Call, Entry};
 use crate::{
     chat_images, chats, light_chats, panics, parts, relay_sync, reply_record, sends, sync_state,
-    with_sync_state, with_workspace, workspace_file, App,
+    with_sync_state, with_workspace, workspace_file, worktrees, App,
 };
 
 pub(super) const CALLS: &[Entry] = entries![
@@ -171,9 +171,11 @@ async fn change_workspace(app: App, call: Call) -> Result<Answer, String> {
             }
             let sync = app.state::<relay_sync::Sync>();
             let records = app.state::<reply_record::Records>();
+            let closed = chats::closed(&asked.changes);
             let changed = with_workspace(&app, |root, held| {
                 chats::change(root, held, asked, Some((&sync, interface)), Some(&records))
             })?;
+            worktrees::tending::saved(&app, closed);
             // A message it queued may go now, and how its chats end may have changed.
             sends::changed(&app, &changed.chats, changed.settings);
             // The interface takes what the sync saved that its change was merged with, and the

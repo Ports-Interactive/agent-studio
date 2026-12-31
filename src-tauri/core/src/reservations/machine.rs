@@ -29,9 +29,15 @@ pub struct Process {
     /// time then.
     pub began: u64,
     pub system: bool,
-    /// Its threads that run or are ready to: those that want the processor now, however few of them get
-    /// it. None where the reading does not tell it (on Linux).
-    pub wants: Option<u32>,
+    /// Its threads that want the processor. None where the reading does not tell it (on Linux).
+    pub wants: Option<Wants>,
+}
+
+/// How many threads run or are ready to, and so want the processor now, and how many of those get none.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wants {
+    pub all: u32,
+    pub waiting: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +117,15 @@ pub fn read_all() -> Option<Reading> {
     platform::read_all()
 }
 
+/// The memory programs can take without others giving theirs up, and all there is, in bytes, read at
+/// once. None where it cannot be read.
+pub fn memory() -> Option<(u64, u64)> {
+    platform::memory()
+}
+pub fn memory_free() -> Option<u64> {
+    memory().map(|(free, _)| free)
+}
+
 /// Whose each process of a reading is.
 pub struct Owners {
     of: HashMap<u32, Owner>,
@@ -130,6 +145,11 @@ impl Owners {
     }
     pub fn of(&self, pid: u32) -> Owner {
         self.of.get(&pid).cloned().unwrap_or(Owner::Yours)
+    }
+    /// The process `of` and all above it, as far as a chat's job told of them.
+    pub fn line(&self, of: (u32, u64)) -> impl Iterator<Item = (u32, u64)> + '_ {
+        let above = self.above.get(&of.0).into_iter().flatten();
+        std::iter::once(of).chain(above.map(|one| (one.pid, one.began)))
     }
     /// What started `process`, or what stands for it once that became another program
     /// (`Ancestor::standing`).
@@ -364,6 +384,43 @@ pub fn work(previous: (&Reading, &Members), current: (&Reading, &Members)) -> Ha
     work
 }
 
+/// The same of those processes alone that are none of `known` nor below one. What began and ended between the
+/// two readings is missing here: nothing tells below what it ran.
+pub fn work_beside(
+    before: &Reading,
+    (after, now): (&Reading, &Members),
+    known: &HashSet<(u32, u64)>,
+) -> HashMap<String, f64> {
+    let mut work = HashMap::new();
+    let seconds = after.at.saturating_duration_since(before.at).as_secs_f64();
+    if seconds <= 0.0 {
+        return work;
+    }
+    let earlier = before.processes.iter();
+    let earlier: HashMap<(u32, u64), u64> = earlier.map(|p| ((p.pid, p.began), p.cpu_ms)).collect();
+    let index: HashMap<u32, &Process> = after.processes.iter().map(|p| (p.pid, p)).collect();
+    for (root, job) in &now.jobs {
+        let Some(conversation) = now.roots.get(root) else {
+            continue;
+        };
+        let is_known = |process: &Process| {
+            let above = now.above.get(&process.pid).into_iter().flatten();
+            let mut line = above.map(|one| (one.pid, one.began));
+            known.contains(&(process.pid, process.began)) || line.any(|one| known.contains(&one))
+        };
+        let own = job.pids.iter().filter_map(|pid| index.get(pid));
+        let own = own.filter(|process| !is_known(process));
+        let own = own.filter(|process| in_progress(process, *root, &index, now));
+        let used = own.map(|process| {
+            let then = earlier.get(&(process.pid, process.began));
+            process.cpu_ms.saturating_sub(then.copied().unwrap_or(0))
+        });
+        let cores = used.sum::<u64>() as f64 / 1000.0 / seconds;
+        *work.entry(conversation.clone()).or_insert(0.0) += cores;
+    }
+    work
+}
+
 /// Whether `process`, of the job of the CLI `root`, is its chat's work in progress: neither that CLI
 /// itself nor a program it left running outside the CLI's tree.
 fn in_progress(
@@ -393,7 +450,7 @@ pub fn wanted(reading: &Reading, members: &Members) -> Option<HashMap<String, f6
         };
         let processes = job.pids.iter().filter_map(|pid| index.get(pid));
         let its = processes.filter(|process| in_progress(process, *root, &index, members));
-        let wants: u32 = its.filter_map(|process| process.wants).sum();
+        let wants: u32 = its.filter_map(|process| Some(process.wants?.all)).sum();
         *wanted.entry(conversation.clone()).or_insert(0.0) += f64::from(wants);
     }
     Some(wanted)
@@ -844,7 +901,7 @@ pub(super) fn bytes(value: u64) -> String {
 
 #[cfg(windows)]
 mod platform {
-    use super::{Process, Reading};
+    use super::{Process, Reading, Wants};
     use std::collections::HashMap;
     use std::time::Instant;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
@@ -865,6 +922,17 @@ mod platform {
         (u64::from(value.dwHighDateTime) << 32) | u64::from(value.dwLowDateTime)
     }
 
+    fn status() -> Option<MEMORYSTATUSEX> {
+        unsafe {
+            let mut memory: MEMORYSTATUSEX = std::mem::zeroed();
+            memory.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            (GlobalMemoryStatusEx(&mut memory) != 0).then_some(memory)
+        }
+    }
+    pub fn memory() -> Option<(u64, u64)> {
+        status().map(|memory| (memory.ullAvailPhys, memory.ullTotalPhys))
+    }
+
     /// The computer's cores and memory: a reading without its processes.
     fn computer(at: Instant, processes: Vec<Process>) -> Option<Reading> {
         unsafe {
@@ -879,11 +947,7 @@ mod platform {
             // Kernel time includes the idle time.
             let total_ms = (time(&kernel) + time(&user)) / 10_000;
             let busy_ms = total_ms.saturating_sub(time(&idle) / 10_000);
-            let mut memory: MEMORYSTATUSEX = std::mem::zeroed();
-            memory.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-            if GlobalMemoryStatusEx(&mut memory) == 0 {
-                return None;
-            }
+            let memory = status()?;
             Some(Reading {
                 at,
                 busy_ms,
@@ -1085,9 +1149,10 @@ mod platform {
         state: u32,
         wait_reason: u32,
     }
-    /// The states (`KTHREAD_STATE`) of a thread that has the processor or would take it now: ready,
-    /// running, chosen to run next, and ready but in no core's queue yet.
-    const WANTS: [u32; 4] = [1, 2, 3, 7];
+    /// The states (`KTHREAD_STATE`) of a thread that has the processor, and of one that would take it now:
+    /// ready, chosen to run next, and ready but in no core's queue yet.
+    const RUNS: u32 = 2;
+    const WAITS: [u32; 3] = [1, 3, 7];
 
     /// What `every_process` read of a process.
     pub struct Times {
@@ -1099,7 +1164,7 @@ mod platform {
         /// Its working set, in bytes.
         pub memory: u64,
         /// As `Process::wants`.
-        pub wants: u32,
+        pub wants: Wants,
     }
 
     /// Every process's times, by process id, from one reading. Empty when Windows does not give it.
@@ -1124,7 +1189,7 @@ mod platform {
 
     /// Calls `each` with every process's entry, its image name and how many of its threads want the
     /// processor, from one reading of every process. False when Windows does not give it.
-    fn entries(mut each: impl FnMut(&Entry, String, u32)) -> bool {
+    fn entries(mut each: impl FnMut(&Entry, String, Wants)) -> bool {
         // Room for a few hundred processes and their threads, grown when Windows asks for more.
         let mut buffer: Vec<u64> = vec![0; 128 * 1024];
         let mut read = false;
@@ -1182,12 +1247,14 @@ mod platform {
                 next => (offset + next).min(bytes),
             };
             let room = end.saturating_sub(threads) / std::mem::size_of::<Thread>();
-            let mut wants = 0;
+            let mut wants = Wants::default();
             for at in 0..room.min(entry.number_of_threads as usize) {
                 let at = threads + at * std::mem::size_of::<Thread>();
                 // SAFETY: a whole thread's entry lies within the buffer.
                 let thread = unsafe { std::ptr::read_unaligned(base.add(at).cast::<Thread>()) };
-                wants += u32::from(WANTS.contains(&thread.state));
+                let waits = WAITS.contains(&thread.state);
+                wants.all += u32::from(waits || thread.state == RUNS);
+                wants.waiting += u32::from(waits);
             }
             each(&entry, name, wants);
             if entry.next_entry_offset == 0 {
@@ -1203,6 +1270,20 @@ mod platform {
 mod platform {
     use super::{Process, Reading};
     use std::time::Instant;
+
+    /// A line of /proc/meminfo, in bytes.
+    fn meminfo(text: &str, name: &str) -> Option<u64> {
+        let line = text.lines().find(|line| line.starts_with(name))?;
+        let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb * 1024)
+    }
+    pub fn memory() -> Option<(u64, u64)> {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        Some((
+            meminfo(&text, "MemAvailable:")?,
+            meminfo(&text, "MemTotal:")?,
+        ))
+    }
 
     pub fn read() -> Option<Reading> {
         let at = Instant::now();
@@ -1221,15 +1302,7 @@ mod platform {
             cpu.get(3).copied().unwrap_or_default() + cpu.get(4).copied().unwrap_or_default();
         let total_ms = (ticks as f64 * tick_ms) as u64;
         let busy_ms = (ticks.saturating_sub(idle) as f64 * tick_ms) as u64;
-        let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
-        let field = |name: &str| {
-            meminfo
-                .lines()
-                .find(|l| l.starts_with(name))
-                .and_then(|l| l.split_whitespace().nth(1))
-                .and_then(|v| v.parse::<u64>().ok())
-                .map(|kb| kb * 1024)
-        };
+        let (memory_available, memory_total) = memory()?;
         let mut processes = vec![];
         for entry in std::fs::read_dir("/proc").ok()?.flatten() {
             let Some(pid) = entry
@@ -1282,8 +1355,8 @@ mod platform {
             at,
             busy_ms,
             total_ms,
-            memory_total: field("MemTotal:")?,
-            memory_available: field("MemAvailable:")?,
+            memory_total,
+            memory_available,
             commit_available: None,
             cores: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
             processes,
@@ -1298,6 +1371,9 @@ mod platform {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
+    pub fn memory() -> Option<(u64, u64)> {
+        None
+    }
     pub fn read() -> Option<super::Reading> {
         None
     }
@@ -1334,6 +1410,52 @@ mod tests {
             cores: 4,
             processes,
         }
+    }
+
+    /// A chat's CLI (10) runs a test (12) by its shell (11), a computation (13) beside it, and left an editor
+    /// (20) open.
+    #[test]
+    fn work_that_nothing_known_stands_for_is_told_apart() {
+        let start = Instant::now();
+        let look = |seconds: u64, used: [u64; 5]| {
+            let own = [(10, 1), (11, 10), (12, 11), (13, 10), (20, 1)]
+                .into_iter()
+                .zip(used);
+            let own =
+                own.map(|((pid, parent), used)| process(pid, parent, "x.exe", used, 0, pid.into()));
+            reading(start + Duration::from_secs(seconds), 0, 0, own.collect())
+        };
+        let (before, after) = (look(0, [0; 5]), look(2, [900, 100, 8000, 3000, 5000]));
+        let pids = vec![10, 11, 12, 13, 20];
+        let above = [
+            (11, vec![10]),
+            (12, vec![11, 10]),
+            (13, vec![10]),
+            (20, vec![]),
+        ];
+        let above = above.map(|(pid, above)| {
+            let one = |pid: u32| Ancestor {
+                pid,
+                began: pid.into(),
+                msys: false,
+            };
+            (pid, above.into_iter().map(one).collect())
+        });
+        let members = Members {
+            chats: pids.iter().map(|pid| (*pid, "a".to_string())).collect(),
+            roots: HashMap::from([(10, "a".to_string())]),
+            jobs: HashMap::from([(10, super::super::jobs::JobTime { pids, cpu_ms: 0 })]),
+            above: HashMap::from(above),
+            ..Default::default()
+        };
+        let beside = |known: &[(u32, u64)]| {
+            let known = known.iter().copied().collect();
+            work_beside(&before, (&after, &members), &known)["a"]
+        };
+        // The test with all below its shell, or itself alone.
+        assert_eq!(beside(&[(11, 11)]), 1.5);
+        assert_eq!(beside(&[(12, 12)]), 1.55);
+        assert_eq!(beside(&[(12, 99)]), 5.55);
     }
 
     #[test]
@@ -1533,6 +1655,8 @@ mod tests {
         let mut works =
             spawn("for /L %i in (1,1,60) do @powershell -NoProfile -NonInteractive -Command exit");
         jobs.adopt("works", &works, None);
+        // Beside what else runs here: below it, a full computer leaves it next to nothing.
+        jobs.measures(Some("works"));
         tokio::time::sleep(Duration::from_millis(500)).await;
         let first = (read().unwrap(), jobs.members());
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1797,8 +1921,36 @@ mod tests {
             thread.thread().unpark();
             thread.join().unwrap();
         }
-        let some = |wants: &Option<u32>| wants.is_some_and(|wants| (3..64).contains(&wants));
+        let some = |wants: &Option<Wants>| wants.is_some_and(|wants| (3..64).contains(&wants.all));
         assert!(told.iter().all(some), "{told:?}");
+    }
+
+    /// Two threads that work on one core: one of them always waits for it.
+    #[cfg(windows)]
+    #[test]
+    fn a_thread_that_gets_no_processor_is_told_from_one_that_runs() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadAffinityMask};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let threads = [(); 2].map(|()| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                unsafe { SetThreadAffinityMask(GetCurrentThread(), 1) };
+                while !stop.load(Relaxed) {
+                    std::hint::spin_loop();
+                }
+            })
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let reading = read().unwrap();
+        stop.store(true, Relaxed);
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let mut processes = reading.processes.into_iter();
+        let own = processes.find(|p| p.pid == std::process::id());
+        let wants = own.and_then(|own| own.wants).unwrap();
+        assert!(wants.waiting >= 1 && wants.all > wants.waiting, "{wants:?}");
     }
 
     #[test]

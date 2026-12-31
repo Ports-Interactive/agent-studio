@@ -59,7 +59,7 @@ function waker(): () => void {
   };
 }
 
-export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
+export function mediaPage({ kind, name, url, time, ended }: Media, tell: Tell): Page {
   const media = document.createElement(kind);
   const wake = waker();
   // A sound that knows only its length has all of its player to make at the press.
@@ -106,6 +106,7 @@ export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
       // A stream says no length of its own.
       length: Number.isFinite(media.duration) ? media.duration : 0,
       playing: !media.paused && !media.ended,
+      ended: media.ended,
       muted: media.muted,
       width: picture?.videoWidth ?? 0,
       height: picture?.videoHeight ?? 0,
@@ -115,6 +116,16 @@ export function mediaPage({ kind, name, url, time }: Media, tell: Tell): Page {
   media.addEventListener('loadedmetadata', () => {
     error = undefined;
     if (time) media.currentTime = time;
+  });
+  // One that was over begins again, as it does on a page that stays. The browser of a new page would play its last moment
+  // and end: it is still on its way there, and knows the length of a recording only once that was played.
+  let over = ended;
+  media.addEventListener('seeking', () => {
+    if (media.currentTime !== time) over = false;
+  });
+  media.addEventListener('play', () => {
+    if (over) media.currentTime = 0;
+    over = false;
   });
   media.addEventListener('loadeddata', () => tell({ type: 'shown' }));
   media.addEventListener('error', () => {

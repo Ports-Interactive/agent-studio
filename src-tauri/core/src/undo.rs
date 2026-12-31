@@ -13,7 +13,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     path: PathBuf,
     before: Option<String>,
@@ -28,7 +28,7 @@ struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     undone: Option<String>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Record {
     conversation: String,
     run: String,
@@ -36,6 +36,11 @@ struct Record {
     root: PathBuf,
     files: Vec<Entry>,
     state: String,
+    /// The chat's own folder, where that leads to a worktree chats have by turns (worktrees/slots.rs). It is
+    /// saved in place of the one it led to then, which can be another chat's later, and read as the one it
+    /// leads to by now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    leads: Option<PathBuf>,
 }
 /// What an Undo did, or would do.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -225,14 +230,38 @@ fn reverse(current: Option<&str>, patch: &FilePatch) -> Result<Option<String>, S
     }
 }
 
-fn path_for(root: &Path, reported_root: Option<&str>, value: &str) -> Result<PathBuf, String> {
+/// How a reply's edits name the folder of its chat.
+#[derive(Clone, Copy, Default)]
+struct Reported<'a> {
+    root: Option<&'a str>,
+    /// It leads to the folder the reply worked in (`Record::leads`).
+    leads: bool,
+}
+
+impl<'a> Reported<'a> {
+    /// The rest of a path within it.
+    fn within<'b>(&self, path: &'b str) -> Option<&'b str> {
+        let root = self.root?.trim_end_matches(['/', '\\']);
+        if let Some(rest) = path.strip_prefix(&format!("{}/", self.root?.trim_end_matches('/'))) {
+            return Some(rest);
+        }
+        // Whatever else leads out of it is refused below, but this link is the app's own.
+        let (own, rest) = (path.get(..root.len())?, path.get(root.len()..)?);
+        let plain = |path: &str| match cfg!(windows) {
+            true => path.replace('\\', "/").to_lowercase(),
+            false => path.to_owned(),
+        };
+        let rest = rest.strip_prefix(['/', '\\'])?;
+        (self.leads && plain(own) == plain(root)).then_some(rest)
+    }
+}
+
+fn path_for(root: &Path, reported: Reported, value: &str) -> Result<PathBuf, String> {
     if crate::protocol::file_changes::private_path(value) {
         return Err("Undo does not record private files".into());
     }
     let path = Path::new(value);
-    let path = if let Some(relative) =
-        reported_root.and_then(|r| value.strip_prefix(&format!("{}/", r.trim_end_matches('/'))))
-    {
+    let path = if let Some(relative) = reported.within(value) {
         root.join(relative)
     } else if path.is_absolute() {
         // Inspect the original spelling before canonicalizing: otherwise an ancestor
@@ -267,7 +296,7 @@ fn path_for(root: &Path, reported_root: Option<&str>, value: &str) -> Result<Pat
 
 fn checkpoint(
     root: PathBuf,
-    reported_root: Option<&str>,
+    reported: Reported,
     snapshot: &Snapshot,
 ) -> Result<Vec<Entry>, String> {
     let mut states: BTreeMap<PathBuf, (Option<String>, Option<String>)> = BTreeMap::new();
@@ -282,7 +311,7 @@ fn checkpoint(
     let mut groups: Vec<BTreeSet<PathBuf>> = Vec::new();
     for edit in snapshot.edits.iter().rev() {
         for patch in edit.files.iter().rev() {
-            let path = path_for(&root, reported_root, &patch.path)?;
+            let path = path_for(&root, reported, &patch.path)?;
             called(&path, &patch.path);
             if !states.contains_key(&path) {
                 let content = read(&path)?;
@@ -292,7 +321,7 @@ fn checkpoint(
             let original = reverse(current, patch)?;
             if let Some(previous) = &patch.previous_path {
                 let name = previous;
-                let previous = path_for(&root, reported_root, previous)?;
+                let previous = path_for(&root, reported, previous)?;
                 if previous != path {
                     called(&previous, name);
                     let mut one = BTreeSet::from([path.clone(), previous.clone()]);
@@ -334,7 +363,10 @@ fn checkpoint(
 }
 
 fn save(path: &Path, record: &Record) -> Result<(), String> {
-    write_json(path, record)
+    match &record.leads {
+        Some(own) => write_json(path, &record.at(own.clone())),
+        None => write_json(path, record),
+    }
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
@@ -351,6 +383,12 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     file.persist(path)
         .map_err(|_| "Cannot finish Undo checkpoint")?;
     Ok(())
+}
+
+/// The distribution a chat of the profile works in, whose files Windows reaches by its share.
+fn shared_by(profile: &crate::profiles::Profile) -> Option<&str> {
+    let own = profile.distribution.as_deref();
+    own.or(profile.folder_distribution.as_deref())
 }
 
 pub async fn capture(
@@ -377,6 +415,18 @@ pub async fn capture(
     )? == Some(crate::standalone::Directory::Dedicated);
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut reported = request.location.as_ref().map(|l| l.path.clone());
+    // Where the chat's own folder leads to a worktree, that is where it worked.
+    let location = request.location.as_ref();
+    let works_in = location.map(|own| crate::worktrees::works_in(&data, own));
+    let leads = reported
+        .clone()
+        .filter(|own| works_in.as_ref() != Some(own));
+    let on_windows = async |path: &str| -> Result<PathBuf, String> {
+        match shared_by(&profile) {
+            Some(distribution) => crate::folders::windows_path(distribution, path).await,
+            None => Ok(PathBuf::from(path)),
+        }
+    };
     let folder = if let Some(distribution) = &profile.distribution {
         #[cfg(windows)]
         {
@@ -411,19 +461,16 @@ pub async fn capture(
                 reported =
                     Some(String::from_utf8(output.stdout).map_err(|_| "Invalid Undo folder")?);
             }
-            crate::folders::windows_path(distribution, reported.as_deref().unwrap()).await?
+            let works_in = works_in.as_deref().or(reported.as_deref());
+            on_windows(works_in.unwrap_or_default()).await?
         }
         #[cfg(not(windows))]
         {
             let _ = distribution;
             return Err("Managed WSL Undo requires Windows".into());
         }
-    } else if let Some(location) = &request.location {
-        if let Some(distribution) = &profile.folder_distribution {
-            crate::folders::windows_path(distribution, &location.path).await?
-        } else {
-            PathBuf::from(&location.path)
-        }
+    } else if let Some(works_in) = &works_in {
+        on_windows(works_in).await?
     } else if dedicated {
         data.join("standalone").join(conversation)
     } else {
@@ -432,8 +479,21 @@ pub async fn capture(
     let root = folder
         .canonicalize()
         .map_err(|_| "The working folder is unavailable")?;
-    let files = checkpoint(root.clone(), reported.as_deref(), snapshot)?;
+    let named = Reported {
+        root: reported.as_deref(),
+        leads: leads.is_some(),
+    };
+    let files = checkpoint(root.clone(), named, snapshot)?;
     let record = Record {
+        leads: match &leads {
+            // As it is named and not as it is reached: that is another worktree by the time of an Undo.
+            Some(own) => Some(match shared_by(&profile) {
+                Some(distribution) => crate::memories::files::shared(distribution, own)
+                    .ok_or("The working folder is unavailable")?,
+                None => PathBuf::from(own),
+            }),
+            None => None,
+        },
         conversation: conversation.clone(),
         run: request.run_id.clone(),
         scope: crate::providers::sessions::location_scope(
@@ -534,6 +594,22 @@ impl Side {
 }
 
 impl Record {
+    /// The same with its folder at `root`.
+    fn at(&self, root: PathBuf) -> Self {
+        let moved = |entry: &Entry| Entry {
+            path: match entry.path.strip_prefix(&self.root) {
+                Ok(within) => root.join(within),
+                Err(_) => entry.path.clone(),
+            },
+            ..entry.clone()
+        };
+        Self {
+            files: self.files.iter().map(moved).collect(),
+            root,
+            ..self.clone()
+        }
+    }
+
     /// Tells each file that is undone, as releases before files could be chosen told it of all at once.
     fn settle(&mut self) -> Result<(), String> {
         let told = self.files.iter().any(|entry| entry.undone.is_some());
@@ -611,7 +687,19 @@ fn load(data: &Path, run: &str) -> Result<Option<Held>, String> {
     let Some(text) = read(&file)? else {
         return Ok(None);
     };
-    let record = serde_json::from_str(&text).map_err(|_| "Invalid Undo checkpoint")?;
+    let mut record: Record = serde_json::from_str(&text).map_err(|_| "Invalid Undo checkpoint")?;
+    // The chat had a worktree of its own then, in the folder that leads to one of those chats have by turns since.
+    if record.leads.is_none() {
+        let own = crate::memories::files::as_written(&record.root.to_string_lossy());
+        record.leads = crate::worktrees::is_led(data, &own).then(|| own.into());
+    }
+    // Its chat may have another worktree by now, or none, in which nothing can be undone.
+    let reached = record.leads.as_deref().map(crate::folders::reached);
+    let real = reached.and_then(|own| own.canonicalize().ok());
+    let record = match real {
+        Some(real) => record.at(real),
+        None => record,
+    };
     Ok(Some(Held { file, record }))
 }
 
@@ -670,9 +758,14 @@ fn finish(data: &Path, conversation: &str) -> Result<Vec<Went>, String> {
         }
     }
     for write in &journal.writes {
-        checked(&write.root, &write.path)?;
-        if read(&write.path)? == *write.from.content(&records)? {
-            write_content(&write.path, write.to.content(&records)?.as_deref()).map_err(|e| {
+        // Where the folder of its chat leads now, not where it did.
+        let own = records.get(&write.from.run).map(|held| &held.record);
+        let own = own.filter(|own| own.leads.is_some());
+        let own = own.and_then(|own| Some((&own.root, &own.files.get(write.from.file)?.path)));
+        let (root, path) = own.unwrap_or((&write.root, &write.path));
+        checked(root, path)?;
+        if read(path)? == *write.from.content(&records)? {
+            write_content(path, write.to.content(&records)?.as_deref()).map_err(|e| {
                 format!("{e}. Some files may already be restored; retry to finish Undo.")
             })?;
         }
@@ -1093,7 +1186,7 @@ mod tests {
                 files: patches,
             }],
         };
-        let files = checkpoint(project.clone(), None, &snapshot).unwrap();
+        let files = checkpoint(project.clone(), Reported::default(), &snapshot).unwrap();
         save(
             &root.join("undo").join(format!("{run}.json")),
             &Record {
@@ -1103,6 +1196,7 @@ mod tests {
                 root: project,
                 files,
                 state: "ready".into(),
+                leads: None,
             },
         )
         .unwrap();
@@ -1229,7 +1323,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         for path in ["../outside", ".git/config", ".env", "auth.json"] {
-            assert!(path_for(&root, None, path).is_err(), "{path}");
+            assert!(
+                path_for(&root, Reported::default(), path).is_err(),
+                "{path}"
+            );
         }
         assert!(checked(&root, &root.parent().unwrap().join("other.txt")).is_err());
         let mut p = patch("a", "before", "after");
@@ -1668,5 +1765,42 @@ mod tests {
         desk.ask(&runs, None, undone.receipt.as_deref(), true)
             .unwrap();
         assert_eq!(desk.saved(&run)["state"], "applying");
+    }
+
+    /// A file may tell of the folder it is in, which stays as it is while its path is told by the chat's own folder.
+    #[test]
+    fn a_file_that_names_its_folder_is_restored_as_it_was() {
+        use crate::worktrees::{names::Names, Place};
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let trees = dir.path().join("agent-studio-worktrees/app");
+        let (at, own) = (trees.join("16"), trees.join("docs-bca321"));
+        std::fs::create_dir_all(&at).unwrap();
+        let slashes = |path: &Path| path.to_str().unwrap().replace('\\', "/");
+        let (real, own) = (slashes(&at), slashes(&own));
+        let names = Names::new(&Place::Here, &own, &real, &[]).unwrap();
+        for (before, after) in [
+            ("old".into(), format!("new {real}")),
+            (format!("old {real}"), "new".into()),
+        ] {
+            let line = json!({"method": "item/completed", "params": {"threadId": "root", "item": {
+                "id": "1", "type": "fileChange", "status": "completed", "changes": [{
+                    "path": format!("{real}/a.md"), "kind": {"type": "update"},
+                    "diff": format!("@@ -1 +1 @@\n-{before}\n+{after}\n"),
+                }],
+            }}});
+            std::fs::write(at.join("a.md"), format!("{after}\n")).unwrap();
+            let said = serde_json::from_str(&names.said(line.to_string())).unwrap();
+            let mut decoder = crate::protocol::file_changes::FileChangeDecoder::default();
+            let snapshot = decoder.codex_server(&said).unwrap();
+            assert_eq!(snapshot.edits[0].files[0].path, format!("{own}/a.md"));
+            let reported = Reported {
+                root: Some(&own),
+                leads: true,
+            };
+            let files = checkpoint(at.canonicalize().unwrap(), reported, &snapshot).unwrap();
+            assert_eq!(files[0].before.as_deref(), Some(&*format!("{before}\n")));
+            assert_eq!(files[0].after.as_deref(), Some(&*format!("{after}\n")));
+        }
     }
 }

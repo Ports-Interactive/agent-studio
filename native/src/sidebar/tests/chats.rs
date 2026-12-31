@@ -8,6 +8,10 @@ use crate::{
     sidebar::{LightState, light_of},
     testing::{click, focused, keys},
 };
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
 
 /// The ids the workspace keeps in a list of its settings, in their order.
 fn saved(staged: &Staged, list: &str) -> Vec<String> {
@@ -656,9 +660,14 @@ fn a_chat_is_deleted_once_it_is_confirmed(cx: &mut TestAppContext) {
     let chats = vec![busy, chat("open", "Open chat", "13:00", json!({}))];
     let more = json!({ "pins": [{ "conversationId": "busy", "at": NOW }] });
     let (staged, cx) = open(workspace(chats, more), "open", cx);
-    staged.answers("manage_repository", |asked| {
+    // It holds nothing as they are asked, and its reply writes something before it is stopped.
+    let is_over = Arc::new(AtomicBool::new(false));
+    let over = is_over.clone();
+    staged.answers("manage_repository", move |asked| {
+        let files = usize::from(over.load(Ordering::Relaxed));
+        let held = json!({ "files": files, "commits": 0, "kept": true, "mark": files.to_string() });
         Ok(match asked["request"]["op"].as_str() {
-            Some("inspect") => json!({ "files": 2, "commits": 0, "kept": true }),
+            Some("inspect") => held,
             _ => Value::Null,
         })
     });
@@ -676,11 +685,17 @@ fn a_chat_is_deleted_once_it_is_confirmed(cx: &mut TestAppContext) {
     );
     let ends = staged.clone();
     staged.answers("cancel_run", move |_| {
+        is_over.store(true, Ordering::Relaxed);
         ends.ends("busy-run", "cancelled");
         Ok(Value::Null)
     });
     ask_menu("chat:busy", cx);
     click("menu/Delete", cx);
+    click("delete-confirm", cx);
+    assert!(has("delete-chat", cx), "it wrote a file meanwhile");
+    let released = staged.asked("release_conversation");
+    assert_eq!(released.len(), 1, "what it left at work there ended first");
+    assert!(staged.chat("busy").is_some());
     click("delete-confirm", cx);
     assert!(!has("delete-chat", cx));
     assert_eq!(rows(cx), ["open"]);
@@ -689,15 +704,60 @@ fn a_chat_is_deleted_once_it_is_confirmed(cx: &mut TestAppContext) {
     let stopped = staged.asked("cancel_run");
     assert_eq!(stopped.len(), 1, "its reply is stopped first");
     let asked = staged.asked("manage_repository");
-    let ops: Vec<_> = asked
-        .iter()
-        .map(|asked| asked["request"]["op"].clone())
-        .collect();
+    let removed =
+        json!({ "op": "remove", "id": "w", "discard": true, "forget": true, "told": "1" });
     assert_eq!(
-        ops.last().unwrap(),
-        "remove",
-        "its worktree goes with it: {ops:?}"
+        asked.last().unwrap()["request"],
+        removed,
+        "its worktree goes with it, and with what its reply wrote: {asked:?}"
     );
+}
+
+/// Its reply ended by itself just before, and its computer could not say at first what the worktree holds. Something goes on
+/// writing there: it asks again once, and then goes by what was told.
+#[gpui_kit::test]
+fn a_deletion_asks_again_whatever_brought_more_into_the_worktree(cx: &mut TestAppContext) {
+    let worktree =
+        json!({ "worktree": { "id": "w", "folder": STUDIO, "branch": "agent-studio/x" } });
+    let mut busy = running("busy", "Rework it", "14:30", json!({}));
+    with(&mut busy, worktree);
+    let (staged, cx) = open(workspace(vec![busy], json!({})), "busy", cx);
+    let is_over = Arc::new(AtomicBool::new(false));
+    let (over, looks) = (is_over.clone(), AtomicUsize::new(0));
+    staged.answers(
+        "manage_repository",
+        move |asked| match asked["request"]["op"].as_str() {
+            Some("inspect") if !over.load(Ordering::Relaxed) => Err("It is busy.".into()),
+            Some("inspect") => {
+                let look = looks.fetch_add(1, Ordering::Relaxed) + 1;
+                let mark = look.to_string();
+                Ok(json!({ "files": look, "commits": 0, "kept": true, "mark": mark }))
+            }
+            _ => Ok(Value::Null),
+        },
+    );
+    let run = staged.clone();
+    staged.answers("cancel_run", move |_| {
+        is_over.store(true, Ordering::Relaxed);
+        run.ends("busy-run", "complete");
+        Ok(Value::Null)
+    });
+    ask_menu("chat:busy", cx);
+    click("menu/Delete", cx);
+    click("delete-confirm", cx);
+    assert!(has("delete-chat", cx) && staged.chat("busy").is_some());
+    let removed = |staged: &Staged| {
+        let asked = staged.asked("manage_repository").into_iter();
+        let asked = asked.map(|asked| asked["request"].clone());
+        asked
+            .filter(|asked| asked["op"] == "remove")
+            .collect::<Vec<_>>()
+    };
+    assert!(removed(&staged).is_empty());
+    click("delete-confirm", cx);
+    assert!(staged.chat("busy").is_none());
+    let told = json!({ "op": "remove", "id": "w", "discard": true, "forget": true, "told": "1" });
+    assert_eq!(removed(&staged), [told]);
 }
 
 #[gpui_kit::test]

@@ -1506,8 +1506,13 @@ export async function readResourceUsage(
 }
 
 /** This computer's settings of reservations (Settings → Reservations), desktop only. */
-export type PcSettings = { lullMinutes: number };
-const pcSettingsSchema = z.object({ lullMinutes: z.number().nonnegative() });
+/** `heavy` and `freeGb` are 2.0's window's to change: kept as they came. */
+export type PcSettings = { lullMinutes: number; heavy?: number | null; freeGb?: number | null };
+const pcSettingsSchema = z.object({
+  lullMinutes: z.number().nonnegative(),
+  heavy: z.number().nullish(),
+  freeGb: z.number().nullish(),
+});
 export async function readPcSettings(): Promise<PcSettings> {
   return pcSettingsSchema.parse(await invoke<unknown>('pc_settings'));
 }
@@ -4841,15 +4846,22 @@ export const createWorktree = async (
 export const inspectWorktree = async (environmentId: string, id: string): Promise<HeldWork> =>
   heldSchema.parse(await repositoryRequest(environmentId, { op: 'inspect', id }));
 /**
- * Removes a chat's worktree: one with work that is not committed only with `discard`, and for
- * good with `forget`. Otherwise the chat's next reply makes it again.
+ * Removes a chat's worktree: one with work that is not committed only with `lost`, what its user
+ * was told of and agreed to lose, and for good with `forget`. Otherwise the chat's next reply makes
+ * it again.
  */
 export async function removeWorktree(
   environmentId: string,
   id: string,
-  { discard, forget }: { discard: boolean; forget: boolean },
+  { lost, forget }: { lost?: Pick<HeldWork, 'mark'>; forget: boolean },
 ): Promise<void> {
-  await repositoryRequest(environmentId, { op: 'remove', id, discard, forget });
+  await repositoryRequest(environmentId, {
+    op: 'remove',
+    id,
+    discard: !!lost,
+    forget,
+    ...(lost?.mark ? { told: lost.mark } : {}),
+  });
 }
 export async function generateTitle(
   conversationId: string,

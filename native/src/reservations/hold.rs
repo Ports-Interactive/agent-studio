@@ -21,7 +21,7 @@ pub enum Kind {
     Line,
     /// Its build waits for a slot.
     Slot,
-    /// Its run, or its build of a few files, waits for free memory.
+    /// Its run, or its build of a few files, waits for free memory, or its heavy work for a place.
     Room,
     /// It waits for its turn at a name.
     Turn,
@@ -311,22 +311,37 @@ fn unnamed(weight: Weight) -> &'static str {
         Weight::Build => "A build",
         Weight::Light => "A build of a few files",
         Weight::Run => "A game or test run",
+        Weight::Heavy => "A build or test run",
     }
 }
 
 fn for_room(now: &Snapshot, at: usize) -> Hold {
     let slot = &now.slots[at];
+    // One a place is kept for already is ahead of nobody.
+    let before = now.slots[..at].iter();
+    let ahead = before.filter(|slot| !slot.granted).count();
     let room = slot.weight != Weight::Build;
-    // A build waits for the builds running; work short of memory for what holds it.
-    let memory = room || matches!(slot.why, Some(Why::Memory | Why::Compilers));
+    // A build waits for the builds running; work short of memory for what holds it. All that ends gives
+    // a place to the next, so for one its own in line says more than any of what runs.
+    let place = matches!(
+        slot.why,
+        Some(Why::Busy | Why::Free | Why::Turn | Why::Computer)
+    );
+    let heavy = slot.weight == Weight::Heavy || place;
+    let memory = !heavy && (room || matches!(slot.why, Some(Why::Memory | Why::Compilers)));
     let heading = match (slot.granted, slot.weight) {
+        (true, Weight::Heavy) => "Its turn has come",
         (true, Weight::Run) => "Room for its run is free",
         (true, _) => "A build slot is free",
+        (false, _) if slot.why == Some(Why::Free) => "Waiting for free memory",
+        (false, _) if slot.why == Some(Why::Computer) => "Waiting for the computer",
+        (false, Weight::Heavy) => "Waiting for its turn",
+        (false, _) if place => "Waiting for its turn",
         (false, Weight::Run) => "Waiting for room for a game or test run",
         (false, Weight::Light) => "Waiting for room for a build of a few files",
         (false, Weight::Build) => "Waiting for a build slot",
     };
-    let place = match at {
+    let place = match ahead {
         0 => "First in line".to_owned(),
         ahead => format!("{ahead} ahead in line"),
     };
@@ -339,8 +354,10 @@ fn for_room(now: &Snapshot, at: usize) -> Hold {
         hold.facts.push(wide("Runs", slot.label.clone()));
         return hold;
     }
-    hold.reason = slot_reason(slot, &now.slots).map(Into::into);
-    hold.work = if memory {
+    hold.reason = slot_reason(slot, now).map(Into::into);
+    hold.work = if heavy {
+        Vec::new()
+    } else if memory {
         now.grants
             .iter()
             .map(|grant| Held {
@@ -371,7 +388,7 @@ fn for_room(now: &Snapshot, at: usize) -> Hold {
     };
     hold.work_heading = (!hold.work.is_empty()).then_some(named);
     hold.facts.push(wide("Waiting to run", slot.label.clone()));
-    let place = match at {
+    let place = match ahead {
         0 => "First".to_owned(),
         ahead => format!("{ahead} ahead"),
     };
@@ -455,9 +472,9 @@ fn for_train(train: &Train, car: &Car) -> Hold {
     hold
 }
 
-/// Why a build or a run of `slots` waits for room, from the reason the gate last gave it. One a slot
-/// is kept for does not.
-pub fn slot_reason(slot: &Slot, slots: &[Slot]) -> Option<String> {
+/// Why a build or a run waits for room, from the reason the gate last gave it. One a slot is kept for does
+/// not.
+pub fn slot_reason(slot: &Slot, now: &Snapshot) -> Option<String> {
     if slot.granted {
         return None;
     }
@@ -468,7 +485,8 @@ pub fn slot_reason(slot: &Slot, slots: &[Slot]) -> Option<String> {
     Some(match slot.why? {
         Why::Line => {
             let place = |of: &Slot| (of.id.clone(), of.conversation_id.clone());
-            let before = slots.iter().take_while(|other| place(other) != place(slot));
+            let before = now.slots.iter();
+            let before = before.take_while(|other| place(other) != place(slot));
             let builds = before.filter(|other| other.weight == Weight::Build && !other.granted);
             let count = builds.count().max(1);
             format!(
@@ -476,9 +494,20 @@ pub fn slot_reason(slot: &Slot, slots: &[Slot]) -> Option<String> {
                 plural(count, "build waits", "builds wait")
             )
         }
+        Why::Free => match slot.need.map(format::bytes) {
+            Some(kept) => format!("Less than {kept} of memory would stay free for you"),
+            None => "Too little memory would stay free for you".into(),
+        },
+        Why::Turn => "Others go before it".into(),
+        Why::Computer => "Another chat measures this computer".into(),
         Why::Memory => {
             format!("It may need {free} memory beside the builds running")
         }
+        Why::Busy => match now.heavy.as_ref().map(|heavy| heavy.most) {
+            Some(1) => "One build or test runs at a time".into(),
+            Some(most) if most > 1 => format!("No more than {most} builds and tests run at once"),
+            _ => "As many builds and tests run as may at once".into(),
+        },
         Why::Processor => "The builds running keep the processor busy".into(),
         Why::Slots => "As many builds run as this computer’s cores allow".into(),
         Why::Ramp => "The last build started is still taking its memory".into(),

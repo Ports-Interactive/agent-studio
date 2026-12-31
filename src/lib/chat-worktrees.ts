@@ -28,6 +28,7 @@ export const repositoryRequestSchema = z.discriminatedUnion('op', [
       changes: changesHandling.optional(),
     })
     .strict(),
+  z.object({ op: z.literal('branch'), path: name, name }).strict(),
   z
     .object({
       op: z.literal('create'),
@@ -38,8 +39,18 @@ export const repositoryRequestSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   z.object({ op: z.literal('inspect'), id: uuid }).strict(),
+  // Whether a chat keeps its worktree once it is finished (docs/promises/worktrees.md), and that it does.
+  z.object({ op: z.literal('own'), id: uuid }).strict(),
+  z.object({ op: z.literal('keep'), id: uuid, kept: z.boolean() }).strict(),
   z
-    .object({ op: z.literal('remove'), id: uuid, discard: z.boolean(), forget: z.boolean() })
+    .object({
+      op: z.literal('remove'),
+      id: uuid,
+      discard: z.boolean(),
+      forget: z.boolean(),
+      // The mark of what its user agreed to lose (`heldSchema`).
+      told: z.string().optional(),
+    })
     .strict(),
 ]);
 export type RepositoryRequest = z.infer<typeof repositoryRequestSchema>;
@@ -87,8 +98,16 @@ export const switchedSchema = z.discriminatedUnion('result', [
 export type Switched = z.infer<typeof switchedSchema>;
 export const madeWorktreeSchema = z.object({ path: name, branch: name, base: name.optional() });
 export type MadeWorktree = z.infer<typeof madeWorktreeSchema>;
-/** What removing a worktree would lose, and whether its branch stays for the commits it has. */
-export const heldSchema = z.object({ files: count, commits: count, kept: z.boolean() });
+/**
+ * What removing a worktree would lose, and whether its branch stays for the commits it has. `mark` tells just
+ * that from whatever comes there later. A computer with an earlier app tells none, and takes none.
+ */
+export const heldSchema = z.object({
+  files: count,
+  commits: count,
+  kept: z.boolean(),
+  mark: z.string().optional(),
+});
 export type HeldWork = z.infer<typeof heldSchema>;
 
 /**
@@ -221,10 +240,16 @@ export function movedMentions(mentions: Mention[], from: string, to: string): Me
   );
 }
 
+/** Whether two looks at a worktree found the same, by its mark where its computer tells one. */
+export const sameWork = (one: HeldWork, other: HeldWork): boolean =>
+  one.files === other.files && one.commits === other.commits && one.mark === other.mark;
+
 /** What goes with a worktree that is removed, if anything does. */
 export function lostWork(held: HeldWork): string {
   return [
     ...(held.files ? [`${held.files} uncommitted file${held.files === 1 ? '' : 's'}`] : []),
-    ...(held.commits ? [`${held.commits} commit${held.commits === 1 ? '' : 's'} on no branch`] : []),
+    ...(held.commits
+      ? [`${held.commits} commit${held.commits === 1 ? '' : 's'} on no branch`]
+      : []),
   ].join(' and ');
 }

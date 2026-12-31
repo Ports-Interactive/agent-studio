@@ -896,7 +896,7 @@ test('the branch is found by typing', async ({ page }) => {
 test('deleting a chat removes its worktree, once its work was named', async ({ page }) => {
   await open(page);
   const { conversationId } = await startApart(page, 'Fix the parser');
-  await keep(page, 'test-held', { files: 3, commits: 0, kept: true });
+  await keep(page, 'test-held', { files: 3, commits: 0, kept: true, mark: '3-0' });
   const remove = async () => {
     await rows(page).first().click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Delete conversation', exact: true }).click();
@@ -920,7 +920,7 @@ test('deleting a chat removes its worktree, once its work was named', async ({ p
   await expect(rows(page)).toHaveCount(0);
   await expect.poll(async () => (await calls(page, 'remove')).length).toBe(1);
   expect(await calls(page, 'remove')).toEqual([
-    expect.objectContaining({ id: conversationId, discard: true, forget: true }),
+    expect.objectContaining({ id: conversationId, discard: true, forget: true, told: '3-0' }),
   ]);
 
   // One that cannot be read is kept when it holds work.
@@ -940,6 +940,53 @@ test('deleting a chat removes its worktree, once its work was named', async ({ p
     ),
   ).toBeVisible();
   expect((await calls(page, 'remove')).at(-1)).toMatchObject({ discard: false, forget: true });
+});
+
+test('a deletion asks again where the worktree holds more than it told', async ({ page }) => {
+  await open(page);
+  let count = 0;
+  // Its reply writes something until it is stopped, or was over by then, which this page had not
+  // heard. Or its computer could not say at first what the worktree holds.
+  for (const how of ['stopped', 'over', 'unread']) {
+    await startApart(page, `Fix the parser ${count}`);
+    await composer(page).fill('More');
+    await send(page).click();
+    await expect.poll(async () => (await requests(page)).length).toBe(2 * ++count);
+    const { runId } = (await requests(page)).at(-1)!;
+    await keep(page, 'test-held', { files: 0, commits: 0, kept: false, mark: '0-0' });
+    if (how === 'over')
+      await page.evaluate((runId) => {
+        const run = (window as any).capabilityRuns[runId];
+        const finish = run.finish;
+        run.finish = () => finish('complete');
+      }, runId);
+    if (how === 'unread')
+      await keep(page, 'test-repository-errors', { inspect: 'The computer is offline.' });
+    await rows(page).first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete conversation', exact: true }).click();
+    const dialog = page.getByRole('alertdialog');
+    const confirm = dialog.getByRole('button', { name: 'Delete conversation', exact: true });
+    await expect(dialog).toContainText('Its running reply will be stopped first.');
+    if (how === 'unread') await expect(dialog).not.toContainText('worktree');
+    else await expect(dialog).toContainText('Its worktree will be removed.');
+    await keep(page, 'test-repository-errors', {});
+    await keep(page, 'test-held', { files: 2, commits: 0, kept: false, mark: '2-0' });
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toHaveText(
+      'Its worktree holds more than when you were asked.',
+    );
+    await expect(dialog).toContainText('Its worktree will be removed, with 2 uncommitted files.');
+    await expect(dialog).not.toContainText('Its running reply will be stopped first.');
+    await expect(rows(page)).toHaveCount(1);
+    expect((await calls(page, 'remove')).length).toBe(count - 1);
+    // Something goes on writing there. It asks no third time, and goes by what was told.
+    await keep(page, 'test-held', { files: 3, commits: 0, kept: false, mark: '3-0' });
+    await confirm.click();
+    await expect(rows(page)).toHaveCount(0);
+    await expect.poll(async () => (await calls(page, 'remove')).length).toBe(count);
+    const asked = (await calls(page, 'remove')).at(-1);
+    expect(asked).toMatchObject({ discard: true, forget: true, told: '2-0' });
+  }
 });
 
 test('chats that share a worktree keep it until the last of them is deleted', async ({ page }) => {
@@ -1055,7 +1102,7 @@ test('a worktree is removed while its chat stays', async ({ page }) => {
   const usage = async () => (await saved(page)).conversations[0].messages.at(-1).usage;
   await expect.poll(async () => (await usage())?.cache?.ttl).toBe(3600);
 
-  await keep(page, 'test-held', { files: 1, commits: 2, kept: true });
+  await keep(page, 'test-held', { files: 1, commits: 2, kept: true, mark: '1-0' });
   await rows(page).first().click({ button: 'right' });
   await item.click();
   const dialog = page.getByRole('dialog', { name: 'Remove worktree' });
@@ -1068,7 +1115,8 @@ test('a worktree is removed while its chat stays', async ({ page }) => {
   await keep(page, 'test-repository-errors', {});
   await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  expect((await calls(page, 'remove')).at(-1)).toMatchObject({ discard: true, forget: false });
+  const removed = { discard: true, forget: false, told: '1-0' };
+  expect((await calls(page, 'remove')).at(-1)).toMatchObject(removed);
   // The chat stays, to go on in it.
   await expect(rows(page)).toHaveCount(1);
   const [chat] = (await saved(page)).conversations;

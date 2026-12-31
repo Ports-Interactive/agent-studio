@@ -307,6 +307,18 @@ fn the_page_tells_who_holds_the_computer_and_what_waits(cx: &mut TestAppContext)
     assert_eq!(opened.place(), Place::Chat("bench".into()));
 }
 
+#[test]
+fn the_page_says_what_memory_is_free_for_more_builds() {
+    let says = |available: Value| {
+        let mut state = busy();
+        state["builds"]["available"] = available;
+        super::page::free_for_builds(&serde_json::from_value(state).unwrap())
+    };
+    assert_eq!(says(json!(6 * GB)).unwrap(), "6.0 GB free for more builds");
+    assert_eq!(says(json!(0)).unwrap(), "No memory free for more builds");
+    assert_eq!(says(Value::Null), None);
+}
+
 #[gpui_kit::test]
 fn each_measurement_it_kept_opens_and_tells_why_it_waited(cx: &mut TestAppContext) {
     let mut opened = page(json!({}), history(), cx);
@@ -518,6 +530,60 @@ fn the_page_runs_a_build_that_waits(cx: &mut TestAppContext) {
     click("pc/slot/0/run", page.cx);
     assert_eq!(page.staged.asked("pc_run_now").len(), 1);
     assert_eq!(told_now(page.cx).as_deref(), Some("It no longer waits."));
+}
+
+/// The page tells of every build and test that has a place, once each, whether or not anything waits.
+#[gpui_kit::test]
+fn the_page_tells_what_runs_though_nothing_waits(cx: &mut TestAppContext) {
+    let build = "Build it `cargo build`";
+    let running = |chat: &str, label: &str| json!({ "conversationId": chat, "label": label, "since": NOW - 61_000 });
+    let page = page(
+        json!({
+            "works": [{ "conversationId": "art", "weight": "build", "label": build,
+                "since": NOW - 61_000 }],
+            "heavy": { "most": 8, "running": [running("art", build), running("art", "`vitest`"),
+                running("ui", "`ninja`")] },
+            "builds": { "running": [
+                { "conversationId": "ui", "label": "ninja.exe with 3 compilers", "inHeavy": true },
+                { "conversationId": "ui", "label": "cmd.exe with 2 compilers" },
+                { "label": "A build of yours: cl.exe with 6 compilers" },
+            ] },
+        }),
+        Vec::new(),
+        cx,
+    );
+    let shown = reads(page.cx);
+    let row = |one: &&String| one.starts_with("Button") || one.starts_with("ListItem");
+    let rows: Vec<&String> = shown.iter().filter(row).collect();
+    let times = |text: &str| rows.iter().filter(|one| one.contains(text)).count();
+    assert_eq!((times("cargo build"), times("vitest")), (1, 1), "{rows:?}");
+    // By its program, and not by its compilers again, but for those it did not start.
+    assert_eq!((times("ninja"), times("compilers")), (1, 2), "{rows:?}");
+    assert_eq!(times("1m 01s"), 3, "{rows:?}");
+}
+
+/// Each row starts what it shows, also where a chat waits with several, and offers it for nothing that a
+/// measurement holds.
+#[gpui_kit::test]
+fn each_row_that_waits_starts_its_own(cx: &mut TestAppContext) {
+    let slot = |id: &str, why: &str| {
+        json!({ "id": id, "conversationId": "art", "label": "`cargo build`",
+            "since": NOW - 10_000, "why": why })
+    };
+    let slots = [
+        slot("slot-7", "busy"),
+        slot("heavy-8", "busy"),
+        slot("heavy-9", "computer"),
+    ];
+    let page = page(json!({ "slots": slots }), Vec::new(), cx);
+    page.staged.answers("pc_run_now", |_| Ok(Value::Null));
+    click("pc/slot/1/run", page.cx);
+    assert_eq!(
+        page.staged.asked("pc_run_now"),
+        [json!({ "id": "heavy-8" })]
+    );
+    assert!(place("pc/slot/0/run", page.cx).is_some());
+    assert!(place("pc/slot/2/run", page.cx).is_none());
 }
 
 #[gpui_kit::test]

@@ -15,10 +15,10 @@ mod switch;
 mod tests;
 mod tool;
 
-pub use of_chat::chip;
+pub use of_chat::{chip, keep};
 pub use repository::{Held, moved_mentions};
 pub use starts::{Prepared, Preparing};
-pub use tool::{apart, branches, choose_apart, has_branches, look_again, starts};
+pub use tool::{apart, begin_in, branches, choose_apart, has_branches, look_again, starts};
 
 use gpui_kit::{App, SharedString, Task};
 use starts::Starts;
@@ -70,14 +70,19 @@ pub fn held_by(chat: &str, others: &[SharedString], cx: &mut App) -> Option<Task
     removal::held_by(chat, others, cx)
 }
 
+/// Whether a worktree goes with `chat` as that is deleted along with `others`.
+pub fn has_one(chat: &str, others: &[SharedString], cx: &App) -> bool {
+    removal::goes_with(chat, others, cx).is_some()
+}
+
 /// Says that the user deletes `chat` here, having seen what its worktree holds (`seen`), before
 /// `Workspace::delete_chats` takes it away. Its worktree then goes with it, unless another chat works
 /// there or it came to hold work since, which the window tells. Without this only a worktree that
 /// holds nothing goes, as one of a chat deleted on another device.
 pub fn deleting(chat: &SharedString, seen: Option<Held>, cx: &mut App) {
-    let discard = seen.is_some_and(|held| held.lost().is_some());
+    let lost = seen.filter(|held| held.lost().is_some());
     let starts = Starts::of(cx);
-    starts.update(cx, |starts, _| starts.leaving.agree(chat, discard));
+    starts.update(cx, |starts, _| starts.leaving.agree(chat, lost));
 }
 
 /// `chat` could not be deleted: what its user agreed to lose of its worktree stays theirs, also once

@@ -124,13 +124,23 @@ pub(crate) fn linux_program(program: &Path) -> Option<String> {
 const GATED: &str = "^(Bash|mcp__.+)$";
 /// The same for a chat that works on a proposal, whose patches are asked about too.
 const GATED_WITH_PATCHES: &str = "^(Bash|apply_patch|mcp__.+)$";
+/// The same for one that works in another worktree than before: every tool that is told of a file or folder.
+const GATED_WITH_FILES: &str = "^(Bash|apply_patch|view_image|read_mcp_resource|mcp__.+)$";
+/// Those of them that run no command, and so wait for nobody.
+#[cfg_attr(not(windows), allow(dead_code))]
+const BESIDE_SHELLS: [&str; 3] = [
+    crate::context_files::PATCH,
+    "view_image",
+    "read_mcp_resource",
+];
 
-/// The session flag that adds the gate before every shell command and MCP tool call, and before every
-/// patch of a chat that is `kept` to its folder.
-pub fn hook_flag(command: &str, kept: bool) -> String {
-    let (gated, seconds) = match kept {
-        true => (GATED_WITH_PATCHES, KEPT_TIMEOUT_SECONDS),
-        false => (GATED, TIMEOUT_SECONDS),
+/// The session flag that adds the gate before every shell command and MCP tool call, before every
+/// patch of a chat that is `kept` to its folder, and before all that is told of a file where it `has_moved` to another.
+pub fn hook_flag(command: &str, kept: bool, has_moved: bool) -> String {
+    let (gated, seconds) = match (kept, has_moved) {
+        (true, _) => (GATED_WITH_PATCHES, KEPT_TIMEOUT_SECONDS),
+        (_, true) => (GATED_WITH_FILES, TIMEOUT_SECONDS),
+        _ => (GATED, TIMEOUT_SECONDS),
     };
     format!(
         "hooks.PreToolUse=[{{matcher = {}, hooks = [{{type = \"command\", command = {}, timeout = {seconds}}}]}}]",
@@ -236,12 +246,13 @@ fn gate_program() -> Option<std::path::PathBuf> {
 
 /// The gate for a Codex chat with tools, on Windows or in one of its WSL distributions, or None
 /// where it cannot run: another system, no pipe, or a Codex that did not report the gate's trust. The
-/// chat works in `folder`, as its computer names it.
+/// chat works in `folder`, as its computer names it, and in another worktree than before where it `has_moved`.
 pub async fn launch(
     exe: &crate::providers::Executable,
     conversation: &str,
     data: &Path,
     folder: Option<&str>,
+    has_moved: bool,
 ) -> Option<Launch> {
     if !cfg!(windows) {
         return None;
@@ -263,7 +274,7 @@ pub async fn launch(
             wsl_hook_command(&linux_program(&program)?)
         }
     };
-    let flag = hook_flag(&command, kept.is_some());
+    let flag = hook_flag(&command, kept.is_some(), has_moved);
     let trust = trust(exe, data, &command, &flag).await?;
     Some(Launch {
         flags: vec![flag, trust_flag(&trust)],
@@ -487,7 +498,7 @@ async fn answer(
                 broker,
                 asker,
                 request["tool"].as_str().unwrap_or_default(),
-                command,
+                (command, &request["input"]),
                 request["cwd"].as_str(),
                 request["call"].as_str(),
                 request["kept"].as_str(),
@@ -499,6 +510,7 @@ async fn answer(
                         place: Some(place), ..
                     },
                 )) => {
+                    broker.at_gate(place, true);
                     let mut end = [0u8; 1];
                     tokio::select! {
                         refusal = shell.held(broker, refusal, hold()) => refusal.map(|r| r.reason),
@@ -532,12 +544,13 @@ async fn answer(
 /// Whether `asker` must wait to call the hook's `tool`, and why: an MCP server's tool, or else the
 /// shell with `command`, run in `cwd`, whose repository sizes a build. Agent Studio's own tools,
 /// pc_wait among them, answer for themselves. One `kept` to its folder changes nothing elsewhere.
+/// `input`: all that the call holds.
 #[cfg(any(windows, test))]
 fn decide(
     broker: &super::Broker,
     asker: super::Asker,
     tool: &str,
-    command: &str,
+    (command, input): (&str, &Value),
     cwd: Option<&str>,
     call: Option<&str>,
     kept: Option<&str>,
@@ -554,8 +567,12 @@ fn decide(
         // build, test nor serve took longer than five minutes (46,783 in a month).
         awaited: true,
     };
-    let refused = kept.and_then(|own| {
-        crate::context_files::keeps(own, cwd, tool, &json!({ "command": command }))
+    let runs = json!({ "command": command });
+    let refused = kept.and_then(|own| crate::context_files::keeps(own, cwd, tool, &runs));
+    // One that names a worktree the chat worked in before, or runs there, would reach another chat's files.
+    let refused = refused.or_else(|| {
+        let names = crate::worktrees::names::of(asker.chat)?;
+        names.refuses(&json!({ "command": command, "input": input }), cwd)
     });
     if let Some(reason) = refused {
         return Some((
@@ -573,7 +590,7 @@ fn decide(
                 reason,
                 place: None,
             }),
-        None if tool.starts_with("mcp__") || tool == crate::context_files::PATCH => None,
+        None if tool.starts_with("mcp__") || BESIDE_SHELLS.contains(&tool) => None,
         None => shell.ask(broker),
     };
     refusal.map(|refusal| (shell, refusal))
@@ -593,6 +610,8 @@ pub struct Reply {
 pub struct Question<'a> {
     pub tool: &'a str,
     pub command: &'a str,
+    /// All that the call holds, the command as well.
+    pub input: &'a Value,
     pub cwd: Option<&'a str>,
     pub call: Option<&'a str>,
     pub thread: Option<&'a str>,
@@ -606,7 +625,7 @@ pub struct Question<'a> {
 pub fn ask(pipe: &str, chat: &str, question: &Question) -> Reply {
     let line = json!({
         "chat": chat, "tool": question.tool, "command": question.command, "cwd": question.cwd,
-        "call": question.call, "thread": question.thread, "kept": question.kept,
+        "input": question.input, "call": question.call, "thread": question.thread, "kept": question.kept,
     });
     let line = line.to_string();
     if question.kept.is_none() {
@@ -706,6 +725,7 @@ fn refusal(
     let question = Question {
         tool: hook["tool_name"].as_str().unwrap_or_default(),
         command: hook["tool_input"]["command"].as_str().unwrap_or_default(),
+        input: &hook["tool_input"],
         cwd: hook["cwd"].as_str(),
         call: call.as_deref(),
         thread,
@@ -739,14 +759,14 @@ mod tests {
             command,
             r"& 'C:\Users\O''Neil\AppData\Local\Agent Studio\agent-studio.exe' --pc-gate"
         );
-        let hook: toml::Value = toml::from_str(&hook_flag(&command, false)).unwrap();
+        let hook: toml::Value = toml::from_str(&hook_flag(&command, false, false)).unwrap();
         let group = &hook["hooks"]["PreToolUse"][0];
         assert_eq!(group["matcher"].as_str(), Some(GATED));
         // Codex tests the matcher as a regular expression against the hook's tool name.
         let gated = regex::Regex::new(GATED).unwrap();
         assert!(gated.is_match("Bash") && gated.is_match("mcp__unreal-mcp__execute_python"));
         assert!(!gated.is_match("apply_patch") && !gated.is_match("update_plan"));
-        let kept: toml::Value = toml::from_str(&hook_flag(&command, true)).unwrap();
+        let kept: toml::Value = toml::from_str(&hook_flag(&command, true, false)).unwrap();
         let kept = kept["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();
         assert!(regex::Regex::new(kept).unwrap().is_match("apply_patch"));
         assert_eq!(group["hooks"][0]["type"].as_str(), Some("command"));
@@ -894,6 +914,84 @@ mod tests {
         });
     }
 
+    /// The same for a chat that has another worktree than before (worktrees/slots.rs), whose patches are asked about.
+    #[test]
+    fn a_call_that_names_an_earlier_worktree_is_refused() {
+        use crate::worktrees::{names::Names, Place};
+        let flag: toml::Value = toml::from_str(&hook_flag("gate", false, true)).unwrap();
+        let asks = &flag["hooks"]["PreToolUse"][0];
+        assert_eq!(asks["matcher"].as_str(), Some(GATED_WITH_FILES));
+        let gated = regex::Regex::new(GATED_WITH_FILES).unwrap();
+        for tool in ["Bash", "apply_patch", "view_image", "read_mcp_resource"] {
+            assert!(gated.is_match(tool), "{tool}");
+        }
+        assert_eq!(
+            asks["hooks"][0]["timeout"].as_integer(),
+            Some(TIMEOUT_SECONDS as i64)
+        );
+        let (chat, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+        let names = Names::new(&Place::Here, chat, two, &[one.into()]).unwrap();
+        let names = std::sync::Arc::new(names);
+        let id = uuid::Uuid::new_v4().to_string();
+        names.are_of(&id);
+        let broker = super::super::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        // As the hook hands it on, through the program Codex runs for it.
+        let asked = |chat: &str, tool: &str, cwd: &str, input: Value| {
+            let hook = json!({"session_id": "t", "cwd": cwd, "hook_event_name": "PreToolUse",
+                "tool_name": tool, "tool_input": input, "tool_use_id": "exec-1"});
+            let mut reason = None;
+            refusal(&hook.to_string(), None, |own| {
+                let asker = super::super::Asker { chat, agent: None };
+                let what = (own.command, own.input);
+                let refused = decide(&broker, asker, own.tool, what, own.cwd, own.call, None);
+                reason = refused.map(|(_, refusal)| refusal.reason);
+                Reply::default()
+            });
+            reason
+        };
+        let refused = |chat: &str, tool: &str, command: &str| {
+            asked(chat, tool, two, json!({ "command": command }))
+        };
+        let patch = format!("*** Begin Patch\n*** Update File: {one}/a.rs\n*** End Patch");
+        for (tool, command) in [
+            ("Bash", format!("git -C {one} status")),
+            ("Bash", "git -C ../1 status".into()),
+            ("apply_patch", patch),
+            (
+                "apply_patch",
+                "*** Begin Patch\n*** Update File: ../1/a.rs\n*** End Patch".into(),
+            ),
+        ] {
+            let why = refused(&id, tool, &command).unwrap();
+            assert!(why.contains(two), "{why}");
+            assert_eq!(refused("other", tool, &command), None);
+        }
+        assert_eq!(refused(&id, "Bash", &format!("git -C {two} status")), None);
+        // One that runs there, or names it beside its command.
+        let status = json!({"command": "git status"});
+        assert!(asked(&id, "Bash", one, status.clone()).is_some());
+        assert_eq!(asked(&id, "Bash", two, status), None);
+        let elsewhere = json!({"command": "git status", "workdir": one});
+        assert!(asked(&id, "Bash", two, elsewhere).is_some());
+        let reads = |path: &str| {
+            let input = json!({"path": format!("{path}/a.md"), "content": one});
+            asked(&id, "mcp__files__read", two, input)
+        };
+        assert!(reads(one).is_some() && reads(two).is_none());
+        let moves = json!({"source": format!("{two}/a.md"), "destination": format!("{one}/a.md")});
+        assert!(asked(&id, "mcp__files__move", two, moves).is_some());
+        // What a patch writes may tell of any folder.
+        let writes = format!(
+            "*** Begin Patch\n*** Update File: {two}/a.md\n+It was in {one}.\n*** End Patch"
+        );
+        assert_eq!(refused(&id, "apply_patch", &writes), None);
+    }
+
     /// Whatever fails, a chat that is kept to its folder changes nothing, and every other goes on.
     #[test]
     fn a_kept_chat_is_refused_what_nobody_answers_for() {
@@ -906,6 +1004,7 @@ mod tests {
             assert_eq!(refusal(input, None, nobody), None);
         }
         let question = Question {
+            input: &Value::Null,
             tool: "Bash",
             command: "ls",
             cwd: None,
@@ -922,7 +1021,7 @@ mod tests {
         };
         assert_eq!(ask(none, "any", &any), Reply::default());
         // Codex waits for its hook well past the moment that gives up.
-        let flag: toml::Value = toml::from_str(&hook_flag("gate", true)).unwrap();
+        let flag: toml::Value = toml::from_str(&hook_flag("gate", true, false)).unwrap();
         let seconds = flag["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"].as_integer();
         assert!(seconds.unwrap() as u64 >= 2 * KEPT_WAITS.as_secs());
     }
@@ -937,7 +1036,16 @@ mod tests {
         );
         broker.reserve("run-bench", "bench", "Benchmark", None);
         let deny = |tool: &str, command: &str| {
-            decide(&broker, "ui".into(), tool, command, None, None, None).map(|(_, r)| r.reason)
+            decide(
+                &broker,
+                "ui".into(),
+                tool,
+                (command, &Value::Null),
+                None,
+                None,
+                None,
+            )
+            .map(|(_, r)| r.reason)
         };
         let reason = deny("mcp__unreal-mcp__execute_python", "").unwrap();
         assert!(reason.starts_with("This tool call did not run"), "{reason}");
@@ -953,7 +1061,16 @@ mod tests {
         let own = "C:/data/kept/context-proposals/Context";
         let keeps = |tool: &str, command: &str, cwd: &str| {
             let (cwd, kept) = (Some(cwd), Some(own));
-            decide(&broker, "own".into(), tool, command, cwd, None, kept).map(|(_, r)| r.reason)
+            decide(
+                &broker,
+                "own".into(),
+                tool,
+                (command, &Value::Null),
+                cwd,
+                None,
+                kept,
+            )
+            .map(|(_, r)| r.reason)
         };
         let patch = |file: &str| format!("*** Begin Patch\n*** Delete File: {file}\n*** End Patch");
         assert!(keeps("apply_patch", &patch("files/a.md"), own).is_none());
@@ -968,7 +1085,16 @@ mod tests {
             agent: Some("child"),
         };
         let tool = "mcp__unreal-mcp__execute_python";
-        assert!(decide(&broker, sub_agent, tool, "", None, None, None).is_some());
+        assert!(decide(
+            &broker,
+            sub_agent,
+            tool,
+            ("", &Value::Null),
+            None,
+            None,
+            None
+        )
+        .is_some());
         let state = broker.lock();
         let turned_away = &state.turned_away;
         assert!(turned_away.contains_key(&("api".into(), Some("child".into()))));
@@ -994,7 +1120,7 @@ mod tests {
             command,
             r"'/mnt/c/Users/O'\''Neil/Agent Studio/agent-studio.exe' --pc-gate"
         );
-        let hook: toml::Value = toml::from_str(&hook_flag(&command, false)).unwrap();
+        let hook: toml::Value = toml::from_str(&hook_flag(&command, false, false)).unwrap();
         assert_eq!(
             hook["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str(),
             Some(command.as_str())
@@ -1094,7 +1220,7 @@ mod tests {
         let folder = data.path().to_string_lossy().into_owned();
         let asks = |kept: bool| {
             let (exe, data, folder, command) = (&exe, data.path(), &folder, &command);
-            let hook = hook_flag(command, kept);
+            let hook = hook_flag(command, kept, false);
             async move { probe(exe, data, folder, command, &hook).await.unwrap() }
         };
         let trust = asks(false).await;
@@ -1146,6 +1272,7 @@ mod tests {
             let name = name.clone();
             crate::panics::spawn_blocking_tokio(move || {
                 let question = Question {
+                    input: &Value::Null,
                     tool: "Bash",
                     command: "cargo test",
                     cwd: None,
@@ -1206,7 +1333,10 @@ mod tests {
             Box::new(Vec::new),
             None,
         );
-        let settings = super::super::Settings { lull_minutes: 0.0 };
+        let settings = super::super::Settings {
+            lull_minutes: 0.0,
+            ..Default::default()
+        };
         broker.set_settings(settings).unwrap();
         broker.run_started("run-ui", "ui");
         let (fuzz, _) = super::super::tests::command("fuzz", "node fuzz.mjs");
@@ -1214,7 +1344,17 @@ mod tests {
         broker.run_started("run-bench", "bench");
         broker.reserve("run-bench", "bench", "Benchmark", None);
         broker.run_started("run-art", "art");
-        let asks = |command| decide(&broker, "art".into(), "Bash", command, None, None, None);
+        let asks = |command| {
+            decide(
+                &broker,
+                "art".into(),
+                "Bash",
+                (command, &Value::Null),
+                None,
+                None,
+                None,
+            )
+        };
         for command in ["cargo check", "node a.mjs", "npx playwright test"] {
             assert!(asks(command).is_none(), "{command}");
         }
@@ -1246,6 +1386,7 @@ mod tests {
             let name = name.clone();
             crate::panics::spawn_blocking_tokio(move || {
                 let question = Question {
+                    input: &Value::Null,
                     tool: "Bash",
                     command,
                     cwd: None,
@@ -1299,6 +1440,7 @@ mod tests {
             let name = name.clone();
             crate::panics::spawn_blocking_tokio(move || {
                 let question = Question {
+                    input: &Value::Null,
                     tool: "mcp__unreal-mcp__execute_python",
                     command: "",
                     cwd: None,
@@ -1313,6 +1455,7 @@ mod tests {
         assert!(reason.starts_with("This tool call did not run"), "{reason}");
         // No app on the pipe: the command runs.
         let question = Question {
+            input: &Value::Null,
             tool: "Bash",
             command: "cargo build",
             cwd: None,

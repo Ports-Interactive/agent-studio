@@ -24,9 +24,6 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 
 ## Picked by the owner, being built
 
-- **Worktrees that go from chat to chat, already built** (picked on 29 December 2026): turned on for a project in Settings (1B), free once its chat is
-  closed (2C), kept while the disk has 50 GB free and for three days (3A with 3C). No chat ever waits for one, and none with uncommitted files, or
-  with a chat or a program at work in it, is taken.
 - **An agent writes to a chat at rest that it did not start** in 2.0 (picked on 29 December 2026): what needs something of that chat has it go on
   (1E). A note that needs nothing is not sent at all, and the agent hears that.
 
@@ -60,8 +57,14 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 - **Comparing:** in project folders of other computers; the same next message to every run; a command for each folder before the runs start, as
   `npm ci`; the runs' files side by side; a list of all comparisons with who was picked, and tasks kept to run again as a model comes out. On the
   phone every column but the first shows its run without the work it recorded.
-- **Worktrees:** fetching before a start; submodules, which Git leaves empty in a new one; a command before a chat starts. 1.x and the phone have
+- **Worktrees:** fetching before a start; submodules, which Git leaves empty in a new one, and with which one is neither reused nor cleaned up by itself
+  once a chat brought them there; a command before a chat starts. 1.x and the phone have
   neither a new branch to start on nor a way to move a chat that has begun into one.
+- **Which command of a chat works,** as a measurement waits for it. A reading tells of a whole chat. So where one runs two long jobs at once, others may
+  wait with long work for half an hour in vain. And a long job may be let in that the measurement then waits for: beside a poll of half an hour whose
+  chat started `vitest --watch` before the measurement asked, or beside a script that waits while a second one works and pauses for a moment. The app
+  knows since 31 December for which command a program runs (`ceiling::names::given`), so each could be read by itself, but not inside WSL nor for what
+  Claude Code runs in PowerShell.
 - **1.x and the phone:** a run that failed goes on from its failed step in 2.0 alone.
 - Nothing tells an agent that its own account nears its limit. It learns so only from `chat_accounts`.
 
@@ -113,6 +116,9 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 ### Chats and replies
 
 - A chat renamed on one computer can get its old name back where its reply went on on another (`same_run` in `relay_sync/chats.rs`, and `sameRun`).
+- **A sub-agent on Haiku leaves aside what its user writes to it.** It comes with the result of a call (`background_work/tells.rs`), and Haiku 5.5
+  takes it for words of that result: none of six believed it on 31 December 2026, where four of four on Sonnet 5.6 and on Opus 5.6 did. The owner had
+  2.0.5 go out so. `scripts/native-sub-agents-smoke.mjs` asks Haiku, and fails by it in most runs.
 - **A Codex chat whose session is gone can't go on at all.** Claude's and Gemini's begin anew from the saved messages (`codex_chat.rs`).
 - A chat whose last account was removed can't go on on another one: `source_profile` in `providers/sessions.rs` finds no profile. A fork of it can.
 - **A changed text under Instructions for every Claude chat** starts the CLI of every open Claude chat anew with its next message
@@ -200,6 +206,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - The desktop asks for the icon of any site a reply links to, also at an address of the own network, without a press (`site_icons.rs`). The relay
   refuses such addresses.
 - While Claude plans, a command that writes runs without a question: only its own tools for editing are refused.
+- A tool of another server that an agent reaches through Agent Studio's own `call_mcp_tool` is no work that a measurement waits for: that call has no
+  id, and its server runs outside the chat's programs (`screens/tools.rs`).
 - A command that gets no processor on a full computer counts as idle (`machine::IDLE_CORE`), so a measurement may open beside it. An app that was made
   to stand still during one stays so while its chat is asked to hand over (`Reservation::frozen`).
 - Opening a chat (1.7 to 2.6% of its frames) and resizing (2 to 3.2%, a third over Connections) are later than 1 in 100. Each start works for some
@@ -250,7 +258,13 @@ Rare, mostly older than the change whose review found them, and here so that the
   back only while its toast stands; a Gemini chat goes on from its saved messages after a rewind and on a fork.
 - **After a restart:** a reply that begins in the last moment before it is cut off as any other; a chat that saved for it can still be woken by its
   own Monitor, and is told and waited for again.
-- **Worktrees:** one reached by hand through its real path is not known to be in use; two devices that act on one within the same moment.
+- **Worktrees:** two devices that act on one within the same moment.
+- **Worktrees by turns, and the clean-up** (eleven looks, the last on 31 December 2026): a server of tools that its own settings have run in an old
+  worktree still works there; what an agent types into a shell that runs already is not looked at; a disk that is mounted in a folder outside
+  `/mnt`, `/media` and `/Volumes` is not told from a folder somebody emptied; an old file that somebody moves into a folder `….removing-…` between two
+  starts goes with that; a file written within one tick of the clock, with its old time put back, is not noticed; the window of an app before this
+  one says yes to what lies there as it asks; a number that a stream cuts in two stays as it is; a finished chat somebody opened by hand in
+  another's folder does not keep that from a removal its user asks for.
 - **Artifacts and panels in 2.0:** a reply of another computer does not say which publish asked to be opened, nor their order; the panel over a narrow
   page and the one beside a wide one are closed each for itself; where all chats share one panel, a file opened beside one chat keeps another's
   artifact away; on Windows Escape does not close a page of claude.ai that fills the window once the keyboard is in it, since WebView2 does not say
@@ -263,10 +277,19 @@ Rare, mostly older than the change whose review found them, and here so that the
   that chat; the badge is blurred on a second display of another scale until the next count.
 - **Usage:** an attempt at a reset credit whose outcome is unclear is known only while the app is open; only Codex says that another login took an
   account's place.
-- **Reservations:** a Codex build whose question ran out of time holds no memory; what a sub-agent sends to the background after a message took over
-  its reply is followed by nobody; a message between chats that nobody read is lost without a word where its sender's reply has ended too; an agent
-  whose own call hangs hears that its work may have stalled only once that call ends; the history keeps every merge train and every wait for a slot,
-  and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
+- **Reservations:** what a script starts inside WSL is not seen, and to Windows all of WSL has the priority of a program of the user's; a measurement
+  can begin beside a build that gets no processor on a full computer; a Codex build whose question ran out of time holds no memory; what a sub-agent
+  sends to the background after a message took over its reply is followed by nobody; a message between chats that nobody read is lost without a word
+  where its sender's reply has ended too; an agent whose own call hangs hears that its work may have stalled only once that call ends; the history
+  keeps every merge train and every wait for a slot, and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
+- **The limit for heavy work of 2.0:** where Windows does not say how much memory is free, heavy work starts all the same, and where it says nothing
+  as the app starts, none is kept free until Settings changes it or the next start; a script goes by the name its command gives it (`node run.mjs`), so
+  those of two projects by one name go by what the last run of either did, until something tells the folder of a program as it begins; what a check
+  takes beside a build of its own chat counts as that build's growth, so another may start on memory the first has yet to take; a program that a
+  measurement holds in the moment another reason held it too stays still if the app crashes right then; a reply that waits in `pc_wait` beside a call
+  the gate holds counts as on hold only until the first of the two ends; where Windows cannot tell of a chat's programs,
+  what its commands say of themselves is all that counts; `pc_status` tells every agent the commands of the others as they were written, builds that
+  wait among them, and a password may stand in one.
 - **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys sorted
   in the app and as they came in the page.
 - **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own; what the pointer lit in a page stays lit beneath a
@@ -293,6 +316,8 @@ What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing
   login, a real touchpad, Split View, sleep, 2.0 installed over 1.x, an Intel Mac, an older macOS, chats of Claude and Codex that measure and build
   side by side, a sign-in on claude.ai and a file saved from there.
 - **2.0 on Linux;** on Windows a touchpad, a touch screen, a real screen reader, a second taskbar.
+- **Worktrees by turns** on a disk without folder links, as one with exFAT or a share of another computer, and on a Mac. The core's own tests of them
+  ran on Linux itself on 31 December 2026.
 - **A real iPhone** with most of what reaches the phone since December: WebKit on Windows stood for it. A phone's sign-in on a real server with a
   second person's workspace.
 - **A real restart** of the computer by the app, and what Windows says to an app then. The permission prompt of Windows on a real first start.
@@ -318,6 +343,9 @@ What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing
 
 They hold until the owner says otherwise. Ask before you take one for their wish.
 
+- **The limit for heavy work:** a chat's own tests and checks mark no row and have no card while others wait for their place, as builds, games and turns
+  do; the numbers in Settings are lists to choose from rather than fields; on another computer than the owner's it begins with one place for each four
+  threads, two at least, and an eighth of the memory.
 - **Memories of a reply:** a folder's list counts for none; one both read and written counts as written; Edit changes a file whole.
 - **A chat's context:** the two pictures and the two lists are switched by icons and begin with 1B and 2A; Compact now looks at the last reply and
   always asks; replies that only compacted have no number; closing the panel leaves an opened page. In the web of memories a project's name brings it
@@ -331,6 +359,13 @@ They hold until the owner says otherwise. Ask before you take one for their wish
 - **After a restart:** a hang of PowerShell is known after some 45 seconds, and only there Restart… is offered; what was asked stays answerable; the
   phone has Continue and nothing of the restart.
 - **Worktrees:** Stop leaves one that is being made to the next message; a second chat on its branch joins it.
+- **Worktrees by turns, and the clean-up:** the two limits stand under the projects, so that a switch pressed stays under the pointer; one that is
+  kept has a pin, and no chat gets it but one begun there; a chat that comes back takes the one it had, while that is free; a project is listed once
+  one of its chats had a worktree; a worktree goes a day after its chat was used last; in a repository without a remote what is committed counts as
+  safe; what a build made is told by a tool's own folder, by its tag or by the file beside it, whoever wrote in there, and all else that Git ignores
+  is the chat's; where something is at each free one just as a chat begins, it looks again for about a second before it gets a new one; a deletion
+  asks once more where the worktree holds more than it told; a link that leads out of a worktree goes as its chat lets go of that, so the next one
+  may have to install a package; one that Git was told to lock stays; on a disk without folder links the switch says why it stays off.
 - **The list of 2.0:** three seconds for a pointer that rests; what ends closes up at once; room at the end of a scrolled list stays while the pointer
   is on a row. Folders go by first use, with Standalone last and a new one at the end. Snoozed chats of History hold those that are back as well, and
   pinned ones.
@@ -349,8 +384,10 @@ They hold until the owner says otherwise. Ask before you take one for their wish
 - **After a limit:** a minute past the reset, and twice as long each time it comes to nothing, to 32 minutes.
 - **Time and costs:** what comes first where several things hold a reply up at once: its user, a compaction, the model, hooks, calls and sub-agents,
   background work. Hours against normal are read with 100 points of normal use beside each.
-- **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, a build is held without a word
-  for two minutes (20 seconds in Codex), and a forgotten server is told of after 20 seconds.
+- **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, only games and editors wait once
+  what it waits for has run for half an hour, and longer in each round for what was let in meanwhile, which lets a measurement begin later (four
+  minutes on average, two and a half hours at worst), a build is held without a word for two minutes (20 seconds in Codex), and a forgotten server is
+  told of after 20 seconds.
 - **Workflows:** an orchestrator at its limit goes on with another account of its agent, also where the user chose its account, and may read and write
   to every chat. In 2.0 deleting a run takes its chats along unless one turns that off. A workflow's chat in a narrow panel has its row of tools go on
   in a second line.

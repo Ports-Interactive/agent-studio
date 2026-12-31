@@ -6657,7 +6657,7 @@
    "checkedAt": 1798124220000,
    "execution": "Windows",
    "folder": "",
-   "profile": "",
+   "profile": "C:\\Users\\me\\.claude",
    "entries": [
     {
      "name": "CLAUDE.md",
@@ -6957,7 +6957,13 @@
    "starts": false
   },
   "pc_settings": {
-   "lullMinutes": 3
+   "lullMinutes": 3,
+   "heavy": null,
+   "freeGb": null,
+   "suits": {
+    "heavy": 8,
+    "freeGb": 8
+   }
   },
   "worktree_folder": {
    "chosen": "C:\\Projects",
@@ -7046,6 +7052,14 @@
     "mono": true
    }
   ],
+  "manage_worktrees": {
+   "keepFree": 50,
+   "days": 3,
+   "agreed": false,
+   "hasRead": true,
+   "cleans": false,
+   "projects": []
+  },
   "resource_usage": {
    "at": 1797951600000,
    "cores": 32,

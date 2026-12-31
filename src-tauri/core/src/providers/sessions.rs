@@ -150,6 +150,14 @@ struct Record {
     /// (`find_cut`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reports: Vec<String>,
+    /// The folder it ran in last, where that was a worktree chats have by turns (worktrees/slots.rs) and not the
+    /// chat's own, which `location` tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
+    /// The one its agent knows, where it was sent to another and has yet to answer: until then it may not have read
+    /// of that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    knows: Option<String>,
 }
 impl Record {
     /// Whether the session may still hold the earlier rule for pages.
@@ -193,6 +201,8 @@ pub struct Session {
     pub native_fork: Option<NativeFork>,
     /// What this reply's context tells a session that kept its context, once.
     pub notes: Vec<&'static str>,
+    /// The same of the folder it works in, where its agent knows another (`told`).
+    note_of_folder: Option<String>,
     pub instructions_changed: bool,
     /// The session began under the earlier rule for pages, so this reply's context carries the
     /// current one (`artifacts::pages_rule_changed`), once.
@@ -211,6 +221,14 @@ pub struct Session {
     /// The folder the chat worked in when its session was bound, where it moved to a worktree of that
     /// since: this reply forks the session into the worktree, as it does into another account.
     moved_from: Option<crate::folders::ChatLocation>,
+    /// The chat's worktree went to another chat as it was closed, and it has another one now: this reply forks the
+    /// session into that in the same way.
+    took_another: bool,
+    /// The folder its agent knows, until it read of the one it works in.
+    knows: Option<String>,
+    /// This reply is a message its agent reads, with what its context tells beside that: not a command of its CLI's,
+    /// such as a goal, a review or to compact.
+    tells: bool,
     /// The folder a moved Codex thread goes on in, which it would otherwise take from where it was.
     pub moved_to: Option<String>,
     /// The first reply of a chat imported from a CLI session, which forks that session.
@@ -537,6 +555,39 @@ fn moved_from(
     Ok(before.location.matches(&record.location).then_some(from))
 }
 
+/// What a session reads once that works in the folder `now` and knows another: the worktree its chat had before, or the
+/// chat's own folder, which leads to the one it has.
+fn folder_note(known: &str, now: &str, names: Option<&crate::worktrees::names::Names>) -> String {
+    let own = names.and_then(|names| names.in_own(known));
+    let became = match &own {
+        Some(own) => format!("its folder {own} leads to another worktree since"),
+        None => format!("its worktree {known} can be another one's since, whose files are there then: never read or change anything there"),
+    };
+    let known = own.as_deref().unwrap_or(known);
+    format!("This conversation was closed for a while, and {became}. It works in {now} from now on, on the same branch and with everything it had committed. What git ignores and no build made came along. Paths of {known} in earlier messages and tool results mean {now} now.")
+}
+
+impl Record {
+    /// The folder its agent knows and what it is to read of the one `request` works in, where these differ, and whether
+    /// its session ran in another than that.
+    fn of_folder(&self, request: &RunRequest) -> (Option<(String, String)>, bool) {
+        // One of the chat's own is as `location` says.
+        let own = request.location.as_ref().map(|own| own.path.as_str());
+        let Some((ran, now)) = self.folder.as_deref().or(own).zip(request.folder()) else {
+            return (None, false);
+        };
+        let took_another = ran != now;
+        // Whether it read of the last one is not known.
+        let known = self.knows.as_deref().filter(|known| *known != now);
+        let known = known.or(took_another.then_some(ran));
+        let note = known.map(|known| {
+            let note = folder_note(known, &now, request.names.as_deref());
+            (known.to_owned(), note)
+        });
+        (note, took_another)
+    }
+}
+
 /// Records for the conversation's native session that files the reply `run` edited were undone, or came
 /// `back`, which its next reply is told once; `left`: some of that reply's files are undone still. A
 /// conversation without a session has nothing to tell.
@@ -776,6 +827,7 @@ impl Session {
         }
         let mut switched_account = false;
         let mut moved = None;
+        let (mut of_folder, mut took_another) = (None, false);
         let mut history_rewritten = false;
         // The history is what the session received, as a retried message's is.
         let mut repeats = false;
@@ -808,6 +860,11 @@ impl Session {
                     return Err("This conversation's native session belongs to a different account, computer, or folder. Start a new conversation there.".into());
                 }
                 switched_account = true;
+            }
+            // Its worktree can have gone to another chat meanwhile.
+            if moved.is_none() {
+                (of_folder, took_another) = previous.of_folder(request);
+                switched_account |= took_another;
             }
             if request.history_revision < previous.history_revision {
                 return Err(STALE_HISTORY.into());
@@ -872,7 +929,7 @@ impl Session {
         if request.compact && history_rewritten {
             return Err("Send a message before compacting. After a rewind, the next reply starts a new native session.".into());
         }
-        if request.compact && moved.is_some() {
+        if request.compact && (moved.is_some() || took_another) {
             return Err("Send a message in the worktree before compacting.".into());
         }
         if request.compact && (previous.is_none() || switched_account) {
@@ -938,6 +995,8 @@ impl Session {
                 files_back: false,
                 peer_messages: Vec::new(),
                 reports: Vec::new(),
+                folder: None,
+                knows: None,
             })
         });
         let shared_context_changed = previous
@@ -953,6 +1012,7 @@ impl Session {
         let (turns, reports) = prior
             .map(|record| (record.turns, record.reports))
             .unwrap_or_default();
+        let (knows, note_of_folder) = of_folder.unzip();
         Ok(Some(Self {
             path,
             _lock: Arc::new(lock),
@@ -974,11 +1034,15 @@ impl Session {
             .into_iter()
             .flatten()
             .collect(),
+            note_of_folder,
             shared_context_changed,
             transfer_from,
             transfer_file: None,
             transfer_path: None,
             moved_from: moved,
+            took_another,
+            knows,
+            tells: !request.compact && request.goal.is_none() && request.review.is_none(),
             moved_to: None,
             import,
             import_missing: false,
@@ -1019,6 +1083,8 @@ impl Session {
                 files_back: false,
                 peer_messages: Vec::new(),
                 reports,
+                folder: request.names.as_ref().and_then(|_| request.folder()),
+                knows: None,
             },
         }))
     }
@@ -1051,6 +1117,11 @@ impl Session {
         if request.agent.provider == "gemini" {
             self.transfer_from = None;
             self.switched_account = false;
+            // The account's own goes on in whatever folder it is resumed in (probed with agy 1.5.28).
+            if self.took_another() && previous.scope == self.record.scope {
+                self.record.id = previous.id.clone();
+                self.goes_on_as(&previous);
+            }
             return Ok(());
         }
         if let Some(import) = self.import.clone() {
@@ -1068,12 +1139,7 @@ impl Session {
         // for a session by the folder it runs in, so one of another folder is given by its file.
         if provider == "claude" && !self.moved() && same_directory(&source, &target) {
             self.record.id = previous.id.clone();
-            self.resumed = true;
-            self.instructions_changed = true;
-            self.pages_rule_changed = previous.before_pages_rule();
-            self.reservations_rule_changed = previous.before_reservations_rule();
-            self.withdraw_sub_agents(previous.before_sub_agents_rule());
-            self.unconfirmed_message = (!previous.received).then_some(previous.history.len() - 1);
+            self.goes_on_as(&previous);
             return Ok(());
         }
         if provider == "claude" {
@@ -1095,6 +1161,12 @@ impl Session {
             crate::shared_context::native_path(&snapshot, selected.distribution.as_deref())?;
         self.transfer_path = Some(native);
         self.transfer_file = Some(Arc::new(snapshot));
+        self.goes_on_as(&previous);
+        Ok(())
+    }
+
+    /// The reply goes on in the session `previous` tells of, or in a copy of that, elsewhere than it ran.
+    fn goes_on_as(&mut self, previous: &Record) {
         self.resumed = true;
         // Refresh conversation instructions while leaving provider-native history intact.
         self.instructions_changed = true;
@@ -1102,15 +1174,76 @@ impl Session {
         self.reservations_rule_changed = previous.before_reservations_rule();
         self.withdraw_sub_agents(previous.before_sub_agents_rule());
         self.unconfirmed_message = (!previous.received).then_some(previous.history.len() - 1);
-        if self.moved() {
-            self.notes.push(MOVED_NOTE);
-        }
-        Ok(())
+        self.tells_of_move();
     }
 
-    /// Whether the chat moved to a worktree of the folder its session was in.
+    /// Whether the chat works in another folder than its session was in: in a worktree of that one, or in another
+    /// one than before.
     pub fn moved(&self) -> bool {
-        self.moved_from.is_some()
+        self.moved_from.is_some() || self.took_another
+    }
+
+    /// Whether that is another worktree than the one it had before.
+    pub fn took_another(&self) -> bool {
+        self.took_another
+    }
+
+    /// What the reply says as its session goes on somewhere else, or begins anew though the chat has `messages` already,
+    /// after what that is known by.
+    pub fn says(&self, messages: usize) -> Option<(&'static str, String)> {
+        if self.resumed && !self.switched_account && !self.took_another {
+            return None;
+        }
+        if let Some(provider) = self.imported() {
+            let app = if provider == "codex" {
+                "Codex"
+            } else {
+                "Claude Code"
+            };
+            let text = if self.import_missing {
+                format!("The {app} session this chat was imported from is no longer on this computer, so this reply continues from the imported messages. Earlier tool details are not carried over.")
+            } else {
+                format!("Continuing this imported chat from its {app} session, with its tool results and context. Agent Studio continues a copy, so the original stays as it was in {app}.")
+            };
+            return Some(("studio-import", text));
+        }
+        let (id, text) = if self.transcript_missing {
+            ("studio-session-missing", "Claude Code no longer has this chat's earlier session on this computer (it removes sessions unused for a while), so this reply continues from the saved messages. Earlier tool details and compacted context are not carried over.")
+        } else if self.history_rewritten {
+            if messages <= 1 {
+                return None;
+            }
+            ("studio-session-rewound", REWIND_REPLAYED)
+        } else if self.took_another && self.resumed {
+            ("studio-moved", "Going on in another worktree, on this chat's branch, with its tool results and context.")
+        } else if self.took_another {
+            (
+                "studio-moved",
+                "Going on in another worktree, on this chat's branch, from its saved messages.",
+            )
+        } else if self.moved() {
+            ("studio-moved", "Going on in this chat's worktree, with its tool results and context. Live terminals and background processes stay behind.")
+        } else if self.switched_account {
+            ("studio-account-switch", "Continuing the latest native conversation history under the selected account. Saved tool results and compacted context are carried forward; live terminals and background processes are not restarted.")
+        } else if messages > 1 {
+            ("studio-session-bootstrap", "Continuing this older chat from its saved messages. Native session history is retained from this reply onward; earlier unrecorded tool details are unavailable.")
+        } else {
+            return None;
+        };
+        Some((id, text.to_owned()))
+    }
+
+    /// Has its agent read that the chat moved to a worktree.
+    fn tells_of_move(&mut self) {
+        if self.moved_from.is_some() {
+            self.notes.push(MOVED_NOTE);
+        }
+    }
+
+    /// What this reply's context tells a session of the folder it works in, which knows another. One that begins from
+    /// the saved messages knows none: these name the chat's own.
+    pub fn told(&self) -> Option<&String> {
+        self.note_of_folder.as_ref().filter(|_| self.resumed)
     }
 
     /// Whether this reply's session starts as a fork made for a rewind or a forked chat.
@@ -1235,14 +1368,18 @@ impl Session {
         self.reservations_rule_changed = !record.reservations_rule;
         self.shared_context_changed = record.shared_context != self.record.shared_context;
         self.unconfirmed_message = None;
+        // The chat a fork was copied from may have worked in another worktree of theirs.
+        if self.moved_from.is_none() {
+            let (note, took_another) = record.of_folder(request);
+            (self.knows, self.note_of_folder) = note.unzip();
+            self.took_another = took_another;
+        }
         self.notes
             .push(if cut.fork { FORKED_NOTE } else { REWOUND_NOTE });
         if cut.fork && request.location.is_none() {
             self.notes.push(FORK_FOLDER_NOTE);
         }
-        if self.moved() {
-            self.notes.push(MOVED_NOTE);
-        }
+        self.tells_of_move();
         self.withdraw_sub_agents(!record.sub_agents_rule);
         self.record.ancestors = record.lineage();
         self.record.turns = record.turns.clone();
@@ -1437,6 +1574,8 @@ impl Session {
             record.history.truncate(*first);
             record.received = self.unconfirmed_message.is_none();
         }
+        let has_read = !self.resumed || received && self.tells;
+        record.knows = self.knows.clone().filter(|_| !has_read);
         // Each write has all of them, whatever it is for.
         let mut begun = (self.begun.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
         let is_known = |turn: &ReplyTurn| begun.iter().any(|own| own.turn == turn.turn);
@@ -3985,6 +4124,209 @@ mod tests {
                 let resumed = Session::prepare(&root, &r).unwrap().unwrap();
                 assert!(resumed.resumed && !resumed.moved() && !resumed.switched_account);
                 assert_eq!(resumed.id(), second);
+            })
+            .await;
+        }
+    }
+
+    /// Antigravity resumes a session in any folder, so it is told of the new one as any other. One begun from the saved
+    /// messages, as where that is refused, never knew the worktree of before: they name the chat's own folder.
+    #[tokio::test]
+    async fn a_gemini_chat_that_gets_another_worktree_goes_on_there() {
+        use crate::worktrees::{names::Names, Place};
+        let data = tempfile::tempdir().unwrap();
+        let app = crate::App::headless(data.path());
+        let root = data.path().join("chat-runtime");
+        let (chat, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+        let names = |at: &str| Names::new(&Place::Here, chat, at, &[one.into()]).map(Arc::new);
+        let mut r = request();
+        r.agent.provider = "gemini".into();
+        let place = json!({"computerId": "pc", "environmentId": "pc", "path": chat});
+        r.location = Some(serde_json::from_value(place).unwrap());
+        r.names = names(one);
+        let first = Session::prepare(&root, &r).unwrap().unwrap();
+        let id = first.id().to_owned();
+        first.bind(&id, true).unwrap();
+        drop(first);
+        r.messages
+            .extend([message("assistant", "Done"), message("user", "Continue")]);
+        r.names = names(two);
+        let mut later = Session::prepare(&root, &r).unwrap().unwrap();
+        later.prepare_transfer(&app, &r).await.unwrap();
+        assert!(later.resumed && later.took_another() && later.id() == id);
+        let told = later.told().unwrap().clone();
+        assert!(told.contains(one) && told.contains(two), "{told}");
+        let says = later.says(3).unwrap();
+        assert!(says.1.ends_with("with its tool results and context."));
+        assert_eq!(later.transfer_id(), None);
+        later.bind(&id, false).unwrap();
+        drop(later);
+        // It was stopped before its agent read that, and then its session is refused.
+        let mut again = Session::prepare(&root, &r).unwrap().unwrap();
+        assert_eq!((again.resumed, again.told()), (true, Some(&told)));
+        assert_eq!(again.says(3), None);
+        again.resume_refused();
+        assert!(!again.resumed && again.told().is_none());
+        again.bind(again.id(), false).unwrap();
+        drop(again);
+        let last = Session::prepare(&root, &r).unwrap().unwrap();
+        assert!(last.resumed && last.told().is_none());
+    }
+
+    /// Its worktree went to another chat while it was closed (worktrees/slots.rs): its session goes on where the
+    /// chat works now, and its agent reads once what became of the paths it knows.
+    #[tokio::test]
+    async fn a_chat_that_gets_another_worktree_takes_its_session_along() {
+        use crate::worktrees::{names::Names, Place};
+        for provider in ["claude", "codex"] {
+            let data = tempfile::tempdir().unwrap();
+            let app = crate::App::headless(data.path());
+            let here = crate::profiles::installation(&app).unwrap().id;
+            let [account, connection] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+            let fleet = json!({"accounts":[{"id":account,"provider":provider}],"connections":[{"id":connection,"environmentId":here,"accountId":account,"profile":"isolated","sharedContext":"none"}]});
+            let workspace = json!({"conversations":[],"fleet":fleet}).to_string();
+            std::fs::write(data.path().join("workspace.json"), workspace).unwrap();
+            let root = data.path().join("chat-runtime");
+            let (chat, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+            let names = |at: &str| {
+                let names = Names::new(&Place::Here, chat, at, &[one.to_owned()]);
+                names.map(Arc::new)
+            };
+            let mut r = request();
+            r.agent.provider = provider.into();
+            r.location = Some(
+                serde_json::from_value(json!({"computerId":here,"environmentId":here,"path":chat}))
+                    .unwrap(),
+            );
+            r.names = names(one);
+            assert_eq!(r.folder().as_deref(), Some(one));
+            let own = crate::profiles::resolve(&app, provider, Some(&connection)).unwrap();
+            let store = own.root.clone().unwrap();
+            crate::profiles::scope(own, async {
+                let writes = |id: &str| match provider {
+                    "claude" => {
+                        write_transcript(&store, id, &[human("one", "Private request")]);
+                    }
+                    _ => {
+                        let folder = store.join("sessions/2026/12/29");
+                        std::fs::create_dir_all(&folder).unwrap();
+                        let line = json!({"type":"session_meta","payload":{"id":id}});
+                        let file = folder.join(format!("rollout-2026-12-29-{id}.jsonl"));
+                        std::fs::write(file, format!("{line}\n")).unwrap();
+                    }
+                };
+                let goes_on = |r: &mut RunRequest| {
+                    r.messages
+                        .extend([message("assistant", "READY"), message("user", "Continue")]);
+                };
+                let session = Session::prepare(&root, &r).unwrap().unwrap();
+                session.bind(session.id(), true).unwrap();
+                let first = session.id().to_owned();
+                drop(session);
+                writes(&first);
+                // While it keeps its worktree there is nothing to tell, nor when it comes back to that.
+                goes_on(&mut r);
+                let resumed = Session::prepare(&root, &r).unwrap().unwrap();
+                assert!(resumed.resumed && !resumed.moved() && resumed.told().is_none());
+                drop(resumed);
+                r.names = names(two);
+                r.compact = true;
+                let compacts = Session::prepare(&root, &r).err().unwrap();
+                assert!(compacts.contains("before compacting"), "{compacts}");
+                r.compact = false;
+                let mut moved = Session::prepare(&root, &r).unwrap().unwrap();
+                assert!(moved.moved() && moved.took_another() && !moved.resumed);
+                moved.prepare_transfer(&app, &r).await.unwrap();
+                assert!(moved.resumed && moved.transfer_path.is_some());
+                assert_eq!(moved.transfer_id(), Some(first.as_str()));
+                assert!(moved.notes.is_empty(), "{:?}", moved.notes);
+                let told = moved.told().unwrap().clone();
+                assert!(
+                    told.contains(&format!("its worktree {one} can be")),
+                    "{told}"
+                );
+                assert!(
+                    told.contains(&format!("It works in {two} from now on")),
+                    "{told}"
+                );
+                moved.set_fork_folder(r.folder());
+                assert_eq!(moved.moved_to.as_deref(), Some(two));
+                let second = moved.id().to_owned();
+                assert_ne!(second, first);
+                r.native_session = Some(moved.clone());
+                assert!(r.native_context().unwrap().contains(&told));
+                r.native_session = None;
+                // It was stopped once its thread was made there and before its agent read any of it.
+                moved.bind(&second, false).unwrap();
+                drop(moved);
+                writes(&second);
+                let again = Session::prepare(&root, &r).unwrap().unwrap();
+                assert!(again.resumed && !again.moved() && again.id() == second);
+                assert_eq!(again.told(), Some(&told));
+                again.bind(&second, false).unwrap();
+                drop(again);
+                // A command of the CLI's tells its agent nothing of it, and neither account knows better than the other.
+                r.goal = serde_json::from_value(json!({"action": "resume"})).ok();
+                assert!(r.goal.is_some());
+                let goal = Session::prepare(&root, &r).unwrap().unwrap();
+                goal.bind(&second, true).unwrap();
+                drop(goal);
+                r.goal = None;
+                let other = crate::profiles::Profile {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    ..crate::profiles::current()
+                };
+                let mut switched = crate::profiles::scope(other, async {
+                    Session::prepare(&root, &r).unwrap().unwrap()
+                })
+                .await;
+                assert!(switched.switched_account && !switched.moved() && !switched.resumed);
+                switched.goes_on_as(&switched.transfer_from.clone().unwrap());
+                assert_eq!(switched.told(), Some(&told));
+                drop(switched);
+                // It would get one more worktree before it ever did.
+                let three = "C:/trees/app/3";
+                r.names = names(three);
+                let mut last = Session::prepare(&root, &r).unwrap().unwrap();
+                last.prepare_transfer(&app, &r).await.unwrap();
+                let once = last.told().unwrap().clone();
+                assert!(
+                    once.contains(one) && once.contains(three) && !once.contains(two),
+                    "{once}"
+                );
+                drop(last);
+                r.names = names(two);
+                let again = Session::prepare(&root, &r).unwrap().unwrap();
+                again.bind(&second, true).unwrap();
+                drop(again);
+                goes_on(&mut r);
+                let resumed = Session::prepare(&root, &r).unwrap().unwrap();
+                assert!(resumed.resumed && !resumed.moved() && resumed.told().is_none());
+                assert_eq!(resumed.id(), second);
+                drop(resumed);
+                // Its project's chats have each a worktree of their own again.
+                r.names = None;
+                let mut moved = Session::prepare(&root, &r).unwrap().unwrap();
+                assert!(moved.took_another());
+                moved.prepare_transfer(&app, &r).await.unwrap();
+                let told = moved.told().unwrap();
+                assert!(told.contains(&format!("It works in {chat} from")), "{told}");
+                let id = moved.id().to_owned();
+                moved.bind(&id, true).unwrap();
+                drop(moved);
+                writes(&id);
+                // And by turns once more: its own folder leads to the one it gets, and is nobody else's.
+                goes_on(&mut r);
+                r.names = names(two);
+                let mut moved = Session::prepare(&root, &r).unwrap().unwrap();
+                moved.prepare_transfer(&app, &r).await.unwrap();
+                let told = json!({"text": moved.told().unwrap()}).to_string();
+                let told = r.names.as_ref().unwrap().inward(&told).into_owned();
+                let leads = format!(
+                    "its folder {chat} leads to another worktree since. It works in {two} from"
+                );
+                assert!(told.contains(&leads) && !told.contains("never"), "{told}");
+                assert!(told.contains(&format!("Paths of {chat} in")), "{told}");
             })
             .await;
         }

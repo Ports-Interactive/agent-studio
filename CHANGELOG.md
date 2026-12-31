@@ -5,6 +5,65 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [making a release](docs/standards/releases.md#the-steps).
 
+## 2.0.5 - 2026-12-31
+
+The sixth beta of 2.0, for Windows alone.
+
+### Added
+
+- What chats run no longer takes the computer from you: it runs below your own programs, so many builds,
+  tests and checks at once and no more, and nothing heavy starts while little memory is free. Settings →
+  This computer changes both numbers, a chat whose work waits says so, and Run it now starts one at once
+- New chats can begin in a worktree that is already built, turned on for each project under Settings →
+  This computer → Worktrees. Clean up there shows which worktrees of finished chats can go and what that
+  frees, and from your first yes on they go a day after their last use. None goes while a chat or a
+  program works in it, or while it holds work that is nowhere else
+- A chat's row says how it stands in the ways you pick, on the phone as well: from the start a light
+  passes over the name of one at work, and one that ended or asks has a tag with its time, a mark on
+  its icon and a strip of light at the edge, quieter once you read it
+- Customize fills the window: what you change stands in the middle, over made-up chats, and can be
+  moved and zoomed as a map. Templates stand beside the choices, and you can keep your own
+- A sub-agent opens like a chat, in its chat's place, and you can write to it while it works. A line
+  above says whose it is, and a small sign tells sub-agents and sub-chats apart. One that runs on Haiku
+  often leaves what you write aside, since it doubts that it comes from you
+- Context, beside the chat in Memory's place, shows how full the chat's context was over time and what
+  filled it. The line at which it compacts can be dragged, and it shows what Compact now would leave
+- A chat that a restart, a crash or a quit cut off waits for you, and goes on from there with Continue,
+  one or all, on the phone as well
+- A memory opened in a chat has its full path, to select and copy
+
+### Changed
+
+- Deleting a chat stops its reply first, and asks once more where its worktree holds more than the
+  question said
+- A new chat in a worktree shows as soon as it is sent, and its first reply makes the worktree
+- Templates stands beside + in the message box from the start
+- History has no search field any more: Ctrl K finds the chats there
+- The app's icon is amber for a reply that failed as well, until you saw it
+
+### Fixed
+
+- Scrolling keeps the pace of your display while other chats work
+- The app shows its window also when it is started right after it was ended by force
+- A measurement that waits for another chat's long work no longer holds all other chats back for hours
+- What chats waited for stays in the history, also where two waits end at the same moment
+- A program that takes its time to close is no longer said to be one that could not be ended
+- Files can be dropped anywhere on a chat, its message box as well, on a new chat and on the first
+  message of a workflow, and it shows where they go
+- A file that is saved never takes the place of another that comes at the same moment
+- A video pressed before it is there plays also after the window was built again under an open dialog
+- A video or a sound that was over plays from its beginning at the first press, also once its chat was
+  out of sight
+- A page opened as large as the window is no longer blank, and Escape closes it wherever the keyboard is
+- A worktree stays while a reply works in it, and a second chat on its branch starts there at once
+- What is typed in the last moment before the app ends is saved, and no CLI of a reply is left behind
+- A key given back in Customize does again what the app has it for, and one pressed there for a choice
+  does nothing else
+- The chat of a workflow is as wide as its panel, where Send lay out of the window
+- A press on what stands in the head of a chat no longer moves the window
+- A long path shows whole in Choose a folder, and a folder pressed twice there opens once
+- What another device changes during a computer's first sync shows at once, not minutes later
+
 ## 2.0.4 - 2026-12-28
 
 The fifth beta of 2.0, for Windows alone.

@@ -34,7 +34,7 @@ use crate::{
     administration, connections, frame,
     kit::{Child, El, el, icon, scrolled_by, standing, typed},
     model::HasModel,
-    palette::{SETTINGS, SINGLE},
+    palette::{SETTINGS, single},
     ui::{container_width_of, draws, made_of},
 };
 use gpui_kit::{
@@ -88,7 +88,7 @@ fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
         "computer" => vec![
             ("background", background::Background::new(cx).into()),
             ("reservations", reservations::Reservations::new(cx).into()),
-            ("worktrees", worktrees::Worktrees::new(cx).into()),
+            ("worktrees", worktrees::Worktrees::new(window, cx).into()),
             ("cli-updates", cli_updates::CliUpdates::new(cx).into()),
         ],
         "data" => vec![
@@ -117,7 +117,7 @@ fn found(sought: &str) -> Vec<&'static Page> {
     if !named.is_empty() {
         return named;
     }
-    pages(&|(id, ..)| SINGLE.iter().any(|(name, on)| on == id && holds(name)))
+    pages(&|(id, ..)| single().any(|(name, on)| on == *id && holds(name)))
 }
 
 impl Settings {

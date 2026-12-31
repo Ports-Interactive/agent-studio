@@ -99,6 +99,28 @@ struct Change<'a> {
     kept: Vec<String>,
 }
 
+/// Which chats a window's changes say are closed, in History, and which are not: only some of what changes tells.
+pub fn closed(changes: &[Box<RawValue>]) -> Vec<(String, bool)> {
+    #[derive(Deserialize)]
+    struct Head {
+        #[serde(default)]
+        archived: bool,
+    }
+    #[derive(Deserialize)]
+    struct Change {
+        id: String,
+        #[serde(default)]
+        whole: Option<Head>,
+        #[serde(default)]
+        head: Option<Head>,
+    }
+    let told = changes.iter().filter_map(|change| {
+        let change: Change = serde_json::from_str(change.get()).ok()?;
+        Some((change.id, change.whole.or(change.head)?.archived))
+    });
+    told.collect()
+}
+
 /// Why a change cannot be applied to a conversation as the app saved it.
 #[derive(Debug, PartialEq)]
 enum Refused {
@@ -1076,6 +1098,20 @@ mod tests {
         .unwrap();
         now["title"] = "Renamed".into();
         assert_eq!(saved(root)["conversations"][0], now);
+    }
+
+    #[test]
+    fn a_change_tells_whether_its_chat_is_closed() {
+        let changes = [
+            json!({"id": A, "head": {"id": A, "archived": true, "messages": []}, "put": [message("m", "archived")]}),
+            json!({"id": B, "whole": {"id": B, "messages": []}}),
+            // Its fields beside its messages are as they were.
+            json!({"id": C, "put": [message("m", "one")]}),
+        ];
+        assert_eq!(
+            closed(&changes.each_ref().map(raw)),
+            [(A.to_owned(), true), (B.to_owned(), false)]
+        );
     }
 
     #[test]

@@ -56,6 +56,7 @@
     "manage_pulls",
     "manage_repository",
     "manage_screen",
+    "manage_worktrees",
     "open_sync_state",
     "open_workspace",
     "pc_history",
@@ -150,6 +151,7 @@
     "studio-sources",
     "studio-sync",
     "studio-workflow-call",
-    "studio-workflows"
+    "studio-workflows",
+    "studio-worktrees"
   ]
 }

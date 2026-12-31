@@ -6,7 +6,6 @@ use super::Agent;
 use crate::pool::Process;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use tokio::io::AsyncWriteExt;
 
 pub const NOT_SENT: &str = "Could not send Claude's next-reply settings or input.";
 

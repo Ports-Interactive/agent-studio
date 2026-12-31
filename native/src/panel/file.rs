@@ -221,7 +221,8 @@ fn local(of: &Of, path: &str, cx: &App) -> Option<PathBuf> {
     let own = path
         .split('/')
         .fold(PathBuf::from(folder), |folder, part| folder.join(part));
-    Some(own)
+    // The share follows no link, which the folder of a chat with a reused worktree is there.
+    Some(agent_studio_core::folders::reached(&own))
 }
 
 pub fn inside(of: &Of, at: &At, _: &mut Window, cx: &mut App) -> Option<Inside> {

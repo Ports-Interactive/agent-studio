@@ -82,17 +82,19 @@ pub enum Content {
         count: usize,
         side: u32,
     },
-    /// A video in the browser's own player, from `time` on.
+    /// A video in the browser's own player, from `time` on, where it had `ended` or not.
     Video {
         name: String,
         url: String,
         time: f64,
+        ended: bool,
     },
     /// A sound, which the window draws the controls of.
     Audio {
         name: String,
         url: String,
         time: f64,
+        ended: bool,
     },
 }
 
@@ -801,10 +803,12 @@ impl WebPage {
             "screen" => cx.emit(PageEvent::Screen(said["call"].clone())),
             "media" => {
                 // A player goes on where it was.
-                if let Source::App(Content::Video { time, .. } | Content::Audio { time, .. }) =
-                    &mut self.source
+                if let Source::App(
+                    Content::Video { time, ended, .. } | Content::Audio { time, ended, .. },
+                ) = &mut self.source
                 {
                     *time = said["time"].as_f64().unwrap_or(*time);
+                    *ended = said["ended"] == true;
                 }
                 let played = self.playing;
                 self.playing = said["playing"] == true;

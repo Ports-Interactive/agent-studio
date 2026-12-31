@@ -15,6 +15,7 @@ measured. To wait until the computer is quiet by itself is no answer, since that
   are an agent's choice, and Settings changes them.
 - **A limit for a measurement that never begins.** Two of them had held three and four chats for 41 and 71 minutes while their agents waited. The
   owner wants no limits, so nothing ends one: its agent hears every ten minutes what it still waits for and whom it holds, and goes on or gives up.
+  Since 30 December it [holds hardly anybody by then](short-work-goes-on-before-a-measurement.md).
 - **Asking the user what may be stopped.** Agents settle that among themselves, by the owner's word. The user is asked only about programs of their
   own.
 - **Reserving the graphics card alone for frame times.** For a month agents were told so, to spare the others. The owner: "in a game CPU and GPU work

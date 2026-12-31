@@ -187,7 +187,7 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
     );
     let mut reason = |at: usize, why: Why| {
         now.slots[at].why = Some(why);
-        slot_reason(&now.slots[at], &now.slots).unwrap()
+        slot_reason(&now.slots[at], &now).unwrap()
     };
     assert_eq!(reason(0, Why::Line), "1 build waits ahead of it");
     // The builds of a chat's sub-agents each have a place of their own.
@@ -196,7 +196,7 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
         { "id": "slot-2", "conversationId": "builder", "label": "b", "since": 2, "why": "line" },
         { "id": "slot-3", "conversationId": "builder", "label": "c", "since": 3, "why": "line" },
     ] }));
-    let ahead = |at: usize| slot_reason(&places.slots[at], &places.slots).unwrap();
+    let ahead = |at: usize| slot_reason(&places.slots[at], &places).unwrap();
     assert_eq!(ahead(1), "1 build waits ahead of it");
     assert_eq!(ahead(2), "2 builds wait ahead of it");
     assert_eq!(
@@ -212,6 +212,59 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
     let kept = hold(&now, "builder", &title).unwrap();
     assert_eq!((kept.ready, kept.work.len()), (true, 0));
     assert_eq!(kept.heading, "A build slot is free");
+}
+
+/// Heavy work waits for a place, whatever started it, and says where it stands in line.
+#[test]
+fn heavy_work_waits_for_its_turn() {
+    let mut now = read(json!({
+        "heavy": { "most": 8, "running": [] },
+        "slots": [
+            { "id": "heavy-7", "conversationId": "tests", "weight": "heavy", "since": 9, "why": "busy",
+                "label": "Run the browser tests `npx playwright test`" },
+        ],
+    }));
+    let tests = hold(&now, "tests", &title).unwrap();
+    assert_eq!((tests.kind, tests.since), (Kind::Room, Some(9)));
+    assert_eq!(tests.heading, "Waiting for its turn");
+    assert_eq!(
+        tests.reason.as_deref(),
+        Some("No more than 8 builds and tests run at once")
+    );
+    assert_eq!((tests.work.len(), tests.work_heading), (0, None));
+    assert_eq!(
+        facts(&tests),
+        [
+            (
+                "Waiting to run",
+                "Run the browser tests `npx playwright test`"
+            ),
+            ("Place", "First")
+        ]
+    );
+    now.heavy.as_mut().unwrap().most = 1;
+    let says = |now: &Snapshot| {
+        let hold = hold(now, "tests", &title).unwrap();
+        (hold.heading.to_string(), hold.reason.unwrap().to_string())
+    };
+    let turn = "One build or test runs at a time";
+    assert_eq!(says(&now), ("Waiting for its turn".into(), turn.into()));
+    // A build and a run wait in the same line, for the same reasons.
+    for weight in [Weight::Heavy, Weight::Build, Weight::Run] {
+        now.slots[0].weight = weight;
+        now.slots[0].why = Some(Why::Free);
+        now.slots[0].need = Some(8 * GB);
+        let kept = "Less than 8.0 GB of memory would stay free for you";
+        assert_eq!(says(&now), ("Waiting for free memory".into(), kept.into()));
+        assert!(hold(&now, "tests", &title).unwrap().work.is_empty());
+        now.slots[0].why = Some(Why::Computer);
+        now.slots[0].need = None;
+        let measured = "Another chat measures this computer";
+        assert_eq!(
+            says(&now),
+            ("Waiting for the computer".into(), measured.into())
+        );
+    }
 }
 
 #[test]
@@ -269,4 +322,27 @@ fn a_chat_waits_for_its_turn_and_its_train() {
     assert_eq!(ui.work[0].label, "`worktree-rivers` · Work of rivers");
     let art = hold(&now, "art", &title).unwrap();
     assert!(art.detail.starts_with("1 ahead in line"), "{}", art.detail);
+}
+
+/// One a place is kept for already is ahead of nobody, as `pc_status` tells it.
+#[test]
+fn what_has_its_place_already_stands_ahead_of_nobody() {
+    let slot = |chat: &str, weight: &str, granted: bool| {
+        json!({ "conversationId": chat, "weight": weight, "label": "`make`", "since": 5,
+            "granted": granted, "why": "busy" })
+    };
+    let now = read(json!({ "slots": [
+        slot("art", "heavy", true), slot("ui", "build", false), slot("sea", "heavy", false),
+    ] }));
+    let detail = |chat: &str| hold(&now, chat, &title).unwrap().detail;
+    assert!(
+        detail("ui").starts_with("First in line"),
+        "{}",
+        detail("ui")
+    );
+    assert!(
+        detail("sea").starts_with("1 ahead in line"),
+        "{}",
+        detail("sea")
+    );
 }

@@ -126,11 +126,24 @@ pub struct Site {
     pub environment_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distribution: Option<String>,
-    /// The working folder as the action's shell reaches it.
+    /// The working folder as the action's shell reaches it: the chat's own, where that leads to a worktree chats have
+    /// by turns (`lies`).
     pub folder: String,
     /// The chat's project folder as it names it; empty for a Standalone chat.
     #[serde(default)]
     pub project: String,
+}
+
+impl Site {
+    /// The same by where its folder lies now, for whoever starts a program there. `root`: what keeps the screens.
+    pub(crate) fn lies(&self, root: &Path) -> Self {
+        let data = root.parent().unwrap_or(root);
+        let folder = crate::worktrees::lies(data, &self.environment_id, &self.folder);
+        Self {
+            folder,
+            ..self.clone()
+        }
+    }
 }
 
 /// The card a reply shows for a screen it saved: metadata only, never the screen.

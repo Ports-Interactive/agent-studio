@@ -6,7 +6,12 @@ pub(super) fn broker_with(
     history: Option<PathBuf>,
 ) -> Arc<Broker> {
     let broker = lulling(background, history);
-    broker.set_settings(Settings { lull_minutes: 0.0 }).unwrap();
+    broker
+        .set_settings(Settings {
+            lull_minutes: 0.0,
+            ..Default::default()
+        })
+        .unwrap();
     broker
 }
 
@@ -26,6 +31,13 @@ fn lulling(background: Vec<BackgroundWork>, history: Option<PathBuf>) -> Arc<Bro
 
 /// A wait for the computer that does not tell what it waits for.
 pub(super) fn quiet(_: Option<&'static str>) {}
+/// The random days to play: as many as `AGENT_STUDIO_DAYS` says, or those from one to another, as
+/// `2345-2345`. None where it says nothing.
+pub(super) fn random_days() -> Option<std::ops::RangeInclusive<u64>> {
+    let days = std::env::var("AGENT_STUDIO_DAYS").ok()?;
+    let (first, last) = days.split_once('-').unwrap_or(("1", &days));
+    Some(first.parse().unwrap()..=last.parse().unwrap())
+}
 
 /// A Claude command `id` that runs `command`, then the same call once it ended.
 pub(crate) fn command(id: &str, command: &str) -> (ToolActivity, ToolActivity) {
@@ -435,8 +447,13 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         asked_at: 0,
         first: Some(t0),
         holding: Some(at(3)),
-        older: HashSet::new(),
-        alone: HashMap::new(),
+        lets: Lets::default(),
+        rounds: HashMap::new(),
+        round: 1,
+        age: None,
+        seen: HashMap::new(),
+        ended: HashMap::new(),
+        looked: HashMap::new(),
         had_opened: true,
         opened: Some(at(6)),
         opened_at: None,
@@ -884,27 +901,44 @@ async fn ends_within(child: &mut tokio::process::Child, time: Duration) -> bool 
     tokio::time::timeout(time, child.wait()).await.is_ok()
 }
 
+/// How long what comes or ends by itself may take here: on a full computer a program of a second took more
+/// than ten.
+const IN_TIME: Duration = Duration::from_secs(60);
+
+/// Waits until `there`, and fails with what `missing` says where that never comes.
+async fn comes(there: impl Fn() -> bool, missing: impl Fn() -> String) {
+    let asked = Instant::now();
+    while !there() {
+        assert!(asked.elapsed() < IN_TIME, "{}", missing());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// What work a chat that no longer replies began before the window opened starts while another
 /// chat measures waits, frozen at birth, until the measurement ends.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_process_a_chat_s_work_starts_while_another_measures_waits_for_the_measurement() {
     let broker = broker_with(vec![], None);
-    let mut cli = cli_running(BACKGROUND);
+    let folder = tempfile::tempdir().unwrap();
+    let (runs, stop) = (folder.path().join("runs"), folder.path().join("stop"));
+    // Ping after ping until it is told to stop, so that one begins beside the window however late that opens.
+    let mut cli = cli_running(&format!(
+        "type NUL > \"{}\" & for /L %i in (1,1,60) do @if not exist \"{}\" ping -n 2 127.0.0.1 >NUL",
+        runs.display(),
+        stop.display()
+    ));
     broker.jobs.adopt("ui", &cli, None);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    comes(|| runs.exists(), || "it never ran".into()).await;
     broker.run_started("run-bench", "bench");
     broker.reserve("run-bench", "bench", "Benchmark", None);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
-    // Three seconds of pings, held past six.
-    assert!(!ends_within(&mut cli, Duration::from_secs(6)).await);
-    let status = broker.status("bench", None);
-    assert!(
-        status.to_lowercase().contains(
-            "processes other chats' programs started while your window is open wait for it to end: ping.exe (the chat \"fix inventory ui\")"
-        ),
-        "{status}"
-    );
+    let status = || broker.status("bench", None).to_lowercase();
+    let waits = "processes other chats' programs started while your window is open wait for it to end: ping.exe (the chat \"fix inventory ui\")";
+    comes(|| status().contains(waits), status).await;
+    // It takes a second, and is held past three.
+    std::fs::write(&stop, "").unwrap();
+    assert!(!ends_within(&mut cli, Duration::from_secs(3)).await);
     let report = broker.release("bench").unwrap();
     assert!(
         report.text.to_lowercase().contains(
@@ -916,7 +950,7 @@ async fn a_process_a_chat_s_work_starts_while_another_measures_waits_for_the_mea
     assert_eq!(report.record["frozen"][0]["conversationId"], "ui");
     assert_eq!(report.record["frozen"][0]["processes"], 1);
     // Released, the ping finishes.
-    assert!(ends_within(&mut cli, Duration::from_secs(10)).await);
+    assert!(ends_within(&mut cli, IN_TIME).await);
 }
 
 /// A replying chat's commands are its gate's to hold, and what a chat's CLI starts itself while
@@ -934,8 +968,8 @@ async fn what_a_chat_s_cli_starts_runs_while_another_measures() {
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
     let mut started = cli_running("ping -n 2 127.0.0.1 >NUL");
     broker.jobs.adopt("srv", &started, None);
-    assert!(ends_within(&mut replying, Duration::from_secs(10)).await);
-    assert!(ends_within(&mut started, Duration::from_secs(10)).await);
+    assert!(ends_within(&mut replying, IN_TIME).await);
+    assert!(ends_within(&mut started, IN_TIME).await);
     let report = broker.release("bench").unwrap();
     assert_eq!(report.record["frozen"].as_array().map(Vec::len), Some(0));
 }
@@ -979,7 +1013,7 @@ async fn what_a_replying_chat_runs_in_git_bash_goes_on_while_another_measures() 
     broker.run_started("run-bench", "bench");
     broker.reserve("run-bench", "bench", "Benchmark", None);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
-    assert!(ends_within(&mut cli, Duration::from_secs(20)).await);
+    assert!(ends_within(&mut cli, IN_TIME).await);
     let report = broker.release("bench").unwrap();
     assert_eq!(report.record["frozen"].as_array().map(Vec::len), Some(0));
 }
@@ -1025,7 +1059,7 @@ pub(super) fn little_memory() -> Option<machine::Reading> {
     Some(reading(Instant::now(), 0, 32, 6 << 30, vec![]))
 }
 /// Thirty-two cores with room.
-fn roomy() -> Option<machine::Reading> {
+pub(super) fn roomy() -> Option<machine::Reading> {
     Some(reading(Instant::now(), 0, 32, 40 << 30, vec![]))
 }
 
@@ -1100,6 +1134,7 @@ async fn without_a_lull_in_time_a_reservation_holds_other_chats_new_work() {
     broker
         .set_settings(Settings {
             lull_minutes: 0.0005,
+            ..Default::default()
         })
         .unwrap();
     broker.run_started("run-ui", "ui");
@@ -1123,11 +1158,15 @@ async fn without_a_lull_in_time_a_reservation_holds_other_chats_new_work() {
     assert!(report.record["lullMs"].as_u64().unwrap() >= 30);
     // A wait is a number of minutes, zero or more.
     assert!(broker
-        .set_settings(Settings { lull_minutes: -1.0 })
+        .set_settings(Settings {
+            lull_minutes: -1.0,
+            ..Default::default()
+        })
         .is_err());
     assert!(broker
         .set_settings(Settings {
-            lull_minutes: f64::NAN
+            lull_minutes: f64::NAN,
+            ..Default::default()
         })
         .is_err());
 }
@@ -1140,7 +1179,10 @@ async fn the_setting_is_kept_beside_the_history() {
     assert_eq!(broker.settings(), Settings::default());
     assert_eq!(Settings::default().lull_minutes, 3.0);
     broker
-        .set_settings(Settings { lull_minutes: 10.0 })
+        .set_settings(Settings {
+            lull_minutes: 10.0,
+            ..Default::default()
+        })
         .unwrap();
     let again = lulling(vec![], Some(history));
     assert_eq!(again.settings().lull_minutes, 10.0);
@@ -1901,9 +1943,12 @@ async fn the_work_of_each_agent_holds_its_own_memory_and_only_a_lone_one_teaches
     }
     let granting = |bytes: u64, kind: &str| Granting {
         weight: builds::Weight::Build,
+        names: None,
+        in_wsl: false,
         bytes,
         usual: steady(bytes),
         waited: Duration::ZERO,
+        stood: Duration::ZERO,
         signature: Some(kind.into()),
         pace: None,
         base: Some(1 << 30),
@@ -1993,9 +2038,12 @@ async fn what_an_agent_s_work_takes_counts_from_before_its_chat_s_other_work() {
     let broker = broker_with(vec![], None);
     let granting = |base: u64| Granting {
         weight: builds::Weight::Build,
+        names: None,
+        in_wsl: false,
         bytes: 6 << 30,
         usual: steady(6 << 30),
         waited: Duration::ZERO,
+        stood: Duration::ZERO,
         signature: None,
         pace: None,
         base: Some(base << 30),
@@ -2307,6 +2355,8 @@ async fn no_window_opens_beside_a_build_that_begins() {
     // It had asked just before the window opened.
     let build = Weighed {
         weight: builds::Weight::Build,
+        names: None,
+        in_wsl: false,
         renders: false,
         load: Load::Heavy,
         kind: None,
@@ -2342,9 +2392,10 @@ async fn an_agent_s_builds_and_runs_wait_in_places_of_their_own() {
             .map(|slot| (slot.conversation_id, slot.weight))
             .collect()
     };
+    // The chat that has nothing running goes before the one that has its tests.
     assert_eq!(
         line(&broker),
-        [("art".into(), "build"), ("x".into(), "build")]
+        [("x".into(), "build"), ("art".into(), "build")]
     );
     // Without room they wait in a place of their own, and its wait hears of whichever comes.
     broker.read_with(little_memory);
@@ -2516,8 +2567,10 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
     ] {
         let reason = asked(heavy, "claude:2", awaited).unwrap();
         assert!(
-            reason.contains("what may take other chats more than five minutes waits until it ends, this among it")
-                && reason.contains("commands, builds and tests that usually end sooner still run for now"),
+            reason.contains(
+                "what may take other chats more than five minutes waits for now, this among it"
+            ) && reason
+                .contains("commands, builds and tests that usually end sooner still run for now"),
             "{reason}"
         );
     }
@@ -2526,7 +2579,7 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
         .is_some());
     let status = broker.status("art", None);
     assert!(
-        status.contains("What may take other chats more than five minutes waits until it ends: call pc_wait before running that."),
+        status.contains("What may take other chats more than five minutes waits for now: call pc_wait before running that."),
         "{status}"
     );
     // One that runs as the older work ends keeps the window closed until it ends, and no other
@@ -2537,7 +2590,7 @@ async fn until_older_work_ends_a_measurement_holds_only_what_would_delay_it() {
     assert_eq!(broker.snapshot().reservations[0].phase, "draining");
     let reason = asked("node other.mjs", "claude:4", true).unwrap();
     assert!(
-        reason.contains("other chats' commands and MCP tool calls wait until it ends")
+        reason.contains("other chats' commands and MCP tool calls wait for now")
             && reason.contains("light commands such as git status, ls and rg still run"),
         "{reason}"
     );
@@ -3214,9 +3267,32 @@ async fn work_holds_the_memory_it_was_granted_and_a_run_beside_it_needs_room() {
     let (build, built) = command("build", candidate);
     broker.tool("run-ui", &build);
     let file = grant_file(folder.path(), "ui");
-    let grant: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let read = || -> Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    let grant = read();
     assert_eq!(grant["bytes"], 17u64 << 30);
     assert_eq!(grant["weight"], "build");
+    // A checker beside it asks for a place alone: nobody touches the build's file, which that may read any time.
+    let lint = "npx eslint src";
+    std::fs::write(&file, "as it was").unwrap();
+    assert!(broker
+        .gate("ui", lint, Some("claude:lint"), "pc_wait")
+        .is_none());
+    let checks =
+        |grant: &Grant| grant.conversation == "ui" && grant.weight == builds::Weight::Heavy;
+    broker.end_grants(&mut broker.lock(), checks);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "as it was");
+    broker.write_grant(&broker.lock(), "ui");
+    assert_eq!(read(), grant);
+    broker.run_started("run-web", "web");
+    assert!(broker
+        .gate("web", lint, Some("claude:web"), "pc_wait")
+        .is_none());
+    assert!(!grant_file(folder.path(), "web").exists());
+    broker.run_ended("run-web");
+    broker
+        .lock()
+        .grants
+        .retain(|grant| grant.weight != builds::Weight::Heavy);
     let granted = broker.snapshot().grants;
     assert_eq!(granted.len(), 1);
     assert_eq!(
@@ -3843,6 +3919,11 @@ fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option
         conversation: String::new(),
         agent: None,
         alone: true,
+        top: None,
+        names: None,
+        command: String::new(),
+        sure: false,
+        in_wsl: false,
         weight,
         bytes,
         usual: steady(bytes),
@@ -3850,6 +3931,7 @@ fn grant_of(weight: builds::Weight, bytes: u64, ago: Duration, signature: Option
         at: now.checked_sub(ago).unwrap_or(now),
         at_ms: epoch_ms(),
         waited: Duration::ZERO,
+        stood: Duration::ZERO,
         asked: None,
         call: None,
         ended: false,
@@ -4249,6 +4331,52 @@ async fn a_grant_counts_as_taken_only_what_its_chat_uses_beyond_what_it_used_as_
         available(&state, Some(&later), Some(&owners)),
         Some((7 << 30, 7 << 30))
     );
+    // Its chat's checker, which was given no memory, makes none of what the CLI uses the build's.
+    drop(state);
+    let mut state = broker.lock();
+    state.grants.push(Grant {
+        conversation: "art".into(),
+        base: None,
+        ..grant_of(builds::Weight::Heavy, 0, Duration::ZERO, None)
+    });
+    assert_eq!(
+        available(&state, Some(&later), Some(&owners)),
+        Some((7 << 30, 7 << 30))
+    );
+}
+
+/// A checker was given a place and no memory: a game beside it starts as one alone does, and is told of no memory
+/// that a checker holds.
+#[tokio::test]
+async fn what_was_given_no_memory_holds_none_back() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(five_free);
+    broker.run_started("run-web", "web");
+    broker.run_started("run-art", "art");
+    assert!(broker
+        .gate("web", "npx eslint .", None, "pc_wait")
+        .is_none());
+    assert_eq!(broker.snapshot().grants, []);
+    let game = "UnrealEditor.exe Game.uproject -game";
+    assert!(broker.gate("art", game, None, "pc_wait").is_none());
+    assert_eq!(broker.snapshot().grants.len(), 1);
+}
+
+/// Two changes can be told in either order: the older one, told last, left the chat that had measured running
+/// beside the user's own programs until something else changed.
+#[tokio::test]
+async fn a_chat_that_measured_gives_way_again_whatever_is_told_late() {
+    let broker = broker_with(vec![], None);
+    broker.run_started("run-bench", "bench");
+    broker.reserve("run-bench", "bench", "Pass times", None);
+    let open = broker.snapshot();
+    assert_eq!(open.reservations[0].phase, "open");
+    broker.publish(open.clone());
+    assert_eq!(broker.jobs.measured().as_deref(), Some("bench"));
+    broker.release("bench").unwrap();
+    assert_eq!(broker.jobs.measured(), None);
+    broker.publish(open);
+    assert_eq!(broker.jobs.measured(), None);
 }
 
 #[tokio::test]
@@ -4514,8 +4642,14 @@ async fn a_merge_train_lands_the_branches_queued_and_gives_back_the_one_it_left_
     assert!(broker
         .status("art", None)
         .contains("Landed on github.com/simpx-tech/bluevox"));
-    // The history keeps the train, its turn and its wait for a slot.
-    let records = read_history(&history);
+    // The history keeps the train, its turn and its wait for a slot, once the train has written that.
+    let written = || read_history(&history);
+    comes(
+        || written().iter().any(|r| r["kind"] == "train"),
+        || std::fs::read_to_string(&history).unwrap_or_default(),
+    )
+    .await;
+    let records = written();
     let train = records.iter().find(|r| r["kind"] == "train").unwrap();
     assert_eq!(train["repository"], "github.com/simpx-tech/bluevox");
     assert_eq!(train["cars"][0]["outcome"], "landed");
@@ -4526,6 +4660,25 @@ async fn a_merge_train_lands_the_branches_queued_and_gives_back_the_one_it_left_
     assert!(records.iter().any(|r| r["kind"] == "wait"
         && r["conversationId"] == train_id
         && r["endedBy"] == "started"));
+}
+
+/// What arrives and what ends at the same moment is written by different threads.
+#[test]
+fn records_written_at_the_same_moment_are_all_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let history = folder.path().join("history.jsonl");
+    let broker = broker_with(vec![], Some(history.clone()));
+    let record = |thread: u64, n: u64| Report {
+        text: String::new(),
+        record: json!({"kind": "turn", "thread": thread, "n": n, "cars": [{"id": n}, {"id": thread}]}),
+    };
+    std::thread::scope(|scope| {
+        for thread in 0..4 {
+            let (broker, record) = (&broker, &record);
+            scope.spawn(move || (0..200).for_each(|n| broker.keep(&record(thread, n))));
+        }
+    });
+    assert_eq!(read_history(&history).len(), 800);
 }
 
 #[tokio::test]
@@ -4630,6 +4783,50 @@ fn answered(value: &serde_json::Value) -> (bool, String) {
         result["isError"] == true,
         result["content"][0]["text"].as_str().unwrap().to_string(),
     )
+}
+
+/// Claude asks before each call. The chat worked in another worktree before, which another chat can have by now.
+#[tokio::test]
+async fn a_call_of_claude_s_on_an_earlier_worktree_is_refused() {
+    use crate::worktrees::{names::Names, Place};
+    let (own, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+    let names = Names::new(&Place::Here, own, two, &[one.into()]).unwrap();
+    let (names, chat) = (Arc::new(names), uuid::Uuid::new_v4().to_string());
+    names.are_of(&chat);
+    let session = tools::Session::new(broker_with(vec![], None), &chat, "run-moved");
+    let why = |tool: &str, cwd: &str, input: serde_json::Value| {
+        let asked = json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input,
+            "tool_use_id": "toolu_1", "cwd": cwd});
+        let hook = json!({"type": "control_request", "request_id": "hook-1",
+            "request": {"subtype": "hook_callback", "callback_id": "studio-pc-gate", "input": asked}});
+        let answer = session.answers(&hook).unwrap();
+        let output = &answer["response"]["response"]["hookSpecificOutput"];
+        output["permissionDecisionReason"]
+            .as_str()
+            .map(String::from)
+    };
+    let status = json!({"command": "git status"});
+    for (tool, cwd, input) in [
+        ("Read", two, json!({"file_path": format!("{one}/a.md")})),
+        ("Bash", two, json!({"command": format!("cat {one}/a.md")})),
+        ("Bash", two, json!({"command": "cat ../1/a.md"})),
+        ("Bash", one, status.clone()),
+        (
+            "mcp__files__move",
+            two,
+            json!({"source": "a.md", "destination": format!("{one}/a.md")}),
+        ),
+    ] {
+        let why = why(tool, cwd, input.clone()).unwrap_or_default();
+        assert!(
+            why.contains("no longer this chat's worktree") && why.contains(two),
+            "{input}: {why}"
+        );
+    }
+    let goes = json!({"file_path": format!("{two}/a.md"), "content": format!("It was in {one}.")});
+    for (tool, input) in [("Write", goes), ("Bash", status)] {
+        assert_eq!(why(tool, two, input), None);
+    }
 }
 
 #[tokio::test]
@@ -4754,7 +4951,7 @@ async fn a_chat_holding_its_landing_turn_runs_git_s_landing_steps_while_another_
 async fn a_workflow_s_command_waits_for_a_measurement_and_keeps_its_window_closed_while_it_runs() {
     let broker = broker_with(vec![], None);
     let tests = broker.ticket("workflow:run-1:job-1");
-    assert_eq!(tests.admit("npm test"), Ok(()));
+    assert_eq!(tests.admit("npm test", ""), Ok(()));
     // A measurement waits for it as for a chat's command, and names it.
     broker.run_started("run-bench", "bench");
     let text = broker.reserve("run-bench", "bench", "Frame timing", None);
@@ -4785,10 +4982,12 @@ async fn a_workflow_s_command_waits_for_a_measurement_and_keeps_its_window_close
     drop(tests);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
     let build = broker.ticket("workflow:run-1:job-2");
-    assert_eq!(build.admit("cargo build"), Err("computer"));
+    assert_eq!(build.admit("cargo build", ""), Err("computer"));
     // A light one runs.
     assert_eq!(
-        broker.ticket("workflow:run-1:job-3").admit("git status"),
+        broker
+            .ticket("workflow:run-1:job-3")
+            .admit("git status", ""),
         Ok(())
     );
     let told = Arc::new(Mutex::new(vec![]));
@@ -4829,7 +5028,7 @@ async fn a_workflow_s_command_waits_for_a_measurement_and_keeps_its_window_close
         "the wait returns once the measurement ends"
     );
     assert_eq!(*told.lock().unwrap(), ["computer"]);
-    assert_eq!(build.admit("cargo build"), Ok(()));
+    assert_eq!(build.admit("cargo build", ""), Ok(()));
     assert!(broker.lock().runs.contains_key("workflow:run-1:job-2"));
     drop(build);
     assert!(!broker.lock().runs.contains_key("workflow:run-1:job-2"));
@@ -4844,7 +5043,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     broker.tool("run-ui", &build);
     // One build at a time on eight cores: the workflow's waits for a slot.
     let ticket = broker.ticket("workflow:run-2:job-1");
-    assert_eq!(ticket.admit("cargo build"), Err("build"));
+    assert_eq!(ticket.admit("cargo build", ""), Err("build"));
     assert_eq!(
         broker.snapshot().slots[0].conversation_id,
         "workflow:run-2:job-1"
@@ -4871,7 +5070,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     assert!(waited.unwrap().starts_with("A build slot is free"));
     assert_eq!(*told.lock().unwrap(), ["build"]);
     // It takes its slot and holds the memory it was granted, named by its command.
-    assert_eq!(ticket.admit("cargo build"), Ok(()));
+    assert_eq!(ticket.admit("cargo build", ""), Ok(()));
     let grants = broker.snapshot().grants;
     assert_eq!(grants[0].conversation_id, "workflow:run-2:job-1");
     assert_eq!(grants[0].weight, "build");
@@ -4896,7 +5095,7 @@ async fn a_workflow_s_build_waits_for_a_slot_holds_its_grant_and_gives_up_its_wa
     let (art, _) = command("art", "dotnet build");
     broker.tool("run-art", &art);
     let stopped = broker.ticket("workflow:run-2:job-2");
-    assert_eq!(stopped.admit("cargo build"), Err("build"));
+    assert_eq!(stopped.admit("cargo build", ""), Err("build"));
     let stop = CancellationToken::new();
     stop.cancel();
     assert!(stopped.wait(&stop, &|_| {}).await.is_err());

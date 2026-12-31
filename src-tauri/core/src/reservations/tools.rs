@@ -70,7 +70,7 @@ pub fn guidance_added() -> String {
 }
 
 const STATUS_DESCRIPTION: &str = "Show whether this computer is reserved for a performance measurement and by which chat, what other chats run on it now (commands and background work, and whether each finishes by itself), the programs chats left running outside their CLIs (editors, games, servers) with their program numbers, and the computer's busiest and largest programs with whose they are: a chat's, Agent Studio's, the system's, or the user's own (\"yours\"). Chats are named by title and id. Call it before pc_reserve.";
-const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. Frame times need the whole computer: the processor feeds the GPU, so a build beside a game delays its frames. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU's own clock, such as what a pass costs or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do they start no more than what usually ends within five minutes, and nothing but light commands such as git status once what they already ran has finished. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens, or after 10 minutes of holding the others' new work with the window still closed, saying what it waits for, so you wait again or release; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Give every measured run an end of its own, about a minute after it should be over, and start each as a call of its own: one that hung kept eight chats waiting for hours. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
+const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. Frame times need the whole computer: the processor feeds the GPU, so a build beside a game delays its frames. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU's own clock, such as what a pass costs or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do they start no more than what usually ends within five minutes (anything but a game or an editor once what your window waits for has run for half an hour), and nothing but light commands such as git status once that has finished. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens, or after 10 minutes of holding the others' new work with the window still closed, saying what it waits for and whether that may take long, so you wait again or release; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Give every measured run an end of its own, about a minute after it should be over, and start each as a call of its own: one that hung kept eight chats waiting for hours. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
 const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. Call it when a command, a build or an MCP tool call of yours was refused: it returns once that may run, because another chat's measurement ended or a build slot is free for it; then run it again. It also returns once your turn comes at a named reservation or a landing another chat holds, once your branch on a merge train (pc_land) landed or came back with the reason, and once the window of your own reservation opens: no other chat runs busy work then, at most idle work, such as a watcher between its checks. When you wait for several of these, whichever comes first ends the wait, the rest keeps its place in line, and the answer names it: do what came, then call pc_wait again. While your reservation holds other chats' new work and its window has not opened, it also returns every 10 minutes with what the window still waits for: call pc_wait again to keep waiting, or pc_release if the measurement can wait, and the other chats go on. A message from another chat ends the wait early: read it, then call pc_wait again if you still must wait.";
 /// What Codex reads of `pc_wait` besides, in a thread whose `pc_wait` its code mode calls from a
 /// cell, which yields while the agent goes on working, and that ends the wait (`CodexWait`). A
@@ -263,6 +263,19 @@ fn codex_wait_seen(value: &Value, wait: &CodexWait) -> (Option<Early>, bool) {
 /// that is more than names is a regular expression to Claude Code, tried anywhere in the name
 /// unless anchored, so `BashOutput` would match `Bash`.
 pub const GATED: &str = "^(Bash|PowerShell|Monitor|mcp__.+)$";
+/// The tools that read and write files, which the gate is asked about too in a chat that worked in another
+/// worktree before, whose files are another chat's by now (`worktrees::names`).
+const FILES: &str = "^(Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob|LSP)$";
+const FILE_TOOLS: [&str; 8] = [
+    "Read",
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+    "Grep",
+    "Glob",
+    "LSP",
+];
 
 /// The `hooks` field of a Claude chat's `initialize` request: the gate before commands and MCP
 /// tool calls, and the delivery of messages after every call. One that fails, as a command does that
@@ -278,12 +291,16 @@ pub fn hooks() -> Value {
 }
 
 /// The same for a chat that works on a proposal (`context_files::keeps`): the gate is asked about the
-/// tools that write files too.
-pub fn hooks_in(folder: Option<&str>) -> Value {
+/// tools that write files too. And in one that `has_moved` to another worktree than before, about all that
+/// reach a file.
+pub fn hooks_in(folder: Option<&str>, has_moved: bool) -> Value {
     let mut hooks = hooks();
+    let asks = |matcher: &str, callback: &str| json!({"matcher":matcher,"hookCallbackIds":[callback],"timeout":GATE_TIMEOUT_SECONDS});
     if folder.is_some_and(context_files::is_proposal) {
-        let asks = |matcher: &str| json!({"matcher":matcher,"hookCallbackIds":[KEPT_GATE],"timeout":GATE_TIMEOUT_SECONDS});
-        hooks["PreToolUse"] = json!([asks(GATED), asks(context_files::WRITES)]);
+        let writes = context_files::WRITES;
+        hooks["PreToolUse"] = json!([asks(GATED, KEPT_GATE), asks(writes, KEPT_GATE)]);
+    } else if has_moved {
+        hooks["PreToolUse"] = json!([asks(GATED, GATE), asks(FILES, GATE)]);
     }
     hooks
 }
@@ -335,10 +352,23 @@ impl Shell {
     /// time report counts it as on hold.
     pub async fn held(&self, broker: &Broker, refusal: Refusal, most: Duration) -> Option<Refusal> {
         let _on_hold = OnHold::new(broker, self.asker());
-        // A place that went with its chat's reply is asked for no more.
-        match refusal.place {
-            Some(place) if broker.room(place, most).await => self.ask(broker),
-            _ => Some(refusal),
+        let until = tokio::time::Instant::now() + most;
+        let mut refusal = refusal;
+        loop {
+            let left = until.saturating_duration_since(tokio::time::Instant::now());
+            // A place that went with its chat's reply is asked for no more.
+            let place = match refusal.place {
+                Some(place) if broker.room(place, left).await => place,
+                _ => return Some(refusal),
+            };
+            // It asks for that place itself now, and a hook of Codex's may not say which call it is.
+            broker.at_gate(place, false);
+            refusal = self.ask(broker)?;
+            // The memory a slot was kept for may be gone again, and then it waits on.
+            match refusal.place {
+                Some(place) if tokio::time::Instant::now() < until => broker.at_gate(place, true),
+                _ => return Some(refusal),
+            }
         }
     }
 }
@@ -349,13 +379,13 @@ struct OnHold<'a> {
 }
 impl<'a> OnHold<'a> {
     fn new(broker: &'a Broker, asker: Asker<'a>) -> Self {
-        broker.on_hold(asker, Some("slot"));
+        broker.holds_call(asker, true);
         Self { broker, asker }
     }
 }
 impl Drop for OnHold<'_> {
     fn drop(&mut self) {
-        self.broker.on_hold(self.asker, None);
+        self.broker.holds_call(self.asker, false);
     }
 }
 
@@ -668,10 +698,13 @@ impl Session {
         let input_of = &input["tool_input"];
         let kept = folder
             .and_then(|own| context_files::keeps(&own, input["cwd"].as_str(), tool, input_of));
-        if let Some(reason) = kept {
+        // One that names a worktree the chat worked in before would reach another chat's files.
+        let names = crate::worktrees::names::of(&self.conversation);
+        let refused = kept.or_else(|| names.and_then(|names| names.refuses(input_of, cwd)));
+        if let Some(reason) = refused {
             return answer(deny(&reason));
         }
-        if context_files::is_writing(tool) {
+        if context_files::is_writing(tool) || FILE_TOOLS.contains(&tool) {
             return answer(json!({}));
         }
         if let Some(reason) = crate::powershell::refuses(&self.broker, tool) {
@@ -746,6 +779,10 @@ impl Session {
             end,
         };
         let place = refusal.place;
+        // From now on: the next call of its agent comes right behind it.
+        if let Some(place) = place {
+            self.broker.at_gate(place, true);
+        }
         self.holdings().insert(key.clone(), holding);
         let (broker, holdings, tx) = (self.broker.clone(), self.holding.clone(), self.tx.clone());
         let most = self.hold;
@@ -754,8 +791,10 @@ impl Session {
                 refusal = shell.held(&broker, refusal, most) => refusal,
                 // Its CLI gave it up, or its reply let go of it.
                 keeps = &mut ends => {
-                    if let Some(place) = place.filter(|_| !keeps.unwrap_or(false)) {
-                        broker.give_up(place, false);
+                    match (place, keeps.unwrap_or(false)) {
+                        (Some(place), true) => broker.at_gate(place, false),
+                        (Some(place), false) => broker.give_up(place, false),
+                        (None, _) => {}
                     }
                     return;
                 }
@@ -1447,6 +1486,40 @@ mod tests {
             None,
         )
     }
+    /// Two calls held at once: the first to go on ended the time on hold of both.
+    #[test]
+    fn a_reply_is_on_hold_until_the_last_of_its_calls_goes_on() {
+        let broker = broker();
+        broker.run_started("run-a", "a");
+        let told = Arc::new(std::sync::Mutex::new(vec![]));
+        let hears = told.clone();
+        broker.attach("run-a", "a", None);
+        broker.hears(
+            "run-a",
+            Arc::new(move |why| hears.lock().unwrap().push(why)),
+        );
+        let last = || *told.lock().unwrap().last().unwrap();
+        let (one, two) = (
+            OnHold::new(&broker, "a".into()),
+            OnHold::new(&broker, "a".into()),
+        );
+        assert_eq!(last(), Some("slot"));
+        drop(one);
+        assert_eq!(last(), Some("slot"));
+        // What its programs wait for tells nothing of its calls.
+        broker.holds_reply("a");
+        assert_eq!(last(), Some("slot"));
+        drop(two);
+        assert_eq!(last(), None);
+        // What a sub-agent's calls wait for is its own time, and says nothing of the reply's.
+        let said = told.lock().unwrap().len();
+        let sub = Asker {
+            chat: "a",
+            agent: Some("one"),
+        };
+        drop(OnHold::new(&broker, sub));
+        assert_eq!(told.lock().unwrap().len(), said);
+    }
     fn hook(command: &str) -> Value {
         json!({"type":"control_request","request_id":"hook-7","request":{"subtype":"hook_callback","callback_id":GATE,"input":{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":command},"tool_use_id":"toolu_1"},"tool_use_id":"toolu_1"}})
     }
@@ -1508,13 +1581,13 @@ mod tests {
     async fn the_gate_keeps_a_proposal_to_its_copies() {
         context_files::serves(std::path::Path::new("C:/data/gate"));
         let folder = "C:/data/gate/context-proposals/Context";
-        let before = hooks_in(Some(folder))["PreToolUse"].clone();
+        let before = hooks_in(Some(folder), false)["PreToolUse"].clone();
         assert_eq!(before[0]["matcher"], GATED);
         assert_eq!(before[1]["matcher"], context_files::WRITES);
         for asks in before.as_array().unwrap() {
             assert_eq!(asks["hookCallbackIds"], json!([KEPT_GATE]));
         }
-        assert_eq!(hooks_in(Some("C:/work/app")), hooks());
+        assert_eq!(hooks_in(Some("C:/work/app"), false), hooks());
         let session = |folder: &str| {
             let mut own = Session::new(broker(), "other", "run-other");
             own.folder(Some(folder.into()));
@@ -1548,6 +1621,68 @@ mod tests {
             assert_eq!(refused(&own, tool, folder, json!({})), is, "{tool}");
             assert!(!refused(&any, tool, folder, json!({})), "{tool}");
         }
+    }
+
+    /// A chat that has another worktree than before (worktrees/slots.rs) knows the paths of the one it had, whose
+    /// files are another chat's by now.
+    #[tokio::test]
+    async fn the_gate_refuses_a_call_that_names_an_earlier_worktree() {
+        use crate::worktrees::{names::Names, Place};
+        let moved = hooks_in(Some("C:/trees/app/fix"), true)["PreToolUse"].clone();
+        assert_eq!(moved[0]["matcher"], GATED);
+        let files = regex::Regex::new(FILES).unwrap();
+        for tool in FILE_TOOLS {
+            assert!(files.is_match(tool));
+        }
+        for asks in moved.as_array().unwrap() {
+            assert_eq!(asks["hookCallbackIds"], json!([GATE]));
+        }
+        let (chat, one, two) = ("C:/trees/app/fix", "C:/trees/app/1", "C:/trees/app/2");
+        let names = Names::new(&Place::Here, chat, two, &[one.into()]).unwrap();
+        let names = Arc::new(names);
+        let id = uuid::Uuid::new_v4().to_string();
+        names.are_of(&id);
+        let (own, any) = (
+            Session::new(broker(), &id, "run-own"),
+            Session::new(broker(), "other", "run-other"),
+        );
+        let refused = |session: &Session, tool: &str, input: Value| {
+            let mut asks = hook("");
+            asks["request"]["input"]["tool_name"] = json!(tool);
+            asks["request"]["input"]["tool_input"] = input;
+            let answer = session.answers(&asks).unwrap();
+            let output = &answer["response"]["response"]["hookSpecificOutput"];
+            output["permissionDecisionReason"]
+                .as_str()
+                .map(String::from)
+        };
+        let read = json!({"file_path": format!("{one}/src/a.rs")});
+        let run = json!({"command": format!("cd {one} && ls")});
+        for (tool, input) in [
+            ("Read", read.clone()),
+            ("Bash", run),
+            ("mcp__files__read", read),
+        ] {
+            let why = refused(&own, tool, input.clone()).unwrap();
+            assert!(why.contains(two) && why.contains(one), "{why}");
+            assert_eq!(refused(&any, tool, input), None, "{tool}");
+        }
+        for (tool, path) in [
+            ("Read", format!("{two}/a.rs")),
+            ("Grep", format!("{chat}/src")),
+        ] {
+            assert_eq!(
+                refused(&own, tool, json!({"file_path": path})),
+                None,
+                "{tool}"
+            );
+        }
+        // They go with its CLI.
+        drop(names);
+        assert_eq!(
+            refused(&own, "Read", json!({"file_path": format!("{one}/a.rs")})),
+            None
+        );
     }
 
     #[tokio::test]
@@ -1611,7 +1746,7 @@ mod tests {
         (build, built)
     }
     async fn next(session: &mut Session) -> Value {
-        tokio::time::timeout(Duration::from_secs(5), session.rx.recv())
+        tokio::time::timeout(Duration::from_secs(60), session.rx.recv())
             .await
             .expect("an answer")
             .unwrap()
@@ -1636,7 +1771,14 @@ mod tests {
         other.show(Arc::new(|_| {}));
         let held = other.gate(&ask("h1", "t1", None, json!({"command":"cargo test"})));
         assert_eq!(held, Some(None));
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Once the computer was read, which takes a full one longer.
+        let waits = async {
+            while heard.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let waits = tokio::time::timeout(Duration::from_secs(60), waits).await;
+        waits.expect("it waits for a slot");
         assert!(other.rx.try_recv().is_err());
         // It waits in line, which the window shows, and its reply counts the time as on hold.
         assert_eq!(broker.snapshot().slots[0].conversation_id, "other");
@@ -2306,7 +2448,10 @@ mod tests {
             None,
         );
         broker
-            .set_settings(super::super::Settings { lull_minutes: 0.0 })
+            .set_settings(super::super::Settings {
+                lull_minutes: 0.0,
+                ..Default::default()
+            })
             .unwrap();
         broker.run_started("run-bench", "bench");
         broker.run_started("run-other", "other");

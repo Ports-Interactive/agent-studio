@@ -655,7 +655,7 @@ const full = {
     ...pick(
       ...['read_context', 'manage_plugins', 'pc_history', 'desktop_notification_settings'],
       ...['window_behavior', 'pc_settings', 'worktree_folder', 'app_update_status'],
-      ...['cli_update_status', 'installed_fonts'],
+      ...['cli_update_status', 'installed_fonts', 'manage_worktrees'],
     ),
     resource_usage: {
       ...{ at: ms('15:00'), cores: 32, cpu: { total: 38.4, studio: 21.6 } },

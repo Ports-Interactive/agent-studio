@@ -258,7 +258,9 @@ fn head(saved: &str) -> Option<Listed> {
             created_at: text(reply, "createdAt").unwrap_or_default().to_owned(),
         }
     });
+    let worktree = read.worktree.as_ref().and_then(|own| text(own, "id"));
     Some(Listed {
+        worktree: worktree.map(str::to_owned),
         id: read.id,
         title: read.title,
         settings: read.settings,

@@ -66,7 +66,8 @@ struct GitDirs {
 }
 
 fn git_dirs(folder: &Path) -> Option<GitDirs> {
-    let mut current = Some(folder);
+    let folder = crate::folders::reached(folder);
+    let mut current = Some(folder.as_path());
     while let Some(dir) = current {
         let git = dir.join(".git");
         if git.is_dir() {
@@ -113,10 +114,11 @@ pub fn main_checkout(folder: &Path) -> Option<PathBuf> {
 /// none; else the chat's folder (requested 2026-11-28, after bluevox chats begun in the main
 /// checkout and working in a worktree of it were refused, their folder being on main).
 pub fn working_checkout(folder: &Path, working: Option<&Path>) -> PathBuf {
+    let working = working.map(crate::folders::reached);
     if let Some(working) = working.filter(|w| w.is_dir()) {
-        if let Some(theirs) = repository(working) {
+        if let Some(theirs) = repository(&working) {
             if repository(folder).is_none_or(|own| own == theirs) {
-                return working.to_path_buf();
+                return working;
             }
         }
     }

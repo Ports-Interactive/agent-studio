@@ -163,9 +163,11 @@ node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works 
 node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
 node scripts/native-messages-smoke.mjs            # a real Claude (Haiku) writes to the chat of another, which answers by itself
 node scripts/native-sub-agents-smoke.mjs          # a sub-agent of a real Claude (Haiku) hears its user, is woken through its chat and stopped
+node scripts/native-heavy-smoke.mjs               # builds that the scripts of a real Claude (Haiku) start wait for a place, below the user's own programs
 node scripts/native-memory-smoke.mjs              # a real Claude (Haiku) uses a skill and writes memories, which the window changes and forgets
 node scripts/native-context-smoke.mjs             # a real Claude (Haiku) proposes a change of what agents are told, over the user's real files
 node scripts/native-worktree-smoke.mjs            # a real Claude (Haiku) works in worktrees that take git seconds, in chats that show at once
+node scripts/native-reused-worktrees-smoke.mjs    # a real Claude (Haiku) works in worktrees that chats have by turns, one of which comes back to another
 node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
 node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare

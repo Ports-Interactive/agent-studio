@@ -154,6 +154,8 @@ pub struct Listed {
     pub last: Option<LastReply>,
     /// The chat whose agent started it, as it names it.
     pub started_by: Option<Value>,
+    /// The worktree its computer made for it, or for the chat it was copied from or started by, by its id.
+    pub worktree: Option<String>,
 }
 
 /// A chat's latest reply, as the accounts' activity counts it.

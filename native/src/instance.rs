@@ -26,18 +26,15 @@ pub fn take(identifier: &str, desktop: &Desktop) -> Option<Instance> {
 
 #[cfg(windows)]
 mod windows {
-    use std::{
-        ptr::{null, null_mut},
-        time::{Duration, Instant},
-    };
+    use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
         Foundation::{
-            CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+            CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM,
         },
         System::{
             DataExchange::COPYDATASTRUCT,
             LibraryLoader::GetModuleHandleW,
-            Threading::{CreateMutexW, ReleaseMutex},
+            Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
         },
         UI::WindowsAndMessaging::{
             AllowSetForegroundWindow, CREATESTRUCTW, CreateWindowExW, DefWindowProcW,
@@ -49,8 +46,8 @@ mod windows {
 
     /// Names the message in the plugin's own terms: 1.x answers no other.
     const LAUNCHED: usize = 1542;
-    /// How long another copy may take to show its window, or to end.
-    const PATIENCE: Duration = Duration::from_secs(10);
+    /// How often a launch looks for the window of one that holds the app's place without it, in milliseconds.
+    const LOOKS: u32 = 100;
 
     type Shown = Box<dyn Fn()>;
 
@@ -80,12 +77,16 @@ mod windows {
         let class = wide(&format!("{identifier}-sic"));
         let name = wide(&format!("{identifier}-siw"));
         let mutex = wide(&format!("{identifier}-sim"));
-        let started = Instant::now();
-        loop {
-            // SAFETY: the names end in NUL and live through the calls.
-            unsafe {
-                let mutex = CreateMutexW(null(), 1, mutex.as_ptr());
-                if GetLastError() != ERROR_ALREADY_EXISTS {
+        // SAFETY: the names end in NUL and live through the calls.
+        unsafe {
+            let mutex = CreateMutexW(null(), 0, mutex.as_ptr());
+            let mut wait = 0;
+            loop {
+                // That the mutex is there says nothing: Windows takes an app apart that was ended, for more than ten
+                // seconds on a computer with much to do. Nobody holds it from the moment its thread is over.
+                let held = WaitForSingleObject(mutex, wait);
+                // Without it, as where one runs that this one may not open, the app starts all the same.
+                if matches!(held, WAIT_OBJECT_0 | WAIT_ABANDONED) || mutex.is_null() {
                     let shown = Box::new(shown);
                     let window = listen(&class, &name, &shown);
                     return Some(Held {
@@ -94,23 +95,20 @@ mod windows {
                         _shown: shown,
                     });
                 }
-                CloseHandle(mutex);
                 let window = FindWindowW(class.as_ptr(), name.as_ptr());
-                if !window.is_null() {
-                    tell(window);
+                if !window.is_null() && tell(window) {
+                    CloseHandle(mutex);
                     return None;
                 }
+                // One that holds it without its window has just started, or is on its way out, however long that takes:
+                // a launch that gave up on it would leave its user without a window or a word.
+                wait = LOOKS;
             }
-            // One that holds the mutex without its window has just started, or is just ending.
-            if started.elapsed() > PATIENCE {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
-    /// Tells the running app of this launch.
-    unsafe fn tell(window: HWND) {
+    /// Tells the running app of this launch, and answers whether it heard: one that ends just then does not.
+    unsafe fn tell(window: HWND) -> bool {
         // Windows lets the program the user has just started bring a window to the front, and
         // not the one that runs already, so this one hands that right over first.
         let mut process = 0;
@@ -128,7 +126,7 @@ mod windows {
             cbData: text.len() as u32,
             lpData: text.as_ptr() as _,
         };
-        unsafe { SendMessageW(window, WM_COPYDATA, 0, &raw const data as LPARAM) };
+        unsafe { SendMessageW(window, WM_COPYDATA, 0, &raw const data as LPARAM) != 0 }
     }
 
     /// The hidden window another launch finds.
@@ -267,5 +265,20 @@ mod tests {
         assert_eq!(asked.try_recv().unwrap(), Ask::Show);
         drop(first);
         assert!(take(&identifier, &desktop).is_some());
+    }
+
+    /// Its thread is over, and all it had open is there until Windows took it apart, which a full computer takes its
+    /// time for.
+    #[test]
+    fn an_app_that_was_ended_leaves_its_place_at_once() {
+        let identifier = format!("agent-studio-test-ended-{}", std::process::id());
+        let (desktop, mut asked) = Desktop::new();
+        let ended = std::thread::spawn({
+            let (identifier, desktop) = (identifier.clone(), desktop.clone());
+            move || std::mem::forget(take(&identifier, &desktop).expect("nothing runs yet"))
+        });
+        ended.join().unwrap();
+        assert!(take(&identifier, &desktop).is_some());
+        assert!(asked.try_recv().is_err(), "there was nobody to show");
     }
 }

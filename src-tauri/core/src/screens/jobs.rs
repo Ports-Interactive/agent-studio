@@ -113,17 +113,22 @@ pub struct Gate {
     pub data: PathBuf,
 }
 
-/// Waits at the gate until the job may run `script`; None when it was stopped meanwhile.
+/// Waits at the gate until the job may run `script` in `folder`; None when it was stopped meanwhile.
 async fn admitted(
     gate: &Gate,
     id: &str,
     script: &str,
+    folder: &str,
     live: &Live,
+    inside_wsl: bool,
 ) -> Option<crate::reservations::Ticket> {
     let ticket = gate.broker.ticket(id);
+    if inside_wsl {
+        ticket.inside_wsl();
+    }
     let waiting = |what: &'static str| *lock(&live.waiting) = Some(what);
     loop {
-        match ticket.admit(script) {
+        match ticket.admit(script, folder) {
             Ok(()) => {
                 *lock(&live.waiting) = None;
                 return Some(ticket);
@@ -517,7 +522,11 @@ impl Jobs {
                 .as_ref()
                 .map(|gate| format!("{}{screen}:{}", gate.prefix, finished.id));
             let ticket = match (&spec.gate, &id) {
-                (Some(gate), Some(id)) => Some(admitted(gate, id, &spec.script, &live).await),
+                (Some(gate), Some(id)) => {
+                    let (script, folder) = (&spec.script, &spec.site.folder);
+                    let inside_wsl = spec.site.distribution.is_some();
+                    Some(admitted(gate, id, script, folder, &live, inside_wsl).await)
+                }
                 _ => None,
             };
             let outcome = match (&ticket, &spec.gate, &id) {
@@ -534,6 +543,7 @@ impl Jobs {
                         |child: &tokio::process::Child, launch: Option<&crate::wsl::Launch>| {
                             gate.broker.jobs.adopt_command(id, child, launch);
                         };
+                    let stood = || gate.broker.stood(id);
                     let joined = run::Joined {
                         env: vec![
                             (crate::reservations::CHAT_ENV.into(), id.clone()),
@@ -545,6 +555,7 @@ impl Jobs {
                             ),
                         ],
                         started: &started,
+                        stood: &stood,
                     };
                     run::execute(
                         &root,
@@ -572,6 +583,11 @@ impl Jobs {
                     .await
                 }
             };
+            if let (Some(Some(ticket)), Ok(ended)) = (&ticket, &outcome) {
+                if !ended.stopped {
+                    ticket.took(ended.timed_out || ended.exit_code != Some(0));
+                }
+            }
             drop(ticket);
             let _ = writer.await;
             match outcome {
@@ -964,7 +980,10 @@ mod tests {
             None,
         );
         broker
-            .set_settings(crate::reservations::Settings { lull_minutes: 0.0 })
+            .set_settings(crate::reservations::Settings {
+                lull_minutes: 0.0,
+                ..Default::default()
+            })
             .unwrap();
         let gated = |script: &str| Spec {
             gate: Some(Gate {

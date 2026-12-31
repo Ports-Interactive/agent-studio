@@ -165,11 +165,14 @@ pub struct Made {
 }
 
 /// What removing a worktree would lose, and whether its branch stays for the commits it has.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Held {
     pub files: usize,
     pub commits: u64,
     pub kept: bool,
+    /// What tells just that from whatever comes there later. A computer with an earlier app tells none, and takes none.
+    #[serde(default)]
+    pub mark: Option<SharedString>,
 }
 
 impl Held {
@@ -189,7 +192,7 @@ impl Held {
 }
 
 /// Asks the computer that has `environment` about one of its repositories.
-fn ask<T: DeserializeOwned + Send + 'static>(
+pub(super) fn ask<T: DeserializeOwned + Send + 'static>(
     environment: &str,
     request: Value,
     cx: &App,
@@ -261,16 +264,20 @@ pub fn inspect(environment: &str, id: &str, cx: &App) -> BoxFuture<'static, Resu
     ask(environment, json!({ "op": "inspect", "id": id }), cx)
 }
 
-/// Removes a chat's worktree: one with work that is not committed only with `discard`, and for good
-/// with `forget`. Otherwise the chat's next reply makes it again.
+/// Removes a chat's worktree: one with work that is not committed only with `lost`, what its user was told of and agreed
+/// to lose, and for good with `forget`. Otherwise the chat's next reply makes it again.
 pub fn remove(
     environment: &str,
     id: &str,
-    discard: bool,
+    lost: Option<&Held>,
     forget: bool,
     cx: &App,
 ) -> BoxFuture<'static, Result<(), String>> {
-    let request = json!({ "op": "remove", "id": id, "discard": discard, "forget": forget });
+    let discard = lost.is_some();
+    let mut request = json!({ "op": "remove", "id": id, "discard": discard, "forget": forget });
+    if let Some(mark) = lost.and_then(|held| held.mark.as_ref()) {
+        request["told"] = json!(mark);
+    }
     ask(environment, request, cx)
 }
 
@@ -549,7 +556,7 @@ mod tests {
             let held = Held {
                 files,
                 commits,
-                kept: true,
+                ..Held::default()
             };
             held.lost()
         };

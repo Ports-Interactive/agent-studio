@@ -488,6 +488,10 @@ impl Render for Menu {
             let first = chosen.or_else(|| built.names.iter().position(|own| own.1));
             let first = first.map_or(&self.focus, |at| &self.places[at]);
             self.now.first.as_ref().unwrap_or(first).focus(window, cx);
+            // What was drawn before it has the ring around what opened it still.
+            if window.last_press_was_keyboard() {
+                window.defer(cx, |window, _| window.refresh());
+            }
         }
         let (names, acts) = (Rc::new(built.names), Rc::new(built.acts));
         let lies = self.lies.clone();

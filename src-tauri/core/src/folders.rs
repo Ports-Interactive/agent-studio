@@ -165,6 +165,26 @@ pub fn validate_path(path: &str, linux: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Where Windows reaches the folder or file `path` of a distribution, named by its share. It follows no link of
+/// Linux's there and tells nothing of one, and the folder of a chat that has a worktree by turns is such a
+/// link (worktrees/slots.rs): the app knows where that leads. Any other path is as it was.
+pub fn reached(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let shares = ["\\\\wsl.localhost\\", "\\\\wsl$\\"].iter();
+    let mut shares = shares.filter(|share| {
+        let named = text.get(..share.len());
+        named.is_some_and(|named| named.eq_ignore_ascii_case(share))
+    });
+    let real = shares.next().and_then(|share| {
+        let (distribution, within) = text[share.len()..].split_once('\\')?;
+        let within = format!("/{}", within.replace('\\', "/"));
+        let real = crate::worktrees::names::leads(distribution, &within)?;
+        let real = real.replace('/', "\\");
+        Some(format!("{share}{distribution}{real}"))
+    });
+    real.map_or_else(|| path.to_path_buf(), PathBuf::from)
+}
+
 pub async fn windows_path(distribution: &str, path: &str) -> Result<PathBuf, String> {
     validate_path(path, true)?;
     // These Linux names cannot identify the same directory through Windows file APIs.

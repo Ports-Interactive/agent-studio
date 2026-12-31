@@ -1133,6 +1133,9 @@ async fn start(app: crate::App, site: Site, account: Account) -> Result<Session,
     if profile.distribution != site.distribution {
         return Err(GONE.into());
     }
+    let data = app.path().app_local_data_dir();
+    let data = data.map_err(|_| "Cannot locate app data")?;
+    let site = &site.lies(&data.join("screens"));
     // A folder of a WSL distribution reached from Windows can take its distribution's start.
     let folder = site.folder.clone();
     let present = site.distribution.is_some()

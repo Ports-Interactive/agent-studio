@@ -1,4 +1,6 @@
 set -eu
+# What chats run here gives way to the user's own programs in this distribution (reservations/jobs.rs).
+renice -n 5 -p $$ >/dev/null 2>&1 || true
 namespace=$1
 profile=$2
 job=$3

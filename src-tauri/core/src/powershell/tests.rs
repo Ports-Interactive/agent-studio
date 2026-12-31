@@ -709,6 +709,7 @@ fn only_a_chat_s_own_powershell_is_looked_at() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn the_tool_of_claude_is_refused_by_the_one_it_runs() {
     let shells = Shells::default();
@@ -724,7 +725,7 @@ fn the_tool_of_claude_is_refused_by_the_one_it_runs() {
     } else {
         return;
     }
-    assert!(shells.hangs_for_the_tool() || cfg!(not(windows)));
+    assert!(shells.hangs_for_the_tool());
     // One a project brings along says nothing of it.
     hangs(r"D:\tools\powershell.exe");
     assert!(!shells.hangs_for_the_tool());

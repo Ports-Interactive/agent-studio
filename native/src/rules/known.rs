@@ -223,7 +223,6 @@ const INKS: &[Ink] = &[
             ("div.printed", 4.08),
             ("div.pv-in", 4.22),
             ("div.sheet", 4.38),
-            ("div.sheet-table", 4.14),
             ("div.w-came", 4.14),
             ("div.w-node", 4.14),
             ("div.waits", 3.91),

@@ -20,8 +20,12 @@ impl Global for Kept {}
 /// Does `with` with all that is kept.
 fn all<R>(cx: &mut App, with: impl FnOnce(&mut BTreeMap<String, Arc<Repository>>) -> R) -> R {
     if !cx.has_global::<Kept>() {
-        let kept = cx.model().device.read(cx).read(KEPT);
-        cx.set_global(Kept(kept.unwrap_or_default()));
+        let kept: Option<BTreeMap<_, _>> = cx.model().device.read(cx).read(KEPT);
+        let mut kept = kept.unwrap_or_default();
+        for own in kept.values_mut() {
+            Arc::<Repository>::make_mut(own).is_part = true;
+        }
+        cx.set_global(Kept(kept));
     }
     cx.update_global(|kept: &mut Kept, _| with(&mut kept.0))
 }
@@ -47,7 +51,9 @@ pub fn keep(folder: &Location, read: &Repository, cx: &mut App) {
         commit: read.commit.clone(),
         default: read.default.clone(),
         branches: branches.cloned().collect(),
-        apart: read.apart.clone(),
+        // Nobody starts anything by what is kept.
+        apart: None,
+        is_part: true,
     };
     let key = folder.key();
     if last_is(&key, &read, cx) {

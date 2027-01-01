@@ -3,12 +3,12 @@
 //! and has the chat go on in a worktree of its own.
 use super::{
     kept,
-    repository::{self, Repository, Switched, worktree_name},
+    repository::{self, Branch, Repository, Switched, worktree_name},
     switch::SwitchBranch,
 };
 use crate::{
     kit::{self, Child, El, Press, copy, el, field, icon, item, menu, name, scrolled},
-    latest::{Latest, Reads},
+    latest::{Latest, Now, Reads},
     model::{HasModel, Location, Row},
 };
 use futures::channel::oneshot;
@@ -73,7 +73,7 @@ impl Folders {
         let key = SharedString::from(folder.key());
         let known = self.0.entry(key.clone()).or_default();
         known.after = after;
-        let question = known.repository.asks(());
+        let question = known.repository.asks();
         self.2.update(cx, |_, cx| cx.notify());
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
         cx.spawn(async move |this, cx| {
@@ -81,16 +81,18 @@ impl Folders {
             let _ = this.update(cx, |folders, cx| {
                 let known = folders.0.get_mut(&key);
                 let Some(known) = known else { return };
+                if !known.repository.is_last(&question) {
+                    return;
+                }
                 // One that cannot be read shows as it was, and no branch where that is not known.
                 let before = known.repository.stands();
-                if known.repository.answers(question, read.clone()) {
-                    if known.repository.stands() != before {
-                        cx.notify();
-                    }
-                    folders.2.update(cx, |_, cx| cx.notify());
-                    if let Some(read) = read {
-                        kept::keep(&folder, &read, cx);
-                    }
+                let now = known.repository.answers(question, read);
+                if known.repository.stands() != before {
+                    cx.notify();
+                }
+                folders.2.update(cx, |_, cx| cx.notify());
+                if let Some(now) = now {
+                    kept::keep(&folder, &now, cx);
                 }
             });
         })
@@ -144,13 +146,19 @@ pub fn keep(environment: &str, id: &SharedString, kept: bool, cx: &mut App) {
 /// The folder of the chat that shows as it was read last, where it lies in a repository. It is looked at once for each
 /// message and as its reply ends.
 fn look_at(row: &Row, cx: &mut App) -> Option<Arc<Repository>> {
-    let (known, _) = known_at(row, cx)?;
+    let known = known_at(row, cx)?.shown;
     known.filter(|known| known.repository)
 }
 
-/// The same, whether it lies in one or not, and whether that is all there is of it by now: nothing for a chat without a
-/// folder.
-fn known_at(row: &Row, cx: &mut App) -> Option<(Option<Arc<Repository>>, Reads)> {
+/// A chat's folder as it was read last, how far that is read, and as it is now.
+struct Folder {
+    shown: Option<Arc<Repository>>,
+    reads: Reads,
+    now: Option<Now<Arc<Repository>>>,
+}
+
+/// The same, whether it lies in a repository or not: nothing for a chat without a folder.
+fn known_at(row: &Row, cx: &mut App) -> Option<Folder> {
     let folder = folder(row)?;
     let after: Stamp = (row.id.clone(), row.messages, row.running().is_some());
     let own = folders(cx);
@@ -163,14 +171,16 @@ fn known_at(row: &Row, cx: &mut App) -> Option<(Option<Arc<Repository>>, Reads)>
         own.update(cx, |folders, _| folders.0.insert(key.clone(), known));
     }
     let known = &own.read(cx).0[&key];
-    let (shown, mut reads) = (known.repository.shown().cloned(), known.repository.lists());
-    if known.after != after && known.repository.asked().is_none() {
-        if reads != Reads::Done {
-            reads = Reads::On;
-        }
+    let mut of = Folder {
+        shown: known.repository.shown().cloned(),
+        reads: known.repository.reads(),
+        now: known.repository.now(),
+    };
+    if known.after != after && !known.repository.is_asked() {
+        (of.reads, of.now) = (Reads::On, None);
         cx.defer(move |cx| own.update(cx, |folders, cx| folders.read(folder, after, cx)));
     }
-    Some((shown, reads))
+    Some(of)
 }
 
 /// Whether the branch of the chat `id` is read for the first time.
@@ -245,7 +255,8 @@ fn listed(
         return Vec::new();
     };
     folders(cx).read(cx).2.clone().read(cx);
-    let reads = known_at(&row, cx).map_or(Reads::Failed, |(_, reads)| reads);
+    let known = known_at(&row, cx);
+    let (reads, now) = known.map_or((Reads::Failed, None), |own| (own.reads, own.now));
     let Some((folder, repository)) = folder(&row).zip(look_at(&row, cx)) else {
         let says = match reads {
             Reads::On => "Its branches are being read…",
@@ -285,13 +296,15 @@ fn listed(
         .collect();
     let new = {
         let (chat, folder) = (chat.clone(), folder.clone());
-        // Only a list of all there are says that there is none by that name.
-        let named = (found.is_empty() && reads == Reads::Done).then_some(written);
-        makes(named, move |named, cx| begin(&chat, &folder, named, cx)).off(runs)
+        makes(none_by(now, &written), move |named, cx| {
+            begin(&chat, &folder, named, cx)
+        })
+        .off(runs)
     };
     let list = el("div.menu-list").children(found).children({
         let (chat, folder) = (chat.clone(), folder.clone());
-        rest(reads, move |cx| again(&chat, folder.clone(), cx))
+        let is_part = repository.is_part;
+        rest(reads, is_part, move |cx| again(&chat, folder.clone(), cx))
     });
     let list = scrolled("branches", list, window, cx);
     let find = field(finds, "Find a branch")
@@ -328,18 +341,34 @@ fn listed(
     all
 }
 
-/// What stands at the end of a list of branches that is not all there are: that the others come, or that they could not be
-/// read, and another try.
-pub(super) fn rest(reads: Reads, again: impl Fn(&mut App) + 'static) -> Option<Child> {
+/// What was `written` to find a branch by, where there is none of it now.
+pub(super) fn none_by(now: Option<Now<Arc<Repository>>>, written: &str) -> Option<String> {
+    let sought = written.to_lowercase();
+    let is_there = |branch: &Branch| branch.name.to_lowercase().contains(&sought);
+    (!now?.branches.iter().any(is_there)).then(|| written.to_owned())
+}
+
+/// What stands at the end of a list of branches, of which only a part shows or all there were: that the others come, or
+/// that they could not be read, and another try.
+pub(super) fn rest(
+    reads: Reads,
+    is_part: bool,
+    again: impl Fn(&mut App) + 'static,
+) -> Option<Child> {
     match reads {
         Reads::Done => None,
+        Reads::On if !is_part => None,
         Reads::On => {
             let says = el("p.none").key("branches/come").role("status");
             Some(says.child("The others are being read…").into())
         }
         Reads::Failed => {
             let own = item("Try again").keyed("again").icon("refresh-cw");
-            let own = own.note("The others could not be read").stays();
+            let own = own.note(match is_part {
+                true => "The others could not be read",
+                false => "They could not be read again",
+            });
+            let own = own.stays();
             Some(own.press(move |_, cx| again(cx)).into())
         }
     }

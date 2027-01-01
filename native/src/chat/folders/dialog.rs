@@ -4,7 +4,7 @@ mod drawn;
 use super::{Entry, FolderAsk, Listing, NAME, Place, paths};
 use crate::{
     kit::Opens,
-    latest::{Latest, Question},
+    latest::{Latest, Question, Reads},
     model::{HasModel, Location, settings::Environment},
 };
 use gpui_kit::{
@@ -26,9 +26,18 @@ type Asked = (SharedString, SharedString);
 /// The folders as they were listed last in this window, by what was asked for: they show at once as one opens them again,
 /// and are read anew meanwhile.
 #[derive(Default)]
-struct Listed(HashMap<Asked, Listing>);
+struct Listed(HashMap<Asked, Rc<Listing>>);
 
 impl Global for Listed {}
+
+/// What was pressed before the folder asked for was there, and is done once it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Waits {
+    /// To open the first of what is found in it.
+    Enter,
+    /// To use it.
+    Use,
+}
 
 /// A row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,9 +61,9 @@ pub struct FolderDialog {
     path: SharedString,
     /// Where the way to it is scrolled to, and whether that goes to its end as it is laid out next.
     way: (ScrollHandle, Rc<Cell<bool>>),
-    /// The folder that shows, and the one that is asked for.
-    listing: Latest<Listing, Asked>,
+    listing: Latest<Rc<Listing>>,
     reading: Option<Task<()>>,
+    waits: Option<Waits>,
     /// The one asked for was never listed before: until it is, that one shows that one went from.
     loading: bool,
     /// Where one goes to most, by environment.
@@ -113,6 +122,7 @@ impl FolderDialog {
             way: Default::default(),
             listing: Latest::default(),
             reading: None,
+            waits: None,
             loading: false,
             places: HashMap::new(),
             saving: None,
@@ -150,10 +160,12 @@ impl FolderDialog {
         home.map(|home| &home.path)
     }
 
-    /// The folder open now, where it can be chosen.
-    fn usable(&self) -> Option<&SharedString> {
-        let listing = self.listing.shown()?;
-        (!self.busy() && self.path == listing.path).then_some(&listing.path)
+    /// Whether the folder that shows can be chosen, be it once its computer says that it is there.
+    fn can_use(&self) -> bool {
+        let shows = self.listing.shown();
+        let shows = shows.is_some_and(|listing| listing.path == self.path);
+        let waits = self.waits == Some(Waits::Use);
+        shows && !waits && !self.busy() && self.listing.reads() != Reads::Failed
     }
 
     fn parent(&self) -> Option<SharedString> {
@@ -189,8 +201,8 @@ impl FolderDialog {
             json!({ "environmentId": environment, "path": path }),
         );
         let of = (environment, path.clone());
-        let question = self.listing.asks(of.clone());
-        self.error = None;
+        let question = self.listing.asks();
+        (self.error, self.waits) = (None, None);
         let known = cx.try_global::<Listed>();
         let known = known.and_then(|listed| listed.0.get(&of).cloned());
         self.loading = known.is_none();
@@ -220,16 +232,18 @@ impl FolderDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let found = found.map(Rc::new);
         if let Ok(found) = &found {
             let listed = &mut cx.default_global::<Listed>().0;
             listed.insert(of, found.clone());
         }
-        if !self.listing.is_last(question) {
+        if !self.listing.is_last(&question) {
             return;
         }
         self.reading = None;
         self.opens.came();
         let came = std::mem::take(&mut self.loading);
+        let waits = self.waits.take();
         match found {
             Ok(found) if came => {
                 self.arrives(&found);
@@ -237,27 +251,37 @@ impl FolderDialog {
                 self.relist();
             }
             Ok(found) => {
-                let shown = self.listing.shown();
-                let found = shown.map_or(found.clone(), |shown| in_order(shown, found));
-                let same = self.listing.shown() == Some(&found);
-                self.listing.answers(question, Some(found));
-                if !same {
-                    self.relist_in_place();
+                let found = match self.listing.shown() {
+                    Some(shown) => Rc::new(in_order(shown, Listing::clone(&found))),
+                    None => found,
+                };
+                match self.listing.shown() == Some(&found) {
+                    true => drop(self.listing.answers(question, Some(found))),
+                    false => self.relist_in_place(|own| {
+                        own.listing.answers(question, Some(found));
+                    }),
                 }
             }
             Err(error) => {
+                // One that was known shows as it was.
                 self.listing.answers(question, None);
                 self.error = Some(error.into());
-                // One that was known shows as it was.
-                if came {
-                    self.listing.forgets();
-                    let wrote = std::mem::take(&mut self.wrote);
-                    if self.query.is_empty() {
-                        self.writes(wrote, window, cx);
+                self.relist_in_place(|own| {
+                    if came {
+                        own.listing.forgets();
+                        let wrote = std::mem::take(&mut own.wrote);
+                        if own.query.is_empty() {
+                            own.writes(wrote, window, cx);
+                        }
                     }
-                }
-                self.relist_in_place();
+                });
+                return cx.notify();
             }
+        }
+        match waits {
+            Some(Waits::Enter) => self.enters(window, cx),
+            Some(Waits::Use) => self.accept(cx),
+            None => {}
         }
         cx.notify();
     }
@@ -282,6 +306,8 @@ impl FolderDialog {
         let query = self.filter.read(cx).value().to_string();
         if query != self.query {
             self.query = query;
+            // Enter was for what was written by then.
+            self.waits = self.waits.filter(|waits| *waits != Waits::Enter);
             self.relist();
         }
         cx.notify();
@@ -327,20 +353,25 @@ impl FolderDialog {
         self.lines = lines;
     }
 
-    /// The same where the folder is the one that showed: the keyboard stays at the folder it is at, and the list where it
-    /// is scrolled to.
-    fn relist_in_place(&mut self) {
-        let (at, top) = (self.at, self.rows.logical_scroll_top());
-        let path = self.folder_at(at).map(|folder| folder.path.clone());
+    /// The same after `change` to what is known of the folder that shows: the keyboard stays at the folder it is at, and the
+    /// list where it is scrolled to. Both go by their paths, which are taken before others stand in their places.
+    fn relist_in_place(&mut self, change: impl FnOnce(&mut Self)) {
+        let (at, mut top) = (self.at, self.rows.logical_scroll_top());
+        let [path, first] = [at, top.item_ix].map(|at| {
+            let folder = self.folder_at(at);
+            folder.map(|folder| folder.path.clone())
+        });
+        change(self);
         self.relist();
-        let stands = |path: &SharedString| {
-            let mut all = 0..self.lines.len();
+        let stands = |path: Option<&SharedString>| {
+            let (path, mut all) = (path?, 0..self.lines.len());
             all.find(|at| self.folder_at(*at).is_some_and(|own| own.path == *path))
         };
-        let found = path.as_ref().and_then(stands);
-        if let Some(at) = found.or((path.is_some()).then_some(at)) {
+        let (found, first) = (stands(path.as_ref()), stands(first.as_ref()));
+        if let Some(at) = found.or(path.is_some().then_some(at)) {
             self.at = at.min(self.lines.len().saturating_sub(1));
         }
+        top.item_ix = first.unwrap_or(top.item_ix);
         self.rows.scroll_to(top);
     }
 
@@ -395,9 +426,14 @@ impl FolderDialog {
         cx.notify();
     }
 
+    /// Uses the folder that shows, once its computer says that it is there.
     fn accept(&mut self, cx: &mut Context<Self>) {
-        let (Some(path), Some(place)) = (self.usable().cloned(), self.environment()) else {
+        let Some(place) = self.environment().filter(|_| self.can_use()) else {
             return;
+        };
+        let Some(path) = self.listing.now().map(|now| now.path.clone()) else {
+            self.waits = Some(Waits::Use);
+            return cx.notify();
         };
         let location = Location {
             computer_id: place.computer_id.clone(),
@@ -448,17 +484,28 @@ impl FolderDialog {
         cx.stop_propagation();
     }
 
+    /// Opens the path that is written, or the first folder by what is, of the one that was asked for last: until that is
+    /// there, what shows is the one before it.
+    fn enters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = !self.query.trim().is_empty();
+        let first = self.first(&self.lines).filter(|_| typed);
+        let path = match self.jumps() {
+            Some(path) => Some(path),
+            None if self.loading => {
+                self.waits = typed.then_some(Waits::Enter);
+                None
+            }
+            None => first.and_then(|at| Some(self.folder_at(at)?.path.clone())),
+        };
+        if let Some(path) = path {
+            self.load(path, window, cx);
+        }
+    }
+
     fn filter_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.first(&self.lines);
         match event.keystroke.key.as_str() {
-            "enter" => {
-                let typed = !self.query.trim().is_empty();
-                let folder = first.filter(|_| typed).and_then(|at| self.folder_at(at));
-                let folder = folder.map(|folder| folder.path.clone());
-                if let Some(path) = self.jumps().or(folder) {
-                    self.load(path, window, cx);
-                }
-            }
+            "enter" => self.enters(window, cx),
             "down" => {
                 if let Some(first) = first {
                     self.at = first;

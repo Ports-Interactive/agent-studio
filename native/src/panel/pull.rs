@@ -11,7 +11,7 @@ use crate::{
         self, Child, El, Press, cancel, dialog, el, go, ib, icon, item, menu, nums, shut_dialog,
         switch, tabs, time,
     },
-    latest::Question,
+    latest::Now,
     model::HasModel,
     text::markdown,
     work::changes::{ChangeKind, Changed},
@@ -226,7 +226,7 @@ fn more(of: &Of, pull: &Rc<Pull>, press: &Press, window: &mut Window, cx: &mut A
 /// What it changes, as the files of a reply show.
 fn files(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let pulls = Pulls::of(cx);
-    let known = pulls.update(cx, |pulls, cx| pulls.files(&of.id, &pull.url, cx));
+    let known = pulls.update(cx, |pulls, cx| pulls.files(&of.id, pull, cx));
     let count = el("small").child(pull.files.to_string());
     let mut all: Vec<Child> = vec![el("h4").child("Files").child(count).into()];
     match known {
@@ -398,7 +398,6 @@ struct Merge {
     chat: SharedString,
     /// As it showed as this was asked.
     pull: Rc<Pull>,
-    asked: Option<Question>,
     how: How,
     delete: bool,
     first: FocusHandle,
@@ -416,7 +415,6 @@ impl Merge {
             let mut own = Self {
                 chat: chat.clone(),
                 pull: pull.clone(),
-                asked: None,
                 how: How::Squash,
                 delete: true,
                 first: cx.focus_handle().tab_stop(true),
@@ -430,7 +428,7 @@ impl Merge {
     fn reads(&mut self, cx: &mut Context<Self>) {
         let (chat, url) = (self.chat.clone(), self.pull.url.clone());
         let pulls = Pulls::of(cx);
-        self.asked = pulls.update(cx, |pulls, cx| pulls.asks_of(&chat, &url, cx));
+        pulls.update(cx, |pulls, cx| pulls.asks_of(&chat, &url, cx));
         cx.notify();
     }
 
@@ -456,11 +454,15 @@ impl Merge {
     }
 }
 
-/// Whether `pull` can be merged as it stands.
-fn can_merge(pull: &Pull) -> bool {
+/// What can be merged, as it stands now.
+fn to_merge(stands: &Stands) -> Option<Now<Rc<Pull>>> {
+    let Stands::So(pull) = stands else {
+        return None;
+    };
     let checks = pull.checks();
     let ready = pull.is_open() && !pull.draft && !pull.conflicts;
-    ready && !checks.failed && !checks.going && !pull.head.is_empty()
+    let ready = ready && !checks.failed && !checks.going && !pull.head.is_empty();
+    ready.then(|| pull.clone())
 }
 
 impl Render for Merge {
@@ -476,10 +478,10 @@ impl Render for Merge {
             });
         });
         let pulls = Pulls::of(cx).read(cx);
-        let stands = pulls.stands(&self.chat, &self.pull.url, self.asked);
+        let stands = pulls.stands();
         let says = self.says(&stands, cx.now());
         let pull = match &stands {
-            Stands::So(pull) => pull.clone(),
+            Stands::So(pull) => Rc::clone(pull),
             _ => self.pull.clone(),
         };
         let last = pull.commits.last().map(|own| own.title.clone());
@@ -501,7 +503,7 @@ impl Render for Merge {
         let title = format!("Merge #{} into {}?", pull.number, pull.into);
         let name = el("p").child(pull.title.clone());
         let (chat, how, delete) = (self.chat.clone(), self.how, self.delete);
-        let can = matches!(&stands, Stands::So(pull) if can_merge(pull));
+        let merges = to_merge(&stands);
         let act = match stands {
             Stands::Unknown(_) => {
                 let own = cx.entity();
@@ -511,14 +513,16 @@ impl Render for Merge {
             }
             _ => el("button.go")
                 .key("merge/yes")
-                .disabled(!can)
+                .disabled(merges.is_none())
                 .child(icon("git-merge", 15.))
                 .child("Merge")
-                .press(move |_, _, cx| {
-                    shut_dialog(MERGE, cx);
-                    let pulls = Pulls::of(cx);
-                    pulls.update(cx, |pulls, cx| pulls.merge(&chat, &pull, how, delete, cx));
-                }),
+                .press_if(merges.map(|pull| {
+                    move |_: &Press, _: &mut Window, cx: &mut App| {
+                        shut_dialog(MERGE, cx);
+                        let pulls = Pulls::of(cx);
+                        pulls.update(cx, |pulls, cx| pulls.merge(&chat, &pull, how, delete, cx));
+                    }
+                })),
         };
         dialog(MERGE, title)
             .size("small")

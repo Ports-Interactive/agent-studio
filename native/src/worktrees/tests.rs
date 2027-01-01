@@ -572,7 +572,7 @@ fn a_worktree_chosen_is_not_passed_over_where_its_folder_was_yet_to_be_read(
 }
 
 /// Settings has worktrees kept in another folder, and this one cannot be read again just then: its branches show as they
-/// were. The folder is put on none by that, and a worktree is made as before.
+/// were. The folder is put on none by that and no worktree is made, and the message says why it stays.
 #[gpui_kit::test]
 fn the_branch_last_chosen_holds_as_worktrees_go_elsewhere(cx: &mut TestAppContext) {
     let mut app = open(vec![], cx);
@@ -585,9 +585,12 @@ fn the_branch_last_chosen_holds_as_worktrees_go_elsewhere(cx: &mut TestAppContex
     let start = answered(&app.prepares("In the folder"));
     assert_eq!(start, Err("Git did not answer.".into()));
     assert!(app.calls("switch").is_empty());
-    // Nobody knows where a worktree goes, so its computer makes it first, or says why not.
     app.another();
     app.click("start/worktree");
+    let start = answered(&app.prepares("Fix it"));
+    assert_eq!(start, Err("Git did not answer.".into()));
+    assert!(app.calls("create").is_empty());
+    answers(&app.staged, json!({}));
     let start = answered(&app.prepares("Fix it")).unwrap().unwrap();
     assert_eq!(app.calls("create")[0]["branch"], "develop");
     assert_eq!(start.location.path, r"C:\data\fix-it-1a2b3c");
@@ -698,6 +701,13 @@ fn a_start_that_fails_says_why_and_one_given_up_leaves_nothing(cx: &mut TestAppC
     answers(&app.staged, json!({}));
     app.staged.holds("manage_repository");
     let told = app.prepares("Fix the parser");
+    let reads = |app: &mut Opened| {
+        // Its computer does not say before where a worktree goes: what it says is read first.
+        app.staged.release("manage_repository", Ok(repository()));
+        settle(app.cx);
+    };
+    reads(&mut app);
+    assert_eq!(app.calls("create").len(), 2);
     let preparing = app.cx.update(|_, cx| preparing(cx)).unwrap();
     assert_eq!(&*preparing.status, "Making the worktree…");
     assert!(preparing.can_stop);
@@ -715,6 +725,13 @@ fn a_start_that_fails_says_why_and_one_given_up_leaves_nothing(cx: &mut TestAppC
         app.calls("remove"),
         [json!({ "op": "remove", "id": given_up, "discard": true, "forget": true })]
     );
+    // One given up before that has none made.
+    app.staged.holds("manage_repository");
+    let told = app.prepares("Fix the parser");
+    app.click("stop-start");
+    assert_eq!(answered(&told), Ok(None));
+    reads(&mut app);
+    assert_eq!(app.calls("create").len(), 2);
 }
 
 #[gpui_kit::test]
@@ -727,6 +744,9 @@ fn a_new_chat_discarded_while_it_is_prepared_starts_nothing(cx: &mut TestAppCont
     app.staged.holds("manage_repository");
     let told = app.prepares("Second chat");
     let id = app.scratch().id;
+    app.staged.release("manage_repository", Ok(repository()));
+    settle(app.cx);
+    assert_eq!(app.calls("create").len(), 1);
     // Its user goes to another new chat meanwhile, where nothing is being prepared.
     app.cx.update(|_, cx| {
         let next = cx.model().next.clone();
@@ -1266,4 +1286,206 @@ fn the_branch_the_keyboard_is_at_stays_as_the_rest_comes(cx: &mut TestAppContext
     settle(app.cx);
     assert!(app.shows("menu/feature/search"), "the rest came");
     assert_eq!(focused(app.cx).as_deref(), Some("menu/develop"));
+}
+
+/// Its repository without the branch `name`, which somebody removed meanwhile.
+fn without(name: &str) -> Value {
+    let mut repository = repository();
+    let branches = repository["branches"].as_array_mut().unwrap();
+    branches.retain(|branch| branch["name"] != name);
+    repository
+}
+
+/// A branch goes in a terminal while a new chat shows it. The chat starts there or not at all: never on another.
+#[gpui_kit::test]
+fn a_branch_that_went_is_said_and_nothing_starts_on_another(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    for apart in [false, true] {
+        answers(&app.staged, json!({}));
+        app.another();
+        if apart {
+            app.click("start/worktree");
+        }
+        app.chooses("develop");
+        answers(&app.staged, json!({ "branches": without("develop") }));
+        let why = answered(&app.prepares("Go")).expect_err("it starts nowhere else");
+        assert!(why.contains("develop"), "{why}");
+        // It is what this chat asks for still, and what is sent again says the same.
+        assert_eq!(app.scratch().branch.as_deref(), Some("develop"));
+        assert!(app.starts().ends_with("develop"), "{}", app.starts());
+        assert!(answered(&app.prepares("Go")).is_err());
+        assert!(app.calls("create").is_empty() && app.calls("switch").is_empty());
+        // The next chat was to start there too, until it was known to be gone.
+        answers(&app.staged, json!({}));
+        app.comes_back();
+        app.another();
+        assert!(app.starts().ends_with("develop"));
+        answers(&app.staged, json!({ "branches": without("develop") }));
+        assert!(answered(&app.prepares("Go")).is_err());
+        assert!(app.starts().ends_with("main"), "{}", app.starts());
+        answered(&app.prepares("Go")).unwrap().unwrap();
+        let begun = app.calls("create");
+        assert_eq!(begun.len(), usize::from(apart));
+        assert!(begun.iter().all(|call| call["branch"] != "develop"));
+    }
+}
+
+/// What this device keeps of a repository is not all there is of it: a branch that is not among that is none the less the
+/// one its user chose.
+#[gpui_kit::test]
+fn a_chosen_branch_is_not_dropped_where_the_folder_cannot_be_read(cx: &mut TestAppContext) {
+    let (mut app, _) = open_again(Vec::new(), cx);
+    app.changes(|scratch| {
+        (scratch.branch, scratch.worktree) = (Some("feature/search".into()), Some(true));
+    });
+    let told = app.prepares("Fix it");
+    let why = "The computer is offline.";
+    // The new chat asked as it came to show, and its start asks for itself.
+    for _ in 0..2 {
+        assert!(told.borrow().is_none());
+        app.staged.release("manage_repository", Err(why.into()));
+        settle(app.cx);
+    }
+    assert_eq!(answered(&told), Err(why.into()));
+    assert_eq!(app.calls("create"), Vec::<Value>::new());
+    assert_eq!(app.starts(), "A worktree from feature/search");
+}
+
+/// The one that is chosen while its folder is read, which `stands` on another branch or not on the one it was read on
+/// last, is the next chat's as well, however soon that begins.
+fn is_the_next_chat_s_at_once(apart: bool, stands: &str, cx: &mut TestAppContext) {
+    let (mut app, on) = open_again(Vec::new(), cx);
+    *on.lock().unwrap() = stands.into();
+    if apart {
+        app.click("start/worktree");
+    }
+    app.chooses("main");
+    app.another();
+    assert!(app.starts().ends_with("main"), "{}", app.starts());
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    assert!(app.starts().ends_with("main"), "{}", app.starts());
+    assert_eq!(app.last(), json!({ "branch": "main", "on": stands }));
+    app.prepares("Go");
+    let begun = app.calls(if apart { "create" } else { "switch" });
+    assert_eq!(begun.len(), 1);
+    assert_eq!(begun[0]["branch"], "main");
+}
+
+#[gpui_kit::test]
+fn what_is_chosen_is_the_next_chat_s_at_once_in_a_worktree(cx: &mut TestAppContext) {
+    is_the_next_chat_s_at_once(true, "develop", cx);
+}
+
+#[gpui_kit::test]
+fn what_is_chosen_is_the_next_chat_s_at_once_without_one(cx: &mut TestAppContext) {
+    is_the_next_chat_s_at_once(false, "develop", cx);
+}
+
+#[gpui_kit::test]
+fn what_is_chosen_is_the_next_chat_s_wherever_the_folder_was_by_then(cx: &mut TestAppContext) {
+    is_the_next_chat_s_at_once(false, "fix-login", cx);
+}
+
+/// Opens the branches and has `sprout` made, which its computer does not answer yet.
+fn makes_sprout(app: &mut Opened) {
+    app.click("start/branch");
+    app.cx.simulate_input("sprout");
+    settle(app.cx);
+    app.staged.holds("manage_repository");
+    app.click("menu/New branch “sprout”");
+}
+
+/// Its user goes on with another chat while the branch is made, and chooses another for that.
+#[gpui_kit::test]
+fn a_branch_that_is_made_is_the_chat_s_it_was_made_in(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.changes(|scratch| scratch.filled = true);
+    let first = app.scratch().id;
+    makes_sprout(&mut app);
+    app.another();
+    app.chooses("develop");
+    app.staged.release("manage_repository", Ok(Value::Null));
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    assert_eq!(app.scratch().branch.as_deref(), Some("develop"));
+    assert_eq!(app.starts(), "On develop");
+    assert_eq!(app.last()["branch"], "develop", "it was chosen last");
+    app.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| next.open(&first, How::Here, cx));
+    });
+    settle(app.cx);
+    assert_eq!(app.scratch().branch.as_deref(), Some("sprout"));
+}
+
+/// What is sent while its branch is made waits for that, and goes nowhere where it is not made.
+#[gpui_kit::test]
+fn a_message_sent_as_its_branch_is_made_starts_from_that(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.click("start/worktree");
+    makes_sprout(&mut app);
+    let told = app.prepares("Go");
+    assert!(told.borrow().is_none(), "it waits for its branch");
+    let why = "fatal: cannot lock ref";
+    app.staged.release("manage_repository", Err(why.into()));
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    assert_eq!(answered(&told), Err(why.into()));
+    assert!(app.calls("create").is_empty());
+
+    makes_sprout(&mut app);
+    let told = app.prepares("Go");
+    app.staged.release("manage_repository", Ok(Value::Null));
+    let mut made = repository();
+    made["current"] = "sprout".into();
+    let branches = made["branches"].as_array_mut().unwrap();
+    branches.push(json!({ "name": "sprout" }));
+    answers(&app.staged, json!({ "branches": made }));
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    answered(&told).unwrap().unwrap();
+    assert_eq!(app.calls("create")[0]["branch"], "sprout");
+}
+
+/// That it was read whole a moment ago says nothing once it cannot be read: another may have made that branch since.
+#[gpui_kit::test]
+fn none_is_known_to_be_missing_once_its_list_cannot_be_read(cx: &mut TestAppContext) {
+    const NEW: &str = "menu/New branch “sprout”";
+    let mut app = open(vec![chat("one", STUDIO, None, false)], cx);
+    for button in ["start/branch", "branch"] {
+        *moves(&app.staged).lock().unwrap() = "develop".into();
+        if button == "branch" {
+            app.cx.update(|_, cx| {
+                let nav = cx.model().nav.clone();
+                nav.update(cx, |nav, cx| nav.go(Place::Chat("one".into()), cx));
+            });
+            settle(app.cx);
+        }
+        let seeks = |app: &mut Opened| {
+            app.click(button);
+            app.cx.simulate_input("sprout");
+            settle(app.cx);
+        };
+        seeks(&mut app);
+        assert!(app.shows(NEW) && !app.shows("menu/again"), "{button}");
+        app.keys("escape");
+        // While it is asked for again nobody knows, and that moves nothing.
+        app.staged.holds("manage_repository");
+        seeks(&mut app);
+        assert!(!app.shows(NEW), "{button}: it is asked for");
+        assert!(!app.shows("branches/come"), "{button}: all are there");
+        app.staged.lets_go("manage_repository");
+        settle(app.cx);
+        assert!(app.shows(NEW), "{button}: and there is none");
+        app.keys("escape");
+        answers(
+            &app.staged,
+            json!({ "branches": "The computer is offline." }),
+        );
+        seeks(&mut app);
+        assert!(!app.shows(NEW), "{button}: it could not be read");
+        assert!(app.shows("menu/again"), "{button}: and it says so");
+        app.keys("escape");
+    }
 }

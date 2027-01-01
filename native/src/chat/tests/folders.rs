@@ -380,3 +380,110 @@ fn what_is_typed_before_the_folders_are_there_finds_among_them(cx: &mut TestAppC
     settle(shown.cx);
     assert!(shown.place(&row(r"C:\Projects\sprout\src")).is_some());
 }
+
+/// The path that the folders were asked for last.
+fn asks(shown: &Shown) -> Value {
+    shown.app.asked("list_folders").pop().unwrap()["path"].clone()
+}
+
+/// One that is listed from before and is gone by now.
+#[gpui_kit::test]
+fn a_folder_that_is_gone_is_not_used(cx: &mut TestAppContext) {
+    let mut shown = browsed(cx);
+    let before = shown.next().1;
+    click("place/browse", shown.cx);
+    shown.app.holds("list_folders");
+    keys("alt-up", shown.cx);
+    assert!(shown.place(&row(r"C:\Projects\tools")).is_some());
+    shown
+        .app
+        .release("list_folders", Err("No such folder".into()));
+    settle(shown.cx);
+    assert!(shown.place("folders/error").is_some());
+    click("folders/use", shown.cx);
+    assert!(shown.place("folders").is_some(), "it is not there");
+    assert_eq!(shown.next().1, before);
+}
+
+/// It shows at once as it was listed last. Used before its computer answers, it is taken once that says it is there.
+fn is_used_once_it_is_there(answer: Result<Value, String>, cx: &mut TestAppContext) {
+    let (mut shown, is_there) = (browsed(cx), answer.is_ok());
+    click("place/browse", shown.cx);
+    shown.app.holds("list_folders");
+    keys("alt-up", shown.cx);
+    click("folders/use", shown.cx);
+    assert!(shown.place("folders").is_some(), "it is asked for still");
+    assert_eq!(shown.next().1, r"C:\Projects\atlas");
+    shown.app.release("list_folders", answer);
+    settle(shown.cx);
+    assert_eq!(shown.place("folders").is_none(), is_there);
+    let (there, was) = (r"C:\Projects", r"C:\Projects\atlas");
+    assert_eq!(shown.next().1, if is_there { there } else { was });
+}
+
+#[gpui_kit::test]
+fn a_folder_used_before_it_was_read_anew_is_taken_once_it_is_there(cx: &mut TestAppContext) {
+    is_used_once_it_is_there(Ok(projects(&["atlas"])), cx);
+}
+
+#[gpui_kit::test]
+fn a_folder_used_before_it_was_read_anew_is_not_taken_once_it_is_gone(cx: &mut TestAppContext) {
+    is_used_once_it_is_there(Err("No such folder".into()), cx);
+}
+
+/// Folders that go while somebody goes through the list take nothing from the one they are at either.
+#[gpui_kit::test]
+fn the_keyboard_stays_at_its_folder_as_others_go(cx: &mut TestAppContext) {
+    let mut shown = browsed(cx);
+    click("place/browse", shown.cx);
+    shown.app.holds("list_folders");
+    keys("alt-up down down", shown.cx);
+    shown
+        .app
+        .release("list_folders", Ok(projects(&["atlas", "tools"])));
+    settle(shown.cx);
+    assert!(shown.place(&row(r"C:\Projects\archive")).is_none());
+    keys("enter", shown.cx);
+    assert_eq!(asks(&shown), r"C:\Projects\atlas");
+}
+
+/// What is typed right after a folder was opened is of that one, and so is Enter: it waits for it. Answers what is asked
+/// for once the folder turns out to hold `name`, and its user wrote `on` meanwhile.
+fn enters_before_it_is_there(name: &str, on: &str, cx: &mut TestAppContext) -> Value {
+    let shown = browsed(cx);
+    click("place/browse", shown.cx);
+    keys("alt-up", shown.cx);
+    shown.app.holds("list_folders");
+    click(&row(r"C:\Projects\tools"), shown.cx);
+    shown.cx.simulate_input("atlas");
+    settle(shown.cx);
+    keys("enter", shown.cx);
+    let none = "none of the folder before";
+    assert_eq!(asks(&shown), r"C:\Projects\tools", "{none}");
+    shown.cx.simulate_input(on);
+    settle(shown.cx);
+    let entry = json!({ "name": name, "path": format!(r"C:\Projects\tools\{name}") });
+    let tools = json!({ "path": r"C:\Projects\tools", "parent": r"C:\Projects",
+        "entries": [entry], "places": [] });
+    shown.app.release("list_folders", Ok(tools));
+    settle(shown.cx);
+    asks(&shown)
+}
+
+#[gpui_kit::test]
+fn enter_waits_for_the_folder_that_was_opened(cx: &mut TestAppContext) {
+    let asked = enters_before_it_is_there("atlas-maps", "", cx);
+    assert_eq!(asked, r"C:\Projects\tools\atlas-maps");
+}
+
+#[gpui_kit::test]
+fn enter_goes_nowhere_where_the_folder_has_none_by_that_name(cx: &mut TestAppContext) {
+    let asked = enters_before_it_is_there("vim", "", cx);
+    assert_eq!(asked, r"C:\Projects\tools");
+}
+
+#[gpui_kit::test]
+fn enter_waits_no_more_once_its_user_writes_on(cx: &mut TestAppContext) {
+    let asked = enters_before_it_is_there("atlas-maps", "-m", cx);
+    assert_eq!(asked, r"C:\Projects\tools");
+}

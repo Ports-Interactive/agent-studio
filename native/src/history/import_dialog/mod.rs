@@ -43,15 +43,17 @@ struct List {
 }
 
 /// What was listed last in this window, which shows as it is opened again until all places are read anew.
-struct Last(List);
+struct Last(Rc<List>);
 
 impl Global for Last {}
 
 struct ImportDialog {
-    listed: Latest<List>,
-    /// What was read so far, where the list of last time shows until all of it is. Nothing is brought in by that: another
-    /// device may have brought it in since.
-    anew: Option<List>,
+    /// The chats of all places, once every one of them was read. By that alone a chat is brought in: another place may have a
+    /// newer copy of it, and another device may have brought in what was listed last time.
+    listed: Latest<Rc<List>>,
+    /// What is being read for that, and what was read of it so far, which shows where there is no list of last time.
+    asked: Option<Question>,
+    coming: List,
     /// How many places are still being read.
     reading: usize,
     loading: bool,
@@ -93,7 +95,8 @@ pub fn open(cx: &mut App) {
         }
         let mut dialog = ImportDialog {
             listed: Latest::known(last),
-            anew: known.then(List::default),
+            asked: None,
+            coming: List::default(),
             reading: 0,
             loading: true,
             failures: Vec::new(),
@@ -174,9 +177,13 @@ fn environment_of(chat: &Listed, fleet: &Fleet) -> Option<SharedString> {
 }
 
 impl ImportDialog {
-    /// Those that show.
+    /// What shows.
+    fn seen(&self) -> &List {
+        self.listed.shown().map_or(&self.coming, |list| list)
+    }
+
     fn chats(&self) -> &[Listed] {
-        self.listed.shown().map_or(&[], |list| &list.chats)
+        &self.seen().chats
     }
 
     /// The chat that holds a listed one already.
@@ -197,7 +204,6 @@ impl ImportDialog {
     /// Reads every place again, for whoever asks for it.
     fn load(&mut self, cx: &mut Context<Self>) {
         self.listed.forgets();
-        self.anew = None;
         self.selected.clear();
         self.read_all(cx);
     }
@@ -206,10 +212,8 @@ impl ImportDialog {
     fn read_all(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         self.failures.clear();
-        let question = self.listed.asks(());
-        if self.listed.shown().is_none() {
-            self.listed.shows(List::default());
-        }
+        self.asked = Some(self.listed.asks());
+        self.coming = List::default();
         self.arrange(cx);
         let client = cx.model().client.clone();
         let sources = client.call::<Vec<Source>>("list_import_sources", json!({}));
@@ -220,16 +224,18 @@ impl ImportDialog {
                     dialog.reading = sources.len();
                     let none = sources.is_empty();
                     for source in sources {
-                        dialog.read(question, source, cx);
+                        dialog.read(source, cx);
                     }
                     if none {
-                        dialog.is_read(question, cx);
+                        dialog.is_read(cx);
                     }
                     cx.notify();
                 }
                 Err(error) => {
                     dialog.loading = false;
-                    dialog.listed.answers(question, None);
+                    if let Some(asked) = dialog.asked.take() {
+                        dialog.listed.answers(asked, None);
+                    }
                     dialog.opens.came();
                     dialog.failures = vec![cause(&error).to_owned().into()];
                     cx.notify();
@@ -238,7 +244,7 @@ impl ImportDialog {
         })];
     }
 
-    fn read(&mut self, question: Question, source: Source, cx: &mut Context<Self>) {
+    fn read(&mut self, source: Source, cx: &mut Context<Self>) {
         let client = cx.model().client.clone();
         let asked = json!({ "source": source.id });
         let listed = client.call::<Found>("list_importable_chats", asked);
@@ -250,8 +256,7 @@ impl ImportDialog {
             let _ = dialog.update(cx, |dialog, cx| {
                 match listed {
                     Ok(found) => {
-                        let into = dialog.anew.as_mut().or(dialog.listed.shown_mut());
-                        let Some(into) = into else { return };
+                        let into = &mut dialog.coming;
                         into.truncated |= found.truncated;
                         // What was chosen of a copy is chosen of the one that replaced it.
                         for (was, is) in imports::merge(&mut into.chats, found.chats) {
@@ -273,7 +278,7 @@ impl ImportDialog {
                 }
                 dialog.reading = dialog.reading.saturating_sub(1);
                 if dialog.reading == 0 {
-                    dialog.is_read(question, cx);
+                    dialog.is_read(cx);
                 }
                 dialog.arrange(cx);
             });
@@ -281,19 +286,19 @@ impl ImportDialog {
     }
 
     /// Every place was read.
-    fn is_read(&mut self, question: Question, cx: &mut Context<Self>) {
+    fn is_read(&mut self, cx: &mut Context<Self>) {
         self.loading = false;
-        if let Some(anew) = self.anew.take() {
-            self.listed.shows(anew);
-            let mut selected = std::mem::take(&mut self.selected);
-            let chats = self.chats().iter().filter(|chat| self.can_choose(chat));
-            let there: HashSet<&SharedString> = chats.map(|chat| &chat.key).collect();
-            selected.retain(|key| there.contains(key));
-            self.selected = selected;
+        let list = Rc::new(std::mem::take(&mut self.coming));
+        if let Some(asked) = self.asked.take() {
+            self.listed.answers(asked, Some(list.clone()));
         }
-        self.listed.is_whole(question);
+        let mut selected = std::mem::take(&mut self.selected);
+        let chats = list.chats.iter().filter(|chat| self.can_choose(chat));
+        let there: HashSet<&SharedString> = chats.map(|chat| &chat.key).collect();
+        selected.retain(|key| there.contains(key));
+        self.selected = selected;
         self.opens.came();
-        cx.set_global(Last(self.listed.shown().cloned().unwrap_or_default()));
+        cx.set_global(Last(list));
     }
 
     /// Lists the chats again after what they are chosen by changed.
@@ -383,10 +388,13 @@ impl ImportDialog {
     /// Imports the chosen chats, the newest first, each on its own: one that fails says why and can be
     /// tried again.
     fn import(&mut self, cx: &mut Context<Self>) {
-        let chosen = self.chats().iter();
+        let Some(now) = self.listed.now() else {
+            return;
+        };
+        let chosen = now.chats.iter();
         let chosen = chosen.filter(|chat| self.selected.contains(&chat.key));
         let mut queue: Vec<Listed> = chosen.cloned().collect();
-        if self.progress.is_some() || queue.is_empty() || self.anew.is_some() {
+        if self.progress.is_some() || queue.is_empty() {
             return;
         }
         queue.sort_by_key(|chat| std::cmp::Reverse(chat.used));

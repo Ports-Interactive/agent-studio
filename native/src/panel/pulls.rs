@@ -7,7 +7,7 @@ use crate::{
     client::Host,
     format::{self, Millis},
     kit::{El, el, nums},
-    latest::{Latest, Question},
+    latest::{Latest, Now, Question},
     look::arranged::Tab,
     model::{ActivityStatus, Chat, FilePatch, HasModel, Location, Message, ReplyTold, Row},
 };
@@ -234,10 +234,8 @@ struct Told {
 /// What is known of a chat's.
 #[derive(Default)]
 struct Known {
-    told: Latest<Told>,
+    told: Latest<Rc<Told>>,
     trouble: Option<SharedString>,
-    /// Why nothing answered the last question.
-    failed: Option<SharedString>,
     reading: Option<Task<()>>,
     /// The addresses of those that were told of for the first time while the chat showed.
     late: HashSet<SharedString>,
@@ -257,11 +255,25 @@ impl Known {
 /// How one stands, for whoever is to act on that.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stands {
-    /// Its computer is being asked.
+    /// Its computer is being asked for the first time.
     Asked,
-    So(Rc<Pull>),
+    So(Now<Rc<Pull>>),
     /// Why nobody knows.
     Unknown(SharedString),
+}
+
+/// The one somebody is asked about before it is merged, and how it stands: as the last answer told, which is there while it
+/// is asked again, and no longer once nobody can tell.
+struct Asks {
+    chat: SharedString,
+    url: SharedString,
+    stands: Stands,
+}
+
+/// What one changes, file by file, as it was with this last commit, into this branch.
+struct Files {
+    of: (SharedString, SharedString),
+    told: Option<Result<Rc<Vec<Changed>>, SharedString>>,
 }
 
 /// What is kept of a chat's between two starts: what its lists show of them.
@@ -334,12 +346,11 @@ impl How {
 pub struct Pulls {
     chats: HashMap<SharedString, Known>,
     kept: BTreeMap<SharedString, Arc<Last>>,
-    files: HashMap<SharedString, Result<Rc<Vec<Changed>>, SharedString>>,
-    asked: HashSet<SharedString>,
+    /// By the addresses of those that were looked at.
+    files: HashMap<SharedString, Files>,
     /// Those something is done to now.
     busy: HashSet<SharedString>,
-    /// The one somebody is asked about before it is merged, by its chat and its address.
-    asks: Option<(SharedString, SharedString)>,
+    asks: Option<Asks>,
     next: Task<()>,
     shown: Option<SharedString>,
 }
@@ -463,7 +474,6 @@ impl Pulls {
                 chats: HashMap::new(),
                 kept: model.device.read(cx).read(KEPT).unwrap_or_default(),
                 files: HashMap::new(),
-                asked: HashSet::new(),
                 busy: HashSet::new(),
                 asks: None,
                 next: Task::ready(()),
@@ -521,14 +531,13 @@ impl Pulls {
 
     /// Somebody is asked whether the one at `url` is to be merged: how it stands is read now, whatever was asked before,
     /// and `stands` tells that.
-    pub fn asks_of(
-        &mut self,
-        chat: &SharedString,
-        url: &SharedString,
-        cx: &mut Context<Self>,
-    ) -> Option<Question> {
-        self.asks = Some((chat.clone(), url.clone()));
-        self.ask_now(chat, false, cx)
+    pub fn asks_of(&mut self, chat: &SharedString, url: &SharedString, cx: &mut Context<Self>) {
+        self.asks = Some(Asks {
+            chat: chat.clone(),
+            url: url.clone(),
+            stands: Stands::Asked,
+        });
+        self.ask_now(chat, false, cx);
     }
 
     /// Nobody is asked any more.
@@ -536,23 +545,39 @@ impl Pulls {
         self.asks = None;
     }
 
-    /// How the one at `url` stood when `question` was asked or later.
-    pub fn stands(&self, chat: &str, url: &str, question: Option<Question>) -> Stands {
-        let known = self.chats.get(chat);
-        let told = known
-            .zip(question)
-            .and_then(|(known, question)| known.told.since(question))
-            .filter(|told| !told.missed.iter().any(|own| own == url));
-        let own = told.and_then(|told| told.pulls.iter().find(|pull| pull.url == url));
-        match (own, known) {
-            (Some(own), _) => Stands::So(own.clone()),
-            (None, Some(known)) if known.reading.is_some() => Stands::Asked,
-            (None, known) => {
-                let why = known.and_then(|known| known.failed.as_ref().or(known.trouble.as_ref()));
-                let why = why.cloned();
+    /// How the one stands that somebody is asked about.
+    pub fn stands(&self) -> Stands {
+        let asks = self.asks.as_ref();
+        asks.map_or(Stands::Asked, |asks| asks.stands.clone())
+    }
+
+    /// Whoever is asked about one of `chat` hears how it stands by what was `told` just now, or why nobody could.
+    fn tells(
+        &mut self,
+        chat: &str,
+        told: Result<&Now<Rc<Told>>, &SharedString>,
+        trouble: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(asks) = self.asks.as_mut().filter(|asks| asks.chat == chat) else {
+            return;
+        };
+        let own = told.map(|told| {
+            told.part(|told| {
+                let missed = told.missed.contains(&asks.url);
+                let own = told.pulls.iter().find(|pull| pull.url == asks.url);
+                own.filter(|_| !missed).cloned()
+            })
+        });
+        asks.stands = match own {
+            Ok(Some(own)) => Stands::So(own),
+            Ok(None) => {
+                let why = trouble.cloned();
                 Stands::Unknown(why.unwrap_or_else(|| "GitHub does not tell of it.".into()))
             }
-        }
+            Err(why) => Stands::Unknown(why.clone()),
+        };
+        cx.notify();
     }
 
     /// Whether the side panel of the chat has them on screen.
@@ -614,27 +639,26 @@ impl Pulls {
     fn known(&mut self, chat: &SharedString) -> &mut Known {
         let kept = &self.kept;
         self.chats.entry(chat.clone()).or_insert_with(|| Known {
-            told: Latest::known(kept.get(chat).map(|last| Told {
-                branch: last.branch.clone(),
-                pulls: last.pulls.iter().cloned().map(Rc::new).collect(),
-                missed: Vec::new(),
+            told: Latest::known(kept.get(chat).map(|last| {
+                Rc::new(Told {
+                    branch: last.branch.clone(),
+                    pulls: last.pulls.iter().cloned().map(Rc::new).collect(),
+                    missed: Vec::new(),
+                })
             })),
             ..Known::default()
         })
     }
 
     /// Asks how those of `chat` stand now. What is being asked already counts no more.
-    fn ask_now(
-        &mut self,
-        chat: &SharedString,
-        quiet: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<Question> {
-        let (host, location) = place(chat, cx)?;
-        let asks = self.asks.as_ref().filter(|(of, _)| of == chat);
-        let asks = asks.map(|(_, url)| url.clone());
+    fn ask_now(&mut self, chat: &SharedString, quiet: bool, cx: &mut Context<Self>) {
+        let Some((host, location)) = place(chat, cx) else {
+            return self.tells(chat, Err(&"Its folder is not known.".into()), None, cx);
+        };
+        let asks = self.asks.as_ref().filter(|asks| asks.chat == *chat);
+        let asks = asks.map(|asks| asks.url.clone());
         let known = self.known(chat);
-        let question = known.told.asks(());
+        let question = known.told.asks();
         let model = cx.model();
         let row = model.workspace.read(cx).row(chat);
         let since = row.map(|row| row.created_at.clone()).unwrap_or_default();
@@ -659,7 +683,6 @@ impl Pulls {
             let answer = asked.await;
             let _ = own.update(cx, |own, cx| own.take(&of, question, answer, cx));
         }));
-        Some(question)
     }
 
     fn take(
@@ -669,12 +692,8 @@ impl Pulls {
         answer: Result<Listed, String>,
         cx: &mut Context<Self>,
     ) {
-        // Somebody who waits for how one stands is told that it stands as it did, too.
-        if self.asks.as_ref().is_some_and(|(of, _)| of == chat) {
-            cx.notify();
-        }
         let known = self.chats.entry(chat.clone()).or_default();
-        if !known.told.is_last(question) {
+        if !known.told.is_last(&question) {
             return;
         }
         known.reading = None;
@@ -682,12 +701,10 @@ impl Pulls {
             Ok(listed) => listed,
             // What was read before stays, and an app that does not know the question says nothing.
             Err(why) => {
-                known.failed = Some(why.into());
                 known.told.answers(question, None);
-                return;
+                return self.tells(chat, Err(&why.into()), None, cx);
             }
         };
-        known.failed = None;
         let before = known.told.shown().cloned().unwrap_or_default();
         let was_going = known.checks_run();
         let find = |all: &[Rc<Pull>], url: &str| all.iter().position(|own| own.url == url);
@@ -705,26 +722,22 @@ impl Pulls {
                 }
             }
         }
-        if told == before && known.trouble == listed.trouble {
-            known.told.answers(question, Some(told));
+        let is_same = told == *before && known.trouble == listed.trouble;
+        let told = Rc::new(told);
+        if let Some(now) = known.told.answers(question, Some(told.clone())) {
+            self.tells(chat, Ok(&now), listed.trouble.as_ref(), cx);
+        }
+        if is_same {
             return;
         }
+        let known = self.chats.entry(chat.clone()).or_default();
         let shows = cx.model().nav.read(cx).on_screen().of_chat() == Some(chat);
-        for pull in &told.pulls {
-            match find(&before.pulls, &pull.url) {
-                Some(at) => {
-                    let own = &before.pulls[at];
-                    if own.commits != pull.commits || own.head != pull.head {
-                        self.files.remove(&pull.url);
-                        self.asked.remove(&pull.url);
-                    }
-                }
-                None if shows => drop(known.late.insert(pull.url.clone())),
-                None => {}
+        for pull in told.pulls.iter().filter(|_| shows) {
+            if find(&before.pulls, &pull.url).is_none() {
+                known.late.insert(pull.url.clone());
             }
         }
         known.trouble = listed.trouble;
-        known.told.answers(question, Some(told));
         if known.checks_run() && !was_going && self.shown.as_ref() == Some(chat) {
             self.next = cx.spawn(async move |own, cx| {
                 cx.background_executor().timer(CHECKS_RUN).await;
@@ -738,7 +751,7 @@ impl Pulls {
     /// Keeps those of `chat` for the next start.
     fn keep(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
         let told = self.chats.get(chat).and_then(|known| known.told.shown());
-        let Some(last) = told.map(Last::of) else {
+        let Some(last) = told.map(|told| Last::of(told)) else {
             return;
         };
         match self.kept.get(chat) {
@@ -756,28 +769,43 @@ impl Pulls {
         });
     }
 
-    /// What `url` changes, file by file, read as it is first asked for.
+    /// What `pull` changes, file by file: read as it is first asked for, and again once it is at another commit or goes into
+    /// another branch.
     pub fn files(
         &mut self,
         chat: &SharedString,
-        url: &SharedString,
+        pull: &Pull,
         cx: &mut Context<Self>,
     ) -> Option<Result<Rc<Vec<Changed>>, SharedString>> {
-        if self.asked.insert(url.clone()) {
+        // A computer with an earlier app tells only its commits.
+        let commit = match (pull.commits.last(), pull.head.is_empty()) {
+            (Some(last), true) => last.id.clone(),
+            _ => pull.head.clone(),
+        };
+        let (url, of) = (&pull.url, (commit, pull.into.clone()));
+        if self.files.get(url).is_none_or(|own| own.of != of) {
             let asked = self.ask::<Vec<Changed>>(chat, json!({ "op": "files", "url": url }), cx);
+            let own = Files {
+                of: of.clone(),
+                told: None,
+            };
+            self.files.insert(url.clone(), own);
             let url = url.clone();
             if let Some(asked) = asked {
                 cx.spawn(async move |own, cx| {
                     let answer = asked.await.map(Rc::new).map_err(Into::into);
                     let _ = own.update(cx, |own, cx| {
-                        own.files.insert(url, answer);
-                        cx.notify();
+                        let files = own.files.get_mut(&url);
+                        if let Some(files) = files.filter(|files| files.of == of) {
+                            files.told = Some(answer);
+                            cx.notify();
+                        }
                     });
                 })
                 .detach();
             }
         }
-        self.files.get(url).cloned()
+        self.files.get(url)?.told.clone()
     }
 
     fn ask<T: serde::de::DeserializeOwned + Send + 'static>(
@@ -813,10 +841,14 @@ impl Pulls {
                 cx.notify();
                 match answer {
                     Ok(_) => {
-                        let told = own.known(&chat).told.shown_mut();
-                        let mut pulls = told.into_iter().flat_map(|told| &mut told.pulls);
-                        if let Some(pull) = pulls.find(|pull| pull.url == url) {
-                            change(Rc::make_mut(pull));
+                        own.known(&chat).told.changes(|told| {
+                            let mut pulls = Rc::make_mut(told).pulls.iter_mut();
+                            if let Some(pull) = pulls.find(|pull| pull.url == url) {
+                                change(Rc::make_mut(pull));
+                            }
+                        });
+                        if let Some(asks) = own.asks.as_mut().filter(|asks| asks.chat == chat) {
+                            asks.stands = Stands::Asked;
                         }
                         cx.defer(done);
                         // What was being asked may be how it stood before.
@@ -830,11 +862,11 @@ impl Pulls {
         cx.notify();
     }
 
-    /// Merges `pull` as it was read: with another last commit, or into another branch by now, nothing is.
+    /// Merges `pull` as it stands now: with another last commit, or into another branch by then, nothing is.
     pub fn merge(
         &mut self,
         chat: &SharedString,
-        pull: &Pull,
+        pull: &Now<Rc<Pull>>,
         how: How,
         delete: bool,
         cx: &mut Context<Self>,

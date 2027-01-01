@@ -258,7 +258,7 @@ impl Render for FolderDialog {
         let own = cx.weak_entity();
         let uses = go("Use this folder")
             .key("folders/use")
-            .disabled(self.usable().is_none())
+            .disabled(!self.can_use())
             .press(move |_, _, cx| {
                 let _ = own.update(cx, |own, cx| own.accept(cx));
             });

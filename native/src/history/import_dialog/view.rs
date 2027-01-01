@@ -7,6 +7,7 @@ use crate::{
         self, Child, Choice, El, cancel, dialog, el, field, go, ib, many, pick, print, soft,
         switch, tabs,
     },
+    latest::Reads,
     look::HasLook,
     model::{HasModel, Provider, folder_name},
     ui::{ModelMark, account_color, rows},
@@ -248,7 +249,7 @@ impl ImportDialog {
         };
         let run = go(label)
             .key("import/confirm")
-            .disabled(count == 0 || self.anew.is_some())
+            .disabled(count == 0 || self.listed.reads() != Reads::Done)
             .press(move |_, _, cx| {
                 let _ = own.update(cx, |dialog, cx| dialog.import(cx));
             });
@@ -264,9 +265,8 @@ impl ImportDialog {
 impl Render for ImportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let truncated = self
-            .listed
-            .shown()
-            .is_some_and(|list| list.truncated)
+            .seen()
+            .truncated
             .then(|| el("p.d-note").child("The 5,000 most recent chats of each place are listed."));
         let toolbar = self.toolbar(cx);
         let finds = self.finds(window, cx);

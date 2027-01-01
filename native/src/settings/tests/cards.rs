@@ -218,15 +218,16 @@ fn a_new_chat_goes_where_worktrees_are_kept_from_then_on(cx: &mut TestAppContext
     };
     assert!(goes_to(&starts(cx), "D:\\Trees\\"));
     app.holds("manage_repository");
-    assert!(goes_to(&starts(cx), "D:\\Trees\\"), "it was read before");
+    let told = starts(cx);
     cx.update(|_, cx| frame::go_setting("computer", cx));
     settle(cx);
     click("default-folder", cx);
-    let told = starts(cx);
-    // The reading that was under way comes to its end, and tells of before.
-    app.release("manage_repository", Ok(before));
-    settle(cx);
-    assert_eq!(*told.borrow(), None, "its computer is asked first");
+    // What the new chat asked as it came to show, and its start after it, comes to its end, and tells of before.
+    for _ in 0..2 {
+        app.release("manage_repository", Ok(before.clone()));
+        settle(cx);
+        assert_eq!(*told.borrow(), None, "its computer is asked again");
+    }
     app.release("manage_repository", Ok(kept_in("C:\\Data\\worktrees")));
     settle(cx);
     assert!(goes_to(&told, "C:\\Data\\worktrees\\code\\fix-it-"));

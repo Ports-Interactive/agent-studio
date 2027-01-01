@@ -10,13 +10,18 @@ use crate::{
     worktrees,
 };
 
+/// What the app tells of a folder's repository, but for where a worktree of it goes.
+fn read() -> Value {
+    json!({ "repository": true, "current": "main", "default": "main",
+        "branches": [{ "name": "main" }] })
+}
+
 /// Has the app make a worktree as it is asked for one.
 fn repositories(app: &Staged) {
     app.answers("release_conversation", |_| Ok(Value::Null));
     app.answers("manage_repository", |asked| {
         Ok(match asked["request"]["op"].as_str() {
-            Some("branches") => json!({ "repository": true, "current": "main",
-                "default": "main", "branches": [{ "name": "main" }] }),
+            Some("branches") => read(),
             Some("create") => json!({ "path": "C:\\data\\made", "branch": "agent-studio/made",
                 "base": "main" }),
             _ => Value::Null,
@@ -40,6 +45,15 @@ fn telling(app: &Staged) {
             _ => Value::Null,
         })
     });
+}
+
+/// Has the app answer both that a start asks of such a computer: how the folder is, and then its worktree.
+fn is_made(stand: &mut Stand) {
+    let made = json!({ "path": "C:\\data\\made", "branch": "b", "base": "main" });
+    for answer in [read(), made] {
+        stand.app.release("manage_repository", Ok(answer));
+        settle(stand.cx);
+    }
 }
 
 /// A new chat that starts in a worktree of its own.
@@ -175,9 +189,7 @@ fn a_chat_left_as_it_is_prepared_begins_out_of_sight(cx: &mut TestAppContext) {
     stand.click("send");
     stand.chat(ONE);
     stand.fill("Meanwhile");
-    let made = json!({ "path": "C:\\data\\made", "branch": "b", "base": "main" });
-    stand.app.release("manage_repository", Ok(made));
-    settle(stand.cx);
+    is_made(&mut stand);
     assert_eq!(stand.last_text(), "Fix the login");
     assert_eq!(stand.place(), Place::Chat(ONE.into()));
     assert_eq!(stand.text(), "Meanwhile");
@@ -205,9 +217,7 @@ fn other_chats_take_messages_while_one_is_prepared(cx: &mut TestAppContext) {
     stand.press("enter");
     assert_eq!(stand.queued(), ["And this after it"]);
     // The one that was prepared begins all the same.
-    let made = json!({ "path": "C:\\data\\made", "branch": "b", "base": "main" });
-    stand.app.release("manage_repository", Ok(made));
-    settle(stand.cx);
+    is_made(&mut stand);
     assert_eq!(stand.last_text(), "Fix the login");
 }
 
@@ -241,9 +251,7 @@ fn what_another_device_writes_while_a_chat_is_prepared_waits_in_it(cx: &mut Test
     stand.fill("Fix the login");
     stand.click("send");
     written_elsewhere(&mut stand, "Fix the login today");
-    let made = json!({ "path": "C:\\data\\made", "branch": "b", "base": "main" });
-    stand.app.release("manage_repository", Ok(made));
-    settle(stand.cx);
+    is_made(&mut stand);
     chat_of(stand.place());
     assert_eq!(stand.last_text(), "Fix the login");
     assert_eq!(stand.text(), "Fix the login today");

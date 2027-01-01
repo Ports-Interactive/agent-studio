@@ -337,3 +337,27 @@ fn an_import_stops_after_the_chat_it_is_at_and_is_not_closed_before(cx: &mut Tes
     keys("escape", cx);
     assert!(place("import-chats", cx).is_none());
 }
+
+/// Another place may have a newer copy of what was chosen: nothing is brought in before all of them were read.
+#[gpui_kit::test]
+fn nothing_is_brought_in_before_every_place_was_read_again(cx: &mut TestAppContext) {
+    let (staged, cx) = open([json!([]), json!([])], cx);
+    staged.holds("list_importable_chats");
+    click("import/again", cx);
+    let copy = |key: &str, day: u32| {
+        let at = format!("2026-09-0{day}T10:00:00Z");
+        let mut copy = chat(key, "One session", &at, json!({}));
+        copy["session"] = "s".into();
+        json!({ "source": key, "chats": [copy] })
+    };
+    staged.release("list_importable_chats", Ok(copy("older", 1)));
+    settle(cx);
+    choose("older", cx);
+    staged.answers("import_chat", |asked| Ok(read_as(asked)));
+    click("import/confirm", cx);
+    assert_eq!(staged.asked("import_chat"), Vec::<Value>::new());
+    staged.release("list_importable_chats", Ok(copy("newer", 2)));
+    settle(cx);
+    click("import/confirm", cx);
+    assert_eq!(staged.asked("import_chat")[0]["key"], "newer");
+}

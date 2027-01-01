@@ -44,6 +44,9 @@ pub struct Repository {
     /// made (`create`).
     #[serde(default, deserialize_with = "maybe")]
     pub apart: Option<Apart>,
+    /// Only those of its branches are told that this device keeps (`kept`).
+    #[serde(skip)]
+    pub is_part: bool,
 }
 
 /// What a chat's worktree is called stands between the two, which makes the folder the chat works in.
@@ -70,13 +73,6 @@ impl Repository {
 
     pub fn find(&self, name: &str) -> Option<&Branch> {
         self.branches.iter().find(|branch| branch.name == name)
-    }
-
-    /// The branch a new chat starts from: the chosen one while the repository has it
-    /// (`startingBranch`).
-    pub fn starting(&self, chosen: Option<&str>) -> Option<&SharedString> {
-        let chosen = chosen.and_then(|name| self.find(name));
-        chosen.map(|branch| &branch.name).or(self.current.as_ref())
     }
 
     /// What the folder is on: its branch, or its commit when it is on none.
@@ -406,16 +402,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_chat_starts_on_the_chosen_branch_while_the_repository_has_it() {
-        let known = repository(Some("feature"), Some("main"));
-        let start = |chosen| known.starting(chosen).map(|name| name.to_string());
-        assert_eq!(start(None).as_deref(), Some("feature"));
-        assert_eq!(start(Some("main")).as_deref(), Some("main"));
-        assert_eq!(start(Some("deleted-since")).as_deref(), Some("feature"));
-        assert_eq!(repository(None, None).starting(None), None);
-    }
-
     /// A folder on the branch `current`, or at its commit.
     fn on(current: Option<&str>) -> Repository {
         let names = ["2.0", "main", "develop"];
@@ -498,8 +484,9 @@ mod tests {
             without.branches.retain(|branch| branch.name != "2.0");
             let now = asked(Some(&without), apart, None, Some(&kept));
             assert_eq!(now, None);
-            let starts = without.starting(now.as_deref());
-            assert_eq!(starts.map(|name| &**name), Some("develop"));
+            // One chosen for this very chat does not: it is said to be gone.
+            let own = asked(Some(&without), apart, Some(&"2.0".into()), None);
+            assert_eq!(own.as_deref(), Some("2.0"));
             // It is kept, for the branch may come back.
             let back = asked(Some(&folder), apart, None, Some(&kept));
             assert_eq!(back.as_deref(), Some("2.0"));

@@ -1,14 +1,12 @@
 //! Where a new chat in a git repository starts: its branch, a button that opens the others, and whether
 //! it gets a worktree of its own, a switch beside that.
 use super::{
-    of_chat::{called, makes, rest},
-    repository,
-    starts::{Starts, leave_last},
+    of_chat::{called, makes, none_by, rest},
+    starts::Starts,
 };
 use crate::{
     composer,
     kit::{Child, El, Press, el, field, icon, item, menu, scrolled, switch, tell},
-    latest::Reads,
     model::{Location, new_id, next::Start},
 };
 use gpui_kit::{
@@ -67,7 +65,7 @@ pub fn starts(cx: &mut App) -> Vec<El> {
         return Vec::new();
     };
     let asked = starts.read(cx).branch(&folder, cx);
-    let branch = repository.starting(asked.as_deref()).cloned();
+    let branch = asked.or_else(|| repository.current.clone());
     let apart = Starts::apart(&folder, cx);
     let usable = Starts::preparing(cx).is_none();
     // A folder on no branch goes by its commit.
@@ -113,11 +111,14 @@ fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<
     let Some((folder, repository)) = starts.read(cx).repository(cx) else {
         return Vec::new();
     };
-    let reads = starts.read(cx).lists(&folder);
+    let (reads, now) = {
+        let starts = starts.read(cx);
+        (starts.reads(&folder), starts.now(&folder))
+    };
     let written = finds.read(cx).value().trim().to_owned();
     let sought = written.to_lowercase();
     let asked = starts.read(cx).branch(&folder, cx);
-    let chosen = repository.starting(asked.as_deref()).cloned();
+    let chosen = asked.or_else(|| repository.current.clone());
     let found: Vec<Child> = repository
         .listed()
         .into_iter()
@@ -144,12 +145,12 @@ fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<
         .collect();
     let new = {
         let folder = folder.clone();
-        // Only a list of all there are says that there is none by that name.
-        let named = (found.is_empty() && reads == Reads::Done).then_some(written);
-        makes(named, move |named, cx| begin(&folder, named, cx))
+        makes(none_by(now, &written), move |named, cx| {
+            begin(&folder, named, cx)
+        })
     };
     let list = el("div.menu-list").children(found);
-    let list = list.children(rest(reads, look_again));
+    let list = list.children(rest(reads, repository.is_part, look_again));
     let list = scrolled("branches", list, window, cx);
     let apart = Starts::apart(&folder, cx);
     let own = item("Worktree")
@@ -170,21 +171,8 @@ fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<
 
 /// Makes a branch by the words `named` from where the folder is, which the new chat then starts from.
 fn begin(folder: &Location, named: &str, cx: &mut App) -> Task<Result<(), SharedString>> {
-    let branch = called(named);
-    let made = repository::begin(&folder.environment_id, &folder.path, &branch, cx);
-    let folder = folder.clone();
-    cx.spawn(async move |cx| {
-        made.await.map_err(SharedString::from)?;
-        cx.update(|cx| {
-            let starts = Starts::of(cx);
-            starts.update(cx, |starts, _| starts.changed(&folder));
-            let shown = starts.read(cx).repository(cx);
-            if shown.is_some_and(|(shown, _)| shown.key() == folder.key()) {
-                Starts::choose_made(&folder, branch.into(), cx);
-                look_again(cx);
-            }
-            leave_last(&folder, cx);
-        });
-        Ok(())
-    })
+    let branch = called(named).into();
+    let starts = Starts::of(cx);
+    let made = starts.update(cx, |starts, cx| starts.makes(folder, branch, cx));
+    cx.spawn(async move |_| made.await)
 }

@@ -213,6 +213,65 @@ fn one_that_cannot_be_read_is_not_merged(cx: &mut TestAppContext) {
     assert_eq!(asked(&desk, "merge").len(), 1);
 }
 
+/// The question may stand there for long, and is read anew meanwhile. It is merged as it was told last, until that fails.
+#[gpui_kit::test]
+fn one_that_cannot_be_read_any_more_is_not_merged(cx: &mut TestAppContext) {
+    let mut desk = with(json!({ "branch": "wind", "pulls": [pull(json!({}))] }), cx);
+    let later = |desk: &mut Desk<'_>| {
+        let later = std::time::Duration::from_secs(50);
+        desk.cx.executor().advance_clock(later);
+        settle(desk.cx);
+    };
+    desk.click("pull/214");
+    desk.click("pull/merge");
+    assert!(desk.is_shown("merge/yes"));
+    desk.staged.holds("manage_pulls");
+    later(&mut desk);
+    desk.is_seen("Merge #214 into main?");
+    assert!(desk.is_shown("merge/yes"), "it does not go as it is read");
+    let says = "GitHub does not answer.";
+    desk.staged.release("manage_pulls", Err(says.into()));
+    settle(desk.cx);
+    desk.is_seen(says);
+    assert!(!desk.is_shown("merge/yes"), "nobody knows how it stands");
+    assert!(asked(&desk, "merge").is_empty());
+    desk.staged.lets_go("manage_pulls");
+    desk.click("merge/again");
+    // Asked again meanwhile, it is merged as it was told last.
+    desk.staged.holds("manage_pulls");
+    later(&mut desk);
+    desk.click("merge/yes");
+    assert_eq!(asked(&desk, "merge").len(), 1);
+}
+
+/// What it changes is what its commit adds to the branch it goes into: with another of either it is read anew.
+#[gpui_kit::test]
+fn the_files_of_one_are_of_its_commit_and_the_branch_it_goes_into(cx: &mut TestAppContext) {
+    let mut desk = with(json!({ "branch": "wind", "pulls": [pull(json!({}))] }), cx);
+    let files = |desk: &Desk<'_>, into: &'static str, path: &'static str| {
+        desk.staged.answers("manage_pulls", move |asked| {
+            Ok(match asked["request"]["op"].as_str() {
+                Some("list") => {
+                    json!({ "branch": "wind", "pulls": [pull(json!({ "into": into }))] })
+                }
+                Some("files") => json!([{ "path": path, "kind": "update", "hunks": [],
+                    "added": 1, "removed": 0 }]),
+                _ => Value::Null,
+            })
+        });
+    };
+    files(&desk, "main", "src/wind.ts");
+    desk.click("pull/214");
+    desk.is_seen("wind.ts");
+    files(&desk, "next", "src/tide.ts");
+    desk.cx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(50));
+    settle(desk.cx);
+    desk.is_seen("tide.ts");
+    assert_eq!(asked(&desk, "files").len(), 2);
+}
+
 #[gpui_kit::test]
 fn one_whose_check_failed_is_mended_not_merged(cx: &mut TestAppContext) {
     let checks = json!([{ "name": "Unit tests", "standing": "failed",

@@ -79,8 +79,6 @@ sys-locale = "0.3"
 uuid = { version = "1", features = ["v4"] }
 # Pages open in the browser as 1.x opens them (Tauri's opener).
 open = "5"
-# The chime, as 1.x plays it.
-rodio = { version = "0.22.2", default-features = false, features = ["playback", "wav"] }
 # The window's native handle, for what the system asks one for.
 raw-window-handle = "0.6"
 # Updates, read from the release feed 1.x reads and checked against the same key (src/updates).
@@ -106,6 +104,10 @@ rayon = "1"
 # A reply as the line an alert shows (src/sidebar/alert_text.rs).
 regex = "1"
 
+# The chime, as 1.x plays it (src/alerts.rs): macOS does by itself.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rodio = { version = "0.22.2", default-features = false, features = ["playback", "wav"] }
+
 [target.'cfg(windows)'.dependencies]
 # GPUI's own window on Windows, whose native views show web content beneath the frame.
 gpui_platform_windows = "=0.3.0"
@@ -129,7 +131,7 @@ tray-icon = { version = "0.24", default-features = false }
 # panels over them.
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSScreen", "NSTextField", "NSTrackingArea", "NSUserInterfaceItemIdentification", "NSView", "NSWindow", "block2", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSScreen", "NSSound", "NSTextField", "NSTrackingArea", "NSUserInterfaceItemIdentification", "NSView", "NSWindow", "block2", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage", "objc2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID", "NSUndoManager", "NSValue", "block2", "objc2-core-foundation"] }

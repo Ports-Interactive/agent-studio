@@ -269,12 +269,8 @@ impl Ground {
         let at = |is: bool| if is { round } else { none };
         let edge = |is: bool| if is { wide } else { none };
         let fine = extent.map(|side| side * FINE);
-        // What is painted is cut before it is scaled, so it is laid out within the canvas, by its corner,
-        // and cut there to what of the canvas it may paint in.
-        let own = window.pixel_snap_point(self.clip.origin + point(px(1.), px(1.)));
-        let inside = |at: gpui_kit::Point<Pixels>| own + (at - place) * FINE;
-        let shows = shows.intersect(&self.clip);
-        let cut = Bounds::from_corners(inside(shows.origin), inside(shows.bottom_right()));
+        // At a whole pixel, or what it covers would be moved to one.
+        let own = window.pixel_snap_point(place);
         let draw = |window: &mut Window| {
             window.paint_quad(PaintQuad {
                 corner_radii: Corners {
@@ -293,11 +289,9 @@ impl Ground {
                 ..fill(Bounds::new(own, fine), Hsla::transparent_black())
             });
         };
-        window.with_content_mask(Some(ContentMask { bounds: cut }), |window| {
-            // Two scales, one in the other, move what they scale anywhere.
-            window.with_scale(own * 2. - place, 2., |window| {
-                window.with_scale(own, 0.5 / FINE, draw);
-            });
+        let bounds = shows.intersect(&self.clip);
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            window.with_scale_between(own, place, 1. / FINE, draw);
         });
     }
 
@@ -470,6 +464,39 @@ fn spans(from: f32, to: f32) -> impl Iterator<Item = (f32, f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{testing::stage, workflows::graph::routes::ROUND};
+    use gpui_kit::{IntoElement, Styled, TestAppContext, canvas};
+
+    /// A corner is a quarter of a round box, which is laid out larger than it shows.
+    #[gpui_kit::test]
+    fn a_line_goes_on_around_its_corner(cx: &mut TestAppContext) {
+        let (_, cx) = stage(cx, |_, _| {
+            let paint = |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+                let ground = Ground {
+                    origin: bounds.origin,
+                    clip: bounds,
+                    view: View::default(),
+                };
+                let pen = Pen {
+                    color: gpui_kit::red(),
+                    width: 2.,
+                    dash: Rc::from([]),
+                };
+                ground.line(&[(100., 100.), (300., 100.), (300., 240.)], &pen, window);
+            };
+            canvas(|_, _, _| (), paint).size_full().into_any_element()
+        });
+        let shown = cx.update(|window, _| {
+            let quads = window.rendered_scene().quads.iter();
+            let round = quads.filter(|quad| quad.corner_radii.top_right.as_f32() > 0.);
+            let shown = round.map(|quad| quad.bounds.intersect(&quad.content_mask.bounds));
+            let all = shown.reduce(|all, own| all.union(&own)).unwrap_or_default();
+            let sides = [all.left(), all.top(), all.right(), all.bottom()];
+            sides.map(|at| (at.as_f32() / window.scale_factor()).round())
+        });
+        let round = ROUND as f32;
+        assert_eq!(shown, [300. - round, 99., 301., 100. + round]);
+    }
 
     #[test]
     fn what_lies_between_pixels_covers_them_in_part() {

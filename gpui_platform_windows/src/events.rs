@@ -47,12 +47,15 @@ pub(crate) struct DrawCoordinator {
     /// nest GPUI draws. Nested draws are wasted work whose output is
     /// immediately redrawn, so we defer them instead.
     drawing: Cell<bool>,
+    /// Something moves by itself in a frame that was drawn since this was last looked at.
+    pub(crate) moved: Cell<bool>,
 }
 
 impl DrawCoordinator {
     pub(crate) fn new() -> Self {
         Self {
             drawing: Cell::new(false),
+            moved: Cell::new(false),
         }
     }
 
@@ -327,7 +330,20 @@ impl WindowsWindowInner {
     }
 
     fn handle_paint_msg(&self, handle: HWND) -> Option<isize> {
+        let platform = self.platform.upgrade();
+        if platform.is_some_and(|platform| platform.is_busy())
+            && !self.state.asked.load(Ordering::SeqCst)
+        {
+            // It was asked by the event as well, and drew the frame for that.
+            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+            return Some(0);
+        }
         self.draw_window(handle, false)
+    }
+
+    /// Draws the frame that the display asks for.
+    pub(crate) fn draws_as_asked(&self) {
+        self.draw_frame(self.hwnd, false);
     }
 
     fn handle_close_msg(&self) -> Option<isize> {
@@ -1414,23 +1430,31 @@ impl WindowsWindowInner {
         None
     }
 
+    /// Draws a frame for a message.
     #[inline]
     fn draw_window(&self, handle: HWND, force_render: bool) -> Option<isize> {
+        let drawn = self.draw_frame(handle, force_render);
+        if drawn.is_some() {
+            // Otherwise a message pump keeps dispatching WM_PAINT for the still-invalid region in a busy
+            // loop, also where the draw was deferred until the one in progress unwinds.
+            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+        }
+        drawn
+    }
+
+    fn draw_frame(&self, handle: HWND, force_render: bool) -> Option<isize> {
         let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
             log::debug!("deferring re-entrant draw of window {handle:?}");
             if force_render {
                 self.state.force_render_pending.set(true);
             }
-            // Validate the region so a nested message pump doesn't keep
-            // re-dispatching WM_PAINT for the still-invalid region in a busy
-            // loop until the in-progress draw unwinds. The vsync thread
-            // re-invalidates every window on each vsync (see
+            // The vsync thread asks every window again on each vsync (see
             // `begin_vsync_thread`), so the deferred frame still gets drawn,
             // at most one vsync late.
-            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
             return Some(0);
         };
         let mut request_frame = self.state.callbacks.request_frame.take()?;
+        self.state.asked.store(false, Ordering::SeqCst);
 
         // The display is a frame further, and may have room for what it had none for.
         let presented = self.state.renderer.borrow_mut().present_waiting();
@@ -1469,7 +1493,7 @@ impl WindowsWindowInner {
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);
-        unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+        self.tell_native_view_at_pointer();
 
         Some(0)
     }

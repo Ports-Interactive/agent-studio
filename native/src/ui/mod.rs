@@ -203,8 +203,8 @@ impl Element for Measured {
         let _ = bounds;
         #[cfg(test)]
         let is_noted = {
-            use agent_studio_markup::rules::begins;
-            begins(&self.name, 0, false, &[], bounds, window)
+            use agent_studio_markup::rules::{Noted, begins};
+            begins(&self.name, 0, Noted::Holds, &[], bounds, window)
         };
         self.child.paint(window, cx);
         #[cfg(test)]

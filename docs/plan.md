@@ -91,6 +91,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - One missing file under `sync-chats/` makes the whole baseline count for nothing, and chats deleted elsewhere come back.
 - A server whose disk refuses a write can lose a reply that ended, or send a queued message twice.
 - What is typed in 2.0 in the first moment, before the chats are read, is lost as they come.
+- What was written in 2.0 of a workflow that another device deleted stays until the app closes, and has no way back into a workflow: it could be made
+  a new one (`workflows/page/left.rs`).
 
 ### Accounts and other computers
 
@@ -181,6 +183,12 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - 2.0's Find covers the chat alone, where 1.x's browser also found in Settings, Connections, Costs, workflows, screens, files and sub-agents.
 - Where 2.0 breaks one of the owner's rules of a good interface and nobody has mended it yet stands in `native/src/rules/known.rs`, each with how bad
   it is. What its tests cannot come to stands in `native/src/rules/lost.rs`.
+- In those tests a run for some places alone goes two openings deep, a window that breaks as it is put away counts as one that cannot be used again
+  (`Window::again` in `rules/tour.rs`), and what goes as the app answers counts as the answer to the press even where that was no hint of the pointer's
+  (`presses` there).
+- Alerts for the phones in 2.0: a reading begun while a change is on its way to a slow relay can come after that and show what was before
+  (`settings/notifications.rs`).
+- Save in 2.0 holds the button of another picture too, where both are the first of what a tool answered: they have one id (`viewers/result.rs`).
 - In a window under 640 pixels the pages of Settings past Look and behavior are out of the mouse's reach.
 - A window whose own thread stands still for good gets a report and no way out: the tray's menu, Ctrl+R and Quit are all answered by that very thread.
   The watch has a thread of its own and could offer to end the app in good order. On a Mac a window that stopped drawing is never built again.

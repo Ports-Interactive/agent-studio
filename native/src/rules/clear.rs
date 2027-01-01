@@ -212,8 +212,7 @@ fn depth(on: gpui_kit::Size<Pixels>) -> f64 {
 }
 
 /// What lies on text, as one sees it: other letters, an icon, or something filled. And a control that lies on another,
-/// but for one that is a part of that: it stands in it, or by its edge in the same box and is much smaller, as the button
-/// at the end of a row.
+/// but for one that is a part of that: it stands in it, or in the row that one fills, as the button at its end.
 pub fn covers(look: &Look) -> Vec<Covers<'_>> {
     let mut found = Vec::new();
     let found = &mut found;
@@ -371,20 +370,23 @@ pub fn covers(look: &Look) -> Vec<Covers<'_>> {
     std::mem::take(found)
 }
 
-/// Whether one of two controls is a part of the other: it stands in that, or the sheet puts it at an edge of the box both
-/// are in, whole on the other and at most half as large.
+/// Whether one of two controls is a part of the other, by how they are drawn: it stands in that, or both stand in a box of
+/// their own, which the one fills and the sheet puts the other into. Where they lie says nothing of it.
 fn is_part(look: &Look, one: &Part, other: &Part) -> bool {
     let stands_in = |own: &Part, around: &Part| look.stands(own).any(|own| own.path == around.path);
     if stands_in(one, other) || stands_in(other, one) {
         return true;
     }
-    let (Some(under), Some(over)) = (one.bounds, other.bounds) else {
+    let Some(row) = look.stands(other).find(|own| stands_in(one, own)) else {
         return false;
     };
-    let area = |own: &Bounds<Pixels>| own.size.width.as_f32() * own.size.height.as_f32();
+    let fills = |own: &Part| match (own.bounds, row.bounds) {
+        (Some(own), Some(row)) => holds(&own, &row) && holds(&row, &own),
+        _ => false,
+    };
     // What puts it there may be what it stands in within that box.
-    let mut around = look.stands(other).take_while(|own| !stands_in(one, own));
-    around.any(floats) && holds(&under, &over) && area(&over) <= area(&under) / 2.
+    let mut around = look.stands(other).take_while(|own| own.path != row.path);
+    fills(one) && around.any(floats)
 }
 
 #[cfg(test)]
@@ -424,7 +426,7 @@ mod tests {
                 assert_eq!(found(within, cx).len(), count, "in {over} by {by}");
             }
         }
-        // What is opened over the page lies on it, and a small one at the edge of a row is a part of that.
+        // What is opened over the page lies on it.
         let over = || {
             vec![
                 button("one", 40.),
@@ -434,11 +436,24 @@ mod tests {
             ]
         };
         assert_eq!(found(over, cx), [""; 0]);
-        let row = || {
-            let end = button("end", 62.)
-                .style("position:absolute;left:70px;top:42px;width:20px;height:20px");
-            vec![button("row", 40.), end]
+        // A small one is a part of the one it lies on where both are in a row, or it is in that, and only there.
+        let end = || {
+            button("end", 62.).style("position:absolute;left:70px;top:42px;width:20px;height:20px")
         };
-        assert_eq!(found(row, cx), [""; 0]);
+        let row = move || vec![button("row", 40.), end()];
+        assert_eq!(found(row, cx).len(), 1);
+        let place = "position:absolute;left:40px;top:40px;width:60px;height:24px";
+        let filled = "width:60px;height:24px";
+        let corner = || {
+            button("end", 62.).style("position:absolute;left:38px;top:2px;width:20px;height:20px")
+        };
+        let open = move || el("button").key("row").says("row").press(|_, _, _| {});
+        let within = move || {
+            let own = el("div.row").style(place);
+            vec![own.child(open().style(filled)).child(corner())]
+        };
+        assert_eq!(found(within, cx), [""; 0]);
+        let held = move || vec![open().style(place).child(corner())];
+        assert_eq!(found(held, cx), [""; 0]);
     }
 }

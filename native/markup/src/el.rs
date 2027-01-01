@@ -150,6 +150,8 @@ pub struct El {
     pub(crate) may: Vec<crate::rules::May>,
     #[cfg(feature = "rules")]
     pub(crate) part: Option<u32>,
+    #[cfg(feature = "rules")]
+    presses: bool,
 }
 
 /// The sign `tag.class.class` writes.
@@ -250,6 +252,8 @@ impl El {
             may: Vec::new(),
             #[cfg(feature = "rules")]
             part: None,
+            #[cfg(feature = "rules")]
+            presses: false,
         }
     }
 
@@ -681,6 +685,10 @@ impl El {
             // What is told of it is told by what it stands in.
             (self.interactivity, self.focus, self.press) = (None, None, None);
         } else {
+            #[cfg(feature = "rules")]
+            {
+                self.presses = self.press.is_some();
+            }
             self.answer(own.as_ref(), focus, usable, window, cx);
             self.touch = own;
             #[cfg(feature = "rules")]
@@ -694,6 +702,7 @@ impl El {
     /// Notes in the frame that it begins, where it is one to be known there.
     #[cfg(feature = "rules")]
     fn notes(&self, path: u64, bounds: Bounds<Pixels>, window: &mut Window) -> bool {
+        use crate::rules::Noted;
         let draws = self.drawing.is_some();
         let key = match (&self.key, draws) {
             (Some(key), _) => key.to_string(),
@@ -702,10 +711,15 @@ impl El {
                 "{:p}",
                 self.drawing.as_ref().map_or(std::ptr::null(), Rc::as_ptr)
             ),
-            (None, false) if self.may.is_empty() => return false,
+            (None, false) if self.may.is_empty() && !self.presses => return false,
             (None, false) => String::new(),
         };
-        crate::rules::begins(&key, path, draws, &self.may, bounds, window)
+        let kind = match (draws, self.presses) {
+            (true, _) => Noted::Draws,
+            (false, true) => Noted::Presses,
+            (false, false) => Noted::Holds,
+        };
+        crate::rules::begins(&key, path, kind, &self.may, bounds, window)
     }
 
     #[cfg(feature = "rules")]

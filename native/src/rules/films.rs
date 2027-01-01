@@ -69,6 +69,8 @@ pub struct Moved {
     pub may: Vec<(Rule, String)>,
     /// What it is in, from the inside out, by the keys.
     pub within: Vec<String>,
+    /// It is in something that does what it says as it is pressed.
+    pub is_pressed: bool,
     pub breaks: Breaks,
 }
 
@@ -168,8 +170,14 @@ pub fn changes(was: &Drawn, is: &Drawn) -> Vec<Moved> {
     found
 }
 
+/// Whether a text, as it is told of, is a value: it counts or measures something, or says that it is on its way.
+fn is_value(alike: &str) -> bool {
+    alike == A_TIME || alike.contains('#') || alike.trim_end_matches('"').ends_with('…')
+}
+
 /// `all` that changed as a place opened, but for a text that comes on the line of another in the same part: its last known
-/// value, or that it is on its way, stood there until then.
+/// value, or that it is on its way, stood there until then. What a button says is what a press of it does: that is another
+/// button by then, unless it is a value as well.
 pub fn refreshed(all: Vec<Moved>) -> Vec<Moved> {
     let is_text = |own: &Moved| own.breaks.alike.starts_with('"') || own.breaks.alike == A_TIME;
     let takes_its_place = |one: &Moved, other: &Moved| {
@@ -183,7 +191,10 @@ pub fn refreshed(all: Vec<Moved>) -> Vec<Moved> {
         let at_its_edge = is_near(was.left(), is.left())
             || is_near(was.right(), is.right())
             || is_near(was.center().x, is.center().x);
-        one.within == other.within && comes_as_it_goes && on_its_line && at_its_edge
+        let says_the_same = !one.is_pressed && !other.is_pressed
+            || is_value(&one.breaks.alike) && is_value(&other.breaks.alike);
+        let in_its_place = comes_as_it_goes && on_its_line && at_its_edge;
+        one.within == other.within && says_the_same && in_its_place
     };
     let is_only_new = |own: &Moved| own.was.is_some() != own.is.is_some() && is_text(own);
     let is_refreshed = |own: &Moved| {
@@ -304,11 +315,14 @@ fn between(
             (Some(at), None) => was.within(at),
             (None, None) => Vec::new(),
         };
+        let is_pressed =
+            one.is_some_and(|at| was.is_pressed(at)) || other.is_some_and(|at| is.is_pressed(at));
         found.push(Moved {
             was: from,
             is: to,
             may,
             within,
+            is_pressed,
             breaks: Breaks {
                 alike: plain(name),
                 what: format!("{short} {says}"),
@@ -337,6 +351,7 @@ mod tests {
             path,
             at: bounds(point(px(x), px(y)), size(px(40.), px(20.))),
             around,
+            presses: false,
             may: Vec::new(),
         }
     }
@@ -443,5 +458,38 @@ mod tests {
             .map(|own| (&*own.breaks.alike, !own.may.is_empty()))
             .collect();
         assert_eq!(excused, [("\"in it\"", true), ("\"over it\"", false)]);
+    }
+
+    /// One without a key that lies over another is not what that is in.
+    #[test]
+    fn an_exception_is_not_of_what_lies_beneath() {
+        let pair = |x: f32| {
+            let mut over = thing(What::Part(String::new()), 1, [x, 0.], None);
+            over.at.size.width = px(90.);
+            over.may = vec![(Rule::Stays, "a.rs:1".into())];
+            frame(vec![
+                over,
+                thing(What::Part("save".into()), 2, [x, 0.], None),
+            ])
+        };
+        let moved = changes(&pair(0.), &pair(70.));
+        assert!(matches!(&moved[..], [own] if own.may.is_empty()));
+    }
+
+    /// A value that was known before is another by now, and a button that does something else is another one.
+    #[test]
+    fn only_a_value_is_refreshed_in_a_button() {
+        let found = |was: &str, is: &str, presses: bool| {
+            let says = |word: &str| {
+                let [mut button, word] = opens(word, 1, [100., 80.], 0);
+                button.presses = presses;
+                frame(vec![button, word])
+            };
+            refreshed(changes(&says(was), &says(is))).len()
+        };
+        assert_eq!(found("Cancel", "Delete", true), 2);
+        assert_eq!(found("12% left", "9% left", true), 0);
+        assert_eq!(found("Reads…", "9% left", true), 0);
+        assert_eq!(found("main", "develop", false), 0);
     }
 }

@@ -96,14 +96,14 @@ const OF_ANOTHER_SYSTEM: &[&str] = match cfg!(windows) {
     false => &["frame/window_keys.rs"],
 };
 
-/// The exceptions the source writes, by where, but for those to the pace, which is measured by hand.
+/// The exceptions the source writes, by where.
 pub fn exceptions() -> BTreeSet<(Rule, String)> {
     let mut files = Vec::new();
     gathers(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
-    let rules = Rule::ALL.iter().filter(|rule| **rule != Rule::Pace);
+    let rules = Rule::ALL.iter();
     // However it is laid out: what stands between its name and its reason is where it is written.
     let mays: Vec<(Rule, Regex)> = rules
         .map(|rule| {

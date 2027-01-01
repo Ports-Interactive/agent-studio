@@ -6,6 +6,12 @@ use crate::{format, identity::VERSION};
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 
+/// What a device keeps of what its chats' folders and pull requests were read as.
+const KEPT: [&str; 2] = [crate::panel::pulls::KEPT, crate::worktrees::kept::KEPT];
+
+/// A chat at rest on a branch of its own, with a pull request.
+pub const PULLED: &str = "00000000-0000-4000-8000-000000000044";
+
 /// What the app holds, and the time it is there.
 #[derive(Clone)]
 pub struct World {
@@ -85,10 +91,19 @@ impl World {
             stand.rests();
         }
         self.with(|held| {
-            for key in [crate::panel::pulls::KEPT, crate::worktrees::kept::KEPT] {
+            for key in KEPT {
                 if let Some(kept) = stand.device(key) {
                     held["device"][key] = kept.into();
                 }
+            }
+        })
+    }
+
+    /// The same on a device that never read those, as after an update from before it kept them, or for a new chat.
+    pub fn unread(&self) -> Self {
+        self.with(|held| {
+            if let Some(kept) = held["device"].as_object_mut() {
+                kept.retain(|key, _| !KEPT.contains(&key.as_str()));
             }
         })
     }
@@ -331,7 +346,7 @@ pub fn places() -> Vec<Place> {
 /// Where the tour begins as well, since neither a picture nor anything in the sample world leads to what is there.
 fn others(sample: &World) -> Vec<Place> {
     // A chat at rest whose pull request can be merged, and one with a worktree, in whose folder another works.
-    const FORECAST: &str = "00000000-0000-4000-8000-000000000044";
+    const FORECAST: &str = PULLED;
     const LOGBOOK: &str = "00000000-0000-4000-8000-000000000005";
     const FLOW: &str = "workflow:00000000-0000-4000-8000-000000001952";
     let more = sample.with(|held| {

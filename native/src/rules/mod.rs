@@ -8,7 +8,8 @@
 //!
 //! All of it takes some 12 to 17 minutes beside other chats that build, on 16 threads, which `RULES_THREADS` changes, so it
 //! runs before a beta and not before a push. There set `RULES_AT` to the names of the places your change touches, or to the
-//! beginnings of some: `RULES_AT=settings,now` goes to those alone and to what opens from them, within one to three minutes.
+//! beginnings of some: `RULES_AT=settings,now` goes to those alone and two openings deep from them, within one to three
+//! minutes. What takes a third opening is pressed by the whole tour alone.
 //! The sidebar is pressed with `RULES_AT="new chat"`. `RULES_TOLD=1` tells what each fault is known by, and those that are
 //! known, too.
 //!
@@ -20,9 +21,10 @@
 //! el("div.start").key("welcome").may_move("It rises into its place, as in 1.x")
 //! ```
 //!
-//! It holds for the element and all that is in it, wherever that lies, and for its own rule alone. Two are narrower:
-//! `may_stand_out` is about where the element itself stands among those beside it, and `may_cover` counts for all its own
-//! element lies on, and for what is in that only within the box around. Each has to be needed: one without which the rule would
+//! It holds for the element and all that is drawn in it, and for its own rule alone: never for what only lies there. Two are
+//! narrower: `may_stand_out` is about where the element itself stands among those beside it, and `may_cover` counts for
+//! what its own element lies on, and for what is in that on what else is in the box around: never for two that are both in
+//! it. Each has to be needed: one without which the rule would
 //! hold as well fails, and so does one on something nobody comes to. `node scripts/native-exceptions.mjs` lists them
 //! all, and with `--since origin/2.0` those a branch brings. What a test leaves out for its own sake, as a clock that
 //! runs, is none: it stands in the test with why. Nor is a fault one that nobody has mended yet: `known.rs` has those
@@ -30,7 +32,7 @@
 //! there.
 //!
 //! **A test never passes on something it did not look at.** What could not be gone to or pressed stands in `lost.rs` with
-//! why, and one more fails.
+//! why: one more fails, and so does one that is come to by now.
 //!
 //! **What holds which rule:**
 //!
@@ -42,7 +44,7 @@
 //! | Nothing covers or spills | `may_cover` | `clear.rs`, with names of one letter and of many words |
 //! | Fits every size and number | `may_need_room` | `clear.rs` in the smallest and the largest window |
 //! | Icons that explain themselves | `may_be_nameless` | `named.rs`; the way of the keyboard, `../shell_tests/keyboard.rs` |
-//! | Full speed | `may_be_slow` | `scripts/native-speed.mjs` and `native-web-smoke.mjs pace`, measured by hand |
+//! | Full speed | none: no test measures it | `scripts/native-speed.mjs` and `native-web-smoke.mjs pace`, by hand |
 //! | Easy to read | `may_be_faint` | `readable.rs`, in every theme |
 //! | Always a way out | `may_stay_open` | `films.rs` |
 //! | Lined up | `may_stand_out` | `lined.rs` |
@@ -198,8 +200,8 @@ impl Tally {
         }
     }
 
-    /// The same of what lies on something else. An exception counts for all its own element lies on, and for what is in that
-    /// element only in the box it is in.
+    /// The same of what lies on something else. An exception counts for what its own element lies on, and for what is in that
+    /// element on what else is in the box around: two that are both in it lie on one another as any others do.
     pub fn holds_apart<'a>(
         &mut self,
         place: &str,
@@ -208,21 +210,18 @@ impl Tally {
     ) {
         self.counts(Rule::Clear, look);
         for own in covers {
-            let own_may = own.over.may.iter().find(|may| may.rule == Rule::Clear);
-            let both = [Some(own.over), own.under];
-            let all = both
-                .into_iter()
-                .flatten()
-                .flat_map(|part| look.stands(part));
-            let mut may = all.filter_map(|part| {
+            let is_in = |part: &Part, path: u64| look.stands(part).any(|own| own.path == path);
+            let may = look.stands(own.over).find_map(|part| {
                 let may = part.may.iter().find(|own| own.rule == Rule::Clear)?;
-                let around = part.around?;
-                let holds = |own: Option<&Part>| {
-                    own.is_none_or(|own| look.stands(own).any(|own| own.path == around))
+                let covers = match own.under {
+                    Some(under) => {
+                        let beside = part.around.is_none_or(|around| is_in(under, around));
+                        !is_in(under, part.path) && (part.path == own.over.path || beside)
+                    }
+                    None => part.path == own.over.path,
                 };
-                (holds(Some(own.over)) && holds(own.under)).then(|| may.at())
+                covers.then(|| may.at())
             });
-            let may = own_may.map(|may| may.at()).or_else(|| may.next());
             self.finds(Rule::Clear, place, own.breaks, may, look.within(own.over));
         }
     }
@@ -336,14 +335,15 @@ impl Tally {
         if let Some(told) = self.told(rule) {
             panic!("{told}");
         }
+        // Who asks for some places alone may come to none where it holds, where an exception is needed or where a fault is
+        // known.
+        if std::env::var_os("RULES_AT").is_some() {
+            return;
+        }
         assert!(
             self.held.get(&rule).is_some_and(|times| *times > 0),
             "nothing was held to it"
         );
-        // Who asks for some places alone may not come to where one is needed, or to what is known.
-        if std::env::var_os("RULES_AT").is_some() {
-            return;
-        }
         let mended = KNOWN.iter().enumerate();
         let mended = mended.filter(|(at, own)| own.rule == rule && !self.known.contains_key(at));
         let mended: Vec<String> = mended
@@ -390,7 +390,8 @@ fn of(rule: Rule) -> Tally {
 /// What could not be gone to or pressed was looked at by no rule.
 #[test]
 fn everything_the_tour_finds_is_gone_to_and_pressed() {
-    let told = lost::told(&tour::whole().lost);
+    let is_whole = std::env::var_os("RULES_AT").is_none();
+    let told = lost::told(&tour::whole().lost, is_whole);
     assert!(told.is_empty(), "{told}");
 }
 
@@ -420,8 +421,7 @@ fn every_exception_is_needed() {
         return;
     }
     let mut needed: BTreeSet<(Rule, String)> = BTreeSet::new();
-    let measured = |rule: &Rule| *rule == Rule::Pace;
-    for rule in Rule::ALL.iter().filter(|rule| !measured(rule)) {
+    for rule in Rule::ALL {
         needed.extend(of(*rule).needed);
     }
     let written = reached::exceptions();

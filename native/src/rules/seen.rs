@@ -32,6 +32,8 @@ pub struct Thing {
     pub at: Bounds<Pixels>,
     /// The one it stands in, by its place among them all.
     pub around: Option<usize>,
+    /// It does something as it is pressed.
+    pub presses: bool,
     /// The rules it is an exception to, and where that is written.
     pub may: Vec<(Rule, String)>,
 }
@@ -122,25 +124,26 @@ fn things(window: &Window) -> Vec<Thing> {
     let mut within: Vec<usize> = Vec::new();
     for (text, at) in window.drawn_texts() {
         let around = within.last().copied();
-        let mut add = |what: What, path: u64, may: Vec<(Rule, String)>| {
+        let mut add = |what: What, path: u64, presses: bool, may: Vec<(Rule, String)>| {
             all.push(Thing {
                 what,
                 path,
                 at,
                 around,
+                presses,
                 may,
             });
             all.len() - 1
         };
         match Mark::read(&text) {
-            None => drop(add(What::Text(text), 0, Vec::new())),
+            None => drop(add(What::Text(text), 0, false, Vec::new())),
             Some(Mark::Ends) => drop(within.pop()),
             Some(Mark::Begins(own)) => {
                 let what = match own.draws {
                     true => What::Drawing(own.key.unwrap_or_default()),
                     false => What::Part(own.key.unwrap_or_default()),
                 };
-                within.push(add(what, own.path, own.may));
+                within.push(add(what, own.path, own.presses, own.may));
             }
         }
     }
@@ -354,18 +357,15 @@ impl Drawn {
         })
     }
 
-    /// The exceptions the thing `at` has, by itself and by what it is in. One written on something that stands among
-    /// words counts for the words that lie in it there.
+    /// The exceptions the thing `at` has, by itself and by what it is drawn in, and by nothing that only lies there.
     pub fn may(&self, at: usize) -> Vec<(Rule, String)> {
-        let own = &self.things[at];
-        let beside = self.things.iter().filter(|other| {
-            other.what == What::Part(String::new())
-                && !other.may.is_empty()
-                && other.around == own.around
-                && holds(&other.at, &own.at)
-        });
-        let around = self.stands(at).chain(beside);
+        let around = self.stands(at);
         around.flat_map(|own| own.may.iter().cloned()).collect()
+    }
+
+    /// Whether the thing `at` is in something that does what it says as it is pressed.
+    pub fn is_pressed(&self, at: usize) -> bool {
+        self.stands(at).any(|own| own.presses)
     }
 
     /// All that is in the thing `at`: what it is, and how far from the corner of that it lies.

@@ -63,12 +63,15 @@ impl Known {
             crate::rules::lies(self.part, bounds, computed, window);
             crate::rules::flows(self.part);
             crate::rules::paints(self.part);
-            // What is on its line stands beside it there, and is known to be in it by where it lies.
-            let (path, may) = &self.may;
-            if !may.is_empty() && crate::rules::begins("", *path, false, may, bounds, window) {
-                crate::rules::ends(bounds, window);
-            }
         }
+    }
+
+    /// Notes that what is drawn in `bounds` until `crate::rules::ends` is in it, where it has an exception.
+    #[cfg(feature = "rules")]
+    fn holds(&self, bounds: Bounds<Pixels>, window: &mut Window) -> bool {
+        let (path, may) = &self.may;
+        let kind = crate::rules::Noted::Holds;
+        !may.is_empty() && crate::rules::begins("", *path, kind, may, bounds, window)
     }
 }
 
@@ -691,6 +694,14 @@ impl Element for Inline {
             let mut end = from;
             for (at, within, left) in laid.on(&line.holds) {
                 let shape = &laid.shapes[at];
+                #[cfg(feature = "rules")]
+                let held = {
+                    let corner = point(from + left, top);
+                    let bounds = Bounds::new(corner, size(shape.width, height));
+                    let around = laid.around.iter().filter(|own| own.shapes.contains(&at));
+                    let held = around.filter(|own| own.known.holds(bounds, window)).count();
+                    (held, bounds)
+                };
                 match &shape.what {
                     What::Letters {
                         line,
@@ -732,6 +743,10 @@ impl Element for Inline {
                         end = from + left + shape.width;
                     }
                     What::Room => {}
+                }
+                #[cfg(feature = "rules")]
+                for _ in 0..held.0 {
+                    crate::rules::ends(held.1, window);
                 }
             }
             if line.cut {

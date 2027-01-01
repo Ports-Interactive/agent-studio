@@ -15,7 +15,7 @@ use crate::look::themes::PRESETS;
 use agent_studio_markup::rules::{Part, Rule};
 use gpui_kit::{MouseButton, Pixels, Point, accesskit::Role, point, px};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::{
@@ -1008,8 +1008,8 @@ fn said(panic: &(dyn std::any::Any + Send)) -> String {
     text.unwrap_or_else(|| "it panicked".into())
 }
 
-/// Whether what the control `path` leads to or chooses is there already, as it, what it is in, or the mark on it where it is
-/// pressed says itself: a press of it changes nothing.
+/// Whether what the control `path` leads to or chooses is there already, as it or the mark on it where it is pressed says
+/// itself: a press of it changes nothing. That the row it is in is the chosen one says nothing of what else can be done there.
 fn is_there(look: &Look, path: u64, at: Point<Pixels>) -> bool {
     let Some(part) = look.at.get(&path).map(|at| &look.parts[*at]) else {
         return false;
@@ -1021,8 +1021,9 @@ fn is_there(look: &Look, path: u64, at: Point<Pixels>) -> bool {
                 .bounds
                 .is_some_and(|own| own.left() <= at.x && at.x <= own.right())
     });
-    look.stands(part)
-        .any(|own| own.chosen || is_current(own) || bare(own).split('.').any(|class| class == "on"))
+    part.chosen
+        || is_current(part)
+        || bare(part).split('.').any(|class| class == "on")
         || marks.any(|own| look.stands(own).any(|own| own.path == path))
 }
 
@@ -1277,6 +1278,8 @@ struct Came {
     kinds: BTreeMap<String, State>,
     opened: BTreeSet<String>,
     lost: BTreeMap<String, String>,
+    /// What was not there as somebody came to press it, with what that is called and why.
+    missed: Vec<(Control, String, String)>,
     /// The states it led to, with what can be pressed there.
     led: Vec<(State, Vec<Control>)>,
 }
@@ -1312,10 +1315,20 @@ fn at_state(
     came: &mut Came,
 ) -> Option<Window> {
     let began = Instant::now();
+    // A state that is not there any more has none of its controls either.
+    let misses = |came: &mut Came, left: &[Control], why: &str| {
+        let own = left
+            .iter()
+            .map(|own| (own.clone(), called(places, state), why.to_owned()));
+        came.missed.extend(own);
+        if left.is_empty() {
+            came.lost.insert(called(places, state), why.to_owned());
+        }
+    };
     let mut walker = match walks(places, state, USUAL, window) {
         Ok(walker) => walker,
         Err(why) => {
-            came.lost.insert(called(places, state), why);
+            misses(came, controls, &why);
             return None;
         }
     };
@@ -1329,7 +1342,7 @@ fn at_state(
             walker = match walks(places, state, USUAL, None) {
                 Ok(next) => next,
                 Err(why) => {
-                    came.lost.insert(called(places, state), why);
+                    misses(came, &controls[at..], &why);
                     return None;
                 }
             };
@@ -1375,7 +1388,7 @@ fn at_state(
                     control.name,
                     control.stands
                 );
-                walker.came.lost.insert(called, why);
+                came.missed.push((control.clone(), called, why));
             }
         }
         if !is_whole || !walker.goes_back(control) {
@@ -1388,7 +1401,7 @@ fn at_state(
             match walks(places, state, USUAL, is_whole.then_some(window)) {
                 Ok(next) => walker = next,
                 Err(why) => {
-                    came.lost.insert(called(places, state), why);
+                    misses(came, &controls[at + 1..], &why);
                     return None;
                 }
             }
@@ -1434,6 +1447,13 @@ fn goes(places: &[Place]) -> Tour {
     let began = Instant::now();
     let mut tour = Tour::default();
     let mut known: HashSet<Control> = HashSet::new();
+    // Where else each was found. What was pressed before may have left something that shows one only then: it is looked for
+    // at the others before it is lost.
+    let mut elsewhere: HashMap<Control, Vec<(State, Control)>> = HashMap::new();
+    let alike = |own: &Control| Control {
+        nth: 0,
+        ..own.clone()
+    };
     let all = (0..places.len()).map(|place| {
         (
             State {
@@ -1468,23 +1488,24 @@ fn goes(places: &[Place]) -> Tour {
         )
     });
     for (job, came) in all.iter().zip(first) {
-        led.extend(tour.takes(came, &called(places, &job[0].0)));
+        led.extend(tour.takes(came, &called(places, &job[0].0)).0);
     }
     led.sort_by_key(|(state, _)| state.place);
-    while !led.is_empty() {
+    let mut again: Vec<(State, Vec<Control>)> = Vec::new();
+    while !led.is_empty() || !again.is_empty() {
         // In their order, so that a control is pressed at the same place each time.
-        let mut next: Vec<(State, Vec<Control>)> = Vec::new();
+        let mut next: Vec<(State, Vec<Control>)> = std::mem::take(&mut again);
         for (state, controls) in std::mem::take(&mut led) {
-            let new: Vec<Control> = controls
+            let (new, others): (Vec<Control>, Vec<Control>) = controls
                 .into_iter()
                 .filter(|own| is_asked(&state, own))
-                .filter(|own| {
-                    known.insert(Control {
-                        nth: 0,
-                        ..own.clone()
-                    })
-                })
-                .collect();
+                .partition(|own| known.insert(alike(own)));
+            for own in others {
+                let places = elsewhere.entry(alike(&own)).or_default();
+                if places.len() < ELSEWHERE {
+                    places.push((state.clone(), own));
+                }
+            }
             if !new.is_empty() || state.route.is_empty() {
                 tour.states.push(state.clone());
             }
@@ -1502,16 +1523,36 @@ fn goes(places: &[Place]) -> Tour {
             )
         });
         tour.presses += count;
+        let mut missed = Vec::new();
         for (job, came) in jobs.iter().zip(each(&jobs, |job| work(places, job))) {
-            led.extend(tour.takes(came, &called(places, &job[0].0)));
+            let (next, own) = tour.takes(came, &called(places, &job[0].0));
+            led.extend(next);
+            missed.extend(own);
+        }
+        for (control, called, why) in missed {
+            let others = elsewhere.get_mut(&alike(&control));
+            match others
+                .filter(|own| !own.is_empty())
+                .map(|own| own.remove(0))
+            {
+                Some((state, own)) => again.push((state, vec![own])),
+                None => drop(tour.lost.insert(called, why)),
+            }
         }
     }
     tour
 }
 
+/// At how many other states a control is looked for that is not there as somebody comes to press it.
+const ELSEWHERE: usize = 5;
+
+/// States with what can be pressed there, and what was not there with what it is called and why.
+type Led = Vec<(State, Vec<Control>)>;
+type Missed = Vec<(Control, String, String)>;
+
 impl Tour {
-    /// Adds what a job came to, and answers where that led.
-    fn takes(&mut self, came: Result<Came, String>, place: &str) -> Vec<(State, Vec<Control>)> {
+    /// Adds what a job came to, and answers where that led, and what was not there.
+    fn takes(&mut self, came: Result<Came, String>, place: &str) -> (Led, Missed) {
         match came {
             Ok(came) => {
                 self.tally.joins(came.tally);
@@ -1520,11 +1561,11 @@ impl Tour {
                 }
                 self.opened.extend(came.opened);
                 self.lost.extend(came.lost);
-                came.led
+                (came.led, came.missed)
             }
             Err(why) => {
                 self.lost.insert(place.to_owned(), why);
-                Vec::new()
+                (Vec::new(), Vec::new())
             }
         }
     }
@@ -1568,20 +1609,28 @@ fn looks_at<'a>(
 /// The limits of accounts that were never read.
 const UNREAD: &str = "usage/limits, never read";
 
+/// A chat on a device that never read its branch or its pull requests.
+const FIRST: &str = "a chat, for the first time";
+
 /// Every place the app names, gone to from the page Now while the app answers what it is asked: what shows of it first is
 /// what it comes to.
 fn opens() -> Tally {
     let mut places = beginnings_of(worlds::named(&World::sample()));
     // The pictures go there by way of a new chat.
     places.retain(|place| place.name != "workflow:new");
-    places.extend(beginnings_of(vec![Place {
-        name: UNREAD.to_owned(),
-        world: World::sample().with(|held| held["accounts"]["usage"] = serde_json::json!({})),
-        at: Some("usage/limits".to_owned()),
+    let at = |name: &str, world: World, at: &str| Place {
+        name: name.to_owned(),
+        world,
+        at: Some(at.to_owned()),
         steps: Vec::new(),
         look: None,
         slim: false,
-    }]));
+    };
+    let unread = World::sample().with(|held| held["accounts"]["usage"] = serde_json::json!({}));
+    places.extend(beginnings_of(vec![
+        at(UNREAD, unread, "usage/limits"),
+        at(FIRST, World::sample().unread(), worlds::PULLED),
+    ]));
     let came = each(&places, |place| {
         let mut stand = Stand::new(&place.world, Some("now"), None, USUAL);
         // An account nobody has read yet is asked as its page shows, and answers later.

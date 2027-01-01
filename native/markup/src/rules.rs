@@ -65,8 +65,6 @@ rules! {
     Fits may_need_room "Fits every size and number",
     /// A control without a word has a name.
     Named may_be_nameless "Icons that explain themselves",
-    /// It keeps the pace of the display.
-    Pace may_be_slow "Full speed",
     /// Its text reaches 4.5 to 1 on what lies behind it.
     Reads may_be_faint "Easy to read",
     /// Escape closes the topmost that is open, and that alone.
@@ -236,6 +234,8 @@ mod kept {
         /// What it is known by: its key, or where a drawing is kept, which every one of its kind has.
         pub key: Option<String>,
         pub draws: bool,
+        /// It does something as it is pressed.
+        pub presses: bool,
         /// The rules it is an exception to, and where that is written.
         pub may: Vec<(Rule, String)>,
     }
@@ -255,7 +255,7 @@ mod kept {
             }
             let mut fields = text.strip_prefix(BEGINS)?.split(FIELD);
             let path = fields.next()?.parse().ok()?;
-            let draws = fields.next()? == "draws";
+            let kind = fields.next()?;
             let key = Some(fields.next()?).filter(|key| !key.is_empty());
             let may = fields.filter_map(|own| {
                 let (rule, at) = own.split_once(' ')?;
@@ -264,7 +264,8 @@ mod kept {
             });
             Some(Self::Begins(Marked {
                 path,
-                draws,
+                draws: kind == "draws",
+                presses: kind == "presses",
                 key: key.map(str::to_owned),
                 may: may.collect(),
             }))
@@ -278,11 +279,22 @@ mod kept {
         }
     }
 
+    /// What an element is that a frame notes.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Noted {
+        /// It only holds others.
+        Holds,
+        /// It is a drawing.
+        Draws,
+        /// It does something as it is pressed.
+        Presses,
+    }
+
     /// Notes that something known by `key` begins, where that is asked. What is painted until `ends` is in it.
     pub fn begins(
         key: &str,
         path: u64,
-        draws: bool,
+        kind: Noted,
         may: &[May],
         bounds: Bounds<Pixels>,
         window: &mut Window,
@@ -290,8 +302,12 @@ mod kept {
         if !NAMES.get() || PICTURES.get() {
             return false;
         }
-        let draws = if draws { "draws" } else { "" };
-        let mut mark = format!("{BEGINS}{path}{FIELD}{draws}{FIELD}{key}");
+        let kind = match kind {
+            Noted::Holds => "",
+            Noted::Draws => "draws",
+            Noted::Presses => "presses",
+        };
+        let mut mark = format!("{BEGINS}{path}{FIELD}{kind}{FIELD}{key}");
         for own in may {
             mark += &format!("{FIELD}{:?} {}", own.rule, own.at());
         }

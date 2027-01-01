@@ -73,9 +73,8 @@ const UNREACHED: &[(&str, &str)] = &[
     ),
 ];
 
-/// What of `lost` is not known to be. Which of those are lost in a run goes by where the tour meets each first, so one that is
-/// not is no fault.
-pub fn told(lost: &BTreeMap<String, String>) -> String {
+/// What of `lost` is not known to be, and after a tour of all, `is_whole`, what is known to be and is come to by now.
+pub fn told(lost: &BTreeMap<String, String>, is_whole: bool) -> String {
     let is_known = |place: &str| {
         UNREACHED
             .iter()
@@ -93,6 +92,16 @@ pub fn told(lost: &BTreeMap<String, String>) -> String {
         for (place, why) in unknown {
             let _ = writeln!(told, "  {}: {why}", plain_of(place));
         }
+    }
+    let is_lost = |own: &str| lost.keys().any(|place| plain_of(place).contains(own));
+    let found = UNREACHED
+        .iter()
+        .filter(|(own, _)| is_whole && !is_lost(own));
+    for (own, _) in found {
+        let _ = writeln!(
+            told,
+            "The tour comes to {own:?} by now. Take it out of rules/lost.rs."
+        );
     }
     told
 }

@@ -185,6 +185,22 @@ const MESSAGES: &str = "messages";
 /// The way back to the end of the chat, which tells how much came, and has room for that as it does.
 const TO_THE_END: &str = "jump-to-latest";
 
+/// How much room those of the rows that `came` take in the list of chats, each with what is between it and the next one.
+fn room_of(frame: &Drawn, came: &HashSet<String>) -> Pixels {
+    let all = frame
+        .named()
+        .filter(|(key, _)| key.starts_with("chat:") && !key.contains('/'));
+    let mut all: Vec<(&str, Pixels, Pixels)> = all
+        .map(|(key, own)| (key, own.at.top(), own.at.bottom()))
+        .collect();
+    all.sort_by(|one, other| one.1.as_f32().total_cmp(&other.1.as_f32()));
+    let gap = all.windows(2).map(|two| two[1].1 - two[0].2);
+    let gap = gap.min_by(|one, other| one.as_f32().total_cmp(&other.as_f32()));
+    let own = all.iter().filter(|(key, ..)| came.contains(*key));
+    own.map(|(_, top, bottom)| *bottom - *top + gap.unwrap_or_default())
+        .fold(Pixels::ZERO, |all, own| all + own)
+}
+
 /// What moved of all that is there before and after, with the pointer `at`. The work of the reply `folds` as it ends.
 fn moved(was: &Drawn, is: &Drawn, reads: Reads, at: Pixels, folds: bool) -> Vec<Moved> {
     let mut found = films::moves(was, is);
@@ -199,14 +215,17 @@ fn moved(was: &Drawn, is: &Drawn, reads: Reads, at: Pixels, folds: bool) -> Vec<
             let rows = keys.filter(|key| key.starts_with("chat:") && !key.contains('/'));
             rows.map(str::to_owned).collect()
         };
-        if rows(is).difference(&rows(was)).next().is_some() {
-            found.retain(|own| {
-                let (Some(from), Some([_, down])) = (own.was, own.by()) else {
-                    return true;
-                };
-                !is_in_list(own) || (from.center().y < at) != (down < 0.)
-            });
-        }
+        let before = rows(was);
+        let came: HashSet<String> = rows(is).difference(&before).cloned().collect();
+        let room = room_of(is, &came).as_f32();
+        found.retain(|own| {
+            let (Some(from), Some([across, down])) = (own.was, own.by()) else {
+                return true;
+            };
+            let gives_way = if from.center().y < at { -room } else { room };
+            let gave_way = across.abs() <= 0.5 && (down - gives_way).abs() <= 0.5;
+            !(is_in_list(own) && !came.is_empty() && gave_way)
+        });
     }
     if reads != Reads::AtItsEnd {
         return found;
@@ -251,6 +270,7 @@ fn moved(was: &Drawn, is: &Drawn, reads: Reads, at: Pixels, folds: bool) -> Vec<
                 is: Some(there.at),
                 may: Vec::new(),
                 within: vec![MESSAGES.to_owned()],
+                is_pressed: false,
                 breaks: Breaks {
                     alike: "stays behind".into(),
                     what,
@@ -400,4 +420,79 @@ pub fn tally() -> &'static Tally {
         tally
     });
     &TALLY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::seen::What;
+    use gpui_kit::{bounds, point, px, size};
+
+    /// A chat that comes has the others give way by its own room, up or down, and none goes anywhere else for it.
+    #[test]
+    fn one_that_comes_moves_the_others_by_its_room_alone() {
+        let list = |rows: &[(&str, f32, f32)]| {
+            let thing = |what: &str, x: f32, y: f32, high: f32, around| Thing {
+                what: What::Part(what.to_owned()),
+                path: 0,
+                at: bounds(point(px(x), px(y)), size(px(200.), px(high))),
+                around,
+                presses: false,
+                may: Vec::new(),
+            };
+            let mut own = Drawn::default();
+            own.things.push(thing("list", 0., 0., 600., None));
+            let rows = rows.iter();
+            own.things
+                .extend(rows.map(|(key, x, y)| thing(key, *x, *y, 30., Some(0))));
+            own
+        };
+        let was = list(&[("chat:a", 0., 100.), ("chat:b", 0., 132.)]);
+        let found = |rows: &[(&str, f32, f32)]| {
+            moved(&was, &list(rows), Reads::TheList, px(120.), false).len()
+        };
+        // Above the pointer one goes up, and below it down.
+        assert_eq!(
+            found(&[
+                ("chat:a", 0., 68.),
+                ("chat:new", 0., 100.),
+                ("chat:b", 0., 132.)
+            ]),
+            0
+        );
+        assert_eq!(
+            found(&[
+                ("chat:a", 0., 100.),
+                ("chat:new", 0., 132.),
+                ("chat:b", 0., 164.)
+            ]),
+            0
+        );
+        // Across, further than that, the wrong way, and for nobody.
+        assert_eq!(
+            found(&[
+                ("chat:a", 70., 100.),
+                ("chat:new", 0., 132.),
+                ("chat:b", 0., 164.)
+            ]),
+            1
+        );
+        assert_eq!(
+            found(&[
+                ("chat:a", 0., 100.),
+                ("chat:new", 0., 132.),
+                ("chat:b", 0., 200.)
+            ]),
+            1
+        );
+        assert_eq!(
+            found(&[
+                ("chat:a", 0., 132.),
+                ("chat:new", 0., 100.),
+                ("chat:b", 0., 164.)
+            ]),
+            1
+        );
+        assert_eq!(found(&[("chat:a", 0., 100.), ("chat:b", 0., 164.)]), 1);
+    }
 }

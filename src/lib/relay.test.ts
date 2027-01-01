@@ -1656,6 +1656,71 @@ describe('real HTTP relay', () => {
     f.advance(46_000);
     expect((await f.call('GET', `jobs/${id}`)).body.status).toBe('error');
   });
+  it('says which uploads of a device it took, also after a restart', async () => {
+    const f = await fixture();
+    const manifest = async (actor: string = f.source) =>
+      (await f.call('GET', 'state/manifest', undefined, actor as typeof f.source)).body;
+    const sends = (revision: number, upload: string | undefined, actor = f.source) =>
+      f.call('POST', 'state/patch', { revision, upload, upsert: [conversation('A')] }, actor);
+    const [first, second, theirs] = [1, 2, 3].map(() => crypto.randomUUID());
+    expect(await manifest()).not.toHaveProperty('took');
+    // Its answer says so as well, and one it refuses, or that has no name, is none.
+    expect((await sends(0, first)).body.took).toEqual([first]);
+    expect((await sends(1, theirs, f.target)).body.took).toEqual([theirs]);
+    expect(await sends(1, second)).toMatchObject({
+      status: 409,
+      body: { revision: 2, took: [first] },
+    });
+    expect((await sends(2, undefined)).body.took).toEqual([first]);
+    // A device that reads or sends everything at once is not told of the others' either.
+    const whole = (await f.call('GET', 'state')).body;
+    expect(whole).not.toHaveProperty('took');
+    const { workspace } = whole;
+    for (const status of [200, 409]) {
+      const answer = await f.call('PUT', 'state', { revision: 3, workspace });
+      expect([answer.status, 'took' in answer.body]).toEqual([status, false]);
+    }
+    expect(await manifest()).toMatchObject({ revision: 4, took: [first] });
+    expect((await sends(4, second)).body.took).toEqual([first, second]);
+    // Whoever is no device has none.
+    expect(await manifest('constructor')).not.toHaveProperty('took');
+    // One that carries nothing moves it past the revision that another names, which then comes too late.
+    const before = await manifest();
+    const moved = await f.call('POST', 'state/patch', { revision: 5 });
+    expect([moved.status, moved.body]).toEqual([200, { ...before, revision: 6 }]);
+    expect((await sends(5, first)).status).toBe(409);
+    const restarted = createRelay({ token: f.token, directory: f.directory });
+    await new Promise<void>((resolve) => restarted.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = restarted.address() as { port: number };
+      for (const [actor, took] of [
+        [f.source, [first, second]],
+        [f.target, [theirs]],
+      ] as const) {
+        const headers = { authorization: `Bearer ${f.token}`, 'x-environment-id': actor };
+        const answer = await fetch(`http://127.0.0.1:${port}/v1/state/manifest`, { headers });
+        expect(await answer.json()).toMatchObject({ revision: 6, took });
+      }
+      // A page that goes on for hours leaves the last fifty, for another one of its browser to find its own.
+      const names = Array.from({ length: 50 }, () => crypto.randomUUID());
+      for (const [n, upload] of names.entries())
+        await fetch(`http://127.0.0.1:${port}/v1/state/patch`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${f.token}`,
+            'x-environment-id': f.source,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ revision: 6 + n, upload }),
+        });
+      const headers = { authorization: `Bearer ${f.token}`, 'x-environment-id': f.source };
+      const answer = await fetch(`http://127.0.0.1:${port}/v1/state/manifest`, { headers });
+      expect(await answer.json()).toMatchObject({ revision: 56, took: names });
+    } finally {
+      restarted.closeAllConnections();
+      await new Promise<void>((resolve) => restarted.close(() => resolve()));
+    }
+  });
   it('retains an empty relay identity across restart before the first workspace write', async () => {
     const f = await fixture();
     const before = (await f.call('GET', 'state')).body;

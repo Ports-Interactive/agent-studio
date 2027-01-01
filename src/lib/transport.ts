@@ -203,6 +203,7 @@ import {
   uploadBatches,
   type Manifest,
 } from './incremental-sync';
+import { holdsMessage } from './queue';
 import type { ChangeSet } from './change-marks';
 import { chatList, chatSize, joinBytes, jsonWith, keepChatBytes } from './chat-bytes';
 import { detached, liveField } from './detached';
@@ -1353,6 +1354,7 @@ function resetBaseline(
   publishedAt.clear();
   leaveForNextPoll(0);
   heldChats.clear();
+  sentUploads = [];
   firstLook = !revisions && desktop();
   revisionEndpoint = true;
   baselineChats = revisions?.chats ?? Object.fromEntries(next.conversations.map((c) => [c.id, -1]));
@@ -2000,6 +2002,8 @@ export const disableManagedWorkspace = (id: string) =>
 
 type StatePatch = {
   revision: number;
+  /** What the relay calls it by in later answers, where this one's is lost (`Sent`). */
+  upload?: string;
   meta?: SharedMeta;
   upsert?: Conversation[];
   remove?: string[];
@@ -2197,6 +2201,7 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
             `${browserScopeKey(scope)}:sync`,
             JSON.stringify({ url, instanceId, base: remote, ...(revisions ? { revisions } : {}) }),
           ],
+          [sentKey(scope), '[]'],
         ],
         current,
       );
@@ -2207,6 +2212,7 @@ async function acceptRelay(url: string, generation: number, restoring = false) {
     lightPages = pages;
     if (saved) resetBaseline(saved.base, checkpointRevisions(saved.revisions));
     else resetBaseline(remote!, revisions);
+    sentUploads = sentUploadsSchema.safeParse(saved?.sent).data ?? [];
     // The checkpoint read lighter than it is saved goes back as it is now, with a poll once the
     // start let go of what it read: written as the start went on, the text of the whole baseline
     // came on top of that, 230 MB more on a phone over the copy 1.5.3 saved (2026-12-09).
@@ -2380,6 +2386,114 @@ const wholeAtOnce = 64;
  */
 const resends = 2;
 const resendWithin = 3000;
+/** What this device changed, but for replies that merely moved on, which a merge reconciles by itself. */
+type Own = { meta?: SharedMeta; chats: Conversation[]; removed: string[] };
+/**
+ * The uploads that the saved checkpoint does not hold, in the order they went, each from before it goes. Its
+ * answer may be lost, or the page be closed, and what it carried would pass for changed on both sides from
+ * then on: a message that was sent or taken back came back, and a conversation was doubled. The Viewer
+ * keeps them beside its checkpoint.
+ *
+ * `taken` is whether the relay took it, once that is known, and `held` whether the baseline in memory holds
+ * it: a page started from the checkpoint needs it until that does too. `own` is what it carried as this
+ * device has it: its own copies, and those they were merged with once they are here. Taken for what both
+ * sides had before that, the merge would let an older copy here pass for the newer one, and undo what came
+ * from elsewhere.
+ */
+type Sent = { name: string; taken?: boolean; held?: boolean; own: Own };
+let sentUploads: Sent[] = [];
+const sentUploadsSchema: z.ZodType<Sent[]> = z.array(
+  z.object({
+    name: z.string(),
+    // One that the relay refused may have gone again since.
+    taken: z.literal(true).optional().catch(undefined),
+    own: z.object({
+      meta: sharedMetaSchema.optional(),
+      chats: z.array(sharedChatSchema),
+      removed: z.array(z.string()),
+    }),
+  }),
+);
+const sentKey = (scope: BrowserWorkspaceScope) => `${browserScopeKey(scope)}:sent`;
+/** Whether `later` carries the same, however far the replies in it went on since. */
+const alike = (own: Own, later: Own) =>
+  sameData([own.meta, own.removed], [later.meta, later.removed]) &&
+  own.chats.length === later.chats.length &&
+  own.chats.every((c, n) => c.id === later.chats[n].id && onlyRepliesMoved(c, later.chats[n]));
+/**
+ * Notes an upload before it goes, if it carries a change of this device's. One that the relay did not take
+ * and that goes again is written down already.
+ */
+async function sends(own: Own, generation: number): Promise<Sent | undefined> {
+  if (!own.meta && !own.chats.length && !own.removed.length) return undefined;
+  sentUploads = sentUploads.filter((sent) => sent.taken || alike(sent.own, own));
+  const again = sentUploads.find((sent) => !sent.taken);
+  if (again) {
+    again.taken = undefined;
+    return again;
+  }
+  const sent: Sent = { name: crypto.randomUUID(), own };
+  sentUploads.push(sent);
+  if (desktop() || !browserScope) return sent;
+  // This device's own copy is saved first: the next start would take one that lacks what the relay took
+  // for the newer.
+  try {
+    await runtime?.flush?.();
+    const store = await workspaceStore();
+    const written: [string, string] = [sentKey(browserScope), JSON.stringify(sentUploads)];
+    await store.put([written], () => generation === relayGeneration);
+  } catch {
+    // One that this browser cannot keep goes all the same: a full phone would send no message at all.
+  }
+  return sent;
+}
+/** Whether nobody knows yet if the relay took an upload, which `manifest` doesn't say either. */
+const wonders = ({ took }: Manifest) =>
+  sentUploads.some(({ name, taken }) => taken === undefined && !took?.includes(name));
+/**
+ * Takes into the baseline what the relay took and no poll could record, before one merges against it. At
+ * which revision the relay has it is not known, so the poll reads it anew.
+ */
+function hears(manifest: Manifest) {
+  for (const sent of sentUploads) {
+    sent.taken ??= !!manifest.took?.includes(sent.name);
+    if (!sent.taken || sent.held) continue;
+    sent.held = true;
+    const { meta, chats, removed } = sent.own;
+    const touched = [...chats.map((c) => c.id), ...removed];
+    // As a poll that recorded it would have it (`syncIncremental`).
+    const light = (conversation: Conversation) =>
+      storeLight
+        ? lightChat(conversation)
+        : lightSession
+          ? lightChat(conversation, undefined, lightPages)
+          : conversation;
+    const kept = new Map(chats.map((conversation) => [conversation.id, light(conversation)]));
+    baseline = {
+      ...(meta ?? metaOf(baseline)),
+      conversations: nextBaselineChats(baseline.conversations, touched, kept),
+    };
+    noteBaseline();
+    baselineChats = Object.fromEntries(
+      Object.entries(baselineChats).filter(([id]) => !touched.includes(id)),
+    );
+    if (meta) baselineMetaRevision = -1;
+    for (const id of touched) checkpointStale?.add(id);
+    if (storeLight) for (const chat of chats) checkpointWholes.set(chat.id, chat);
+    // The checkpoint holds none of it yet, and what this device holds of it is looked at again.
+    checkpointRevision = undefined;
+    checkpointSavedAt = 0;
+    runtime?.restoreUnsynced({ chats: new Set(touched), meta: !!meta });
+  }
+}
+/** Lets go of what the relay refused, unless it `went` with this poll: the next may send it as it is. */
+function forgets(went?: Sent) {
+  const kept = sentUploads.filter((sent) => sent.taken !== false || sent === went);
+  if (kept.length === sentUploads.length) return;
+  sentUploads = kept;
+  // The checkpoint names it still.
+  checkpointRevision = undefined;
+}
 /**
  * Uploads a patch: the relay's revisions once it took it, or those that made it refuse, if it named
  * them.
@@ -2389,8 +2503,10 @@ async function uploaded(patch: StatePatch): Promise<[taken?: Manifest, refused?:
   const told = manifestSchema.safeParse(response.body);
   if (told.success && told.data.instanceId !== relayInstance) throw new Error(relayReplaced);
   if (response.status === 409) return [undefined, told.data];
-  if (response.status === 413) throw new Error(tooLarge);
-  if (response.status !== 200) throw new Error(response.body?.error ?? 'Workspace sync failed.');
+  if (response.status !== 200) {
+    const failed = response.body?.error ?? 'Workspace sync failed.';
+    throw new RelayResponseError(response.status === 413 ? tooLarge : failed, response.status);
+  }
   return [manifestSchema.parse(response.body)];
 }
 /**
@@ -2458,6 +2574,14 @@ async function syncIncremental(
     manifest = read.data;
   }
   if (manifest.instanceId !== relayInstance) throw new Error(relayReplaced);
+  if (wonders(manifest)) {
+    // It may come as long as the relay stands at the revision it names, whatever its user did since. One
+    // that carries nothing moves the relay past that, and its answer says whether the other came.
+    const [moved, found] = await uploaded({ revision: manifest.revision });
+    if (generation !== relayGeneration) return null;
+    manifest = manifestSchema.parse(moved ?? found);
+  }
+  hears(manifest);
   const relayed = manifest;
   // What this poll publishes of what changed here. A conversation uploaded a moment ago waits
   // its turn, and one in which only a call's elapsed time moved on goes out now and then; a
@@ -2530,6 +2654,7 @@ async function syncIncremental(
     // moved on either side, or when a change here named nothing.
     const settings = metaMoved || changes.meta || changes.chats === undefined;
     if (!involved.length && !settings) {
+      forgets();
       // A checkpoint skipped while things were moving catches up once they stop.
       const behind = checkpointRevision !== baselineRevision;
       baselineRevision = relayed.revision;
@@ -2681,7 +2806,14 @@ async function syncIncremental(
       localMeta: own && !pending!.meta ? baselineMeta : localMeta,
       remoteChat,
       remoteMeta,
-      options: own ? { ...options, received: (id: string) => !own.has(id) } : options,
+      options: {
+        ...options,
+        ...(own ? { received: (id: string) => !own.has(id) } : {}),
+        holds: (id, message) => {
+          const conversation = runtime!.chat(id);
+          return !!conversation && holdsMessage(conversation, message);
+        },
+      },
     });
     const plan = syncPlan({
       involved: part,
@@ -2710,10 +2842,16 @@ async function syncIncremental(
     let metaSent = false;
     let refusals = 0;
     let waits = false;
-    // Why an upload failed after the relay took others. Those are recorded all the same: the next poll
-    // would take them for changed here since, queue again a message that was sent meanwhile, and take
-    // the choice they made for another device's.
-    let failed: unknown;
+    // Why an upload failed, and what it carried. What came from the relay is taken in and recorded all
+    // the same, as is what it took before: the next poll would take that for changed here since, queue
+    // again a message that was sent meanwhile, and take the choice they made for another device's.
+    let failed: { error: unknown; sent?: Sent; merged: Own } | undefined;
+    let went: Sent | undefined;
+    // Whether a conversation changed here otherwise than by its replies.
+    const changedHere = (id: string) => {
+      const own = merging(id);
+      return !!own && !onlyRepliesMoved(baseChats.get(id), own);
+    };
     for (let round = 0; round < rounds && !waits; round++) {
       const meta = round === 0 ? plan.sendMeta : undefined;
       let upsert = batches[round] ?? [];
@@ -2727,22 +2865,43 @@ async function syncIncremental(
         upsert = upsert.filter((c) => stays(c.id));
         remove = remove.filter(stays);
         if (!meta && !upsert.length && !remove.length) break;
+        const { revision } = newest ?? seen;
+        const own = {
+          ...(meta ? { meta: localMeta } : {}),
+          chats: upsert.filter((c) => changedHere(c.id)).map((c) => merging(c.id)!),
+          removed: remove,
+        };
+        const sent = await sends(own, generation);
+        if (generation !== relayGeneration) return null;
+        went = sent ?? went;
         started = performance.now();
         let told: Manifest | undefined;
         try {
           [answer, told] = await uploaded({
-            revision: (newest ?? seen).revision,
+            revision,
+            ...(sent ? { upload: sent.name } : {}),
             ...(meta ? { meta } : {}),
             ...(upsert.length ? { upsert } : {}),
             ...(remove.length ? { remove } : {}),
           });
         } catch (error) {
           const replaced = error instanceof Error && error.message === relayReplaced;
-          if (replaced || (!accepted.size && !metaSent)) throw error;
-          failed = error;
+          if (replaced || generation !== relayGeneration) throw error;
+          // The relay may have taken it, unless it said otherwise itself: what stands before it answers in
+          // its place where that takes long.
+          const refused = error instanceof RelayResponseError && error.status < 500;
+          if (refused && sent) sent.taken = false;
+          // With the copies that this merge made, which this device has yet to take in.
+          const merged = {
+            ...(meta ? { meta } : {}),
+            chats: upsert.filter((c) => changedHere(c.id) || !merging(c.id)),
+            removed: remove,
+          };
+          failed = { error, sent: refused ? undefined : sent, merged };
           waits = true;
           break;
         }
+        if (sent) sent.taken = !!answer;
         if (!answer) {
           // Another device wrote first. What this poll read stands, and what it sends goes again. With
           // settings it all waits for the next poll: they belong with the conversations that changed
@@ -2890,6 +3049,7 @@ async function syncIncremental(
     // retry or archive made elsewhere left a conflict copy of the chat. A Viewer, which a phone
     // may close at any moment, does the same for such a change of its own.
     const structural =
+      !!failed?.sent ||
       !!plan.applyMeta ||
       apply.some((c) => !onlyRepliesMoved(merging(c.id), c)) ||
       (!desktop() && (!!plan.sendMeta || send.some((c) => !onlyRepliesMoved(remoteChat(c.id), c))));
@@ -2926,6 +3086,12 @@ async function syncIncremental(
     for (const id of left)
       if (id in baselineChats) chats[id] = baselineChats[id];
       else delete chats[id];
+    // This device holds what came with it.
+    if (failed?.sent) {
+      failed.sent.own = failed.merged;
+      checkpointRevision = undefined;
+    }
+    forgets(went);
     await saveCheckpoint(
       generation,
       next,
@@ -2937,6 +3103,7 @@ async function syncIncremental(
     );
     if (generation !== relayGeneration) return null;
     baseline = next;
+    for (const sent of sentUploads) sent.held ||= sent.taken;
     noteBaseline();
     baselineRevision = left.size || behind ? undefined : last.revision;
     baselineChats = chats;
@@ -2945,7 +3112,7 @@ async function syncIncremental(
     settledRevision = undefined;
     for (const id of fetched.keys()) caughtUp.add(id);
     leaveForNextPoll(left.size);
-    if (failed) throw failed;
+    if (failed) throw failed.error;
     return true;
   } finally {
     if (!published) runtime.restoreUnsynced(unpublished);
@@ -3082,7 +3249,8 @@ export async function browserExport(copy: Workspace): Promise<{ blob: Blob; miss
  * `revision` is 0, older than the relay's, while there are conversations left to look at.
  * `manifest` is left out when the relay reported no per-conversation revisions, so the next start
  * asks for them instead of trusting an empty list. `changed` names the conversations `base` holds
- * otherwise than the baseline before it, or is left out when any may differ.
+ * otherwise than the baseline before it, or is left out when any may differ. `base` holds every upload
+ * that the relay said it took.
  */
 async function saveCheckpoint(
   generation: number,
@@ -3122,15 +3290,21 @@ async function saveCheckpoint(
     base,
     ...(manifest ? { revisions: { revision, ...manifest } } : {}),
   };
+  const lacking = (sent: Sent) => !sent.taken;
   // A window that holds its conversations light writes them from the whole copies kept for
   // that, whoever asks for the write: its baseline's own would take their work out of the file.
   if (desktop()) await writeCheckpoint(checkpoint, storeLight);
   else if (browserScope) {
     const key = `${browserScopeKey(browserScope)}:sync`;
     const store = await workspaceStore();
-    await store.put([[key, JSON.stringify(checkpoint)]], () => generation === relayGeneration);
-    if (generation !== relayGeneration) return;
+    const entries: [string, string][] = [
+      [key, JSON.stringify(checkpoint)],
+      [sentKey(browserScope), JSON.stringify(sentUploads.filter(lacking))],
+    ];
+    await store.put(entries, () => generation === relayGeneration);
   }
+  if (generation !== relayGeneration) return;
+  sentUploads = sentUploads.filter(lacking);
   checkpointRevision = revision;
   checkpointSavedAt = Date.now();
 }

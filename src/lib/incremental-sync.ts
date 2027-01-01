@@ -20,6 +20,8 @@ export const manifestSchema = z.object({
   metaRevision: count,
   /** Which revision last changed each conversation the relay holds. */
   chats: z.record(z.string(), count),
+  /** The last uploads it took of the device it answers that had a name. An older relay says none. */
+  took: z.array(z.string()).optional().catch(undefined),
 });
 export type Manifest = z.infer<typeof manifestSchema>;
 export const chatsAnswerSchema = manifestSchema.extend({

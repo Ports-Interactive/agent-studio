@@ -12,8 +12,13 @@
 //!   part of a sync leaves time for. What did not move there meanwhile is sent again at once: a
 //!   computer that synced for the first time kept a reply that had ended on it until it held every
 //!   chat (2026-12-28).
-use super::{chats, json::same, schema, settings, Marks, Outcome, Sync, RELAY_REPLACED};
+use super::{
+    chats,
+    json::{same, same_opt},
+    schema, settings, Marks, Outcome, Sync, RELAY_REPLACED,
+};
 use crate::chat_files::{Entry, Found, Listed, CHECKPOINT, WORKSPACE};
+use crate::sends::{letter, queue};
 use crate::{relay, App};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -50,11 +55,14 @@ pub(super) struct Manifest {
     revision: u64,
     meta_revision: u64,
     chats: HashMap<String, u64>,
+    /// The last uploads it took of this computer that had a name. An older relay says nothing of them.
+    took: Vec<String>,
 }
 
 impl Manifest {
     fn read(body: &Value) -> Option<Self> {
         let count = |value: &Value| value.as_u64();
+        let took = super::json::list(body, "took").iter();
         Some(Self {
             instance: body
                 .get("instanceId")?
@@ -69,6 +77,80 @@ impl Manifest {
                 .iter()
                 .map(|(id, revision)| Some((id.clone(), count(revision)?)))
                 .collect::<Option<_>>()?,
+            took: took
+                .filter_map(|name| Some(name.as_str()?.to_owned()))
+                .collect(),
+        })
+    }
+}
+
+/// An upload, from before it goes until the checkpoint holds what the relay took of it. Its answer may be
+/// lost, the app may end, or what came with that sync not be saved here, and what it carried would pass for
+/// changed on both sides from then on: a message that was sent or taken back came back, and a chat was
+/// doubled.
+struct Sent {
+    /// By which the relay says that it took it.
+    name: String,
+    /// Whether it did, once that is known.
+    taken: Option<bool>,
+    /// What it carried, as this computer has it: its own copies, and those it was merged with once they are
+    /// saved here. Taken for what both sides had before that, the merge would let an older copy here pass
+    /// for the newer one, and undo what came from elsewhere.
+    own: Own,
+}
+
+/// What this computer changed, but for replies that merely moved on, which a merge reconciles by itself.
+#[derive(Default)]
+struct Own {
+    meta: Option<Value>,
+    chats: Vec<(String, Arc<String>)>,
+    removed: Vec<String>,
+}
+
+impl Own {
+    fn is_empty(&self) -> bool {
+        self.meta.is_none() && self.chats.is_empty() && self.removed.is_empty()
+    }
+    /// Whether `later` carries the same, however far the replies in it went on since.
+    fn alike(&self, later: &Self) -> bool {
+        let same_text = |was: &str, now: &str| {
+            let replies = |was, now| chats::only_replies_moved(Some(was), now);
+            was == now || matches!((parse(was), parse(now)), (Ok(a), Ok(b)) if replies(&a, &b))
+        };
+        let mut chats = self.chats.iter().zip(&later.chats);
+        same_opt(self.meta.as_ref(), later.meta.as_ref())
+            && self.removed == later.removed
+            && self.chats.len() == later.chats.len()
+            && chats.all(|(was, now)| was.0 == now.0 && same_text(&was.1, &now.1))
+    }
+}
+
+impl Sent {
+    /// As the checkpoint keeps it.
+    fn written(&self) -> Value {
+        let own = &self.own;
+        let chats = own
+            .chats
+            .iter()
+            .map(|(id, text)| serde_json::json!([id, text.as_str()]));
+        serde_json::json!({
+            "name": self.name, "taken": self.taken, "meta": own.meta,
+            "chats": chats.collect::<Vec<_>>(), "removed": own.removed,
+        })
+    }
+    fn read(written: &Value) -> Option<Self> {
+        let texts = |field: &str| written.get(field)?.as_array().map(|list| list.iter());
+        let words = |value: &Value| value.as_str().map(str::to_owned);
+        let chat = |chat: &Value| Some((words(chat.get(0)?)?, Arc::new(words(chat.get(1)?)?)));
+        Some(Self {
+            name: words(written.get("name")?)?,
+            // One that the relay refused may have gone again since.
+            taken: written.get("taken")?.as_bool().filter(|taken| *taken),
+            own: Own {
+                meta: written.get("meta").filter(|meta| meta.is_object()).cloned(),
+                chats: texts("chats")?.map(chat).collect::<Option<_>>()?,
+                removed: texts("removed")?.map(words).collect::<Option<_>>()?,
+            },
         })
     }
 }
@@ -86,14 +168,23 @@ pub(super) struct Baseline {
     meta: Value,
     /// The conversations, in order.
     ids: Vec<String>,
-    /// Those that changed since the checkpoint was written: each one's text, or `None` for one
-    /// the baseline no longer holds.
-    unwritten: HashMap<String, Option<Arc<String>>>,
-    /// The revision the written checkpoint holds, and when it was written.
+    /// Those that changed since the checkpoint was written.
+    unwritten: HashMap<String, Unwritten>,
+    /// The revision the written checkpoint holds, and when all of it was written.
     written: Option<u64>,
     written_at: Option<Instant>,
     /// Whether the checkpoint's files, with `unwritten`, hold this baseline.
     saved: bool,
+}
+
+/// A conversation the checkpoint's files hold otherwise than the baseline.
+#[derive(Clone)]
+struct Unwritten {
+    /// Its text, or `None` for one the baseline no longer holds.
+    text: Option<Arc<String>>,
+    /// The revision at which the files hold it, where only its replies moved on since, so that it may stay
+    /// at that for a while. Every other goes with the next write.
+    filed: Option<i64>,
 }
 
 impl Baseline {
@@ -110,6 +201,37 @@ impl Baseline {
             written_at: None,
             saved: false,
         }
+    }
+    /// The revision at which the checkpoint's files hold a conversation of which only the replies moved on.
+    fn filed(&self, id: &str) -> Option<i64> {
+        match self.unwritten.get(id) {
+            Some(unwritten) => unwritten.filed,
+            None => self.chats.get(id).copied(),
+        }
+    }
+    /// Takes in what both sides have since the relay took it. At which revision it has it is not known, so a
+    /// poll reads it anew.
+    fn takes(&mut self, own: Own) {
+        let unwritten = |text| Unwritten { text, filed: None };
+        for (id, text) in own.chats {
+            self.unwritten.insert(id.clone(), unwritten(Some(text)));
+            if !self.ids.contains(&id) {
+                self.ids.push(id.clone());
+            }
+            self.chats.insert(id, -1);
+        }
+        for id in own.removed {
+            self.ids.retain(|own| *own != id);
+            self.chats.remove(&id);
+            self.unwritten.insert(id, unwritten(None));
+        }
+        if let Some(meta) = own.meta {
+            self.meta = meta;
+            self.meta_revision = 0;
+        }
+        // The checkpoint holds none of it yet.
+        self.written = None;
+        self.written_at = None;
     }
 }
 
@@ -137,6 +259,10 @@ pub struct Poller {
     refused: HashMap<String, u64>,
     /// Conversations polls read since the first one of a sync cut in parts.
     caught_up: HashSet<String>,
+    /// The uploads that the baseline does not hold, in the order they went, and whether the checkpoint has
+    /// yet to name one, or to let one go.
+    sent: Vec<Sent>,
+    unfiled: bool,
     left: usize,
     first_look: bool,
     revision_route: bool,
@@ -155,6 +281,55 @@ impl Poller {
             return budget;
         }
         UPLOAD_BUDGET
+    }
+    /// Notes an upload before it goes, and names it. One that the relay did not take and that goes again is
+    /// written down already.
+    fn sends(&mut self, own: Own) -> String {
+        self.sent
+            .retain(|sent| sent.taken == Some(true) || sent.own.alike(&own));
+        if let Some(sent) = self.sent.iter_mut().find(|sent| sent.taken != Some(true)) {
+            sent.taken = None;
+            return sent.name.clone();
+        }
+        let name = uuid::Uuid::new_v4().to_string();
+        self.sent.push(Sent {
+            name: name.clone(),
+            taken: None,
+            own,
+        });
+        self.unfiled = true;
+        name
+    }
+    /// What became of the upload that went last, if it had a name.
+    fn heard(&mut self, name: Option<&String>, taken: bool) {
+        for sent in &mut self.sent {
+            if Some(&sent.name) == name {
+                sent.taken = Some(taken);
+            }
+        }
+    }
+    /// Whether nobody knows yet if the relay took an upload, which `manifest` doesn't say either.
+    fn wonders(&self, manifest: &Manifest) -> bool {
+        let mut sent = self.sent.iter();
+        sent.any(|sent| sent.taken.is_none() && !manifest.took.contains(&sent.name))
+    }
+    /// Lets go of what the relay refused, unless it `went` with this poll: the next may send it as it is.
+    fn forgets(&mut self, went: Option<&String>) {
+        let before = self.sent.len();
+        self.sent
+            .retain(|sent| sent.taken != Some(false) || Some(&sent.name) == went);
+        self.unfiled |= self.sent.len() < before;
+    }
+    /// Takes into the baseline what the relay took and no poll could record.
+    fn hears(&mut self, manifest: &Manifest) {
+        for mut sent in std::mem::take(&mut self.sent) {
+            let took = manifest.took.contains(&sent.name);
+            if !*sent.taken.get_or_insert(took) {
+                self.sent.push(sent);
+            } else if let Some(baseline) = &mut self.baseline {
+                baseline.takes(sent.own);
+            }
+        }
     }
 }
 
@@ -290,6 +465,8 @@ impl Poller {
                 );
                 baseline.ids = listed.chats.iter().map(|chat| chat.id.clone()).collect();
                 baseline.saved = true;
+                let sent = rest.get("sent").and_then(Value::as_array);
+                self.sent = sent.into_iter().flatten().filter_map(Sent::read).collect();
                 let revisions = rest.get("revisions");
                 let revision = revisions
                     .and_then(|r| r.get("revision"))
@@ -570,6 +747,7 @@ async fn run(
                             .filter(|(_, rev)| **rev >= 0)
                             .map(|(id, rev)| (id.clone(), *rev as u64))
                             .collect(),
+                        took: Vec::new(),
                     });
                 }
             }
@@ -605,6 +783,17 @@ async fn run(
     if manifest.instance != instance {
         return Err(RELAY_REPLACED.into());
     }
+    let manifest = if poller.wonders(&manifest) {
+        // It may come as long as the relay stands at the revision it names, whatever its user did since. One
+        // that carries nothing moves the relay past that, and its answer says whether the other came.
+        let nothing = format!(r#"{{"revision":{}}}"#, manifest.revision);
+        let answered = upload(relay, nothing, &instance).await;
+        let moved = answered.map_err(|failed| failed.error)?;
+        moved.or_else(|found| found.ok_or("Relay returned an invalid response"))?
+    } else {
+        manifest
+    };
+    poller.hears(&manifest);
     let host = crate::profiles::installation(app)
         .map(|i| i.id)
         .unwrap_or_default();
@@ -633,6 +822,7 @@ async fn run(
             .is_some_and(|baseline| !baseline.ids.is_empty() || !baseline.chats.is_empty())
     {
         poller.baseline = Some(Baseline::empty());
+        poller.sent.clear();
         taken.marks.chats = None;
     }
     let baseline = poller.baseline.as_ref().ok_or(UNREADABLE)?;
@@ -698,24 +888,66 @@ fn knows(answer: &Value, name: &str) -> bool {
     answer.get(name).and_then(Value::as_u64) == Some(1)
 }
 
+/// An upload that failed, and whether the relay may have taken it all the same.
+struct Failed {
+    error: String,
+    unheard: bool,
+}
+
 /// Uploads a patch: the relay's revisions once it took it, or those that made it refuse, if it named
 /// them.
 async fn upload(
     relay: &relay::Relay,
     body: String,
     instance: &str,
-) -> Result<Result<Manifest, Option<Manifest>>, String> {
-    let (status, answer) = ask(relay, "POST", "v1/state/patch", Some(body.into_bytes())).await?;
+) -> Result<Result<Manifest, Option<Manifest>>, Failed> {
+    let failed = |error: &str, unheard| Failed {
+        error: error.into(),
+        unheard,
+    };
+    let answer = ask(relay, "POST", "v1/state/patch", Some(body.into_bytes())).await;
+    let (status, answer) = answer.map_err(|error| failed(&error, true))?;
     let told = Manifest::read(&answer);
     if told.as_ref().is_some_and(|told| told.instance != instance) {
-        return Err(RELAY_REPLACED.into());
+        return Err(failed(RELAY_REPLACED, false));
     }
     match status {
-        200 => Ok(Ok(told.ok_or("Relay returned an invalid response")?)),
+        200 => told
+            .map(Ok)
+            .ok_or(failed("Relay returned an invalid response", true)),
         409 => Ok(Err(told)),
-        413 => Err(TOO_LARGE.into()),
-        _ => Err(refusal(status, &answer, "Workspace sync failed")),
+        413 => Err(failed(TOO_LARGE, false)),
+        // What stands before the relay may answer in its place, as where that takes long.
+        _ => {
+            let error = refusal(status, &answer, "Workspace sync failed");
+            Err(failed(&error, status >= 500))
+        }
     }
+}
+
+/// Which of the messages `brought` to a merge their chats hold as they are saved here, for the chats that
+/// are no part of it.
+async fn held_here(
+    root: &Path,
+    brought: &HashMap<String, Vec<String>>,
+    merged: &[Value],
+) -> Result<HashSet<String>, String> {
+    let mut asked = brought.clone();
+    asked.retain(|id, _| !merged.iter().any(|chat| chat["id"] == **id));
+    if asked.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let root = root.to_owned();
+    let held = crate::panics::spawn_blocking(move || {
+        let mut held = HashSet::new();
+        for (chat, messages) in asked {
+            if let Some(chat) = WORKSPACE.find(&root, &chat).ok().flatten() {
+                held.extend(messages.into_iter().filter(|id| letter::holds(&chat, id)));
+            }
+        }
+        held
+    });
+    held.await.map_err(|_| UNREADABLE.into())
 }
 
 /// The merge of what a poll looks at, and what it sends, saves and keeps as its baseline.
@@ -764,18 +996,21 @@ async fn publish(
         baseline.manifest = true;
         poller.left = 0;
         poller.caught_up.clear();
+        poller.forgets(None);
         *published = true;
-        if behind {
+        if behind || poller.unfiled {
             let link = poller.link.as_ref().ok_or(UNREADABLE)?;
             let (url, instance) = (link.url.clone(), link.instance.clone());
             write_checkpoint(
                 app,
                 poller.baseline.as_mut().unwrap(),
+                &poller.sent,
                 &url,
                 &instance,
                 true,
             )
             .await?;
+            poller.unfiled = false;
         }
         return Ok(());
     }
@@ -918,10 +1153,8 @@ async fn publish(
         let unwritten: HashMap<String, Option<Arc<String>>> = part
             .iter()
             .filter_map(|id| {
-                baseline
-                    .unwritten
-                    .get(id)
-                    .map(|text| (id.clone(), text.clone()))
+                let unwritten = baseline.unwritten.get(id)?;
+                Some((id.clone(), unwritten.text.clone()))
             })
             .collect();
         let held: HashSet<String> = base_held.iter().map(|id| (*id).clone()).collect();
@@ -946,7 +1179,7 @@ async fn publish(
                 if let Some(entry) = local_entries.get(id) {
                     let text = saved_text(&app, &root, entry)?;
                     local.insert(id.clone(), parse(&text)?);
-                    texts.insert(id.clone(), text);
+                    texts.insert(id.clone(), Arc::new(text));
                 }
             }
             Ok((base, local, texts))
@@ -994,8 +1227,15 @@ async fn publish(
     let local_list: Vec<&Value> = part.iter().filter_map(|id| local_chats.get(id)).collect();
     let remote_list: Vec<&Value> = part.iter().filter_map(|id| remote_chat(id)).collect();
     let base_meta = poller.baseline.as_ref().unwrap().meta.clone();
-    let merged_meta = Value::Object(settings::merge(&base_meta, &local_meta, &remote_meta)?);
     let merged = chats::merge(&base_list, &local_list, &remote_list, &options);
+    let mut merged_meta = settings::merge(&base_meta, &local_meta, &remote_meta)?;
+    let brought = queue::brought(&base_meta, &merged_meta);
+    let held = held_here(root, &brought, &merged).await?;
+    let sent = queue::sent_before(&brought, &merged, |_, message| held.contains(message));
+    if let Some(rest) = queue::without(&merged_meta, &sent) {
+        merged_meta = rest;
+    }
+    let merged_meta = Value::Object(merged_meta);
     // What to send the relay, and what to save here.
     let mut result: Vec<(String, Value)> = Vec::new();
     for chat in merged {
@@ -1005,7 +1245,7 @@ async fn publish(
     }
     let result_ids: HashSet<String> = result.iter().map(|(id, _)| id.clone()).collect();
     let mut invalid: Vec<String> = Vec::new();
-    let mut send: Vec<(String, String)> = Vec::new();
+    let mut send: Vec<(String, Arc<String>)> = Vec::new();
     let mut apply: Vec<(String, Value)> = Vec::new();
     let keeps_choices = poller.keeps_choices;
     for (id, chat) in &result {
@@ -1029,7 +1269,7 @@ async fn publish(
             // The saved text goes as it is where the merge kept this computer's copy.
             let text = match (local_chats.get(id), local_texts.get(id)) {
                 (Some(local), Some(text)) if same(local, chat) => text.clone(),
-                _ => serde_json::to_string(chat).map_err(|_| UNREADABLE)?,
+                _ => Arc::new(serde_json::to_string(chat).map_err(|_| UNREADABLE)?),
             };
             send.push((id.clone(), text));
         }
@@ -1094,7 +1334,7 @@ async fn publish(
     send.retain(|(id, _)| !held.contains(id));
     // Uploads in turns of about the budget, a larger conversation in one of its own, and removals a
     // thousand at a time.
-    let mut batches: Vec<Vec<(String, String)>> = Vec::new();
+    let mut batches: Vec<Vec<(String, Arc<String>)>> = Vec::new();
     let mut size = 0;
     for item in send.iter().cloned() {
         if batches.last().is_some_and(|b| !b.is_empty()) && size + item.1.len() > budget {
@@ -1119,13 +1359,25 @@ async fn publish(
     let mut accepted: HashSet<String> = HashSet::new();
     let mut meta_sent = false;
     let mut refusals = 0;
-    // Why an upload failed after the relay took others. Those are recorded all the same: the next poll
-    // would take them for changed here since, queue again a message that was sent meanwhile, and take
-    // the choice they made for another device's.
+    // Why an upload failed. What came from the relay is saved here and recorded all the same, as is what
+    // it took before: the next poll would take that for changed here since, queue again a message that was
+    // sent meanwhile, and take the choice they made for another device's.
     let mut failed: Option<String> = None;
+    // Where it may have come all the same, its name and what it carried as merged.
+    let mut unheard: Option<(String, Own)> = None;
+    let mut went: Option<String> = None;
+    // A chat that changed here otherwise than by its replies, as this computer has it.
+    let own_text = |id: &str| {
+        let local = local_chats.get(id)?;
+        let changed = !chats::only_replies_moved(base_chats.get(id), local);
+        local_texts.get(id).filter(|_| changed)
+    };
+    let link = poller.link.as_ref().ok_or(UNREADABLE)?;
+    let (url, instance) = (link.url.clone(), link.instance.clone());
     'rounds: for round in 0..rounds {
         let meta = send_meta.as_ref().filter(|_| round == 0);
-        let mut upsert: Vec<&(String, String)> = batches.get(round).into_iter().flatten().collect();
+        let mut upsert: Vec<&(String, Arc<String>)> =
+            batches.get(round).into_iter().flatten().collect();
         let mut gone: Vec<&String> = removals.get(round).copied().into_iter().flatten().collect();
         loop {
             // What moved there since this poll read it waits for the next one, in every upload.
@@ -1138,7 +1390,26 @@ async fn publish(
                 break;
             }
             let revision = newest.as_ref().unwrap_or(&seen).revision;
+            let texts = upsert.iter();
+            let texts = texts.filter_map(|(id, _)| Some((id.clone(), own_text(id)?.clone())));
+            let own = Own {
+                meta: meta.map(|_| local_meta.clone()),
+                chats: texts.collect(),
+                removed: gone.iter().map(|id| (*id).clone()).collect(),
+            };
+            let name = (!own.is_empty()).then(|| poller.sends(own));
+            went = name.clone().or(went);
+            // It is written down before it goes. One that the disk refuses goes all the same: a full one
+            // would keep every message here.
+            let baseline = poller.baseline.as_mut().ok_or(UNREADABLE)?;
+            if poller.unfiled {
+                let write = write_checkpoint(app, baseline, &poller.sent, &url, &instance, false);
+                poller.unfiled = write.await.is_err();
+            }
             let mut body = format!(r#"{{"revision":{revision}"#);
+            if let Some(name) = &name {
+                body.push_str(&format!(r#","upload":"{name}""#));
+            }
             if let Some(meta) = meta {
                 body.push_str(r#","meta":"#);
                 body.push_str(&serde_json::to_string(meta).map_err(|_| UNREADABLE)?);
@@ -1157,14 +1428,26 @@ async fn publish(
             let started = Instant::now();
             let taken = match upload(relay, body, &instance).await {
                 Ok(taken) => taken,
-                Err(error) if accepted.is_empty() && !meta_sent || error == RELAY_REPLACED => {
-                    return Err(error);
-                }
-                Err(error) => {
-                    failed = Some(error);
+                Err(failure) if failure.error == RELAY_REPLACED => return Err(failure.error),
+                Err(failure) => {
+                    failed = Some(failure.error);
+                    if !failure.unheard {
+                        poller.heard(name.as_ref(), false);
+                        break 'rounds;
+                    }
+                    // With the copies that this merge made, which this computer has yet to save.
+                    let told = |id: &str| own_text(id).is_some() || !local_chats.contains_key(id);
+                    let chats = upsert.into_iter().filter(|(id, _)| told(id));
+                    let merged = Own {
+                        meta: meta.cloned(),
+                        chats: chats.cloned().collect(),
+                        removed: gone.into_iter().cloned().collect(),
+                    };
+                    unheard = name.map(|name| (name, merged));
                     break 'rounds;
                 }
             };
+            poller.heard(name.as_ref(), taken.is_ok());
             let Ok(answered) = taken else {
                 // Another device wrote first: what this poll read stands, and what it sends goes
                 // again. With settings it all waits for the next poll: they belong with the chats
@@ -1172,8 +1455,7 @@ async fn publish(
                 refusals += 1;
                 let slow = started.elapsed() >= RESEND_WITHIN;
                 let again = meta.is_none() && !slow && refusals <= RESENDS;
-                let found = taken.err().flatten().filter(|_| again);
-                let Some(found) = found else {
+                let Some(found) = taken.err().flatten().filter(|_| again) else {
                     break 'rounds;
                 };
                 newest = Some(found);
@@ -1312,12 +1594,6 @@ async fn publish(
     outcome.changed = saved.written.clone();
     outcome.removed = saved.removed.clone();
     outcome.meta = saved.meta;
-    // A change other than replies moving on goes into the checkpoint now: after a restart, what
-    // was saved since it looks edited here.
-    let structural = apply_meta.is_some()
-        || apply
-            .iter()
-            .any(|(id, chat)| !chats::only_replies_moved(local_chats.get(id), chat));
     // The relay still holds its own copy of what it did not take.
     let mut next: HashMap<String, Value> = result.into_iter().collect();
     for id in unsent.iter().chain(&unremoved) {
@@ -1349,31 +1625,30 @@ async fn publish(
     let mut unwritten = baseline.unwritten.clone();
     for id in &part {
         let was = base_chats.get(id);
-        let now = next.get(id);
-        let differs = match (was, now) {
+        let now_there = next.get(id);
+        let differs = match (was, now_there) {
             (Some(was), Some(now)) => !same(was, now),
             (None, None) => false,
             _ => true,
         };
         if differs {
-            let text = match now {
-                Some(chat) => Some(Arc::new(match (local_chats.get(id), local_texts.get(id)) {
+            let text = match now_there {
+                Some(chat) => Some(match (local_chats.get(id), local_texts.get(id)) {
                     (Some(local), Some(text)) if same(local, chat) => text.clone(),
-                    _ => serde_json::to_string(chat).map_err(|_| UNREADABLE)?,
-                })),
+                    _ => Arc::new(serde_json::to_string(chat).map_err(|_| UNREADABLE)?),
+                }),
                 None => None,
             };
-            unwritten.insert(id.clone(), text);
+            let replies = now_there.is_some_and(|chat| chats::only_replies_moved(was, chat));
+            let filed = baseline.filed(id).filter(|_| replies);
+            unwritten.insert(id.clone(), Unwritten { text, filed });
         }
     }
     for (id, chat) in &next {
         if !touched.contains(id) {
-            unwritten.insert(
-                id.clone(),
-                Some(Arc::new(
-                    serde_json::to_string(chat).map_err(|_| UNREADABLE)?,
-                )),
-            );
+            let text = serde_json::to_string(chat).map_err(|_| UNREADABLE)?;
+            let text = Some(Arc::new(text));
+            unwritten.insert(id.clone(), Unwritten { text, filed: None });
         }
     }
     // What is left is at the revision it was last read at, if it was.
@@ -1409,20 +1684,34 @@ async fn publish(
         written_at: baseline.written_at,
         saved: baseline.saved,
     };
-    let due = structural
-        || next_baseline.unwritten.len() > READ_AT_ONCE
+    let due = next_baseline.unwritten.len() > READ_AT_ONCE
         || next_baseline
             .written_at
             .is_none_or(|at| at.elapsed() >= CHECKPOINT_INTERVAL);
-    // Settings taken in move neither of these where the baseline names no revision before nor after.
     let behind =
         next_baseline.revision != next_baseline.written || !next_baseline.unwritten.is_empty();
+    // A change other than replies moving on goes into the checkpoint now: after a restart, what
+    // changed since it looks edited here, which doubled a chat that another device went on with.
+    // Settings taken in may leave the baseline at no revision, as it was before them.
+    let mut changed = next_baseline.unwritten.values();
+    let structural = changed.any(|chat| chat.filed.is_none())
+        || !settings::same_meta(&base_meta, &next_baseline.meta);
+    // The baseline holds what the relay said it took, and this computer what came with it.
+    poller.sent.retain(|sent| sent.taken != Some(true));
+    poller.forgets(went.as_ref());
+    if let Some((name, merged)) = unheard {
+        let sent = poller.sent.iter_mut().find(|sent| sent.name == name);
+        if let Some(sent) = sent {
+            sent.own = merged;
+            poller.unfiled = true;
+        }
+    }
     let mut kept = Ok(());
-    if structural || due && behind {
-        let link = poller.link.as_ref().ok_or(UNREADABLE)?;
-        let (url, instance) = (link.url.clone(), link.instance.clone());
+    if structural || due && behind || poller.unfiled {
         // What the relay took is taken, whatever the disk does. A later poll writes it again.
-        kept = write_checkpoint(app, &mut next_baseline, &url, &instance, structural).await;
+        let (sent, whole) = (&poller.sent, due && behind);
+        kept = write_checkpoint(app, &mut next_baseline, sent, &url, &instance, whole).await;
+        poller.unfiled &= kept.is_err();
     }
     poller.baseline = Some(next_baseline);
     poller.caught_up.extend(fetched.keys().cloned());
@@ -1433,48 +1722,48 @@ async fn publish(
     failed.map_or(kept, Err)
 }
 
-/// Writes the checkpoint: the baseline's settings and revisions, and its conversations, those
-/// that changed since it was last written anew.
+/// Writes the checkpoint: the baseline's settings and revisions, the uploads it does not hold yet, and
+/// its conversations, those that changed since it was last written anew. Unless it is written `whole`, the
+/// ones of which only the replies moved on stay as the files hold them until a later write: each of their
+/// texts is megabytes, and one of a dozen chats at work changes otherwise at any time.
 async fn write_checkpoint(
     app: &App,
     baseline: &mut Baseline,
+    sent: &[Sent],
     url: &str,
     instance: &str,
-    _now: bool,
+    whole: bool,
 ) -> Result<(), String> {
+    // Files that hold nothing of the baseline yet hold none of them either.
+    let whole = whole || !baseline.saved;
+    let mut waiting = baseline.unwritten.clone();
+    waiting.retain(|_, chat| !whole && chat.filed.is_some());
     let mut rest = Map::new();
     rest.insert("url".into(), url.into());
     rest.insert("instanceId".into(), instance.into());
     rest.insert("base".into(), baseline.meta.clone());
-    if let Some(revision) = baseline.revision {
-        let chats: Map<String, Value> = baseline
-            .chats
-            .iter()
-            .filter(|(_, r)| **r >= 0)
-            .map(|(id, r)| (id.clone(), Value::from(*r)))
-            .collect();
+    if !sent.is_empty() {
+        rest.insert("sent".into(), sent.iter().map(Sent::written).collect());
+    }
+    let revision = baseline.revision.filter(|_| waiting.is_empty());
+    if revision.is_some() || !baseline.unwritten.is_empty() || !baseline.ids.is_empty() {
+        let revisions = baseline.chats.iter().filter_map(|(id, revision)| {
+            let revision = waiting.get(id).map_or(Some(*revision), |chat| chat.filed)?;
+            (revision >= 0).then(|| (id.clone(), Value::from(revision)))
+        });
+        let chats: Map<String, Value> = revisions.collect();
+        // It is at revision 0 while any wait, as while a sync cut in parts has any left, so that the
+        // next start reads on.
         rest.insert(
             "revisions".into(),
-            serde_json::json!({"revision": revision, "chats": chats, "metaRevision": baseline.meta_revision}),
-        );
-    } else if !baseline.unwritten.is_empty() || !baseline.ids.is_empty() {
-        // A sync cut in parts is at revision 0 while any are left, so the next start reads on.
-        let chats: Map<String, Value> = baseline
-            .chats
-            .iter()
-            .filter(|(_, r)| **r >= 0)
-            .map(|(id, r)| (id.clone(), Value::from(*r)))
-            .collect();
-        rest.insert(
-            "revisions".into(),
-            serde_json::json!({"revision": 0, "chats": chats, "metaRevision": baseline.meta_revision}),
+            serde_json::json!({"revision": revision.unwrap_or(0), "chats": chats, "metaRevision": baseline.meta_revision}),
         );
     }
     let ids = baseline.ids.clone();
-    let texts: HashMap<String, Arc<String>> = baseline
-        .unwritten
-        .iter()
-        .filter_map(|(id, text)| text.clone().map(|t| (id.clone(), t)))
+    let written = baseline.unwritten.iter();
+    let texts: HashMap<String, Arc<String>> = written
+        .filter(|(id, _)| !waiting.contains_key(*id))
+        .filter_map(|(id, chat)| chat.text.clone().map(|text| (id.clone(), text)))
         .collect();
     let app = app.clone();
     crate::panics::spawn_blocking(move || {
@@ -1484,9 +1773,11 @@ async fn write_checkpoint(
     })
     .await
     .map_err(|_| "Cannot save sync checkpoint")??;
-    baseline.unwritten.clear();
-    baseline.written = baseline.revision;
-    baseline.written_at = Some(Instant::now());
+    if waiting.is_empty() {
+        baseline.written_at = Some(Instant::now());
+    }
+    baseline.unwritten = waiting;
+    baseline.written = revision;
     baseline.saved = true;
     Ok(())
 }

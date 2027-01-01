@@ -2,7 +2,10 @@
 //! reply ends, by the rules of src/lib/queue.ts: the window followed them before the app took it
 //! over (docs/decisions/one-core.md), and still lists each chat's queue, adds to it and takes
 //! messages back. Change both together.
-use crate::relay_sync::json::{get, list, same_opt, text, time, truthy};
+use crate::relay_sync::{
+    chats,
+    json::{get, list, same_opt, text, time, truthy},
+};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -40,6 +43,45 @@ pub fn without(index: &Map<String, Value>, ids: &[&str]) -> Option<Map<String, V
         .cloned()
         .collect();
     (kept.len() != queue.len()).then(|| with(index, kept))
+}
+
+/// The queued messages of a merge's result that its `base` did not have, by the chat each waits in: some
+/// device brings them, which may know nothing of what became of one.
+pub fn brought(base: &Value, merged: &Map<String, Value>) -> HashMap<String, Vec<String>> {
+    let known: HashSet<&str> = list(base, FIELD)
+        .iter()
+        .filter_map(|message| text(message, "id"))
+        .collect();
+    let mut brought: HashMap<String, Vec<String>> = HashMap::new();
+    let messages = merged.get(FIELD).and_then(Value::as_array);
+    for message in messages.into_iter().flatten() {
+        let named = (text(message, "id"), text(message, "conversationId"));
+        if let (Some(id), Some(chat)) = named {
+            if !known.contains(id) {
+                brought.entry(chat.into()).or_default().push(id.into());
+            }
+        }
+    }
+    brought
+}
+
+/// Which of the messages `brought` to a merge were sent before (`mergeQueued`): those that their chat
+/// holds, as `merged` has it, or else as `saved` tells of one that is no part of the merge.
+pub fn sent_before<'a>(
+    brought: &'a HashMap<String, Vec<String>>,
+    merged: &[Value],
+    saved: impl Fn(&str, &str) -> bool,
+) -> Vec<&'a str> {
+    let mut sent = Vec::new();
+    for (id, messages) in brought {
+        let chat = merged.iter().find(|chat| chat["id"] == **id);
+        let went = |message: &&str| match chat {
+            Some(chat) => chats::holds(chat, message),
+            None => saved(id, message),
+        };
+        sent.extend(messages.iter().map(String::as_str).filter(went));
+    }
+    sent
 }
 
 /// The workspace's settings with these queued messages held, which wait for someone to take them

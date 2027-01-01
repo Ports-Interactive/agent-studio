@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 mod random;
+mod unheard;
 
 pub(crate) const TOKEN: &str = "a-pairing-key-of-at-least-32-characters";
 /// The interface the tests change chats from, as the desktop window does.
@@ -70,8 +71,23 @@ pub(crate) struct Held {
     /// What another device writes just before a request of this path is answered.
     pub meanwhile: Option<(&'static str, Writes)>,
     acts: Option<Acts>,
-    /// How many uploads it takes before one fails.
+    /// How many uploads it takes before one fails, and with which status, 500 where none is named.
     pub fails_after: Option<usize>,
+    pub fails_with: Option<u16>,
+    /// It takes the next upload, whose sender hears nothing of it: the connection ends without an answer.
+    pub loses_answer: bool,
+    unanswered: bool,
+    /// The network holds back so many uploads, each until the next one comes or, with `keeps_back`, until
+    /// it is told to bring it, and their senders hear nothing of them either.
+    pub holds_back: Option<usize>,
+    held_back: Option<(String, Value)>,
+    pub keeps_back: bool,
+    /// The sender of the next upload ends before it hears of it.
+    pub ends_sender: bool,
+    ends: bool,
+    /// The uploads it took of each device that had a name, unless it is an older one.
+    took: BTreeMap<String, Vec<Value>>,
+    pub forgets_uploads: bool,
     /// The chats asked for, sent and removed, and the manifests read.
     asked: Vec<String>,
     pub sent: Vec<String>,
@@ -107,6 +123,8 @@ impl Held {
 pub(crate) struct Relay {
     pub url: String,
     pub held: Arc<StdMutex<Held>>,
+    /// Told as the sender of an upload is to end (`Held::ends_sender`).
+    ended: Arc<tokio::sync::Notify>,
 }
 
 impl Relay {
@@ -124,12 +142,14 @@ impl Relay {
             ..Held::default()
         }));
         let state = held.clone();
+        let ended = Arc::new(tokio::sync::Notify::new());
+        let ends = ended.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     return;
                 };
-                let state = state.clone();
+                let (state, ends) = (state.clone(), ends.clone());
                 tokio::spawn(async move {
                     let mut bytes = Vec::new();
                     let mut buffer = [0u8; 65536];
@@ -178,8 +198,23 @@ impl Relay {
                         .or_else(|| devices(&state, actor, method, path, &body));
                     let (status, answer) = match routed {
                         Some(answer) => answer,
-                        None => acted_upon(&state, method, path, body),
+                        None => acted_upon(&state, actor, method, path, body),
                     };
+                    let (ended, unanswered) = {
+                        let mut held = state.lock().unwrap();
+                        let held = &mut *held;
+                        (
+                            std::mem::take(&mut held.ends),
+                            std::mem::take(&mut held.unanswered),
+                        )
+                    };
+                    if ended {
+                        ends.notify_one();
+                        return std::future::pending().await;
+                    }
+                    if unanswered {
+                        return;
+                    }
                     let text = answer.to_string();
                     let response = format!(
                         "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
@@ -190,7 +225,20 @@ impl Relay {
                 });
             }
         });
-        Self { url, held }
+        Self { url, held, ended }
+    }
+    /// What the network held back comes now.
+    fn brings_what_was_held_back(&self) {
+        let mut held = self.held.lock().unwrap();
+        let (sender, late) = held.held_back.take().expect("an upload held back");
+        answer(&mut held, &sender, "POST", "/v1/state/patch", late);
+    }
+    /// Runs a poll, unless its app ends in the middle of it.
+    async fn polled(&self, app: &App, urgent: bool) -> Option<Result<Outcome, String>> {
+        tokio::select! {
+            polled = poll(app, urgent) => Some(polled),
+            () = self.ended.notified() => None,
+        }
     }
     pub fn chat(&self, id: &str) -> Option<Value> {
         self.held
@@ -369,29 +417,42 @@ fn devices(
 
 const INSTANCE: &str = "4b8d26e0-15ce-4900-ae44-5605b0b336f8";
 
-fn manifest(held: &Held) -> Value {
+fn manifest(held: &Held, actor: &str) -> Value {
     let chats: Map<String, Value> = held
         .chats
         .iter()
         .map(|(id, (revision, _))| (id.clone(), json!(revision)))
         .collect();
-    json!({"instanceId": INSTANCE, "revision": held.revision, "metaRevision": held.meta_revision, "chats": chats})
+    let mut answer = json!({"instanceId": INSTANCE, "revision": held.revision, "metaRevision": held.meta_revision, "chats": chats});
+    if let Some(took) = held.took.get(actor) {
+        answer["took"] = took.clone().into();
+    }
+    answer
 }
 
-fn acted_upon(state: &StdMutex<Held>, method: &str, path: &str, body: Value) -> (u16, Value) {
+fn acted_upon(
+    state: &StdMutex<Held>,
+    actor: &str,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> (u16, Value) {
     let mut held = state.lock().unwrap();
     if let Some((_, writes)) = held.meanwhile.take_if(|(route, _)| *route == path) {
         writes(&mut held);
     }
     let Some(acts) = held.acts.clone() else {
-        return answer(&mut held, method, path, body);
+        return answer(&mut held, actor, method, path, body);
     };
     acts.lock().unwrap()(&mut held, path, None);
-    let (status, answer) = answer(&mut held, method, path, body);
+    let (status, answer) = answer(&mut held, actor, method, path, body);
     acts.lock().unwrap()(&mut held, path, Some(status));
     (status, answer)
 }
-fn answer(held: &mut Held, method: &str, path: &str, body: Value) -> (u16, Value) {
+fn answer(held: &mut Held, actor: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    if path == "/v1/state/patch" {
+        held.ends = std::mem::take(&mut held.ends_sender);
+    }
     match (method, path) {
         ("GET", "/v1/state/revision") => {
             let mut answer = json!({"instanceId": INSTANCE, "workspaceId": "owner", "revision": held.revision, "images": 1, "light": 1, "pages": 1});
@@ -408,16 +469,16 @@ fn answer(held: &mut Held, method: &str, path: &str, body: Value) -> (u16, Value
         }
         ("GET", "/v1/state/manifest") => {
             held.manifests += 1;
-            (200, manifest(held))
+            (200, manifest(held, actor))
         }
         ("GET", "/v1/state/meta") => {
-            let mut answer = manifest(held);
+            let mut answer = manifest(held, actor);
             answer["meta"] = Value::Object(held.meta.clone());
             (200, answer)
         }
         ("POST", "/v1/state/chats") if held.broken => (500, json!({"error": "Broken."})),
         ("POST", "/v1/state/chats") => {
-            let mut answer = manifest(held);
+            let mut answer = manifest(held, actor);
             let revisions = answer["chats"].clone();
             answer.as_object_mut().unwrap().remove("chats");
             answer["chatRevisions"] = revisions;
@@ -453,12 +514,21 @@ fn answer(held: &mut Held, method: &str, path: &str, body: Value) -> (u16, Value
             }
             (200, answer)
         }
+        ("POST", "/v1/state/patch") if held.holds_back.is_some_and(|left| left > 0) => {
+            held.holds_back = held.holds_back.map(|left| left - 1);
+            held.held_back = Some((actor.to_owned(), body));
+            held.unanswered = true;
+            (500, Value::Null)
+        }
         ("POST", "/v1/state/patch") if held.fails_after == Some(0) => {
             held.fails_after = None;
-            (500, json!({"error": "Broken."}))
+            (held.fails_with.unwrap_or(500), json!({"error": "Broken."}))
         }
         ("POST", "/v1/state/patch") => {
             held.fails_after = held.fails_after.map(|left| left - 1);
+            if let Some((sender, late)) = held.held_back.take_if(|_| !held.keeps_back) {
+                answer(held, &sender, method, path, late);
+            }
             if std::mem::take(&mut held.race) {
                 held.revision += 1;
             }
@@ -473,7 +543,7 @@ fn answer(held: &mut Held, method: &str, path: &str, body: Value) -> (u16, Value
             }
             if body["revision"].as_u64() != Some(held.revision) {
                 held.refused += 1;
-                return (409, manifest(held));
+                return (409, manifest(held, actor));
             }
             held.patches += 1;
             held.revision += 1;
@@ -495,7 +565,12 @@ fn answer(held: &mut Held, method: &str, path: &str, body: Value) -> (u16, Value
                 held.removed.push(id.as_str().unwrap().to_owned());
                 held.chats.remove(id.as_str().unwrap());
             }
-            (200, manifest(held))
+            if let Some(upload) = body.get("upload").filter(|_| !held.forgets_uploads) {
+                let took = held.took.entry(actor.to_owned()).or_default();
+                took.push(upload.clone());
+            }
+            held.unanswered = std::mem::take(&mut held.loses_answer);
+            (200, manifest(held, actor))
         }
         ("POST", "/v1/images/missing") => (200, json!({"missing": []})),
         _ => (404, json!({"error": "Not found."})),

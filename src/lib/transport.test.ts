@@ -7,6 +7,7 @@ import {
   restoreWorkspace,
   settingsFor,
   type Conversation,
+  type Message,
   type Workspace,
 } from './domain';
 import {
@@ -54,7 +55,7 @@ function chatRuntime(get: () => Workspace, marks = chatMarks()) {
   };
 }
 
-const native = vi.hoisted(() => ({ invoke: vi.fn() }));
+const native = vi.hoisted(() => ({ invoke: vi.fn(), phone: false }));
 // A call that carries conversations sends its arguments as the bytes of their JSON
 // (src/lib/chat-bytes.ts), which the app reads as it reads plain arguments.
 const sent = vi.hoisted(() => (args: unknown) => {
@@ -69,8 +70,42 @@ vi.mock('@tauri-apps/api/core', () => ({
   // The page names each call in its options (window-answers.ts); these tests compare the rest.
   invoke: (command: string, args?: unknown) =>
     args === undefined ? native.invoke(command) : native.invoke(command, sent(args)),
-  isTauri: () => true,
+  isTauri: () => !native.phone,
   Channel: class {},
+}));
+// What a phone's page saved, which outlives it (IndexedDB), and what each write of it goes through.
+const phone = vi.hoisted(() => ({
+  data: new Map<string, any>(),
+  writes: async (write: () => void, _keys: string[]) => write(),
+}));
+vi.mock('./browser-store', () => ({
+  browserWorkspaceStore: {
+    get: async (keys: string[]) => keys.map((key) => phone.data.get(key)),
+    snapshot: async (keys: string[], prefix: string) => ({
+      values: keys.map((key) => phone.data.get(key)),
+      entries: [...phone.data].filter(([key]) => key.startsWith(prefix)),
+    }),
+    put: async (entries: [string, string][], current = () => true) => {
+      if (!current()) return false;
+      const write = () => entries.forEach(([key, value]) => phone.data.set(key, value));
+      await phone.writes(
+        write,
+        entries.map(([key]) => key),
+      );
+      return true;
+    },
+    update: async (change: (keys: string[]) => { put?: [string, string][]; remove?: string[] }) => {
+      const { put = [], remove = [] } = change([...phone.data.keys()]);
+      const write = () => {
+        for (const key of remove) phone.data.delete(key);
+        for (const [key, value] of put) phone.data.set(key, value);
+      };
+      await phone.writes(
+        write,
+        put.map(([key]) => key),
+      );
+    },
+  },
 }));
 // How much one call to the app carries of a saved file (src/lib/saved-parts.ts), which the tests
 // of files read and written in parts make small.
@@ -105,6 +140,7 @@ beforeEach(() => {
   parts.budget = undefined;
   uploads.single = false;
   native.invoke.mockReset();
+  native.phone = false;
   vi.unstubAllGlobals();
 });
 afterEach(() => {
@@ -112,6 +148,19 @@ afterEach(() => {
 });
 // Moves the clock past the interval between checkpoint writes, so the next sync writes one.
 const later = () => vi.setSystemTime(Date.now() + 61_000);
+function memoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (key) => data.get(key) ?? null,
+    key: (index) => [...data.keys()][index] ?? null,
+    removeItem: (key) => void data.delete(key),
+    setItem: (key, value) => void data.set(key, String(value)),
+  };
+}
 /**
  * The checkpoint the host holds after a save: the value it was sent whole, or that value with
  * the conversations `order` names, each as sent in `upsert` or else as the checkpoint before
@@ -2410,10 +2459,15 @@ async function incrementalRelay(
     upload?: (hashes: string[]) => string[];
     // An older relay, which drops when a conversation's settings were chosen.
     dropsChoices?: boolean;
+    // An older relay, which does not say which uploads it took.
+    forgetsUploads?: boolean;
     // Changes this device makes before its first sync, which the relay does not have.
     prepare?: (workspace: Workspace) => void;
+    // The page on a phone, which takes what the relay holds, with what was prepared.
+    phone?: boolean;
   } = {},
 ) {
+  native.phone = !!options.phone;
   const transport = await import('./transport');
   const workspace = initialWorkspace();
   const chat = (title: string) => ({
@@ -2440,7 +2494,18 @@ async function incrementalRelay(
   });
   const local = { changes: 0, reads: 0, runs: [] as string[] };
   const marks = chatMarks(options.started);
-  transport.configureRuntime({
+  if (options.phone) options.prepare?.(workspace);
+  // The page of a phone saves, and may be closed and opened again from what it saved.
+  let page = transport;
+  const saves = async () => void (await page.saveWorkspace(workspace));
+  const opens = async () => {
+    vi.resetModules();
+    page = await import('./transport');
+    page.configureRuntime(runtime);
+    expect(await page.resumeBrowserRelay()).toBe(true);
+    return page;
+  };
+  const runtime: Parameters<typeof transport.configureRuntime>[0] = {
     installation,
     workspace: () => {
       local.reads++;
@@ -2461,7 +2526,21 @@ async function incrementalRelay(
     },
     checkpointRun: async () => {},
     ...(options.flush ? { flush: options.flush } : {}),
-  });
+    ...(options.phone
+      ? {
+          flush: saves,
+          pendingChanges: () => marks.changes.pending(),
+          settleUnsynced: () => void marks.changes.settleUnsynced(),
+          replaceBrowserWorkspace: async (value, _reason, _keeps, unpublished) => {
+            for (const key of Object.keys(workspace)) delete (workspace as any)[key];
+            Object.assign(workspace, value);
+            if (unpublished) marks.changes.resume(unpublished);
+            else marks.changes.chat();
+          },
+        }
+      : {}),
+  };
+  transport.configureRuntime(runtime);
   // The relay's own copy, with the revision that last changed each part of it.
   const there = options.there ?? sharedWorkspace(workspace);
   const relay = {
@@ -2469,6 +2548,7 @@ async function incrementalRelay(
     metaRevision: 5,
     workspace: there,
     chats: Object.fromEntries(there.conversations.map((c) => [c.id, 5])),
+    took: [] as string[],
   };
   const requests: string[] = [];
   // The conversations each request for some named.
@@ -2484,6 +2564,7 @@ async function incrementalRelay(
     revision: relay.revision,
     metaRevision: relay.metaRevision,
     chats: relay.chats,
+    took: relay.took,
   });
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'relay_resume') return 'https://relay.example.com/';
@@ -2545,6 +2626,8 @@ async function incrementalRelay(
         relay.workspace = { ...args.body.meta, conversations };
         relay.metaRevision = relay.revision;
       } else relay.workspace = { ...relay.workspace, conversations };
+      const { upload } = args.body;
+      if (upload && !options.forgetsUploads) relay.took = [...relay.took, upload];
       return { status: 200, body: manifest() };
     }
     if (args.path === 'v1/state/revision')
@@ -2562,16 +2645,35 @@ async function incrementalRelay(
         status: 200,
         body: {
           instanceId: 'same-relay',
+          workspaceId: 'owner',
           revision: relay.revision,
           workspace: relay.workspace,
           chatRevisions: relay.chats,
           metaRevision: relay.metaRevision,
         },
       };
+    if (args.path === 'v1/browser-session')
+      return { status: 200, body: { workspaceId: 'owner', environmentId: installation.id } };
     return { status: 200, body: args.path === 'v1/heartbeat' ? [] : [] };
   });
-  options.prepare?.(workspace);
-  expect(await transport.resumeRelay()).toBe(true);
+  if (options.phone) {
+    phone.data.clear();
+    phone.writes = async (write) => write();
+    vi.stubGlobal('localStorage', memoryStorage());
+    vi.stubGlobal('navigator', {});
+    const location = { origin: 'https://relay.example.com' };
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { location }));
+    vi.stubGlobal('fetch', async (path: string, { method, body: text }: RequestInit) => {
+      const body = text === undefined ? null : JSON.parse(String(text));
+      const answer = await native.invoke('relay_request', { method, path: path.slice(1), body });
+      const headers = { 'Content-Type': 'application/json' };
+      return new Response(JSON.stringify(answer.body), { status: answer.status, headers });
+    });
+    await transport.connectRelay(location.origin, 'synthetic');
+  } else {
+    options.prepare?.(workspace);
+    expect(await transport.resumeRelay()).toBe(true);
+  }
   // The first poll reads every conversation and learns the relay's revision of each.
   if (options.polled !== false) expect(await transport.pollRelay()).toEqual([]);
   const polls = async (count: number) => {
@@ -2582,6 +2684,9 @@ async function incrementalRelay(
   };
   return {
     transport,
+    runtime,
+    saves,
+    opens,
     workspace,
     relay,
     local,
@@ -3208,6 +3313,26 @@ async function queueing(options: Parameters<typeof incrementalRelay>[0] = {}) {
         return answer;
       });
     },
+    /** What is done here goes up, and the relay takes it, but its answer is lost. */
+    async unheard(act: () => void) {
+      act();
+      const original = native.invoke.getMockImplementation()!;
+      native.invoke.mockImplementation(async (command, args) => {
+        const answer = await original(command, args);
+        if (command !== 'relay_request' || args.path !== 'v1/state/patch') return answer;
+        native.invoke.mockImplementation(original);
+        throw new Error('Connection lost.');
+      });
+      await expect(settled.transport.pollRelay()).rejects.toThrow('Connection lost.');
+    },
+    /** A conversation changes here. */
+    change(id: string, change: Partial<Conversation>) {
+      workspace.conversations = workspace.conversations.map((c) =>
+        c.id === id ? { ...c, ...change } : c,
+      );
+      local.changes++;
+      marks.mark(id);
+    },
   };
 }
 
@@ -3292,6 +3417,198 @@ it('records what the relay took before an upload that failed', async () => {
   await transport.disconnectRelay();
 });
 
+/** The titles and models of the conversations a workspace holds. */
+const chosen = (workspace: Pick<Workspace, 'conversations'>) =>
+  workspace.conversations.map((c) => `${c.title}: ${c.settings.model}`);
+
+it('hears of an upload whose answer was lost, so that nothing it carried comes back', async () => {
+  const { transport, workspace, relay, polls, marks, ...more } = await queueing();
+  const { queue, unheard, change, choose, asked, other } = more;
+  // A message another device sends on, or takes back, and one that is taken back here. Another page of
+  // this browser, which the relay takes for the same device, sends something of its own meanwhile.
+  await unheard(() => queue(''));
+  expect(relay.workspace.queuedMessages).toHaveLength(1);
+  relay.took = [...relay.took, crypto.randomUUID()];
+  relay.metaRevision = ++relay.revision;
+  relay.workspace = { ...relay.workspace, queuedMessages: [] };
+  await polls(3);
+  for (const side of [workspace, relay.workspace]) expect(side.queuedMessages).toEqual([]);
+  await unheard(() => queue(''));
+  workspace.queuedMessages = [];
+  marks.changes.meta();
+  await polls(3);
+  for (const side of [workspace, relay.workspace]) expect(side.queuedMessages).toEqual([]);
+  // A conversation that changes once more stays one, as does a new one that gets its title.
+  await unheard(() => change(asked, { title: 'One' }));
+  change(asked, { title: 'Two' });
+  await polls(1);
+  await unheard(() => choose('sonnet', other));
+  choose('opus', other);
+  await polls(1);
+  const made = { ...workspace.conversations[0], id: crypto.randomUUID(), title: 'New' };
+  await unheard(() => {
+    workspace.conversations = [...workspace.conversations, made];
+    marks.mark(made.id);
+  });
+  change(made.id, { title: 'Named' });
+  await polls(3);
+  for (const side of [workspace, relay.workspace])
+    expect(chosen(side)).toEqual(['Two: ', 'Second: opus', 'Named: ']);
+  // A computer that gets another name twice.
+  const rename = (name: string) => {
+    const computers = workspace.fleet.computers.map((computer) => ({ ...computer, name }));
+    workspace.fleet = { ...workspace.fleet, computers };
+    marks.changes.meta();
+  };
+  await unheard(() => rename('Work'));
+  rename('Home');
+  await polls(2);
+  expect(relay.workspace.fleet.computers.map((c) => c.name)).toEqual(['Home']);
+  await transport.disconnectRelay();
+});
+
+it('keeps what came from another device with an upload whose answer was lost', async () => {
+  const running = (text: string, status: 'running' | 'complete') => [
+    {
+      id: '00000000-0000-4000-9000-0000000000a1',
+      role: 'assistant' as const,
+      runId: '00000000-0000-4000-9000-0000000000a2',
+      blocks: [{ type: 'markdown' as const, text }],
+      status,
+      createdAt: '2026-12-31',
+    },
+  ];
+  const { transport, workspace, relay, polls, ...more } = await queueing({
+    prepare: ({ conversations }) => {
+      conversations[0].messages = running('Working on it', 'running');
+    },
+  });
+  await polls(1);
+  // The reply ends elsewhere and a setting changes there, as the conversation is named here.
+  relay.chats[more.asked] = relay.metaRevision = ++relay.revision;
+  relay.workspace = {
+    ...relay.workspace,
+    claudeInstructions: 'Be brief.',
+    conversations: relay.workspace.conversations.map((c) =>
+      c.id === more.asked ? { ...c, messages: running('Done', 'complete') } : c,
+    ),
+  };
+  await more.unheard(() => {
+    more.change(more.asked, { title: 'Named here' });
+    more.queue('', more.other);
+  });
+  for (let poll = 0; poll < 3; poll++) {
+    for (const side of [workspace, relay.workspace]) {
+      const conversation = side.conversations.find((c) => c.id === more.asked)!;
+      expect(conversation.title).toBe('Named here');
+      expect(conversation.messages[0]).toMatchObject({ status: 'complete' });
+      expect(side.claudeInstructions).toBe('Be brief.');
+      expect(side.queuedMessages).toHaveLength(1);
+      expect(side.conversations).toHaveLength(2);
+    }
+    await polls(1);
+  }
+  await transport.disconnectRelay();
+});
+
+it('knows on a phone what an upload carried, whose page was closed as it went', async () => {
+  const { transport, workspace, relay, polls, ...more } = await queueing({ phone: true });
+  const takesBack = () => {
+    relay.metaRevision = ++relay.revision;
+    relay.workspace = { ...relay.workspace, queuedMessages: [] };
+  };
+  /** How many uploads its page would start with. */
+  const kept = () => {
+    const [[, text]] = [...phone.data].filter(([key]) => key.endsWith(':sent'));
+    return JSON.parse(text).length;
+  };
+  const original = native.invoke.getMockImplementation()!;
+  const uploads = (upload: (come: () => unknown) => unknown) =>
+    native.invoke.mockImplementation(async (command, args) => {
+      const come = () => original(command, args);
+      return args.path === 'v1/state/patch' ? upload(come) : come();
+    });
+  // Another device writes as a message goes up, which the relay refuses and which goes again as it was.
+  more.queue('');
+  more.during('v1/state/patch', takesBack);
+  await polls(1);
+  expect([relay.workspace.queuedMessages, kept()]).toEqual([[], 1]);
+  await new Promise<void>((closed) => {
+    uploads(async (come) => {
+      await come();
+      closed();
+      return new Promise(() => {});
+    });
+    void transport.pollRelay();
+  });
+  native.invoke.mockImplementation(original);
+  expect(relay.workspace.queuedMessages).toHaveLength(1);
+  takesBack();
+  const page = await more.opens();
+  for (let poll = 0; poll < 3; poll++) expect(await page.pollRelay()).not.toBeNull();
+  for (const side of [workspace, relay.workspace]) expect(side.queuedMessages).toEqual([]);
+  expect(kept()).toBe(0);
+  // However long uploads fail, it keeps the last one alone. From the second on, one that carries nothing
+  // goes first and comes.
+  for (const title of ['One', 'Two', 'Three']) {
+    more.change(more.asked, { title });
+    let comes = title === 'One' ? 0 : 1;
+    uploads((come) => (comes-- > 0 ? come() : { status: 502, body: { error: 'Not now.' } }));
+    await expect(page.pollRelay()).rejects.toThrow('Not now.');
+    expect(kept()).toBe(1);
+  }
+  native.invoke.mockImplementation(original);
+  for (let poll = 0; poll < 2; poll++) expect(await page.pollRelay()).not.toBeNull();
+  expect([titles(relay.workspace), kept()]).toEqual([['Three', 'Second'], 0]);
+  await page.disconnectRelay();
+});
+
+it('takes a queued message that its conversation holds for sent, whatever it heard', async () => {
+  // By a relay that names no uploads, and here first, or there first, where its sender queues it again.
+  for (const comes of ['here', 'there'] as const) {
+    vi.resetModules();
+    const { transport, workspace, relay, polls, ...more } = await queueing({
+      forgetsUploads: true,
+    });
+    await more.unheard(() => more.queue(''));
+    const [message] = relay.workspace.queuedMessages!;
+    // The computer that runs the conversation sends it.
+    relay.chats[more.asked] = relay.metaRevision = ++relay.revision;
+    relay.workspace = {
+      ...relay.workspace,
+      queuedMessages: [],
+      conversations: relay.workspace.conversations.map((c) =>
+        c.id === more.asked
+          ? {
+              ...c,
+              messages: [
+                {
+                  id: message.id,
+                  role: 'user' as const,
+                  blocks: [{ type: 'markdown' as const, text: message.text }],
+                  status: 'complete' as const,
+                  createdAt: message.at,
+                },
+              ],
+            }
+          : c,
+      ),
+    };
+    const { metaRevision } = relay;
+    const uploads = (await polls(1)).state.filter((r) => r === 'POST v1/state/patch');
+    // One that carries nothing, to be sure that the first can't come any more.
+    expect([uploads.length, relay.metaRevision]).toEqual([1, metaRevision]);
+    expect(workspace.queuedMessages).toEqual([]);
+    if (comes === 'there') {
+      relay.metaRevision = ++relay.revision;
+      relay.workspace = { ...relay.workspace, queuedMessages: [message] };
+      await polls(1);
+    }
+    for (const side of [workspace, relay.workspace]) expect(side.queuedMessages).toEqual([]);
+    await transport.disconnectRelay();
+  }
+});
+
 it('keeps all that came as a computer gets another name on both sides', async () => {
   const { transport, workspace, relay, polls, there, queue, during } = await queueing();
   const renamed = (fleet: Workspace['fleet'], name: string) => ({
@@ -3332,23 +3649,61 @@ const chancesOf = (seed: number) => () => {
  * which model, by which clock, and what the writer of each message saw is written down here as it
  * happens, and once all is at rest each message still queued goes with the last choice. The core has
  * the same (src-tauri/core/src/relay_sync/tests/random.rs).
+ *
+ * A phone's page is closed in the middle of it too, as an upload is on its way or something is saved, and
+ * opened again from what it had saved.
  */
-async function randomSyncs(seed: number, syncs = 8) {
+async function randomSyncs(seed: number, asPhone = false, syncs = 8) {
   const chance = chancesOf(seed);
   const pick = <T>(items: readonly T[]) => items[Math.floor(chance() * items.length)];
   uploads.single = chance() < 0.7;
   const busy = 0.15 + chance() * 0.45;
   /** The seconds the clock of the other device is ahead of this one. */
   const ahead = Math.floor(chance() * 81) - 40;
+  // In half of them each conversation has a reply at work elsewhere, and a message sent there joins it.
+  const reply = (text: string): Message => ({
+    ...{ id: '00000000-0000-4000-9000-0000000000a1', role: 'assistant', status: 'running' },
+    ...{ runId: '00000000-0000-4000-9000-0000000000a2', createdAt: '2026-12-31' },
+    blocks: [{ type: 'markdown', text }],
+  });
+  const answered = chance() < 0.5;
   const settled = await incrementalRelay({
-    prepare: ({ conversations }) => {
-      conversations.push({ ...conversations[0], id: crypto.randomUUID(), title: 'Third' });
+    phone: asPhone,
+    prepare: (workspace) => {
+      const [first, second] = workspace.conversations;
+      const all = [first, second, { ...first, id: crypto.randomUUID(), title: 'Third' }];
+      const messages = answered ? [reply('Working on it')] : [];
+      workspace.conversations = all.map((c) => ({ ...c, messages }));
     },
   });
-  const { transport, workspace, relay, local, marks } = settled;
+  const { workspace, relay, local, marks, saves } = settled;
+  let { transport } = settled;
   const ids = workspace.conversations.map((c) => c.id);
   const broken: string[] = [];
   const story: string[] = [];
+  // What undoes each act that a phone's page has not saved yet, and ends with it.
+  let unsaved: (() => void)[] = [];
+  let open = true;
+  let close = () => {};
+  let closed = new Promise<void>((resolve) => (close = resolve));
+  /** The page ends here, and nothing it waits for comes any more. */
+  const closes = (when: string) => {
+    story.push(`THE PAGE is closed ${when}`);
+    open = false;
+    for (const undo of unsaved.reverse()) undo();
+    unsaved = [];
+    close();
+    return new Promise<never>(() => {});
+  };
+  /** Does something on the page, and opens it again where it is closed in the middle of that. */
+  const onPage = async (work: () => Promise<unknown>) => {
+    await Promise.race([work(), closed]);
+    if (open) return;
+    closed = new Promise<void>((resolve) => (close = resolve));
+    transport = await settled.opens();
+    story.push('THE PAGE is opened again');
+    open = true;
+  };
   const name = (id: string) => 'ABC'[ids.indexOf(id)];
   // Each act has a moment, by the clock of the device it is done on. The choices made in each
   // conversation one after the other, which may come back to a model, here and there, and those in which
@@ -3381,6 +3736,7 @@ async function randomSyncs(seed: number, syncs = 8) {
   };
   // The messages queued here and there, with what their writer saw, which an older app does not say.
   type Queued = { chat: string; name: string; saw?: Choice; back?: number };
+  let queued = 0;
   const own = new Map<string, Queued & { saw: Choice }>();
   const theirs = new Map<string, Queued>();
   const sentOn = new Set<string>();
@@ -3409,22 +3765,26 @@ async function randomSyncs(seed: number, syncs = 8) {
     () => {
       const id = pick(ids);
       change(id, (c) => chooses(c, workspace, 0));
+      const [made, choice] = [choices.get(id)!, last(id)];
+      unsaved.push(() => void made.splice(made.indexOf(choice), 1));
       story.push(`${name(id)} gets ${last(id).model}`);
     },
     () => {
       const id = pick(ids);
       const next = message(of(workspace, id), 0);
-      const label = `q${own.size}`;
+      const label = `q${++queued}`;
       own.set(next.id, { chat: id, name: label, saw: made(of(workspace, id)) });
+      unsaved.push(() => void own.delete(next.id));
       workspace.queuedMessages = [...(workspace.queuedMessages ?? []), next];
       settings();
       story.push(`${label} queued in ${name(id)}`);
     },
     () => {
-      const open = (workspace.queuedMessages ?? []).filter((m) => own.has(m.id));
-      if (!open.length) return;
-      const { id } = pick(open);
+      const waits = (workspace.queuedMessages ?? []).filter((m) => own.has(m.id));
+      if (!waits.length) return;
+      const { id } = pick(waits);
       own.get(id)!.back = ++moment;
+      unsaved.push(() => void (own.get(id)!.back = undefined));
       workspace.queuedMessages = workspace.queuedMessages!.filter((m) => m.id !== id);
       settings();
       story.push(`${own.get(id)!.name} taken back`);
@@ -3441,19 +3801,24 @@ async function randomSyncs(seed: number, syncs = 8) {
       story.push('a setting changed');
     },
   ];
+  const changesThere = (id: string, change: (c: Conversation) => Partial<Conversation>) => {
+    const conversations = relay.workspace.conversations.map((c) =>
+      c.id === id ? { ...c, ...change(c) } : c,
+    );
+    relay.workspace = { ...relay.workspace, conversations };
+  };
   const other = [
     () => {
       const id = pick(ids);
-      const conversations = relay.workspace.conversations.map((c) =>
-        c.id === id ? { ...c, ...chooses(c, relay.workspace, ahead) } : c,
-      );
-      relay.workspace = { ...relay.workspace, conversations };
+      changesThere(id, (c) => chooses(c, relay.workspace, ahead));
       relay.chats[id] = ++relay.revision;
       story.push(`(${name(id)} gets ${last(id).model} there)`);
     },
     () => {
       const id = pick(ids);
       relay.chats[id] = ++relay.revision;
+      const step = reply(`Step ${String(relay.revision).padStart(5, '0')}`);
+      if (answered) changesThere(id, (c) => ({ messages: [step, ...c.messages.slice(1)] }));
       story.push(`(${name(id)} goes on there)`);
     },
     () => {
@@ -3477,7 +3842,19 @@ async function randomSyncs(seed: number, syncs = 8) {
       const queuedMessages = queue.filter((m) => m.id !== id);
       relay.workspace = { ...relay.workspace, queuedMessages };
       relay.metaRevision = ++relay.revision;
+      const { conversationId } = queue.find((m) => m.id === id)!;
+      const message = { ...reply('Next'), id, role: 'user' as const, status: 'complete' as const };
+      const { runId: _, ...sent } = message;
+      if (answered) {
+        relay.chats[conversationId] = relay.revision;
+        changesThere(conversationId, (c) => ({ messages: [...c.messages, sent] }));
+      }
       story.push(`(${own.get(id)?.name ?? 'one of theirs'} sent on there)`);
+    },
+    () => {
+      relay.took = [...relay.took, crypto.randomUUID()];
+      relay.revision++;
+      story.push('(another page of this browser sends)');
     },
   ];
   let acting = true;
@@ -3487,7 +3864,30 @@ async function randomSyncs(seed: number, syncs = 8) {
   const everyone = [...user, ...user, ...other];
   let begun = 0;
   let uploadsNow = 0;
-  const stats = { refused: 0, later: 0, published: 0, early: 0, outdone: 0 };
+  const stats = { refused: 0, later: 0, published: 0, early: 0, outdone: 0, unheard: 0 };
+  // An upload the network brings late, ahead of some later one.
+  let late: any;
+  const lost = () => {
+    stats.unheard++;
+    throw new Error('Connection lost.');
+  };
+  // Whether the page took something in that its checkpoint does not hold yet: closed right then, it takes
+  // that for its own, which is left so (docs/plan.md).
+  let came = false;
+  const { applyChats } = settled.runtime;
+  settled.runtime.applyChats = (...given) => {
+    came = true;
+    return applyChats(...given);
+  };
+  phone.writes = async (write, keys) => {
+    const names = ['index', 'sync', 'sent'].filter((name) => keys.some((key) => key.endsWith(name)));
+    const ends = asPhone && acting && open && chance() < 0.06;
+    if (ends && !came && chance() < 0.5) return closes(`before ${names} was saved`);
+    write();
+    if (names.includes('index')) unsaved = [];
+    if (names.includes('sync')) came = false;
+    if (ends && !came) return closes(`after ${names} was saved`);
+  };
   /** A copy of a conversation has a choice made before, and never names the time of another one. */
   const chosenSo = (c: Conversation) => {
     const then = choices.get(c.id)!.filter(({ at }) => at === (c.chosenAt ?? ''));
@@ -3496,8 +3896,21 @@ async function randomSyncs(seed: number, syncs = 8) {
   };
   const original = native.invoke.getMockImplementation()!;
   native.invoke.mockImplementation(async (command, args) => {
-    if (command !== 'relay_request') return original(command, args);
+    if (command !== 'relay_request' || !open) return original(command, args);
     const upload = args.path === 'v1/state/patch';
+    if (upload && late && chance() < 0.6) {
+      const { status } = await original(command, late);
+      late = undefined;
+      story.push(`(an upload came late: ${status})`);
+    }
+    const ends = asPhone && upload && acting && chance() < 0.1;
+    if (ends) stats.unheard++;
+    if (ends && chance() < 0.3) return closes('before its upload went');
+    if (upload && acting && chance() < 0.08) {
+      if (chance() < 0.7) late = structuredClone(args);
+      story.push(late ? 'UPLOAD held back' : 'UPLOAD lost');
+      lost();
+    }
     acts(upload ? busy : busy / 2, upload ? everyone : user);
     const queueBefore = new Set((relay.workspace.queuedMessages ?? []).map((m) => m.id));
     const modelsBefore = new Map(ids.map((id) => [id, there(id)]));
@@ -3548,16 +3961,35 @@ async function randomSyncs(seed: number, syncs = 8) {
       }
     }
     acts(upload ? busy : busy / 2, user);
+    if (asPhone && acting && chance() < 0.5) await saves();
+    if (ends) return closes('before it heard of its upload');
+    if (upload && acting && chance() < 0.12) {
+      story.push('ITS ANSWER lost');
+      lost();
+    }
+    if (upload && acting && chance() < 0.05) {
+      stats.unheard++;
+      story.push('ITS ANSWER another one');
+      return { status: 502, body: { error: 'Connection lost.' } };
+    }
     return answer;
   });
   for (let n = 0; n < syncs + 5 && !broken.length; n++) {
     acting = n < syncs;
     acts(0.6, everyone);
+    if (asPhone && chance() < 0.7) await onPage(saves);
     begun = moment;
     uploadsNow = 0;
     story.push('SYNC');
-    await (chance() < 0.7 ? transport.pollRelayNow() : transport.pollRelay());
-    later();
+    const polls = () => (chance() < 0.7 ? transport.pollRelayNow() : transport.pollRelay());
+    await onPage(() =>
+      polls().catch((error) => {
+        if (error.message !== 'Connection lost.') throw error;
+      }),
+    );
+    if (asPhone && acting && chance() < 0.15) await onPage(() => closes('after a sync'));
+    // A phone's page also syncs before its checkpoint is due again.
+    if (!asPhone || chance() < 0.5) later();
   }
   if (!broken.length) {
     const texts = (shared: Pick<SharedWorkspace, 'queuedMessages'>) =>
@@ -3579,7 +4011,9 @@ async function randomSyncs(seed: number, syncs = 8) {
     }
     // Each message goes with that one, or with what its writer saw if that was chosen later.
     for (const message of relay.workspace.queuedMessages ?? []) {
-      const { chat, name, saw } = (own.get(message.id) ?? theirs.get(message.id))!;
+      const known = own.get(message.id) ?? theirs.get(message.id);
+      if (!known) continue;
+      const { chat, name, saw } = known;
       const stands = made(of(relay.workspace, chat));
       const due = saw && saw.at >= stands.at ? saw : stands;
       const goes = goesWith(message, of(relay.workspace, chat)).model;
@@ -3598,11 +4032,12 @@ it('keeps what it promises of queued messages through random syncs', async () =>
   // RANDOM_SYNCS=5000 npx vitest run src/lib/transport.test.ts -t "random syncs"
   const runs = Number(process.env.RANDOM_SYNCS ?? 30);
   const from = Number(process.env.RANDOM_FROM ?? 1);
-  const stats = { refused: 0, later: 0, published: 0, early: 0, outdone: 0 };
+  const stats = { refused: 0, later: 0, published: 0, early: 0, outdone: 0, unheard: 0 };
   for (let seed = from; seed < from + runs; seed++) {
     vi.resetModules();
     native.invoke.mockReset();
-    const run = await randomSyncs(seed);
+    // Every third on a phone.
+    const run = await randomSyncs(seed, seed % 3 === 0);
     expect(run.broken, `seed ${seed}:\n${run.story.join('\n')}`).toEqual([]);
     for (const key of Object.keys(stats) as (keyof typeof stats)[]) stats[key] += run.stats[key];
   }

@@ -558,7 +558,13 @@ async fn step(app: &App, chat: &str, ended: &[String], index: &Map<String, Value
     let fleet = index.get("fleet").cloned().unwrap_or_default();
     let host = places::host(&fleet, standing.connection(), standing.place.as_ref());
     let here = host == Some(computer.id.as_str());
-    let queued: Vec<Value> = queue::by_chat(index).remove(chat).unwrap_or_default();
+    let queued = queue::by_chat(index).remove(chat).unwrap_or_default();
+    // One the chat holds went before, whatever brought it back.
+    let went = |message: &Value| text(message, "id").is_some_and(|id| letter::holds(&body, id));
+    let (sent, queued): (Vec<Value>, Vec<Value>) = queued.into_iter().partition(went);
+    if !sent.is_empty() {
+        leave(app, sent).await;
+    }
     // A device also sends what it queued for a chat no computer is known to run.
     let mine: Vec<Value> = queued
         .iter()
@@ -708,6 +714,17 @@ async fn hold(app: &App, ids: HashSet<String>) {
             },
             (),
         ))
+    })
+    .await;
+    crate::reply_record::publish_now(app);
+}
+
+/// Takes these messages out of the queue.
+async fn leave(app: &App, messages: Vec<Value>) {
+    let _ = chats::change_own(app, None, chats::By::App, move |_, index| {
+        let ids: Vec<&str> = messages.iter().filter_map(|it| text(it, "id")).collect();
+        let index = queue::without(index, &ids);
+        Ok((Edited { text: None, index }, ()))
     })
     .await;
     crate::reply_record::publish_now(app);

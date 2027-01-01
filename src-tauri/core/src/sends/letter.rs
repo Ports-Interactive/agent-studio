@@ -75,8 +75,11 @@ pub struct Composed {
 
 /// A user's message as the window writes one (`userMessage`).
 pub fn user_message(written: &str, at: &str) -> Map<String, Value> {
+    message_of(&uuid::Uuid::new_v4().to_string(), written, at)
+}
+fn message_of(id: &str, written: &str, at: &str) -> Map<String, Value> {
     let mut message = Map::new();
-    message.insert("id".into(), uuid::Uuid::new_v4().to_string().into());
+    message.insert("id".into(), id.into());
     message.insert("role".into(), "user".into());
     message.insert(
         "blocks".into(),
@@ -87,9 +90,11 @@ pub fn user_message(written: &str, at: &str) -> Map<String, Value> {
     message
 }
 
-/// The message a queued one becomes as it is sent (`sendQueued`).
+/// The message a queued one becomes as it is sent (`sendQueued`). It keeps its id, by which every
+/// device can tell that it went, whatever it heard of that (`holds`).
 pub fn queued_message(queued: &Value, at: &str) -> Value {
-    let mut message = user_message(text(queued, "text").unwrap_or_default(), at);
+    let named = |name: &str| text(queued, name).unwrap_or_default();
+    let mut message = message_of(named("id"), named("text"), at);
     for field in ["skills", "mentions", "images"] {
         if let Some(Value::Array(items)) = queued.get(field) {
             if !items.is_empty() {
@@ -98,6 +103,26 @@ pub fn queued_message(queued: &Value, at: &str) -> Value {
         }
     }
     Value::Object(message)
+}
+
+/// Whether a saved chat holds this message, also among what a rewind took out of it that can still be
+/// undone (`holdsMessage` in src/lib/queue.ts): a queued one that it holds was sent.
+pub fn holds(chat: &str, id: &str) -> bool {
+    // Most don't, which their text says without being taken apart.
+    if !chat.contains(id) {
+        return false;
+    }
+    let named = |messages: Option<&RawValue>| {
+        let messages = messages.and_then(|messages| light::list(messages.get()));
+        let mut messages = messages.into_iter().flatten();
+        messages.any(|message| id_of(message).as_deref() == Some(id))
+    };
+    let Some(fields) = light::fields(chat) else {
+        return false;
+    };
+    let rewind = light::field(&fields, "rewind").and_then(|rewind| light::fields(rewind.get()));
+    named(light::field(&fields, "messages"))
+        || rewind.is_some_and(|rewind| named(light::field(&rewind, "removed")))
 }
 
 fn parsed(field: Option<&RawValue>) -> Option<Value> {
@@ -832,7 +857,7 @@ mod tests {
             "mentions": [], "held": true,
         });
         let message = queued_message(&queued, AT);
-        assert_ne!(message["id"], queued["id"]);
+        assert_eq!(message["id"], queued["id"]);
         assert_eq!(message["images"], queued["images"]);
         assert!(message.get("mentions").is_none() && message.get("held").is_none());
         let made = composed(&chat(&[]), &letter(Some(message)));

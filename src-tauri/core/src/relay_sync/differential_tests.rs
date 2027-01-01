@@ -6,6 +6,7 @@
 //! of real chats; then `RELAY_SYNC_CASES=<file.jsonl> cargo test -p agent-studio-core differential
 //! -- --ignored`.
 use super::{chats, json::same, settings};
+use crate::sends::queue;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
@@ -94,6 +95,15 @@ pub fn rust_merge(case: &Value) -> Result<Value, String> {
     };
     let mut meta: Map<String, Value> = merge(&input["base"], &input["local"], &input["remote"])?;
     let conversations = chats::merge(&list("base"), &list("local"), &list("remote"), &options);
+    // As a poll does with what the page's merges do themselves.
+    let brought = queue::brought(&input["base"], &meta);
+    let sent = queue::sent_before(&brought, &conversations, |chat, message| {
+        let mut asked = case["holds"].as_array().into_iter().flatten();
+        asked.any(|asked| asked[0] == *chat && asked[1] == *message && asked[2] == true)
+    });
+    if let Some(rest) = queue::without(&meta, &sent) {
+        meta = rest;
+    }
     meta.insert("conversations".into(), Value::Array(conversations));
     Ok(Value::Object(meta))
 }

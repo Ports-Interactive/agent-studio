@@ -910,6 +910,45 @@ async fn a_message_queued_elsewhere_goes_once_its_account_can_take_it() {
     theater.nothing().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_its_chat_holds_already_does_not_go_again() {
+    let mut theater = Theater::open();
+    let done = chat(CHAT, &[said("Go"), answered("Done.")]);
+    theater.save(std::slice::from_ref(&done), |_| {});
+    let relay = paired(&theater).await;
+    poll(&theater.app, true).await.unwrap();
+    let next = queued(CHAT, "Next", 1);
+    relay.queues(json!([next]));
+    poll(&theater.app, false).await.unwrap();
+    theater.looks().await;
+    let played = theater.next().await;
+    assert_eq!(theater.messages(CHAT)[2]["id"], next["id"]);
+    poll(&theater.app, true).await.unwrap();
+    assert_eq!(relay.queued().len(), 0);
+    // The phone that wrote it heard nothing, neither that it came nor that it was sent, and queues it
+    // once more: as its reply runs, and once that ended.
+    let queues_it_again = async || {
+        relay.queues(json!([next]));
+        poll(&theater.app, false).await.unwrap();
+        assert_eq!(theater.saved()["queuedMessages"], json!([]));
+        assert_eq!(relay.queued().len(), 0);
+    };
+    queues_it_again().await;
+    played.completes();
+    theater.ends(CHAT, "complete").await;
+    queues_it_again().await;
+    theater.nothing().await;
+    // Nor does one that this computer itself still has queued, which leaves the queue.
+    theater
+        .queue(vec![next.clone(), queued(CHAT, "Another", 2)])
+        .await;
+    theater.looks().await;
+    let played = theater.next().await;
+    assert_eq!(played.texts().last(), Some(&"Another"));
+    assert_eq!(theater.saved()["queuedMessages"], json!([]));
+    assert_eq!(theater.messages(CHAT).len(), 6);
+}
+
 #[tokio::test]
 async fn a_reply_waiting_for_background_work_hands_the_next_message_its_process() {
     let mut theater = Theater::open();

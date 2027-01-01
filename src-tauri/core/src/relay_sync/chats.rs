@@ -1031,6 +1031,13 @@ pub fn merge(
     result.into_iter().map(settled).collect()
 }
 
+/// Whether a chat holds this message, as `holds` in sends/letter.rs tells of a saved one.
+pub fn holds(chat: &Value, message: &str) -> bool {
+    let removed = get(chat, "rewind").map_or(&[][..], |rewind| list(rewind, "removed"));
+    let mut held = messages(chat).iter().chain(removed);
+    held.any(|one| id(one) == Some(message))
+}
+
 /// `onlyRepliesMoved`: whether `after` is `before` with only its replies further along, which a
 /// merge reconciles by itself. Any other change has to reach the sync checkpoint at once.
 pub fn only_replies_moved(before: Option<&Value>, after: &Value) -> bool {
@@ -1046,10 +1053,9 @@ pub fn only_replies_moved(before: Option<&Value>, after: &Value) -> bool {
             return false;
         }
     }
-    let mut x = object(after);
-    put(&mut x, "updatedAt", before.get("updatedAt").cloned());
-    x.insert("messages".into(), Value::Array(Vec::new()));
-    let mut y = object(before);
-    y.insert("messages".into(), Value::Array(Vec::new()));
-    same(&Value::Object(x), &Value::Object(y))
+    let named = [before, after].map(|chat| chat.as_object().into_iter().flatten());
+    let mut names = named.into_iter().flatten().map(|(name, _)| name.as_str());
+    names.all(|name| {
+        matches!(name, "messages" | "updatedAt") || same_opt(before.get(name), after.get(name))
+    })
 }

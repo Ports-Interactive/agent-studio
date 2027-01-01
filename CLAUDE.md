@@ -40,6 +40,6 @@ Nearly all work is on `2.0`. Both windows stand on one core, `src-tauri/core`, w
 
 1. Run the checks your change can affect, on your branch merged with a fresh `origin/development` or `origin/2.0`: [docs/standards/development.md](docs/standards/development.md#checks-before-a-push). A check that fails is looked into, never just run again.
 2. Take the landing turn (`pc_reserve` with `landing: true`) and fetch again. If something came, merge it and run what it can affect. Look through `git log origin/2.0..HEAD` for commits that are not yours.
-3. Push, and give the turn back at once. A finished change needs no further word for this, but for what they are to judge by eye or by hand first. **A beta or a release goes out only when the owner asks for that very one** ([docs/standards/releases.md](docs/standards/releases.md)), and never force-push.
+3. Push, and give the turn back at once. A finished change needs no further word from the owner: only an experimental feature they wanted to test, or what they asked to test first, waits for it. **A beta or a release goes out only when the owner asks for that very one** ([docs/standards/releases.md](docs/standards/releases.md)), and never force-push.
 
 Commit as Vinicius Portela <vinicius.portela.stm@gmail.com>. What was checked goes into the commit's message. Where a merge conflicts in a page of `docs/` that is gone, let it go, and put what was new in it where [docs/README.md](docs/README.md) says.

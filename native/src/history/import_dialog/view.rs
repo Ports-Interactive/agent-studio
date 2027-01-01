@@ -44,7 +44,7 @@ impl ImportDialog {
             }
         });
         let accounts = pick("Account", self.account.clone(), accounts.collect(), account)
-            .off(self.chats.is_empty())
+            .off(self.chats().is_empty())
             .draw();
         el("div.f-top")
             .child(tabs("Agent", &self.agent, agents, agent))
@@ -175,7 +175,7 @@ impl ImportDialog {
 
     fn list(&self, cx: &mut Context<Self>) -> El {
         if self.shown.is_empty() {
-            let says = match (self.loading, self.chats.is_empty()) {
+            let says = match (self.loading, self.chats().is_empty()) {
                 (true, _) => "",
                 (false, true) => "No chats on this computer.",
                 (false, false) => "Nothing found.",
@@ -186,7 +186,7 @@ impl ImportDialog {
         let list = rows("import/list", &self.rows, move |at, _, cx| {
             dialog.update(cx, |dialog, cx| {
                 // One that has gone since is there no more with the next frame.
-                let chat = shown.get(at).and_then(|at| dialog.chats.get(*at));
+                let chat = shown.get(at).and_then(|at| dialog.chats().get(*at));
                 let row = chat.cloned().map(|chat| dialog.row(&chat, at, cx));
                 div().pb(px(BETWEEN)).children(row).into_any_element()
             })
@@ -248,7 +248,7 @@ impl ImportDialog {
         };
         let run = go(label)
             .key("import/confirm")
-            .disabled(count == 0)
+            .disabled(count == 0 || self.anew.is_some())
             .press(move |_, _, cx| {
                 let _ = own.update(cx, |dialog, cx| dialog.import(cx));
             });
@@ -264,7 +264,9 @@ impl ImportDialog {
 impl Render for ImportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let truncated = self
-            .truncated
+            .listed
+            .shown()
+            .is_some_and(|list| list.truncated)
             .then(|| el("p.d-note").child("The 5,000 most recent chats of each place are listed."));
         let toolbar = self.toolbar(cx);
         let finds = self.finds(window, cx);

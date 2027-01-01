@@ -160,12 +160,47 @@ fn what_was_listed_shows_at_once_the_next_time(cx: &mut TestAppContext) {
     staged.release("list_importable_chats", Ok(anew));
     settle(cx);
     assert_eq!(listed(cx), 2, "the other place is yet to be read");
+    // What one chooses stays chosen, and is brought in by what there is now alone.
+    click("import/all", cx);
+    click("import/confirm", cx);
+    assert!(staged.asked("import_chat").is_empty());
     staged.release(
         "list_importable_chats",
         Ok(json!({ "source": "other", "chats": [] })),
     );
     settle(cx);
     assert_eq!(listed(cx), 1);
+}
+
+/// That some were left out is said of what was listed, and no longer once all were.
+#[gpui_kit::test]
+fn a_list_is_told_to_be_cut_only_while_it_is(cx: &mut TestAppContext) {
+    let one = |key: &str| chat(key, key, "2026-09-02T10:00:00Z", json!({}));
+    let (staged, cx) = open([json!([]), json!([])], cx);
+    let lists = |cut: bool| {
+        let chats = json!([one("a")]);
+        staged.answers("list_importable_chats", move |asked| {
+            let first = asked["source"] == "one";
+            Ok(
+                json!({ "source": asked["source"], "truncated": cut && first,
+                "chats": if first { chats.clone() } else { json!([]) } }),
+            )
+        });
+    };
+    let opens = |cx: &mut VisualTestContext| {
+        keys("escape", cx);
+        cx.update(|_, cx| crate::history::import(cx));
+        settle(cx);
+        crate::testing::reads(cx)
+            .iter()
+            .any(|line| line.contains("most recent chats"))
+    };
+    lists(true);
+    assert!(opens(cx));
+    staged.holds("list_importable_chats");
+    assert!(opens(cx), "what shows is the cut one still");
+    lists(false);
+    assert!(!opens(cx));
 }
 
 #[gpui_kit::test]

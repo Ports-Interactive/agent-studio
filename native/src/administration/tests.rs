@@ -1,16 +1,18 @@
 //! Administering a relay's private workspaces, over a relay that is played here.
 use crate::{
-    kit,
+    frame,
     model::{HasModel, Model, Place, staged::Staged},
-    testing::{choose, click, keys, place, settle, stage, told_now},
+    settings,
+    testing::{choose, click, keys, place, settle, stage_page, told_now},
 };
-use gpui_kit::{IntoElement, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+const ADMIN: &str = "v1/workspace-admin";
 const KEY: &str = "a-new-key-of-more-than-thirty-two-letters";
 
 /// A relay's workspaces, of which `own` is this computer's.
@@ -21,7 +23,7 @@ impl Relay {
     fn answer(&self, own: &str, asked: &Value) -> Value {
         let mut held = self.0.lock().unwrap();
         let path = asked["path"].as_str().unwrap();
-        let rest = path.strip_prefix("v1/workspace-admin").unwrap();
+        let rest = path.strip_prefix(ADMIN).unwrap();
         let ok = |body: Value| json!({ "status": 200, "body": body });
         if rest.is_empty() {
             let mut known = held.iter();
@@ -59,7 +61,7 @@ impl Relay {
     }
 }
 
-/// The settings page's card over a relay with the owner's workspace and Ana's.
+/// The page of Settings it is on, over a relay with the owner's workspace and Ana's.
 fn staged<'a>(
     own: &'static str,
     cx: &'a mut TestAppContext,
@@ -74,26 +76,15 @@ fn staged<'a>(
             "relay_disconnect": null, "relay_request": { "status": 503, "body": {} } },
     });
     let staged = cx.update(|cx| Model::stage(app, 0, cx));
-    staged.answers("relay_request", move |asked| Ok(relay.answer(own, asked)));
-    let nav = cx.update(|cx| cx.model().nav.clone());
-    nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
-    cx.run_until_parked();
-    let (_, cx) = stage(cx, |window, cx| {
-        let nav = cx.model().nav.read(cx);
-        let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
-        let shown = *nav.place() == Place::Settings;
-        let card =
-            shown.then(|| window.use_keyed_state("administration", cx, super::Administration::new));
-        let card = card.filter(|card| card.read(cx).shows());
-        let page = card
-            .into_iter()
-            .fold(kit::page(cx), |page, card| page.put(card));
-        let page = over.into_iter().fold(page, |page, view| page.put(view));
-        page.into_any_element()
+    staged.answers("relay_request", move |asked| {
+        match asked["path"].as_str().unwrap().starts_with(ADMIN) {
+            true => Ok(relay.answer(own, asked)),
+            false => Ok(json!({ "status": 404, "body": {} })),
+        }
     });
-    cx.simulate_resize(size(px(1000.), px(900.)));
-    settle(cx);
-    (staged, cx)
+    cx.update(|cx| frame::go_setting("data", cx));
+    cx.run_until_parked();
+    (staged, stage_page(cx, settings::page))
 }
 
 /// What the relay was asked to change, by method and path, with what it was sent.
@@ -259,4 +250,29 @@ fn the_dialog_goes_with_the_page(cx: &mut TestAppContext) {
     nav.update(cx, |nav, cx| nav.go(Place::NewChat, cx));
     settle(cx);
     assert!(!is_shown("workspace-administration", cx));
+}
+
+/// Every page of Settings stays as it was left, and asks for nothing while another of them shows.
+#[gpui_kit::test]
+fn a_page_of_settings_asks_for_nothing_while_another_shows(cx: &mut TestAppContext) {
+    let (staged, cx) = staged("owner", cx);
+    click("setting/alerts", cx);
+    click("setting/agents", cx);
+    let asked =
+        || ["relay_request", "desktop_notification_settings"].map(|name| staged.asked(name).len());
+    let before = asked();
+    for _ in 0..12 {
+        cx.executor().advance_clock(Duration::from_secs(15));
+        cx.run_until_parked();
+    }
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    assert_eq!(asked(), before);
+    // It looks at once as it shows again.
+    click("setting/alerts", cx);
+    assert!(asked()[1] > before[1]);
+    let before = asked();
+    click("setting/data", cx);
+    assert!(asked()[0] > before[0]);
 }

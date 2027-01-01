@@ -2,7 +2,7 @@
 //! waits. The window holds where it stands (updates/), whatever page shows.
 use super::{
     own::{Own, own},
-    parts::{alert, looks_again, section, shows, then},
+    parts::{alert, section, shows, then},
 };
 use crate::{
     format::{self, Look, Millis},
@@ -10,6 +10,7 @@ use crate::{
     kit::{Choice, El, el, icon, pick},
     sidebar::brand,
     updates::{Channel, Phase, Status},
+    usage::while_shown,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window,
@@ -19,6 +20,8 @@ use std::time::Duration;
 /// How often it is looked whether replies still run while an update waits for them, which nothing
 /// tells.
 const AGAIN: Duration = Duration::from_secs(5);
+/// The page of Settings it stands on.
+const PAGE: &str = "about";
 const BLOCKED: &str = "Once the replies running here have finished";
 /// What its button says, one of these at a time.
 const CHECK: &str = "Check";
@@ -41,7 +44,8 @@ impl AppUpdates {
         let status = own(cx).updates(cx);
         let card = Self::of(status, own(cx).replies_running(cx), cx);
         card.update(cx, |card, cx| {
-            card._looks = Some(looks_again(AGAIN, Self::look_again, window, cx));
+            let looks = while_shown(|cx| shows(PAGE, cx), AGAIN, Self::look_again, window, cx);
+            card._looks = Some(looks);
         });
         card
     }
@@ -50,7 +54,7 @@ impl AppUpdates {
     pub fn of(status: Entity<Status>, replies_running: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| {
             cx.observe(&status, |card, _, cx| {
-                if shows(cx) {
+                if shows(PAGE, cx) {
                     card.look_again(cx);
                 }
                 cx.notify();

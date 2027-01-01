@@ -6,12 +6,13 @@ mod clean;
 mod held;
 mod list;
 
-use super::parts::{alert, first, looks_again, section, then};
+use super::parts::{alert, first, section, shows, then};
 use crate::{
     chat::{FolderAsk, ask_for_folder},
     kit::{El, el, opt, soft, stepper},
-    model::{HasModel, Location, Place, settings::Environment},
+    model::{HasModel, Location, settings::Environment},
     ui::made_of,
+    usage::while_shown,
     worktrees,
 };
 use gpui_kit::{
@@ -112,16 +113,14 @@ impl Worktrees {
                 busy: false,
                 error: None,
                 untold: None,
-                _looks: looks_again(LOOKS, Self::reads, window, cx),
+                _looks: while_shown(Self::shows, LOOKS, Self::reads, window, cx),
             }
         })
     }
 
     /// Whether the page is the one that shows: what they hold is read for whoever looks at it alone.
     fn shows(cx: &App) -> bool {
-        let model = cx.model();
-        let is_there = *model.nav.read(cx).place() == Place::Settings;
-        is_there && model.frame.read(cx).setting.as_ref() == "computer"
+        shows("computer", cx)
     }
 
     /// What shows of their chats beside what the core tells: what they are called, and whether they work.

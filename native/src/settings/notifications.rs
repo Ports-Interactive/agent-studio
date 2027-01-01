@@ -1,11 +1,12 @@
 //! Whether this computer tells of chats, with the chime, and of which, and whether the user's phones are
 //! told. The app keeps whether it does and shows a test as it shows any alert (the core's
 //! notifications.rs); of what it tells is this device's; and the relay tells the phones.
-use super::parts::{alert, first, looks_again, section, then};
+use super::parts::{alert, first, section, shows, then};
 use crate::{
     connections::devices::{self, Devices},
     kit::{El, el, soft, switch, tell},
     model::{HasModel, new_id},
+    usage::while_shown,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window,
@@ -100,9 +101,10 @@ pub(super) struct Notifications {
 impl Notifications {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
+            let is_there = |cx: &App| shows("alerts", cx);
             let rounds = [
-                looks_again(AGAIN, Self::refresh, window, cx),
-                looks_again(PHONES, Self::look, window, cx),
+                while_shown(is_there, AGAIN, Self::refresh, window, cx),
+                while_shown(is_there, PHONES, Self::look, window, cx),
             ];
             let read = Self::read(cx);
             first(cx, read, |card, read, _| card.take(0, read));

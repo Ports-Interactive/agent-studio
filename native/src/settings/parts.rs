@@ -5,7 +5,6 @@ use crate::{
 };
 use gpui_kit::{App, Context, SharedString, Task, Window};
 use serde_json::{Map, Value, json};
-use std::time::Duration;
 
 /// A part of a page of Settings: its lines one under another.
 pub(super) fn section(name: &'static str) -> El {
@@ -33,47 +32,9 @@ pub(super) fn follow_settings<T: 'static>(
     .detach();
 }
 
-/// Whether Settings shows: its page is kept while another place does, and asks for nothing then.
-pub fn shows(cx: &App) -> bool {
-    *cx.model().nav.read(cx).place() == Place::Settings
-}
-
-/// Has the card do `act` each `every` while Settings shows in a window that can be seen, and at once as
-/// it shows again or its window comes to the front. Its page is kept while a chat shows, and looks after
-/// nothing then.
-pub fn looks_again<T: 'static>(
-    every: Duration,
-    act: fn(&mut T, &mut Context<T>),
-    window: &mut Window,
-    cx: &mut Context<T>,
-) -> Task<()> {
-    let (nav, mut shown) = (cx.model().nav.clone(), shows(cx));
-    cx.observe(&nav, move |card, _, cx| {
-        let was = std::mem::replace(&mut shown, shows(cx));
-        if shown && !was {
-            act(card, cx);
-        }
-    })
-    .detach();
-    cx.observe_window_activation(window, move |card, window, cx| {
-        if window.is_window_active() && shows(cx) {
-            act(card, cx);
-        }
-    })
-    .detach();
-    cx.spawn_in(window, async move |card, cx| {
-        loop {
-            cx.background_executor().timer(every).await;
-            let looked = card.update_in(cx, |card, window, cx| {
-                if window.is_visible() && shows(cx) {
-                    act(card, cx);
-                }
-            });
-            if looked.is_err() {
-                break;
-            }
-        }
-    })
+/// Whether the page `page` of Settings shows: each stays as it was left while another does, and asks for nothing then.
+pub fn shows(page: &str, cx: &App) -> bool {
+    *cx.model().nav.read(cx).place() == Place::Settings && super::Settings::now(cx) == page
 }
 
 /// Waits for `work` and hands the card what it came to.

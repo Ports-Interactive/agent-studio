@@ -26,7 +26,7 @@ pub use notifications::{Tells, tells_of};
 #[cfg(test)]
 pub use own::Own;
 pub use own::own_window;
-pub use parts::{looks_again, shows};
+pub use parts::shows;
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 pub use played::Played;
 

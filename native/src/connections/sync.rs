@@ -9,7 +9,8 @@ use crate::{
     format::{self, Look},
     kit::{self, El, danger, el, go, icon, opt, soft},
     model::{HasModel, Link, fleet, nav::Awaited},
-    settings::{looks_again, shows},
+    settings::shows,
+    usage::while_shown,
 };
 use gpui_kit::{App, AsyncApp, Context, IntoElement, Render, SharedString, Task, Window};
 use serde::Deserialize;
@@ -21,6 +22,8 @@ const CONFLICT: &str = "changed on both devices";
 
 /// How often the page asks again who is signed in.
 const AGAIN: Duration = Duration::from_secs(60);
+/// The page of Settings it stands on.
+const PAGE: &str = "data";
 
 pub struct Sync {
     busy: bool,
@@ -108,15 +111,15 @@ impl Sync {
         let mut paired = model.link.read(cx).is_paired();
         cx.observe(&model.link, move |own, link, cx| {
             let was = std::mem::replace(&mut paired, link.read(cx).is_paired());
-            // As Settings shows again it looks by itself.
-            if paired != was && shows(cx) {
+            // As its page shows again it looks by itself.
+            if paired != was && shows(PAGE, cx) {
                 own.look(cx);
             }
             cx.notify();
         })
         .detach();
         cx.observe(&model.accounts, |_, _, cx| cx.notify()).detach();
-        let looks = looks_again(AGAIN, Self::look, window, cx);
+        let looks = while_shown(|cx| shows(PAGE, cx), AGAIN, Self::look, window, cx);
         let mut own = Self {
             busy: false,
             error: None,

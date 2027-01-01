@@ -11,7 +11,8 @@ mod tests;
 use crate::{
     format, kit,
     model::{Awaited, HasModel, Place},
-    settings::{looks_again, shows},
+    settings::shows,
+    usage::while_shown,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, SharedString, Task, Window, base::input::InputState,
@@ -19,7 +20,9 @@ use gpui_kit::{
 use relay::{Access, Change, Changed, Failure, Role, Workspace};
 use std::time::Duration;
 
-/// How often the relay is asked again while Settings shows.
+/// The page of Settings it stands on.
+const PAGE: &str = "data";
+/// How often the relay is asked again while that shows.
 const EVERY: Duration = Duration::from_secs(15);
 /// The dialog's name among what lies over the window.
 const NAME: &str = "workspace-administration";
@@ -87,8 +90,8 @@ impl Administration {
             if (session, paired) != (this.session, this.paired) {
                 (this.session, this.paired) = (session, paired);
                 this.forget(cx);
-                // As Settings shows again it is asked anew by itself.
-                if shows(cx) {
+                // As its page shows again it is asked anew by itself.
+                if shows(PAGE, cx) {
                     this.refresh(cx);
                 }
             }
@@ -100,7 +103,7 @@ impl Administration {
             }
         })
         .detach();
-        let refreshes = looks_again(EVERY, Self::refresh, window, cx);
+        let refreshes = while_shown(|cx| shows(PAGE, cx), EVERY, Self::refresh, window, cx);
         let link = model.link.read(cx);
         let mut this = Self {
             access: None,

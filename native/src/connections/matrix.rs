@@ -12,7 +12,7 @@ use crate::{
     kit::{self, Child, El, Press, danger, dot, el, icon, item, menu, sideways_by},
     look::HasLook,
     model::{
-        HasModel, Place, Provider, Start, fleet,
+        HasModel, Provider, Start, fleet,
         settings::{Account, ComputerView},
     },
     ui::account_color,
@@ -38,8 +38,7 @@ pub struct Matrix {
 }
 
 fn shows(cx: &App) -> bool {
-    let model = cx.model();
-    *model.nav.read(cx).place() == Place::Settings && model.frame.read(cx).setting == "accounts"
+    crate::settings::shows("accounts", cx)
 }
 
 /// What a cell of the matrix shows, and what a press of it does.

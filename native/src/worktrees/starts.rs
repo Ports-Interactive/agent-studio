@@ -12,6 +12,7 @@ use super::{
 use crate::{
     client::Host,
     comparisons,
+    latest::{Latest, Question, Reads},
     model::{
         HasModel, Location, Place, Scratch, Told, new_id,
         next::ScratchesChanged,
@@ -25,7 +26,7 @@ use gpui_kit::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, HashSet},
     sync::Arc,
 };
 
@@ -51,15 +52,6 @@ impl Prepared {
 }
 
 type Outcome = Result<Option<Prepared>, String>;
-
-/// A repository as its computer last read it.
-#[derive(Clone)]
-pub(super) struct Known {
-    pub repository: Arc<Repository>,
-    /// Worktrees go elsewhere since, or it was read before this start of the app: it still shows, and is read again before
-    /// a chat starts in one.
-    is_old: bool,
-}
 
 type Reading = Shared<Task<Option<Arc<Repository>>>>;
 
@@ -128,11 +120,10 @@ struct Within {
 }
 
 pub(super) struct Starts {
-    /// By folder. A reading stays until the next one, in this window's memory alone.
-    known: HashMap<String, Known>,
+    /// By folder: what one sees of it, and what it is on now, by which alone a chat starts there.
+    known: HashMap<String, Latest<Arc<Repository>>>,
+    /// Those under way, for whoever waits for one.
     readings: HashMap<String, Reading>,
-    /// How often worktrees were moved, by which a reading of before is told.
-    moved: usize,
     /// The folder of the new chat shown, whose repository was read as it came to show.
     shown: Option<String>,
     starting: HashMap<SharedString, Starting>,
@@ -222,7 +213,6 @@ impl Starts {
         Self {
             known: HashMap::new(),
             readings: HashMap::new(),
-            moved: 0,
             shown: None,
             starting: HashMap::new(),
             within: HashMap::new(),
@@ -291,15 +281,9 @@ impl Starts {
         }
         self.shown = key;
         if let Some(folder) = folder {
-            // As it was read last, it may start on another branch by now.
-            if let Entry::Vacant(known) = self.known.entry(folder.key())
-                && let Some(last) = kept::last(known.key(), cx)
-            {
-                known.insert(Known {
-                    repository: Arc::new(last),
-                    is_old: true,
-                });
-            }
+            // As it was read last, before this start of the app too.
+            let known = self.known.entry(folder.key());
+            known.or_insert_with_key(|key| Latest::known(kept::last(key, cx)));
             drop(self.read(&folder, cx));
         }
         cx.notify();
@@ -307,8 +291,8 @@ impl Starts {
 
     /// Whether the folder of the new chat is read for the first time.
     pub fn awaits(&self, cx: &App) -> bool {
-        let key = Self::folder(cx).map(|folder| folder.key());
-        key.is_some_and(|key| !self.known.contains_key(&key) && self.readings.contains_key(&key))
+        let known = Self::folder(cx).and_then(|folder| self.known.get(&folder.key()));
+        known.is_some_and(|known| known.shown().is_none() && known.reads() == Reads::On)
     }
 
     /// Reads the repository of the folder shown again: its branches are being listed, or the user
@@ -323,47 +307,38 @@ impl Starts {
     /// that was read stays until it is read again.
     pub fn forget_places(&mut self, cx: &mut Context<Self>) {
         for known in self.known.values_mut() {
-            known.is_old = true;
-            Arc::make_mut(&mut known.repository).apart = None;
+            known.is_old();
+            if let Some(repository) = known.shown_mut() {
+                Arc::make_mut(repository).apart = None;
+            }
         }
         self.readings.clear();
-        self.moved += 1;
         self.shown = None;
         self.follow(cx);
     }
 
-    /// Reads a folder's repository. One that cannot be read stays as it was.
+    /// The folder was put on another branch: what is being read of it may be how it was before.
+    pub fn changed(&mut self, folder: &Location) {
+        let key = folder.key();
+        self.readings.remove(&key);
+        if let Some(known) = self.known.get_mut(&key) {
+            known.is_old();
+        }
+    }
+
+    /// Reads a folder's repository, unless that is under way: none where it cannot be read, or something changed it
+    /// meanwhile, for which whoever waits asks again.
     fn read(&mut self, folder: &Location, cx: &mut Context<Self>) -> Reading {
         let key = folder.key();
         if let Some(reading) = self.readings.get(&key) {
             return reading.clone();
         }
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
-        let (of, moved, place) = (key.clone(), self.moved, folder.clone());
+        let question = self.known.entry(key.clone()).or_default().asks(());
+        let of = folder.clone();
         let reading = cx.spawn(async move |starts, cx| {
-            let read = asked.await;
-            let taken = starts.update(cx, |starts, cx| {
-                // Whoever waits for one of before asks again.
-                if starts.moved != moved {
-                    return None;
-                }
-                starts.readings.remove(&of);
-                let is_new = |read: &Repository| {
-                    let known = starts.known.get(&of);
-                    known.is_none_or(|known| known.is_old || *known.repository != *read)
-                };
-                if let Some(read) = read.ok().filter(is_new) {
-                    kept::keep(&place, &read, cx);
-                    let known = Known {
-                        repository: Arc::new(read),
-                        is_old: false,
-                    };
-                    starts.known.insert(of.clone(), known);
-                    cx.notify();
-                }
-                let known = starts.known.get(&of);
-                known.map(|known| known.repository.clone())
-            });
+            let read = asked.await.ok();
+            let taken = starts.update(cx, |starts, cx| starts.take(&of, question, read, cx));
             taken.ok().flatten()
         });
         let reading = reading.shared();
@@ -371,14 +346,40 @@ impl Starts {
         reading
     }
 
-    /// The repository the new chat shown starts in, once it is known to be one.
-    pub fn repository(&self, cx: &App) -> Option<(Location, Known)> {
+    /// Takes what was `read` of `folder`, and answers what that is now.
+    fn take(
+        &mut self,
+        folder: &Location,
+        question: Question,
+        read: Option<Repository>,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Repository>> {
+        let key = folder.key();
+        let known = self.known.get_mut(&key)?;
+        let same = known.shown().filter(|own| Some(&***own) == read.as_ref());
+        let read = same.cloned().or_else(|| read.map(Arc::new));
+        if !known.answers(question, read.clone()) {
+            return None;
+        }
+        self.readings.remove(&key);
+        if let Some(read) = &read {
+            kept::keep(folder, read, cx);
+        }
+        cx.notify();
+        read
+    }
+
+    /// The repository the new chat shown starts in as it was read last, once it is known to be one.
+    pub fn repository(&self, cx: &App) -> Option<(Location, Arc<Repository>)> {
         let folder = Self::folder(cx)?;
-        let known = self.known.get(&folder.key())?;
-        known
-            .repository
-            .repository
-            .then(|| (folder.clone(), known.clone()))
+        let known = self.known.get(&folder.key())?.shown()?;
+        known.repository.then(|| (folder, known.clone()))
+    }
+
+    /// Whether that is all there is of it by now.
+    pub fn reads(&self, folder: &Location) -> Reads {
+        let known = self.known.get(&folder.key());
+        known.map_or(Reads::Failed, Latest::reads)
     }
 
     /// Whether the new chat shown gets a worktree: as chosen for it, else as last chosen in its
@@ -397,9 +398,9 @@ impl Starts {
     /// it, else the one last chosen there (`startBranch`).
     pub fn branch(&self, folder: &Location, cx: &App) -> Option<SharedString> {
         let scratch = Self::scratch(cx)?;
-        let known = self.known.get(&folder.key());
+        let known = self.known.get(&folder.key()).and_then(Latest::shown);
         repository::asked(
-            known.map(|known| &*known.repository),
+            known.map(|known| &**known),
             Self::apart(folder, cx),
             scratch.branch.as_ref(),
             scratch.last_branch.as_ref(),
@@ -416,13 +417,48 @@ impl Starts {
 
     /// Chooses the branch the new chat starts from, which the next ones in its folder then start from.
     pub fn choose_branch(branch: SharedString, cx: &mut App) {
-        let shown = Self::of(cx).read(cx).repository(cx);
-        if let Some((folder, known)) = shown {
-            keep_last(&folder, known.repository.as_last(branch.clone()), cx);
-            // The next start shows it before the folder is read again.
-            kept::keep(&folder, &known.repository, cx);
+        let starts = Self::of(cx);
+        if let Some((folder, _)) = starts.read(cx).repository(cx) {
+            starts.update(cx, |starts, cx| {
+                starts.keep_last(folder, branch.clone(), cx)
+            });
         }
         Self::change(|scratch| scratch.branch = Some(branch), cx);
+    }
+
+    /// The same of one that was made in `folder`, which is on it already.
+    pub fn choose_made(folder: &Location, branch: SharedString, cx: &mut App) {
+        let last = LastBranch {
+            branch: branch.clone(),
+            on: None,
+        };
+        keep_last(folder, last, cx);
+        Self::change(|scratch| scratch.branch = Some(branch), cx);
+    }
+
+    /// Keeps `branch` as the one last chosen in `folder`, with what that is on now.
+    fn keep_last(&mut self, folder: Location, branch: SharedString, cx: &mut Context<Self>) {
+        let keeps = move |folder: &Location, now: Option<&Repository>, cx: &mut App| {
+            let last = LastBranch {
+                branch: branch.clone(),
+                on: None,
+            };
+            keep_last(folder, now.map_or(last, |now| now.as_last(branch)), cx);
+            if let Some(now) = now {
+                // The next start shows it before the folder is read again.
+                kept::keep(folder, now, cx);
+            }
+        };
+        let now = self.known.get(&folder.key()).and_then(Latest::now);
+        if let Some(now) = now.cloned() {
+            return keeps(&folder, Some(&now), cx);
+        }
+        let reading = self.read(&folder, cx);
+        cx.spawn(async move |_, cx| {
+            let now = reading.await;
+            cx.update(|cx| keeps(&folder, now.as_deref(), cx));
+        })
+        .detach();
     }
 
     /// Chooses whether the new chat gets a worktree, which the next one in its folder then follows.
@@ -496,7 +532,10 @@ impl Starts {
         };
         let apart = Self::apart(&folder, cx);
         let asked = self.branch(&folder, cx);
-        if !apart && asked.is_none() {
+        let is_now = self.reads(&folder) == Reads::Done;
+        // Whether the branch last chosen still holds here, only what the folder is on now says.
+        let holds_none = is_now || scratch.last_branch.is_none();
+        if !apart && asked.is_none() && holds_none {
             return Task::ready(Ok(Some(Prepared::in_place(location))));
         }
         let begun = Begun {
@@ -511,14 +550,16 @@ impl Starts {
             last: scratch.last_branch,
             name: worktree_name(text),
         };
-        let known = self.known.get(&begun.folder.key());
-        let known = known.filter(|known| apart && !known.is_old);
-        if let Some(prepared) = known.and_then(|known| begun.in_its_own(&known.repository)) {
+        // A worktree is made from the branch that shows, wherever the folder is put meanwhile.
+        let known = self.known.get(&begun.folder.key()).and_then(Latest::read);
+        let known = known.filter(|_| apart);
+        if let Some(prepared) = known.and_then(|known| begun.in_its_own(known)) {
             return Task::ready(Ok(Some(prepared)));
         }
-        let status = match (&asked, apart) {
+        let status: SharedString = match (&asked, apart) {
+            (_, true) => "Making the worktree…".into(),
             (Some(branch), false) => format!("Switching to {branch}…").into(),
-            _ => SharedString::from("Making the worktree…"),
+            (None, false) => "Reading the folder…".into(),
         };
         let (done, outcome) = oneshot::channel();
         let starting = Starting {
@@ -585,13 +626,15 @@ pub(super) fn leave_last(folder: &Location, cx: &mut App) {
 async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) -> Outcome {
     let gone = |_| "The window has closed.".to_owned();
     let (folder, key) = (&begun.folder, begun.folder.key());
-    let known = starts
-        .update(cx, |starts, _| {
-            let known = starts.known.get(&key);
-            let known = known.filter(|known| begun.apart && !known.is_old);
-            known.map(|known| known.repository.clone())
-        })
-        .map_err(gone)?;
+    let of = |cx: &mut AsyncApp, of: fn(&Latest<_>) -> Option<&Arc<Repository>>| {
+        starts
+            .update(cx, |starts, _| {
+                let known = starts.known.get(&key).and_then(of);
+                known.filter(|_| begun.apart).cloned()
+            })
+            .map_err(gone)
+    };
+    let known = of(cx, Latest::read)?;
     // The folder may have been put on another branch since it was read.
     let repository = match known {
         Some(known) => Some(known),
@@ -607,13 +650,16 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
     let in_place = || Ok(Some(Prepared::in_place(folder.clone())));
     let repository = match repository {
         Some(repository) => repository,
-        // A worktree or a branch that was chosen is not passed over where it could not be read: its
-        // computer is asked again, and says why.
-        None if begun.apart || begun.chosen.is_some() => {
-            let again = cx.update(|cx| repository::read(&folder.environment_id, &folder.path, cx));
-            Arc::new(again.await?)
-        }
-        None => return in_place(),
+        // A worktree is made by its computer, which says why where it cannot. A branch that was chosen, here or for the
+        // last chat, is not passed over where the folder could not be read: it is asked for again, and that says why.
+        None => match of(cx, Latest::shown)? {
+            Some(known) => known,
+            None => {
+                let again =
+                    cx.update(|cx| repository::read(&folder.environment_id, &folder.path, cx));
+                Arc::new(again.await?)
+            }
+        },
     };
     if !wanted(cx) {
         return Ok(None);
@@ -682,7 +728,10 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
     let Some(switched) = switched.filter(|_| wanted(cx)) else {
         return Ok(None);
     };
-    let _ = starts.update(cx, |starts, cx| drop(starts.read(folder, cx)));
+    let _ = starts.update(cx, |starts, cx| {
+        starts.changed(folder);
+        drop(starts.read(folder, cx));
+    });
     let Switched::Elsewhere { path, id, base } = switched else {
         return in_place();
     };

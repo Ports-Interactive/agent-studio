@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     kit::{self, Child, El, Press, copy, el, field, icon, item, menu, name, scrolled},
+    latest::{Latest, Reads},
     model::{HasModel, Location, Row},
 };
 use futures::channel::oneshot;
@@ -17,16 +18,14 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// A folder's repository, as it was after which message of which chat.
 #[derive(Default)]
 struct Known {
-    /// None before it was read, and one that is none where the folder lies in no repository or cannot be read.
-    repository: Option<Repository>,
-    /// What the folder was looked at for, and whether that is under way.
+    repository: Latest<Arc<Repository>>,
+    /// What the folder was looked at for.
     after: Stamp,
-    reads: bool,
 }
 
 /// A chat with so many messages, whose reply runs or not: its agent may have put the folder on another
@@ -68,27 +67,25 @@ impl Folders {
     fn read(&mut self, folder: Location, after: Stamp, cx: &mut Context<Self>) {
         let key = SharedString::from(folder.key());
         let known = self.0.entry(key.clone()).or_default();
-        (known.after, known.reads) = (after, true);
+        known.after = after;
+        let question = known.repository.asks(());
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
         cx.spawn(async move |this, cx| {
-            let read = asked.await;
+            let read = asked.await.ok().map(Arc::new);
             let _ = this.update(cx, |folders, cx| {
-                if let Ok(read) = &read {
-                    kept::keep(&folder, read, cx);
-                }
-                if let Some(known) = folders.0.get_mut(&key) {
-                    known.reads = false;
-                    // One that cannot be read shows as it was, and no branch where that is not known.
-                    let before = || known.repository.clone().unwrap_or_default();
-                    let read = Some(read.unwrap_or_else(|_| before()));
-                    if known.repository != read {
-                        known.repository = read;
-                        cx.notify();
+                let known = folders.0.get_mut(&key);
+                let Some(known) = known else { return };
+                // One that cannot be read shows as it was, and no branch where that is not known.
+                if known.repository.answers(question, read.clone()) {
+                    cx.notify();
+                    if let Some(read) = read {
+                        kept::keep(&folder, &read, cx);
                     }
                 }
             });
         })
         .detach();
+        cx.notify();
     }
 }
 
@@ -135,37 +132,40 @@ pub fn keep(environment: &str, id: &SharedString, kept: bool, cx: &mut App) {
     .detach();
 }
 
-/// Looks at the folder of the chat that shows, once for each message and as its reply ends.
-fn look_at(row: &Row, cx: &mut App) -> Option<Repository> {
-    known_at(row, cx)?.filter(|known| known.repository)
+/// The folder of the chat that shows as it was read last, where it lies in a repository. It is looked at once for each
+/// message and as its reply ends.
+fn look_at(row: &Row, cx: &mut App) -> Option<Arc<Repository>> {
+    let (known, _) = known_at(row, cx)?;
+    known.filter(|known| known.repository)
 }
 
-/// The same, whether the folder lies in a repository or not: nothing for a chat without a folder, and nothing in that
-/// before it was read for the first time.
-fn known_at(row: &Row, cx: &mut App) -> Option<Option<Repository>> {
+/// The same, whether it lies in one or not, and whether that is all there is of it by now: nothing for a chat without a
+/// folder.
+fn known_at(row: &Row, cx: &mut App) -> Option<(Option<Arc<Repository>>, Reads)> {
     let folder = folder(row)?;
     let after: Stamp = (row.id.clone(), row.messages, row.running().is_some());
     let own = folders(cx);
     let key = SharedString::from(folder.key());
     if !own.read(cx).0.contains_key(&key) {
         let known = Known {
-            repository: kept::last(&key, cx),
+            repository: Latest::known(kept::last(&key, cx)),
             ..Known::default()
         };
         own.update(cx, |folders, _| folders.0.insert(key.clone(), known));
     }
     let known = &own.read(cx).0[&key];
-    let repository = known.repository.clone();
-    if known.after != after && !known.reads {
+    let (shown, mut reads) = (known.repository.shown().cloned(), known.repository.reads());
+    if known.after != after && reads != Reads::On {
+        reads = Reads::On;
         cx.defer(move |cx| own.update(cx, |folders, cx| folders.read(folder, after, cx)));
     }
-    Some(repository)
+    Some((shown, reads))
 }
 
 /// Whether the branch of the chat `id` is read for the first time.
 pub(super) fn awaits(id: &str, cx: &mut App) -> bool {
     let row = cx.model().workspace.read(cx).row(id).cloned();
-    row.is_some_and(|row| known_at(&row, cx) == Some(None))
+    row.is_some_and(|row| known_at(&row, cx) == Some((None, Reads::On)))
 }
 
 /// The branch of the chat's head, and a press on it opens what can be done with it. Nothing on the
@@ -180,7 +180,7 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
     let apart = made.is_some();
     let branch = now.or(made)?;
     let main = repository
-        .and_then(|own| own.default)
+        .and_then(|own| own.default.clone())
         .unwrap_or("main".into());
     if branch == main && !apart {
         return None;
@@ -204,6 +204,9 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
 fn open(chat: &SharedString, press: &Press, window: &mut Window, cx: &mut App) {
     if let Some(row) = cx.model().workspace.read(cx).row(chat).cloned() {
         ask_about(&row, cx);
+        if let Some(folder) = folder(&row) {
+            again(chat, folder, cx);
+        }
     }
     let finds = cx.new(|cx| InputState::new(window, cx).placeholder("Find a branch"));
     let first = finds.focus_handle(cx);
@@ -224,8 +227,13 @@ fn listed(
     let Some(row) = cx.model().workspace.read(cx).row(chat).cloned() else {
         return Vec::new();
     };
+    let reads = known_at(&row, cx).map_or(Reads::Failed, |(_, reads)| reads);
     let Some((folder, repository)) = folder(&row).zip(look_at(&row, cx)) else {
-        return vec![el("p.none").child("Its folder cannot be read now.").into()];
+        let says = match reads {
+            Reads::On => "Its branches are being read…",
+            _ => "Its folder cannot be read now.",
+        };
+        return vec![el("p.none").role("status").child(says).into()];
     };
     let written = finds.read(cx).value().trim().to_owned();
     let sought = written.to_lowercase();
@@ -259,10 +267,15 @@ fn listed(
         .collect();
     let new = {
         let (chat, folder) = (chat.clone(), folder.clone());
-        let named = found.is_empty().then_some(written);
+        // Only a list of all there are says that there is none by that name.
+        let named = (found.is_empty() && reads == Reads::Done).then_some(written);
         makes(named, move |named, cx| begin(&chat, &folder, named, cx)).off(runs)
     };
-    let list = scrolled("branches", el("div.menu-list").children(found), window, cx);
+    let list = el("div.menu-list").children(found).children({
+        let (chat, folder) = (chat.clone(), folder.clone());
+        rest(reads, move |cx| again(&chat, folder.clone(), cx))
+    });
+    let list = scrolled("branches", list, window, cx);
     let find = field(finds, "Find a branch")
         .class("menu-find")
         .key("branch-find");
@@ -295,6 +308,23 @@ fn listed(
         );
     }
     all
+}
+
+/// What stands at the end of a list of branches that is not all there are: that the others come, or that they could not be
+/// read, and another try.
+pub(super) fn rest(reads: Reads, again: impl Fn(&mut App) + 'static) -> Option<Child> {
+    match reads {
+        Reads::Done => None,
+        Reads::On => {
+            let says = el("p.none").key("branches/come").role("status");
+            Some(says.child("The others are being read…").into())
+        }
+        Reads::Failed => {
+            let own = item("Try again").keyed("again").icon("refresh-cw");
+            let own = own.note("The others could not be read").stays();
+            Some(own.press(move |_, cx| again(cx)).into())
+        }
+    }
 }
 
 /// What makes a branch: the one that was looked for and is none, under those words, or one its maker names.
@@ -365,9 +395,12 @@ fn move_apart(chat: &SharedString, folder: &Location, cx: &mut App) {
     .detach();
 }
 
-/// Looks at the folder of `chat` again, whose branch changed.
+/// Looks at the folder of `chat` again, whose branch changed or is to be chosen.
 fn again(chat: &SharedString, folder: Location, cx: &mut App) {
-    let after = (chat.clone(), 0, false);
+    let row = cx.model().workspace.read(cx).row(chat);
+    let after = row.map_or((chat.clone(), 0, false), |row| {
+        (chat.clone(), row.messages, row.running().is_some())
+    });
     folders(cx).update(cx, |folders, cx| folders.read(folder, after, cx));
 }
 

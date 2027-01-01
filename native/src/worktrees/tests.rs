@@ -569,8 +569,8 @@ fn a_worktree_chosen_is_not_passed_over_where_its_folder_was_yet_to_be_read(
     assert!(app.calls("create").is_empty());
 }
 
-/// Settings has worktrees kept in another folder, and this one cannot be read again just then: what is known
-/// of its branches is as good as before.
+/// Settings has worktrees kept in another folder, and this one cannot be read again just then: its branches show as they
+/// were. The folder is put on none by that, and a worktree is made as before.
 #[gpui_kit::test]
 fn the_branch_last_chosen_holds_as_worktrees_go_elsewhere(cx: &mut TestAppContext) {
     let mut app = open(vec![], cx);
@@ -580,10 +580,9 @@ fn the_branch_last_chosen_holds_as_worktrees_go_elsewhere(cx: &mut TestAppContex
     app.cx.update(|_, cx| moved(cx));
     settle(app.cx);
     assert_eq!(app.starts(), "On develop");
-    let start = answered(&app.prepares("In the folder")).unwrap().unwrap();
-    assert_eq!((&*start.location.path, start.worktree), (STUDIO, None));
-    let switched = json!({ "op": "switch", "path": STUDIO, "branch": "develop" });
-    assert_eq!(app.calls("switch"), [switched]);
+    let start = answered(&app.prepares("In the folder"));
+    assert_eq!(start, Err("Git did not answer.".into()));
+    assert!(app.calls("switch").is_empty());
     // Nobody knows where a worktree goes, so its computer makes it first, or says why not.
     app.another();
     app.click("start/worktree");
@@ -1157,4 +1156,112 @@ fn a_worktree_is_kept_from_the_menu_of_its_branch(cx: &mut TestAppContext) {
     opens("plain", &mut app);
     assert!(app.shows("menu/Copy the name") && !app.shows(KEEP));
     assert_eq!(app.calls("own").len(), asked);
+}
+
+/// The same folder on a device that read it before, on `develop`, whose app does not answer before it is let to.
+fn open_again<'a>(
+    chats: Vec<Value>,
+    cx: &'a mut TestAppContext,
+) -> (Opened<'a>, Arc<Mutex<String>>) {
+    let mut on = None;
+    let held = |staged: &Staged| {
+        on = Some(moves(staged));
+        staged.holds("manage_repository");
+    };
+    let app = open_with(chats, json!({ kept::KEPT: LAST }), held, cx);
+    (app, on.unwrap())
+}
+
+/// What was read last says at once where a chat would start, and only what the folder is on now decides where it does.
+#[gpui_kit::test]
+fn a_new_chat_starts_by_what_its_folder_is_on_now(cx: &mut TestAppContext) {
+    let (mut app, _) = open_again(Vec::new(), cx);
+    // The one last chosen here, while the folder was on `main`, where it is again.
+    app.cx.update(|_, cx| {
+        let model = cx.model().clone();
+        model.workspace.update(cx, |workspace, cx| {
+            let last = json!({ "branch": "develop", "on": "main" });
+            workspace.change_settings(
+                |raw| {
+                    raw["preferences"]["branchByFolder"] =
+                        json!({ r"pc/win/win/C:\Projects\studio": last });
+                },
+                cx,
+            );
+        });
+    });
+    app.another();
+    assert_eq!(app.starts(), "On develop", "as it was read last");
+    let told = app.prepares("Go");
+    assert!(told.borrow().is_none(), "nobody knows where it stands now");
+    assert!(app.shows("start"), "and it says that it is on its way");
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    assert_eq!(answered(&told).unwrap().unwrap().location.path, STUDIO);
+    let switched = app.calls("switch");
+    assert_eq!(switched.len(), 1);
+    assert_eq!(switched[0]["branch"], "develop");
+}
+
+/// A list that is not read to its end is not one in which a branch is missing, and it is asked for again.
+#[gpui_kit::test]
+fn a_branch_is_made_only_where_the_list_has_none_by_now(cx: &mut TestAppContext) {
+    const NEW: &str = "menu/New branch “fix-login”";
+    let chats = vec![chat("one", STUDIO, None, false)];
+    let (mut app, on) = open_again(chats, cx);
+    *on.lock().unwrap() = "develop".into();
+    let seeks = |button: &str, app: &mut Opened| {
+        app.click(button);
+        assert!(app.shows("menu/develop"), "what is known shows at once");
+        app.cx.simulate_input("fix-login");
+        settle(app.cx);
+    };
+    for button in ["start/branch", "branch"] {
+        if button == "branch" {
+            app.staged.holds("manage_repository");
+            app.cx.update(|_, cx| {
+                let nav = cx.model().nav.clone();
+                nav.update(cx, |nav, cx| nav.go(Place::Chat("one".into()), cx));
+            });
+            settle(app.cx);
+        }
+        seeks(button, &mut app);
+        assert!(!app.shows(NEW), "{button}: the rest is on its way");
+        // A chat's folder was looked at as it came to show, and again as the menu opened.
+        for _ in 0..if button == "branch" { 2 } else { 1 } {
+            let offline = Err("The computer is offline.".into());
+            app.staged.release("manage_repository", offline);
+        }
+        settle(app.cx);
+        assert!(!app.shows(NEW), "{button}: it could not be read");
+        assert!(app.shows("menu/again"), "{button}: and it says so");
+        app.keys("escape");
+        // It is asked for again as the menu opens, and the rest comes where it stands open.
+        let before = app.calls("branches").len();
+        seeks(button, &mut app);
+        assert_eq!(app.calls("branches").len(), before + 1, "{button}");
+        app.staged.lets_go("manage_repository");
+        settle(app.cx);
+        assert!(app.shows("menu/fix-login") && !app.shows(NEW), "{button}");
+        // And one that is none of all there are can be made.
+        app.cx.simulate_input("-2");
+        settle(app.cx);
+        assert!(app.shows("menu/New branch “fix-login-2”"), "{button}");
+        app.keys("escape");
+    }
+}
+
+/// The keyboard stays at the branch it is at as the others come.
+#[gpui_kit::test]
+fn the_branch_the_keyboard_is_at_stays_as_the_rest_comes(cx: &mut TestAppContext) {
+    let (mut app, on) = open_again(Vec::new(), cx);
+    // Meanwhile another was worked on, which stands before it from now on.
+    *on.lock().unwrap() = "fix-login".into();
+    app.click("start/branch");
+    app.keys("down");
+    assert_eq!(focused(app.cx).as_deref(), Some("menu/develop"));
+    app.staged.lets_go("manage_repository");
+    settle(app.cx);
+    assert!(app.shows("menu/feature/search"), "the rest came");
+    assert_eq!(focused(app.cx).as_deref(), Some("menu/develop"));
 }

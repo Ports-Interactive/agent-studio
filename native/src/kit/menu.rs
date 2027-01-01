@@ -178,8 +178,12 @@ pub struct Menu {
     focus: FocusHandle,
     /// What had the keyboard as it opened.
     before: Option<FocusHandle>,
-    /// The entries' places for the keyboard, in the order they stand.
-    places: Vec<FocusHandle>,
+    /// The entries' places for the keyboard, each by what it is known by, so that it stays at one where others come
+    /// before that, and those of the entries there are, in the order they stand.
+    places: HashMap<SharedString, FocusHandle>,
+    order: Vec<FocusHandle>,
+    /// Some that are no entry's yet.
+    spare: Vec<FocusHandle>,
     lies: Rc<Cell<Bounds<Pixels>>>,
     /// The keyboard has not come to it yet.
     fresh: bool,
@@ -194,7 +198,9 @@ impl Focusable for Menu {
 /// The entries of the menu that is drawn now.
 #[derive(Default)]
 struct Building {
-    places: Vec<FocusHandle>,
+    places: HashMap<SharedString, FocusHandle>,
+    order: Vec<FocusHandle>,
+    spare: Vec<FocusHandle>,
     /// Each entry's name, whether it can be used, and whether it is the chosen one.
     names: Vec<(SharedString, bool, bool)>,
     /// What each does, and whether the menu stays open as it does.
@@ -214,6 +220,15 @@ impl Building {
         }
         self.known.insert(key.clone(), 0);
         key
+    }
+
+    /// The place of the next entry, known by `key`. None where there is no spare one, and it is built again.
+    fn place(&mut self, key: &SharedString) -> Option<FocusHandle> {
+        let known = self.places.get(key).cloned();
+        let place = known.or_else(|| self.spare.pop())?;
+        self.places.insert(key.clone(), place.clone());
+        self.order.push(place.clone());
+        Some(place)
     }
 }
 
@@ -339,7 +354,7 @@ impl From<Item> for Child {
             let own = (item.name.clone(), !item.off, item.on == Some(true));
             building.names.push(own);
             building.acts.push((item.press.clone(), item.stays));
-            building.places.get(building.names.len() - 1).cloned()
+            building.place(&key)
         });
         let own = el("button.item")
             .class_if(item.danger, "danger")
@@ -395,7 +410,9 @@ impl Menu {
             holds,
             focus: cx.focus_handle(),
             before,
-            places: Vec::new(),
+            places: HashMap::new(),
+            order: Vec::new(),
+            spare: Vec::new(),
             lies: Rc::default(),
         }
     }
@@ -409,17 +426,40 @@ impl Menu {
         loop {
             BUILDING.set(Some(Building {
                 places: self.places.clone(),
+                spare: self.spare.clone(),
                 ..Building::default()
             }));
             let holds = self.holds.clone();
             let children = holds(window, cx);
-            let built = BUILDING.take().unwrap_or_default();
-            if built.names.len() <= self.places.len() {
+            let mut built = BUILDING.take().unwrap_or_default();
+            if built.order.len() == built.names.len() {
+                let order = std::mem::take(&mut built.order);
+                self.stays(&order, &built.names, window, cx);
+                (self.places, self.order) = (std::mem::take(&mut built.places), order);
+                self.spare = std::mem::take(&mut built.spare);
                 return (children, built);
             }
             let more = built.names.len() + 8;
-            self.places.resize_with(more, || cx.focus_handle());
+            self.spare.resize_with(more, || cx.focus_handle());
         }
+    }
+
+    /// Where the entry the keyboard was at is none of those in `order`, it is at the one in its place.
+    fn stays(
+        &self,
+        order: &[FocusHandle],
+        names: &[Named],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self.order.iter().position(|own| own.is_focused(window));
+        let Some(at) = at.filter(|at| !order.contains(&self.order[*at])) else {
+            return;
+        };
+        let can = |at: &usize| names[*at].1;
+        let next = (at..order.len()).find(can);
+        let next = next.or_else(|| (0..at.min(order.len())).rev().find(can));
+        next.map_or(&self.focus, |at| &order[at]).focus(window, cx);
     }
 
     fn key(
@@ -431,7 +471,7 @@ impl Menu {
     ) {
         let key = &event.keystroke;
         let writes = crate::ui::typing(window);
-        let at = (0..names.len()).find(|at| self.places[*at].is_focused(window));
+        let at = (0..names.len()).find(|at| self.order[*at].is_focused(window));
         let count = names.len();
         let around = |from: usize, back: bool| {
             (0..count).map(move |by| match back {
@@ -474,7 +514,7 @@ impl Menu {
             _ => None,
         };
         if let Some(to) = to {
-            self.places[to].focus(window, cx);
+            self.order[to].focus(window, cx);
             cx.stop_propagation();
         }
     }
@@ -486,7 +526,7 @@ impl Render for Menu {
         if std::mem::take(&mut self.fresh) && !self.focus.contains_focused(window, cx) {
             let chosen = built.names.iter().position(|own| own.2 && own.1);
             let first = chosen.or_else(|| built.names.iter().position(|own| own.1));
-            let first = first.map_or(&self.focus, |at| &self.places[at]);
+            let first = first.map_or(&self.focus, |at| &self.order[at]);
             self.now.first.as_ref().unwrap_or(first).focus(window, cx);
             // What was drawn before it has the ring around what opened it still.
             if window.last_press_was_keyboard() {

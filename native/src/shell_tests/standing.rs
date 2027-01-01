@@ -355,6 +355,25 @@ fn what_is_beside_a_chat_stands_with_it(cx: &mut TestAppContext) {
     tour.ends();
 }
 
+/// A page in a tab of its own keeps the chat it is of. Nobody else does once some others were shown, and it was read anew
+/// at each drawing then, for which its coming had the page drawn again, without end.
+#[gpui_kit::test]
+fn a_page_in_a_tab_of_its_own_keeps_its_chat(cx: &mut TestAppContext) {
+    let page = json!({ "artifacts": [{ "id": "page", "revision": 1, "title": "Page",
+        "language": "html", "source": "<h1>Tides</h1>" }] });
+    let chats = plain().into_iter().chain([replied("drawn", page)]);
+    let (_, cx) = open(chats_of(chats.collect(), json!({})), at("one"), cx);
+    let result = Place::Result {
+        chat: "drawn".into(),
+        id: "made/drawn-said/page".into(),
+    };
+    cx.update(|_, cx| go(result, cx));
+    settle(cx);
+    assert!(place("page/in", cx).is_some(), "it is there");
+    let held = cx.update(|_, cx| cx.model().workspace.read(cx).held("drawn"));
+    assert!(held.is_some());
+}
+
 /// It is not drawn again meanwhile: its chat may be gone by then, as one another device deleted.
 #[gpui_kit::test]
 fn the_panel_of_a_chat_that_goes_shows_until_the_next_one_does(cx: &mut TestAppContext) {

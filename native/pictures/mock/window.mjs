@@ -417,6 +417,7 @@ const PLACES = {
   settings: ['settings/accounts'],
   agents: ['settings/agents'],
   look: ['settings/look'],
+  sought: ['settings/accounts', ['click', 'find-setting'], ['type', 'mess'], ['away'], ['wait', 900]],
   alerts: ['settings/alerts'],
   machine: ['settings/computer'],
   data: ['settings/data'],

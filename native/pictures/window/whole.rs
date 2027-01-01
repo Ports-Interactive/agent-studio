@@ -1,7 +1,7 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
 //! moves and sizes it and its own buttons as the system asks for them, more tabs than have room, the
 //! keyboard with an input method, what opens over the page and gives the keyboard back, a web page beside
-//! its chat with something over it, made wider, gone back from and as the chat is rewound, Customize over all of it, the window
+//! its chat with something over it, made wider, gone back from and as the chat is rewound, Customize in its place, the window
 //! on displays of other scales, and lines longer than their box, which go with its bar.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
@@ -85,7 +85,7 @@ pub async fn the_window_works(
     what_opens_gives_the_keyboard_back(&stage, say, cx).await?;
     a_page_stands_beneath_what_opens(&stage, say, folder, scale, cx).await?;
     a_page_has_a_width_of_its_own(&stage, say, folder, scale, cx).await?;
-    customize_lies_over_it(&stage, say, folder, scale, cx).await?;
+    customize_has_its_place(&stage, say, folder, scale, cx).await?;
     it_is_sharp_on_every_display(&mut stage, say, folder, scale, cx).await?;
     stage.close(cx).await;
     a_bar_goes_with_the_pointer(say, scale, cx).await?;
@@ -776,11 +776,11 @@ async fn a_page_has_a_width_of_its_own(
     Ok(())
 }
 
-/// Customize takes all of the window, with the page beside the chat, which is as it was once that is closed. Its
-/// head moves the window but where something of its own stands in it. The window of its sample is looked at from
-/// elsewhere by the wheel and by a drag, and Center leads back; a template shows there while the pointer is on it,
+/// Customize has the place of a chat with a page beside it, which is as it was once its reader is back. Where no tabs stand
+/// above, its heads move the window but where something of their own stands in them. The window of its sample is looked at
+/// from elsewhere by the wheel and by a drag, and Center leads back; a template shows there while the pointer is on it,
 /// and stays once it is pressed.
-async fn customize_lies_over_it(
+async fn customize_has_its_place(
     stage: &Stage,
     say: &impl Fn(&str),
     folder: &Path,
@@ -813,11 +813,19 @@ async fn customize_lies_over_it(
     let light = over.pixels().filter(white).count() * 100 / over.pixels().len();
     ensure!(light < 5, "the page shows through: {light}% of it is white");
 
+    let tabs = async |on: bool, cx: &mut AsyncApp| {
+        cx.update(|cx| look::set("top.tabs", on, cx));
+        stage.rest(700, cx).await;
+    };
+    tabs(false, cx).await;
     for (name, part) in [
+        ("settings/back", HTCLIENT),
+        ("customize/restore", HTCLIENT),
+        ("customize/view/Focused", HTCLIENT),
         ("customize/undo", HTCLIENT),
         ("customize/redo", HTCLIENT),
         ("customize/original", HTCLIENT),
-        ("customize/done", HTCLIENT),
+        ("tab/Choices", HTCLIENT),
         ("minimize", HTMINBUTTON),
         ("maximize", HTMAXBUTTON),
         ("close", HTCLOSE),
@@ -825,9 +833,16 @@ async fn customize_lies_over_it(
         let is = stage.part_at(stage.middle(name, cx).await?);
         ensure!(is == part, "the system takes {name} for {is}, not {part}");
     }
-    let [undo, close] = ["customize/undo", "close"].map(|name| places[name]);
-    let is = stage.part_at([undo[0] - 60., close[1] + close[3] / 2.]);
-    ensure!(is == HTCAPTION, "its head is {is}, which moves nothing");
+    let heads = stage.places(cx).await?;
+    let [restores, choices] = ["customize/restore", "tab/Choices"].map(|name| heads[name]);
+    for own in [restores, choices] {
+        let free = [own[0] + own[2] + 24., own[1] + own[3] / 2.];
+        let is = stage.part_at(free);
+        ensure!(is == HTCAPTION, "a head of it is {is}, which moves nothing");
+    }
+    tabs(true, cx).await;
+    // Away from every template, and from what stands in the head.
+    let aside = [places["settings/back"][0] + 90., 12.];
 
     let floor = places["customize/window"];
     let middle = [floor[0] + floor[2] / 2., floor[1] + floor[3] / 2.];
@@ -893,9 +908,7 @@ async fn customize_lies_over_it(
     stage.point_at(at, cx).await;
     is_another("tried", cx).await?;
     ensure!(own(cx) == before, "to try one changed the look");
-    stage
-        .point_at([undo[0] - 60., close[1] + close[3] / 2.], cx)
-        .await;
+    stage.point_at(aside, cx).await;
     is_as_at_first("left", cx).await?;
     stage.click_at(at, cx).await;
     is_another("worn", cx).await?;
@@ -904,9 +917,12 @@ async fn customize_lies_over_it(
     is_as_at_first("undone", cx).await?;
     ensure!(own(cx) == before, "Undo left something of it");
 
-    stage.click("customize/done", cx).await?;
+    stage.click("settings/back", cx).await?;
     stage.rest(1500, cx).await;
-    ensure!(!stage.has("customize", cx).await?, "Done leaves it open");
+    ensure!(
+        !stage.has("customize", cx).await?,
+        "one does not come back from it"
+    );
     let after = page_pictured(stage, scale, cx).await?;
     after.save(folder.join("page-after-customize.png"))?;
     let changed = differ(&page, &after, 24);
@@ -917,7 +933,7 @@ async fn customize_lies_over_it(
     stage.click("panel/back", cx).await?;
     stage.rest(600, cx).await;
     say(
-        "ok - Customize lies over all of it, its sample goes with the wheel and a drag and shows what is tried, and the page beneath is as it was",
+        "ok - Customize has the place of a chat, its sample goes with the wheel and a drag and shows what is tried, and the page that was left for it is as it was",
     );
     Ok(())
 }

@@ -237,6 +237,7 @@
 {"name":"settings","place":"settings/accounts","steps":[],"world":0},
 {"name":"agents","place":"settings/agents","steps":[],"world":0},
 {"name":"look","place":"settings/look","steps":[],"world":0},
+{"name":"sought","place":"settings/accounts","steps":[["click","find-setting"],["type","mess"],["away"],["wait",900]],"world":0},
 {"name":"alerts","place":"settings/alerts","steps":[],"world":0},
 {"name":"machine","place":"settings/computer","steps":[],"world":0},
 {"name":"data","place":"settings/data","steps":[],"world":0},

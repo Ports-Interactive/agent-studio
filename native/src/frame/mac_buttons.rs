@@ -1,8 +1,8 @@
 //! The window's own buttons on macOS, which the system draws at its upper left over whatever stands there: the
-//! list, the prints alone, the tabs or the head of the page, as the window is arranged, or that of Customize.
+//! list, the prints alone, the tabs or the head of the page, as the window is arranged.
 //! That keeps clear of them, and they stand in the middle of its row. In full screen they are away, and so is
 //! their room.
-use super::{Fit, RAIL, lay, on_mac, tabbed};
+use super::{Fit, RAIL, lay, on_mac, side_kind, tabbed};
 use crate::{
     look::{
         HasLook,
@@ -30,21 +30,17 @@ fn reach(window: &Window) -> Option<f32> {
 
 /// Whether the list stands at the window's left, and none of the page does.
 fn lists(window: &Window, cx: &App) -> bool {
-    let (side, frame) = (cx.own().side.clone(), cx.model().frame.read(cx));
-    match (Fit::of(window).phone(), side.kind) {
+    let (at, frame) = (cx.own().side.at, cx.model().frame.read(cx));
+    match (Fit::of(window).phone(), side_kind(cx)) {
         (true, _) => !frame.deep,
-        (false, SideKind::Hidden) => frame.drawer && side.at == Edge::Left,
-        (false, kind) => kind == SideKind::List && side.at == Edge::Left,
+        (false, SideKind::Hidden) => frame.drawer && at == Edge::Left,
+        (false, kind) => kind == SideKind::List && at == Edge::Left,
     }
 }
 
 /// How far below the window's edge the middle of the row lies that stands at its upper left (`.side`,
 /// `.toptabs`, `.sheet` and `.head` in the stylesheets).
 fn middle(window: &Window, cx: &App) -> f32 {
-    if cx.model().frame.read(cx).edit.is_some() {
-        // `.desk-head`
-        return 22.;
-    }
     let full = cx.own().frame == arranged::Frame::Full;
     match (Fit::of(window).phone(), lists(window, cx)) {
         (true, _) => 26.,
@@ -114,7 +110,7 @@ pub fn above_rail(window: &Window, cx: &App) -> f32 {
 /// over the page for a moment moves nothing in it.
 fn over_page(window: &Window, cx: &App) -> Option<f32> {
     let own = cx.own();
-    let begins = match own.side.kind {
+    let begins = match side_kind(cx) {
         _ if Fit::of(window).phone() => 0.,
         SideKind::List if own.side.at == Edge::Left => return None,
         SideKind::Rail if own.side.at == Edge::Left => RAIL,
@@ -140,11 +136,6 @@ pub fn beside_over(wide: f32, window: &Window, cx: &App) -> f32 {
     let over = over_page(window, cx).filter(|_| !tabbed(window, cx));
     let free = (lay(window, cx).page - wide).max(0.);
     over.map_or(0., |over| (over + OUT - free).max(0.))
-}
-
-/// How far from the window's left the head of Customize begins for them, which has them in its middle.
-pub fn beside_customize(window: &Window) -> Option<f32> {
-    reach(window)
 }
 
 /// Where the head of what fills the window begins for them, as that of a large picture does: how far from the

@@ -1,9 +1,10 @@
 //! The menu of a text field: what a browser gives every field of a page, by a press of the other
-//! button, and first what a word there may have been meant to be that is spelled wrong.
+//! button, and first what a word there may have been meant to be that is spelled wrong. A field that
+//! is a part of the window to be customized has that at its end (`ends_with`).
 use super::{Item, Menu, menu};
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render,
-    SharedString, Window,
+    Action, App, AppContext as _, Context, Entity, EntityId, FocusHandle, Global, IntoElement,
+    Pixels, Point, Render, SharedString, Window,
     base::{
         Root, RootPlugin,
         input::{
@@ -13,7 +14,27 @@ use gpui_kit::{
     },
     div,
 };
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
+
+/// What the menu of a field ends with beside what that of every field has.
+#[derive(Default)]
+struct Ends(HashMap<EntityId, Item>);
+
+impl Global for Ends {}
+
+/// Has the menu of `field` end with `item`.
+pub fn ends_with<M: InputModeKind + 'static>(
+    field: &Entity<InputBaseState<M>>,
+    item: Item,
+    cx: &mut App,
+) {
+    let of = field.entity_id();
+    cx.default_global::<Ends>().0.insert(of, item);
+    cx.observe_release(field, move |_, cx| {
+        cx.default_global::<Ends>().0.remove(&of);
+    })
+    .detach();
+}
 
 /// Has windows opened from now on show the menus of their fields.
 pub(super) fn init(cx: &mut App) {
@@ -30,6 +51,7 @@ struct Asked {
     can: InputContextMenuCapabilities,
     /// The word pressed on, where it is spelled wrong.
     wrong: Option<Misspelling>,
+    last: Option<Item>,
 }
 
 type Opens =
@@ -45,8 +67,12 @@ pub fn opens<M: InputModeKind + 'static>(field: &Entity<InputBaseState<M>>) -> O
               window: &mut Window,
               cx: &mut App| {
             let own = own.upgrade();
+            let last = own.as_ref().and_then(|own| {
+                let ends = cx.try_global::<Ends>()?;
+                ends.0.get(&own.entity_id()).cloned()
+            });
             let wrong = own.and_then(|own| own.read(cx).context_menu_misspelling(cx));
-            open(wrong, can, at, window, cx);
+            open((wrong, last), can, at, window, cx);
         },
     )
 }
@@ -62,7 +88,7 @@ pub fn is_open_at(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
 
 /// Opens the menu of the field with the keyboard at `at`, for what it `can` do now.
 fn open(
-    wrong: Option<Misspelling>,
+    (wrong, last): (Option<Misspelling>, Option<Item>),
     can: InputContextMenuCapabilities,
     at: Point<Pixels>,
     window: &mut Window,
@@ -81,6 +107,7 @@ fn open(
             field,
             can,
             wrong,
+            last,
         });
         cx.notify();
     });
@@ -130,6 +157,7 @@ impl Render for FieldMenu {
                 true,
             ),
         ]);
+        items.extend(asked.last.clone());
         let own = cx.weak_entity();
         let close = move |_: &mut Window, cx: &mut App| {
             let _ = own.update(cx, |shown, cx| {

@@ -1,21 +1,21 @@
 //! What the window holds, laid out by the frame (`frame/`, docs/standards/native-window.md): the
-//! sidebar in its box, the tabs above, the page on its sheet with the side panel beside it, and
-//! Customize. Each is a view of its own area; the shell only says where they go and lays over them
-//! what any of them opens.
+//! sidebar in its box, the tabs above, and the page on its sheet with the side panel beside it. Each
+//! is a view of its own area; the shell only says where they go and lays over them what any of them
+//! opens.
 mod shown;
 
 use self::shown::Shown;
 #[cfg(test)]
 use crate::chat::ChatPage;
 use crate::{
-    customize::Bench,
+    composer, customize,
     frame::{self, Fit, TopTabs, keys},
-    kit::{self, Child, El, el, grip},
+    kit::{self, El, el, grip},
     look::{
         self, HasLook,
         arranged::{Edge, SideKind},
     },
-    model::HasModel,
+    model::{HasModel, Place},
     now, panel,
     panels::SidePanels,
     sidebar::{self, Sidebar},
@@ -36,8 +36,6 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     tabs: Entity<TopTabs>,
     shown: Entity<Shown>,
-    /// Customize, which stands in the place of all else while it is open.
-    bench: Entity<Bench>,
     focus: FocusHandle,
     /// Where macOS draws the window's own buttons.
     buttons: Option<Point<Pixels>>,
@@ -75,11 +73,20 @@ impl Shell {
         .detach();
         cx.on_focus_lost(window, |shell, window, cx| shell.keep_keyboard(window, cx))
             .detach();
+        let nav = cx.model().nav.clone();
+        cx.observe_in(&nav, window, |shell, nav, window, cx| {
+            // The message box goes with its chat, and nothing in Settings takes the keyboard after it. Found lost only once
+            // that shows, all of it would be drawn a second time for the window to have it.
+            let leaves = *nav.read(cx).place() == Place::Settings;
+            if leaves && composer::has_keyboard(window, cx) {
+                shell.focus.clone().focus(window, cx);
+            }
+        })
+        .detach();
         Self {
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             tabs: cx.new(TopTabs::new),
             shown: cx.new(|cx| Shown::new(window, cx)),
-            bench: cx.new(|cx| Bench::new(window, cx)),
             focus: cx.focus_handle(),
             buttons: None,
         }
@@ -118,16 +125,20 @@ impl Shell {
     /// The sidebar, or the list over the page, with the edge that makes it wider.
     fn side(&self, fit: Fit, window: &mut Window, cx: &mut Context<Self>) -> El {
         let own = cx.own();
-        let kind = own.side.kind;
+        let kind = frame::side_kind(cx);
         let hidden = kind == SideKind::Hidden;
         let at = match kind {
             SideKind::Rail => frame::RAIL,
             _ => own.side.width,
         };
+        // The list of Settings stands there whatever else does, and is no list of prints.
+        let of_settings = *cx.model().nav.read(cx).on_screen() == Place::Settings;
         let edge = (!fit.phone() && !hidden).then(|| {
-            let bounds = [frame::RAIL, frame::most_side(fit)];
-            grip("sidebar", at, bounds, SIDE, |to, cx| {
+            let least = if of_settings { SIDE_LEAST } else { frame::RAIL };
+            let bounds = [least, frame::most_side(fit).max(least)];
+            grip("sidebar", at, bounds, SIDE, move |to, cx| {
                 look::drift(cx, |own| match to < SIDE_FOLDS {
+                    _ if of_settings => own.side.width = to.max(SIDE_LEAST),
                     true => own.side.kind = SideKind::Rail,
                     false => {
                         own.side.kind = SideKind::List;
@@ -144,7 +155,8 @@ impl Shell {
             true => own.class("drawer").occlude(),
             false => own,
         };
-        own.put(self.sidebar.clone()).children(edge)
+        own.put(Sidebar::in_box(&self.sidebar, window, cx))
+            .children(edge)
     }
 }
 
@@ -162,22 +174,21 @@ impl Render for Shell {
         keys::follow(cx);
         self.shown.update(cx, |shown, cx| shown.turn(window, cx));
         frame::mac_buttons::follow(&mut self.buttons, window, cx);
-        let (fit, own) = (Fit::of(window), cx.own());
-        let (deep, drawer, editing) = {
+        let fit = Fit::of(window);
+        let (deep, drawer) = {
             let frame = cx.model().frame.read(cx);
-            (frame.deep, frame.drawer, frame.edit.is_some())
+            (frame.deep, frame.drawer)
         };
         let phone = fit.phone();
         let shows_side = match phone {
             true => !deep,
-            false => drawer || own.side.kind != SideKind::Hidden,
+            false => drawer || frame::side_kind(cx) != SideKind::Hidden,
         };
         let tabbed = frame::tabbed(window, cx);
         let nav = cx.model().nav.clone();
         let over: Vec<AnyView> = nav.read(cx).over().map(|(_, view)| view.clone()).collect();
-        // Customize shows parts of its own, in the place of all of this.
-        let side = (shows_side && !editing).then(|| self.side(fit, window, cx));
-        let sheet = ((!phone || deep) && !editing).then(|| {
+        let side = shows_side.then(|| self.side(fit, window, cx));
+        let sheet = (!phone || deep).then(|| {
             let main = el("main.main").key("main").put(self.shown.clone());
             let (beside, covers) = panel::side_box(window, cx).unzip();
             el("div.sheet")
@@ -187,19 +198,16 @@ impl Render for Shell {
                 .class_if(covers == Some(true), "covered")
                 .child(main)
                 .children(beside)
+                .children(customize::beside(window, cx))
         });
-        let win = (!editing).then(|| {
-            el("div.win")
-                .key("win")
-                .class_if(!shows_side, "no-side")
-                .children(side)
-                .children(tabbed.then(|| TopTabs::bar(&self.tabs, window, cx)))
-                .children(sheet)
-        });
+        let win = el("div.win")
+            .key("win")
+            .class_if(!shows_side, "no-side")
+            .children(side)
+            .children(tabbed.then(|| TopTabs::bar(&self.tabs, window, cx)))
+            .children(sheet);
         let page = kit::page(cx)
             .attr_if(tabbed, "data-tabs")
-            .attr_if(editing && fit.slim(), "data-low")
-            .attr_if(editing && fit.short(), "data-short")
             .attr_if(phone, "data-phone");
         let page = match phone {
             true => page.attr("data-frame", "full"),
@@ -214,7 +222,7 @@ impl Render for Shell {
                 }
             })
             .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
-                let shows_chat = !editing && cx.model().nav.read(cx).of_chat().is_some();
+                let shows_chat = cx.model().nav.read(cx).of_chat().is_some();
                 if shows_chat && shell.focus.is_focused(window) {
                     let chat = shell.shown.read(cx).chat().clone();
                     chat.update(cx, |chat, cx| chat.take_key(&event.keystroke, window, cx));
@@ -223,8 +231,7 @@ impl Render for Shell {
                     cx.stop_propagation();
                 }
             }))
-            .children(win)
-            .children(editing.then(|| Child::Any(self.bench.clone().into_any_element())));
+            .child(win);
         let page = over.into_iter().fold(page, El::put);
         page.put(sidebar::peeks(cx))
             .put(kit::over(cx))

@@ -1,6 +1,14 @@
-//! The parts of the window one can customize, and what each lets one choose, in tabs.
-use super::choices::{BEHAVES, COLORS, Choice, LETTERS, PARTS, SHAPE};
-use crate::look::ways;
+//! The parts of the window one can customize, as the list of Settings has them, and what each lets one choose, in tabs.
+use super::{
+    choices::{BEHAVES, COLORS, Choice, LETTERS, PARTS, SHAPE},
+    templates,
+};
+use crate::{
+    frame,
+    kit::{El, el, icon},
+    look::{self, ways},
+};
+use gpui_kit::{App, SharedString};
 
 /// A part by its name and its icon.
 pub struct Named {
@@ -41,6 +49,40 @@ pub fn part(id: &str) -> &'static Named {
         .iter()
         .find(|part| part.id == own)
         .unwrap_or(&NAMED[1])
+}
+
+/// Those whose name holds `sought`.
+pub fn named_as(sought: &str) -> Vec<&'static Named> {
+    let sought = sought.trim().to_lowercase();
+    let named = |part: &&Named| part.name.to_lowercase().contains(&sought);
+    NAMED.iter().filter(named).collect()
+}
+
+/// These parts as the list of Settings has them, each with a mark where something of it was changed.
+pub fn entries(parts: Vec<&'static Named>, cx: &App) -> Vec<El> {
+    let (own, now) = (look::chosen(cx), frame::customized(cx));
+    let entry = |part: &'static Named| {
+        let (id, on) = (part.id, now == Some(part.id));
+        let changed = templates::is_changed(&own, id);
+        let says = match changed {
+            true => format!("{}, changed", part.name),
+            false => part.name.to_owned(),
+        };
+        let entry = el("button")
+            .key(SharedString::from(format!("customize/part/{id}")))
+            .says(says)
+            .class_if(on, "on")
+            .class_if(matches!(id, "do" | "sidebar"), "d-apart")
+            .child(icon(part.icon, 15.))
+            .child(el("span").child(part.name))
+            .children(changed.then(|| el("i.d-touched").title("Changed")))
+            .press(move |_, _, cx| frame::customize(id, cx));
+        match on {
+            true => entry.attr("aria-current", "true"),
+            false => entry,
+        }
+    };
+    parts.into_iter().map(entry).collect()
 }
 
 /// What one tab of a part lets one choose.

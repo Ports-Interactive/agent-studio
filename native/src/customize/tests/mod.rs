@@ -1,4 +1,4 @@
-//! Customize as its reader uses it, over the whole window.
+//! Customize as its reader uses it, in the whole window.
 mod does;
 mod draws;
 
@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     frame,
     look::{self, arranged::Limits},
-    model::{Place, staged::Staged},
+    model::{HasModel, Place, staged::Staged},
     shell_tests::{chat, chats_of, open},
     sidebar,
     testing::{click, focused, keys, place, reads, settle, wheel},
@@ -75,7 +75,7 @@ fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
 
 /// The part that is customized, if any is.
 fn part(cx: &mut VisualTestContext) -> Option<&'static str> {
-    cx.update(|_, cx| cx.model().frame.read(cx).edit)
+    cx.update(|_, cx| frame::customized(cx))
 }
 
 fn point_at(name: &str, cx: &mut VisualTestContext) {
@@ -99,22 +99,49 @@ fn texts_in(name: &str, cx: &mut VisualTestContext) -> Vec<String> {
     texts.map(|(text, _)| text).collect()
 }
 
+/// Whether `name` lies whole in the column and in the window.
+fn is_in_sight(name: &str, cx: &mut VisualTestContext) {
+    let at = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
+    let column = place("customize/body", cx).expect("the column");
+    let whole = at.top() >= column.top() && at.bottom() <= column.bottom();
+    assert!(whole, "{name}: {at:?} in {column:?}");
+}
+
 fn says(name: &str, text: &str, cx: &mut VisualTestContext) -> bool {
     texts_in(name, cx).iter().any(|own| own == text)
 }
 
+/// The list of Settings with the parts stands where the chats do otherwise, the sample where the chat does, and what there
+/// is to choose where that has its side panel. What is around all of that stays.
 #[gpui_kit::test]
-fn it_takes_the_window_and_gives_it_back(cx: &mut TestAppContext) {
+fn it_has_the_places_of_a_chat_and_gives_them_back(cx: &mut TestAppContext) {
     let cx = window(cx);
+    let second = Place::Chat("second".into());
+    let of = |name: &str, cx: &mut VisualTestContext| place(name, cx).expect(name);
+    const AROUND: [&str; 5] = ["side-top", "now", "tabs", "tools", "sheet"];
     click("message", cx);
+    let around = AROUND.map(|name| of(name, cx));
+    let [chats, chat, panel] = ["lists", "main", "panel-box"].map(|name| of(name, cx));
     customize("", cx);
-    // The first time it opens on the chats of the list, and nothing of the window itself shows.
-    assert_eq!(part(cx), Some("row"));
-    assert!(shows("customize", cx) && !shows("chat:first", cx) && !shows("message", cx));
+    // The first time it is on all of the window.
+    assert_eq!((part(cx), at(cx)), (Some("window"), Place::Settings));
+    assert!(!shows("chat:first", cx) && !shows("message", cx) && !shows("panel-box", cx));
+    assert_eq!(AROUND.map(|name| of(name, cx)), around);
+    let [back, list, page, choices] = [
+        "settings/back",
+        "customize/part/now",
+        "customize/stage",
+        "customize/column",
+    ]
+    .map(|name| of(name, cx));
+    assert_eq!((back.top(), back.left()), (chats.top(), chats.left()));
+    assert!(list.right() < chat.left() && page.left() == chat.left());
+    assert!(page.right() <= choices.left() + px(1.) && choices.right() == panel.right());
+    assert!(page.size.width > choices.size.width && choices.top() == panel.top());
     click("customize/part/composer", cx);
     assert_eq!(part(cx), Some("composer"));
-    click("customize/done", cx);
-    assert_eq!(part(cx), None);
+    click("settings/back", cx);
+    assert_eq!((part(cx), at(cx)), (None, second.clone()));
     assert!(shows("chat:first", cx) && !shows("customize", cx));
     cx.simulate_input("Still here");
     settle(cx);
@@ -123,21 +150,112 @@ fn it_takes_the_window_and_gives_it_back(cx: &mut TestAppContext) {
         told.contains("Still here"),
         "the keyboard is back where it was: {told}"
     );
-    // It opens where it was left, and Escape ends it.
+    // It opens where it was left, and Escape leads back.
     customize("", cx);
     assert_eq!(part(cx), Some("composer"));
     keys("escape", cx);
-    assert_eq!(part(cx), None);
+    assert_eq!((part(cx), at(cx)), (None, second.clone()));
+    // So does the button of Settings, which is where it was left as well.
+    click("settings", cx);
+    assert_eq!(part(cx), Some("composer"));
+    click("settings", cx);
+    assert_eq!((part(cx), at(cx)), (None, second));
     // Whoever goes somewhere meanwhile is there.
     customize("do", cx);
     keys("ctrl-n", cx);
     assert_eq!((part(cx), at(cx)), (None, Place::NewChat));
 }
 
-/// What a key of the window does to the page has nothing to do while Customize is in the place of that, and whoever
-/// goes to a place sees it, the one beneath as well.
+/// However it is left, its reader is where they were, be that a sub-agent or a page, with the keyboard in the message there:
+/// what one goes on writing is never another chat's.
 #[gpui_kit::test]
-fn the_page_beneath_it_is_left_as_it_is(cx: &mut TestAppContext) {
+fn it_leads_back_to_where_one_came_from(cx: &mut TestAppContext) {
+    let mut first = chat("first", "10:00", json!({}));
+    first["messages"][1]["blocks"] = json!([{ "type": "activity", "text": "", "tool": {
+        "id": "claude:agents", "name": "Sub-agents", "category": "agent", "revision": 1,
+        "status": "running", "agents": [{ "id": "maps", "name": "Old maps", "status": "running",
+            "task": "Look at the maps.", "startMs": 10 }] } }]);
+    let chats = vec![first, chat("second", "14:00", json!({}))];
+    let on = |id: &'static str| Place::Chat(id.into());
+    let agent = Place::Agent {
+        chat: "first".into(),
+        id: "maps".into(),
+    };
+    let (_, cx) = open(chats_of(chats, json!({})), on("second"), cx);
+    cx.simulate_resize(size(px(1500.), px(1000.)));
+    // Nobody writes there by a letter pressed anywhere: what has the keyboard has it.
+    does("do.anywhere", false, cx);
+    let goes = |place: Place, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(place, cx));
+        });
+        settle(cx);
+    };
+    let leaves = [
+        "escape",
+        "ctrl-w",
+        "settings/back",
+        "settings",
+        "close the tab",
+    ];
+    for way in leaves {
+        for from in [on("second"), agent.clone(), Place::Now] {
+            goes(from.clone(), cx);
+            let writes = place("message", cx).is_some();
+            if writes {
+                click("message", cx);
+                crate::testing::choose_all(cx);
+                cx.simulate_input("Before");
+                settle(cx);
+            }
+            customize("row", cx);
+            match way {
+                "escape" | "ctrl-w" => keys(way, cx),
+                "close the tab" => {
+                    let tab = cx.update(|_, cx| cx.model().nav.read(cx).tab());
+                    click(&format!("close-tab-{tab}"), cx);
+                }
+                button => click(button, cx),
+            }
+            assert_eq!(at(cx), from, "by {way}");
+            if writes {
+                cx.simulate_input(" after");
+                settle(cx);
+                let text = cx.update(|_, cx| crate::composer::text(cx));
+                assert_eq!(text, "Before after", "in {from:?} by {way}");
+            }
+        }
+    }
+    // So it is where that is open in a tab that stays, and the chat whose room Settings had there has it again.
+    goes(on("first"), cx);
+    cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.toggle_kept(nav.tab(), cx));
+    });
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let tabs = cx.model().nav.read(cx).tabs().iter();
+            tabs.map(|tab| tab.place.clone()).collect::<Vec<_>>()
+        })
+    };
+    for way in ["escape", "ctrl-w"] {
+        goes(on("second"), cx);
+        goes(on("first"), cx);
+        customize("row", cx);
+        assert_eq!(open(cx), [on("first"), Place::Settings]);
+        keys(way, cx);
+        assert_eq!(
+            (at(cx), open(cx)),
+            (on("first"), vec![on("first"), on("second")])
+        );
+    }
+}
+
+/// What a key of the window does to a chat does nothing to the one that was left for it, and the look is changed from
+/// anywhere while it shows.
+#[gpui_kit::test]
+fn the_chat_that_was_left_for_it_is_as_it_was(cx: &mut TestAppContext) {
     let cx = window(cx);
     let second = Place::Chat("second".into());
     let has_panel = |cx: &mut VisualTestContext| {
@@ -148,19 +266,11 @@ fn the_page_beneath_it_is_left_as_it_is(cx: &mut TestAppContext) {
     keys("ctrl-b", cx);
     keys("alt-h", cx);
     keys("ctrl-f", cx);
-    assert_eq!((has_panel(cx), at(cx)), (before, second.clone()));
+    assert_eq!((has_panel(cx), at(cx)), (before, Place::Settings));
     assert_eq!(part(cx), Some("row"));
     keys("ctrl-w", cx);
     assert_eq!((part(cx), at(cx)), (None, second.clone()));
     assert!(shows("message", cx), "its tab is still there");
-    customize("row", cx);
-    cx.update(|_, cx| {
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(second, cx));
-    });
-    settle(cx);
-    assert_eq!(part(cx), None);
-    // What is found with Ctrl K shows on the page, but for a look, which the sample has at once.
     let finds = |words: &str, cx: &mut VisualTestContext| {
         keys("ctrl-k", cx);
         cx.simulate_input(words);
@@ -173,8 +283,267 @@ fn the_page_beneath_it_is_left_as_it_is(cx: &mut TestAppContext) {
         (part(cx), own(cx).value()["mode"].clone()),
         (Some("row"), json!("light"))
     );
-    finds("plan first", cx);
+    // It is taken back wherever the keyboard is, but for a field, which takes back what was written in it.
+    click("customize/part/row", cx);
+    keys("ctrl-z", cx);
+    assert_eq!(own(cx).value()["mode"], json!("dark"));
+    keys("ctrl-shift-z", cx);
+    assert_eq!(own(cx).value()["mode"], json!("light"));
+    click("find-setting", cx);
+    keys("ctrl-z", cx);
+    assert_eq!(own(cx).value()["mode"], json!("light"));
+    // A setting that has a name of its own is found with it, in its tab: after the page it is on, where that is found by
+    // the same word.
+    for (words, goes, on, has) in [
+        ("letters and", "enter", "window", "choice/font/Geist"),
+        ("shortcuts", "down enter", "do", "key/search"),
+        ("theme", "down enter", "window", "theme/sepia"),
+    ] {
+        keys("ctrl-k", cx);
+        cx.simulate_input(words);
+        settle(cx);
+        keys(goes, cx);
+        assert_eq!(part(cx), Some(on), "{words}");
+        // The shortcuts stand below all else the window does, and are in sight all the same.
+        is_in_sight(has, cx);
+    }
+    // So is each part of the window by its name, and all of it, from wherever that was left.
+    for own in parts::NAMED.iter().rev() {
+        keys("ctrl-k", cx);
+        let words = match own.id {
+            "window" => own.name.to_owned(),
+            "do" => format!("Customize its {}", own.name),
+            _ => format!("Customize: {}", own.name),
+        };
+        cx.simulate_input(&words);
+        settle(cx);
+        keys("enter", cx);
+        assert_eq!(part(cx), Some(own.id));
+    }
+}
+
+/// The parts are found by their names beneath the page they are on, which shows the first of them where it shows none.
+#[gpui_kit::test]
+fn a_part_is_found_in_the_list(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("row", cx);
+    let parts = |cx: &mut VisualTestContext| -> Vec<&'static str> {
+        let all = parts::NAMED.iter().map(|part| part.id);
+        all.filter(|id| shows(&format!("customize/part/{id}"), cx))
+            .collect()
+    };
+    let all = parts(cx).len();
+    assert_eq!(all, parts::NAMED.len());
+    let seeks = |words: &str, cx: &mut VisualTestContext| {
+        click("find-setting", cx);
+        keys("ctrl-a", cx);
+        cx.simulate_input(words);
+        settle(cx);
+    };
+    seeks("mess", cx);
+    assert_eq!(parts(cx), ["messages", "composer"]);
+    assert_eq!(part(cx), Some("messages"));
+    assert!(shows("setting/look", cx) && !shows("setting/about", cx));
+    click("customize/part/composer", cx);
+    seeks("message", cx);
+    assert_eq!(part(cx), Some("composer"), "one that is meant stays");
+    // Another page has none of them, and the one with all of them has them again.
+    seeks("chime", cx);
+    assert_eq!((parts(cx).len(), part(cx)), (0, None));
+    seeks("look", cx);
+    assert_eq!((parts(cx).len(), part(cx)), (all, Some("composer")));
+    // What is called so itself comes before the page it is on, whatever of that shows: a part, or the tab of one.
+    for (words, on, has) in [
+        ("behavior", "do", "key/search"),
+        ("theme", "window", "theme/nord"),
+        ("sidebar", "sidebar", "customize/stage"),
+        ("letters", "window", "choice/font/Geist"),
+        ("shortcuts", "do", "key/search"),
+    ] {
+        seeks(words, cx);
+        assert_eq!(part(cx), Some(on), "{words}");
+        assert!(shows(has, cx), "{words}");
+        assert!(shows(&format!("customize/part/{on}"), cx), "{words}");
+    }
+    is_in_sight("key/search", cx);
+    // From another page as well.
+    click("find-setting", cx);
+    seeks("accounts", cx);
     assert_eq!(part(cx), None);
+    seeks("behavior", cx);
+    assert!(part(cx) == Some("do") && !shows("setting/about", cx));
+    // Escape takes the words away first.
+    keys("escape", cx);
+    assert!(shows("setting/about", cx) && part(cx) == Some("do"));
+    keys("escape", cx);
+    assert_eq!((part(cx), at(cx)), (None, Place::Chat("second".into())));
+    // Words for something else do not hide what one goes to since, be that from there or after they left.
+    for leaves in [true, false] {
+        cx.update(|_, cx| frame::go_setting("accounts", cx));
+        settle(cx);
+        seeks("chime", cx);
+        assert!(!shows("setting/look", cx));
+        if leaves {
+            click("settings/back", cx);
+        }
+        customize("composer", cx);
+        assert!(shows("customize/part/composer", cx) && shows("setting/about", cx));
+        keys("escape", cx);
+    }
+}
+
+/// As narrow as a phone the window has the list or its page. The list stays under the hands of who writes in its field, and
+/// the page comes once they are through.
+#[gpui_kit::test]
+fn on_a_phone_what_is_sought_is_written_to_its_end(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("row", cx);
+    cx.simulate_resize(size(px(390.), px(760.)));
+    settle(cx);
+    click("to-list", cx);
+    let seeks = |words: &str, cx: &mut VisualTestContext| {
+        click("find-setting", cx);
+        keys("ctrl-a", cx);
+        cx.simulate_input(words);
+        settle(cx);
+        assert!(shows("settings/list", cx) && !shows("customize/stage", cx));
+    };
+    for by in ["enter", "a press"] {
+        seeks("Message box", cx);
+        assert!(shows("customize/part/composer", cx) && !shows("customize/part/messages", cx));
+        match by {
+            "enter" => keys("enter", cx),
+            _ => click("customize/part/composer", cx),
+        }
+        assert!(shows("customize/stage", cx), "by {by}");
+        assert_eq!(part(cx), Some("composer"));
+        click("to-list", cx);
+    }
+    // What nothing is called leads nowhere.
+    seeks("Nothing of that name", cx);
+    keys("enter", cx);
+    assert!(shows("settings/list", cx));
+}
+
+/// Whoever has no list at the side has the one of Settings there while they are in it, as wide as a list of theirs was.
+#[gpui_kit::test]
+fn the_list_of_settings_is_there_without_one_of_chats(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let chat = |cx: &mut VisualTestContext| place("main", cx).unwrap().left();
+    click("message", cx);
+    for kind in ["rail", "hidden"] {
+        does("side.kind", kind, cx);
+        let before = chat(cx);
+        customize("row", cx);
+        let list = place("side-box", cx).expect("the list");
+        assert_eq!(list.size.width, px(284.), "{kind}");
+        assert!(shows("settings/back", cx) && chat(cx) >= list.right());
+        // Its edge makes it wider, and never one of prints.
+        let edge = place("grip/sidebar", cx).unwrap().center();
+        drag(edge, edge - point(px(250.), px(0.)), cx);
+        assert_eq!(place("side-box", cx).unwrap().size.width, px(200.));
+        assert_eq!(own(cx).value()["side"]["kind"], json!(kind));
+        keys("ctrl-z", cx);
+        keys("escape", cx);
+        assert_eq!(chat(cx), before, "{kind}");
+    }
+    // The one that lies over the page for a moment is as wide.
+    click("to-list", cx);
+    assert_eq!(place("sidebar", cx).unwrap().size.width, px(284.));
+}
+
+/// A part is customized from where it is, by the other button of the mouse: the message box on its text too.
+#[gpui_kit::test]
+fn a_part_leads_to_where_it_is_customized(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let message = place("message", cx).expect("the message").center();
+    let none = Modifiers::default();
+    cx.simulate_mouse_move(message, None, none);
+    cx.simulate_mouse_down(message, MouseButton::Right, none);
+    cx.simulate_mouse_up(message, MouseButton::Right, none);
+    settle(cx);
+    let told = reads(cx);
+    let menu: Vec<_> = told
+        .iter()
+        .filter(|line| line.starts_with("MenuItem"))
+        .collect();
+    assert_eq!(menu.last().unwrap().as_str(), "MenuItem Customize this");
+    keys("up enter", cx);
+    assert_eq!((part(cx), at(cx)), (Some("composer"), Place::Settings));
+    keys("escape", cx);
+    // A chat of the list.
+    let row = place("chat:first", cx).expect("the row").center();
+    cx.simulate_mouse_move(row, None, none);
+    cx.simulate_mouse_down(row, MouseButton::Right, none);
+    cx.simulate_mouse_up(row, MouseButton::Right, none);
+    settle(cx);
+    click("menu/Customize this", cx);
+    assert_eq!(part(cx), Some("row"));
+}
+
+/// The choices are as wide as their reader makes them, on this device, and go by the page until then and once their edge is
+/// pressed twice.
+#[gpui_kit::test]
+fn the_choices_are_as_wide_as_they_are_made(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("row", cx);
+    let wide = |cx: &mut VisualTestContext| place("customize/column", cx).unwrap().size.width;
+    let first = wide(cx);
+    let edge = place("grip/choices", cx).unwrap().center();
+    drag(edge, edge - point(px(120.), px(0.)), cx);
+    assert_eq!(wide(cx), first + px(120.));
+    let kept = |cx: &mut VisualTestContext| cx.update(|_, cx| left_on(cx.model().device.read(cx)));
+    assert_eq!(kept(cx), ("row", Some((first + px(120.)).as_f32())));
+    assert!(!cx.update(|_, cx| look::steps(cx).0), "it is no look");
+    // No narrower than they can be read, nor so wide that they leave the sample none.
+    let edge = place("grip/choices", cx).unwrap().center();
+    drag(edge, edge + point(px(900.), px(0.)), cx);
+    assert_eq!(wide(cx), px(330.));
+    let edge = place("grip/choices", cx).unwrap().center();
+    drag(edge, edge - point(px(1400.), px(0.)), cx);
+    assert_eq!(place("customize/stage", cx).unwrap().size.width, px(360.));
+    let edge = place("grip/choices", cx).unwrap().center();
+    for click_count in [1, 2] {
+        let none = Modifiers::default();
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: edge,
+            button: MouseButton::Left,
+            modifiers: none,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent {
+            position: edge,
+            button: MouseButton::Left,
+            modifiers: none,
+            click_count,
+        });
+        settle(cx);
+    }
+    assert_eq!((wide(cx), kept(cx)), (first, ("row", None)));
+}
+
+/// A whole look goes to another device as text, from below those there are.
+#[gpui_kit::test]
+fn a_look_goes_as_text(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("window", cx);
+    does("corners", "soft", cx);
+    wheel("customize/body", 9000., cx);
+    click("look-copy", cx);
+    let text = cx.update(|_, cx| cx.read_from_clipboard().and_then(|own| own.text()));
+    let text = text.expect("the look");
+    assert!(text.contains("soft"), "{text}");
+    does("corners", "square", cx);
+    wheel("customize/body", 9000., cx);
+    click("look-paste", cx);
+    cx.simulate_input(&text);
+    settle(cx);
+    click("look-use", cx);
+    assert_eq!(own(cx).value()["corners"], json!("soft"));
+    // No other part is one.
+    customize("row", cx);
+    assert!(!shows("look-copy", cx));
 }
 
 /// The chats of a sample are nobody's: nothing in it can be pressed or is read aloud, and the app's own chats are
@@ -490,7 +859,7 @@ fn what_comes_back_is_what_was_deleted(cx: &mut TestAppContext) {
     }
 }
 
-/// What is held as Customize closes, or as another part shows, is let go of there: the press that ends later changes
+/// What is held as its reader leaves, or as another part shows, is let go of there: the press that ends later changes
 /// nothing of what lies beneath the pointer by then.
 #[gpui_kit::test]
 fn a_drag_ends_with_what_it_is_of(cx: &mut TestAppContext) {
@@ -686,7 +1055,7 @@ fn a_chat_of_the_sample_finishes_and_asks(cx: &mut TestAppContext) {
         .filter(|text| text == "now");
     assert_eq!(now.count(), 2);
     // Another time it begins anew.
-    click("customize/done", cx);
+    click("settings/back", cx);
     customize("row", cx);
     assert!(!says("customize/stage", "now", cx));
     // However long its reader was at something that shows none of them, one that asks does so now.
@@ -837,45 +1206,109 @@ fn what_is_drawn_small_is_drawn_once(cx: &mut TestAppContext) {
     assert!(all(5).contains(&count(cx)));
 }
 
+/// A page with no room for both has the choices below the sample, and a window as narrow as a phone the list or the page.
 #[gpui_kit::test]
-fn in_a_narrow_window_its_choices_stand_below(cx: &mut TestAppContext) {
+fn on_a_narrow_page_its_choices_stand_below(cx: &mut TestAppContext) {
     let cx = window(cx);
     customize("composer", cx);
-    let of = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
+    let of = |name: &str, cx: &mut VisualTestContext| place(name, cx).expect(name);
     let (stage, column) = (of("customize/stage", cx), of("customize/column", cx));
-    assert!(stage.right() <= column.left() + px(1.) && stage.top() == column.top());
-    for (wide, high) in [(760., 800.), (390., 760.)] {
+    assert!(stage.right() <= column.left() + px(1.));
+    for (wide, high) in [(980., 800.), (760., 800.), (640., 700.), (390., 760.)] {
         cx.simulate_resize(size(px(wide), px(high)));
         settle(cx);
         let (stage, column) = (of("customize/stage", cx), of("customize/column", cx));
         assert!(
             stage.bottom() <= column.top() + px(1.),
-            "{stage:?} {column:?}"
+            "{stage:?} {column:?} at {wide}"
         );
-        for own in [
-            stage,
-            column,
-            of("customize/parts", cx),
-            of("customize/head", cx),
-        ] {
+        for own in [stage, column, of("customize/head", cx)] {
             assert!(
                 own.right() <= px(wide) && own.bottom() <= px(high),
                 "{own:?} in {wide}"
             );
         }
         assert!(stage.size.height > px(200.) && column.size.height > px(200.));
-        // The part that shows is in sight in the row above, whichever that is.
-        for part in ["now", "row", "composer"] {
-            customize(part, cx);
-            let (own, all) = (
-                of(&format!("customize/part/{part}"), cx),
-                of("customize/parts", cx),
-            );
-            // To a pixel of the display.
-            let within = own.left() + px(1.) >= all.left() && own.right() <= all.right() + px(1.);
-            assert!(within, "{part}: {own:?} in {all:?}");
-        }
     }
+    assert!(!shows("settings/list", cx) && !shows("sidebar", cx));
+    click("to-list", cx);
+    assert!(shows("customize/part/row", cx) && !shows("customize/stage", cx));
+    click("customize/part/row", cx);
+    assert!(shows("customize/stage", cx) && !shows("sidebar", cx));
+    assert_eq!(part(cx), Some("row"));
+    // Back from there are the chats, whose list had its place.
+    click("to-list", cx);
+    click("settings/back", cx);
+    assert!(shows("chat:first", cx) && !shows("message", cx));
+    assert_eq!(at(cx), Place::Chat("second".into()));
+}
+
+/// A wide window that is too low for the sample beside its choices has them below it as well, and nothing around a list
+/// takes all of its room there.
+#[gpui_kit::test]
+fn in_a_low_window_the_sample_has_its_room(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let of = |name: &str, cx: &mut VisualTestContext| place(name, cx).expect(name);
+    customize("row", cx);
+    click("customize/view/Focused", cx);
+    for (wide, high) in [(1500., 300.), (1080., 213.), (1080., 256.), (900., 213.)] {
+        cx.simulate_resize(size(px(wide), px(high)));
+        settle(cx);
+        let (stage, column) = (of("customize/stage", cx), of("customize/column", cx));
+        let beside = column.left() >= stage.right() - px(1.);
+        assert_eq!(beside, high >= 300., "{wide} by {high}");
+        assert!(
+            stage.size.height >= px(160.),
+            "{stage:?} in {wide} by {high}"
+        );
+    }
+    click("customize/view/Window", cx);
+    cx.simulate_resize(size(px(1500.), px(1000.)));
+    does("foot", json!(["meters", "gap", "settings"]), cx);
+    does("meters", "bars", cx);
+    let high = of("resources-meters", cx).size.height;
+    for text in [13, 17] {
+        does("text", text, cx);
+        cx.simulate_resize(size(px(640.), px(213.)));
+        settle(cx);
+        let (list, foot) = (of("settings/list", cx), of("tools", cx));
+        let entry = of("setting/accounts", cx).size.height;
+        assert!(list.size.height > entry, "{list:?} with {text}");
+        assert!(
+            list.bottom() <= foot.top() + px(1.),
+            "{list:?} over {foot:?}"
+        );
+        cx.simulate_resize(size(px(1500.), px(1000.)));
+        settle(cx);
+    }
+    does("text", 13, cx);
+    assert_eq!(
+        of("resources-meters", cx).size.height,
+        high,
+        "they are whole again"
+    );
+}
+
+/// What is about a part can be wider than a narrow page in the largest letters there are: what the keyboard comes to there
+/// is in sight. And what the window does has no original to look at.
+#[gpui_kit::test]
+fn the_row_of_a_narrow_page_goes_sideways(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    does("font", "OpenDyslexic", cx);
+    does("text", 17, cx);
+    does("row.time", false, cx);
+    customize("row", cx);
+    cx.simulate_resize(size(px(280.), px(540.)));
+    settle(cx);
+    click("customize/view/Window", cx);
+    keys("right", cx);
+    let own = place("customize/view/Focused", cx).expect("the other one");
+    assert!(own.left() >= px(0.) && own.right() <= px(281.), "{own:?}");
+    cx.simulate_resize(size(px(1500.), px(1000.)));
+    settle(cx);
+    assert!(shows("customize/original", cx));
+    customize("do", cx);
+    assert!(!shows("customize/original", cx) && shows("customize/undo", cx));
 }
 
 /// The smallest window at two and a half and at three times its size has room for neither: one goes down from the
@@ -888,6 +1321,13 @@ fn in_a_window_too_low_for_both_one_goes_down_to_its_choices(cx: &mut TestAppCon
     let percent = |cx: &mut VisualTestContext| {
         let all = texts_in("customize/tools", cx);
         all.into_iter().find(|text| text.ends_with(" %")).unwrap()
+    };
+    // All the way up, after what the column has further up itself.
+    let up = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            crate::wheel::forget_movement();
+            wheel("customize/both", -4000., cx);
+        }
     };
     for (wide, high) in [(336., 256.), (280., 213.)] {
         customize("row", cx);
@@ -916,11 +1356,7 @@ fn in_a_window_too_low_for_both_one_goes_down_to_its_choices(cx: &mut TestAppCon
                 (column.bottom() - px(high)).abs() <= px(8.),
                 "{says} went to {column:?} in {high}"
             );
-            // Up again, after what the column has further up itself.
-            for _ in 0..2 {
-                crate::wheel::forget_movement();
-                wheel("customize/both", -4000., cx);
-            }
+            up(cx);
             assert_eq!(of("customize/stage", cx), stage);
         }
         // With Ctrl it zooms there too.
@@ -930,7 +1366,7 @@ fn in_a_window_too_low_for_both_one_goes_down_to_its_choices(cx: &mut TestAppCon
         let (seen, stage) = (percent(cx), of("customize/stage", cx));
         // Where it shows, above what stands over it.
         let floor = of("customize/window", cx);
-        let shows = floor.top().max(of("customize/parts", cx).bottom());
+        let shows = floor.top().max(of("customize/bar", cx).bottom());
         let position = point(floor.center().x, shows + px(12.));
         cx.simulate_mouse_move(position, None, Modifiers::default());
         cx.simulate_event(ScrollEvent {
@@ -944,13 +1380,13 @@ fn in_a_window_too_low_for_both_one_goes_down_to_its_choices(cx: &mut TestAppCon
         assert_eq!(of("customize/stage", cx), stage);
         // Whatever the keyboard comes to in there is in sight, and what stands above it stays.
         click("customize/center", cx);
-        let above = of("customize/parts", cx).bottom();
+        let above = of("customize/bar", cx).bottom();
         let stays = |name: &str| {
-            let head = ["undo", "redo", "original", "done"];
+            let head = ["undo", "redo", "original", "restore", "keep"];
             let of_head = name
                 .strip_prefix("customize/")
-                .is_some_and(|name| name.starts_with("part/") || head.contains(&name));
-            of_head || ["minimize", "maximize", "close"].contains(&name)
+                .is_some_and(|name| name.starts_with("view/") || head.contains(&name));
+            of_head || ["to-list", "minimize", "maximize", "close"].contains(&name)
         };
         let mut came = Vec::new();
         for _ in 0..40 {
@@ -970,6 +1406,7 @@ fn in_a_window_too_low_for_both_one_goes_down_to_its_choices(cx: &mut TestAppCon
         ] {
             assert!(came.iter().any(|own| own == name), "{name}: {came:?}");
         }
+        up(cx);
         cx.simulate_resize(size(px(1500.), px(1000.)));
         settle(cx);
     }
@@ -1322,15 +1759,9 @@ fn a_key_is_pressed_anew(cx: &mut TestAppContext) {
     keys("ctrl-=", cx);
     assert_eq!((own(cx).keys.get("find"), own(cx).zoom), (None, 1.1));
     zoomed(1., cx);
-    // One that waits for a key goes with Customize, and the next key is the window's again.
+    // One that waits for a key goes with the page, and the next key is the window's again.
     click("key/find", cx);
-    cx.update(|_, cx| {
-        let frame = cx.model().frame.clone();
-        frame.update(cx, |frame, cx| {
-            frame.edit = None;
-            cx.notify();
-        });
-    });
+    cx.update(|_, cx| frame::leave_settings(cx));
     settle(cx);
     keys("ctrl-+", cx);
     assert_eq!((own(cx).keys.get("find"), own(cx).zoom), (None, 1.1));
@@ -1443,7 +1874,6 @@ fn a_look_is_worn_kept_and_forgotten(cx: &mut TestAppContext) {
     let mine = cx.update(|_, cx| look::mine(cx));
     assert_eq!((mine.len(), mine[0].name.as_str()), (1, "Mine"));
     assert!(!shows("customize/keep", cx));
-    // Settings has it as well.
     let card = format!("template/window/{}", mine[0].id);
     wheel("customize/body", 9000., cx);
     point_at(&card, cx);

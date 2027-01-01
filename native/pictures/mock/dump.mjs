@@ -42,6 +42,7 @@ export const PLACES = {
   settings: 'go("settings")',
   agents: 'go("settings",{setting:"agents"})',
   look: 'go("settings",{setting:"look"})',
+  sought: `${custom('messages')};S.findSetting="mess";draw()`,
   alerts: 'go("settings",{setting:"alerts"})',
   machine: 'go("settings",{setting:"computer"})',
   data: 'go("settings",{setting:"data"})',

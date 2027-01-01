@@ -1,14 +1,15 @@
-// Customize: a part of the window is drawn over chats nobody has, in the window it belongs to or by itself, and beside it
-// stand its templates and all that can be chosen of it (studio.js). `D` says which part that is and how it is shown.
+// Customize, which Settings has under Look and behavior: a part of the window is drawn over chats nobody has, in the window
+// it belongs to or by itself, where a chat stands. Beside it, where that has its side panel, are its templates and all that
+// can be chosen of it (studio.js), and the parts are in the list of Settings. `D` says which part it is and how it is shown.
 const NAMED_PARTS = ['window', 'sidebar', 'row', 'footer', 'tabs', 'header', 'messages', 'composer', 'panel', 'now', 'do'];
-const D = { view: 'in', part: 'row', tab: {}, half: 'templates', play: 'end', tries: null, turn: 0 };
+const D = { view: 'in', part: 'window', wide: 0, tab: {}, half: 'templates', play: 'end', tries: null, turn: 0 };
 const setD = (more) => { Object.assign(D, more); draw(); };
 const shownNow = () => (S.peekLook ? merge(DEFAULT, { do: own.do, keys: own.keys }) : D.tries || own);
 /** Shows a look on the sample for as long as the pointer, or the keyboard, is on what stands for it. */
 const trying = (look) => { const on = () => { D.tries = look(); draw(); }, off = () => { if (D.tries) { D.tries = null; draw(); } }; return { onPointerEnter: (e) => e.pointerType === 'mouse' && on(), onPointerLeave: off, onFocus: (e) => e.currentTarget.matches(':focus-visible') && on(), onBlur: off }; };
 /** Its children are drawn in another look, and whatever comes after it in the page's own again. */
 const InLook = ({ look, children }) => { cfg = look; return children; }, Again = () => { cfg = own; return null; };
-const dressed = (inner, more) => { const look = shownNow(); return html`<${InLook} look=${look}>${rootOf(look, inner, more)}</${InLook}><${Again} />`; };
+const dressed = (inner, more) => { const look = shownNow(); return html`<${InSample}><${InLook} look=${look}>${rootOf(look, inner, more)}</${InLook}><${Again} /></${InSample}><${OfWindow} />`; };
 // ---------- the sample chats, a few more than the design's page has ----------
 const deskWorld = () => {
   makeWorld(); S.alerts = []; muted = true;
@@ -101,7 +102,8 @@ const pieceNow = (part) => ({ row: 'list', tabs: 'top', header: 'top', messages:
 /** The root of a sample in a look of its own, with all that the sheet goes by. */
 const rootOf = (look, inner, more) => { const v = varsOf(look); return html`<div class=${cx('as', look.game > 0 && 'px', more)} style=${v} data-base=${v.base} data-game=${look.game} data-lines=${look.lines} data-frame=${look.frame} data-density=${look.density} data-motion=${look.motion} data-side=${look.side.at} data-tabs=${look.top.tabs ? '' : undefined} data-panel=${look.panel.at} ...${waysData(look.row.way)}>${inner}</div>`; };
 /** A piece in another look, as it is drawn now: its elements alone, which only move as the sheet has them. */
-function snap(look, what, wide, small) {
+const snap = (...of) => inSample(() => snapped(...of));
+function snapped(look, what, wide, small) {
   const host = document.createElement('div'), was = [cfg, own, S.w, S.h, S.page, S.list], c = chatOf(), had = c && { ...c }; host.className = 'snap'; host.style.width = wide + 'px'; document.body.append(host);
   try { cfg = own = look; S.w = 1280; S.h = 800; S.page = 'chat'; render(what === 'window' ? html`<${App} more="in-shot whole" />` : rootOf(look, PIECE_OF[what](), cx('in-shot', small && 'in-card')), host); const out = host.firstElementChild.cloneNode(true); out.setAttribute('inert', ''); out.tops = [...host.querySelectorAll('.chat')].map((el) => el.scrollTop); for (const el of out.querySelectorAll('[data-part], [data-bar], [data-chat], [title]')) for (const k of ['data-part', 'data-bar', 'data-chat', 'title']) el.removeAttribute(k); return out; }
   finally { render(null, host); host.remove(); [cfg, own, S.w, S.h, S.page, S.list] = was; if (had) { for (const k of Object.keys(c)) if (!(k in had)) delete c[k]; Object.assign(c, had); } }
@@ -134,7 +136,7 @@ const Keep_ = ({ part }) => !wornOf(part) && templatesOf(part).length > 0 && htm
 /** All templates of a part, large. The sample wears the one the pointer rests on, and keeps the one that is pressed. */
 function Large({ part }) {
   const v = LARGE[part];
-  return html`<div class=${cx('d-large', 'l-' + part)}>${templatesOf(part).map((t) => html`<span class=${cx('large-box', t.mine && 'mine')} key=${t.name}><button type="button" class="large-one" aria-pressed=${isWorn(part, t)} onClick=${() => wear(part, t)} ...${trying(() => with_(own, part, t.set))}><b>${t.name}</b>${v ? html`<${Shot} look=${with_(own, part, t.set)} what=${v[0]} wide=${420} k=${1} high=${v[1]} full=${!v[1]} />` : part === 'now' ? html`<${Shot} look=${with_(own, part, t.set)} what="now" wide=${960} high=${640} fit c="by-fit" />` : html`<${Win} look=${with_(own, part, t.set)} />`}</button>${t.mine && html`<${IB} n="pencil" s=${13} t="Rename" c="tp-x tp-name" click=${() => nameIt(part, t)} /><${IB} n="x" s=${13} t="Delete" c="tp-x" click=${() => dropIt(part, t)} />`}</span>`)}</div>`;
+  return html`<div class=${cx('d-large', 'l-' + part)}>${templatesOf(part).map((t) => html`<span class=${cx('large-box', t.mine && 'mine')} key=${t.name}><button type="button" class="large-one" aria-pressed=${isWorn(part, t)} onClick=${() => wear(part, t)} ...${trying(() => with_(own, part, t.set))}><b>${t.name}</b>${v ? html`<${Shot} look=${with_(own, part, t.set)} what=${v[0]} wide=${420} k=${1} high=${v[1]} full />` : part === 'now' ? html`<${Shot} look=${with_(own, part, t.set)} what="now" wide=${960} high=${640} fit c="by-fit" />` : html`<${Win} look=${with_(own, part, t.set)} />`}</button>${t.mine && html`<${IB} n="pencil" s=${13} t="Rename" c="tp-x tp-name" click=${() => nameIt(part, t)} /><${IB} n="x" s=${13} t="Delete" c="tp-x" click=${() => dropIt(part, t)} />`}</span>`)}</div>${part === 'window' && html`<div class="acts"><button type="button" class="soft" onClick=${() => copyText(lookText())}>Copy as text</button><button type="button" class="soft" onClick=${() => dialog('paste')}>Paste a look</button></div>`}`;
 }
 
 // ---------- choices ----------
@@ -185,13 +187,13 @@ const Group_ = ({ g, part }) => (g.ways ? html`<${Ways} of=${g.ways} />` : g.sta
 function Choices({ part }) {
   const groups = groupsOf(part), now = groupNow(part), list = part === 'do';
   return html`${!list && groups.length > 1 && html`<div class="choice-tabs"><${Tabs} label=${NAMES[part][0]} value=${now.id} list=${groups.map((g) => [g.id, g.name])} pick=${(id) => setD({ tab: { ...D.tab, [part]: id } })} /></div>`}
-    <div class="scroll choice-in" key=${part + (list ? '' : now.id)}>${list ? groups.map((g) => html`<section class="part-of" key=${g.id}><h4>${g.name}</h4><${Group_} g=${g} part=${part} /></section>`) : html`<${Group_} g=${now} part=${part} />`}${list && html`<section class="part-of"><${Keys} /></section>`}</div>`;
+    <div class="scroll choice-in" key=${part + (list ? '' : now.id)}>${list ? groups.map((g) => html`<section class="part-of" key=${g.id}><h4>${g.name}</h4><${Group_} g=${g} part=${part} /></section>`) : html`<${Group_} g=${now} part=${part} />`}${list && html`<section class="part-of" ref=${(own) => own && D.seeks && requestAnimationFrame(() => { D.seeks = false; own.scrollIntoView(); })}><${Keys} /></section>`}</div>`;
 }
 
 // ---------- the stage ----------
 const working = () => chats().filter((c) => c.run && !c.run.still && c.state === 'work' && !c.under && !c.hidden && !(S.chat === c.id));
-const endOne = () => { const l = working(); if (l.length < 2) { makeWorld(); return draw(); } const c = l[D.turn++ % l.length]; c.run.beats = []; c.last = c.last || 'Done. Everything passes.'; const h = c.helpers; c.helpers = []; for (const x of CHATS) if (x.under === c.id && x.run) finish(x); finish(c); c.helpers = []; void h; stir = 2; draw(); };
-const askOne = () => { const l = working(); if (l.length < 2) { makeWorld(); return draw(); } const c = l[D.turn++ % l.length]; c.run.beats.unshift(B.ask([{ ask: pickFrom(['Which way should it go?', 'May I clear the old builds?', 'How narrow may it get?'], D.turn), options: [['The short way'], ['The thorough way']] }])); next(c); draw(); };
+const endOne = () => inSample(() => { const l = working(); if (l.length < 2) { makeWorld(); return draw(); } const c = l[D.turn++ % l.length]; c.run.beats = []; c.last = c.last || 'Done. Everything passes.'; const h = c.helpers; c.helpers = []; for (const x of CHATS) if (x.under === c.id && x.run) finish(x); finish(c); c.helpers = []; void h; stir = 2; draw(); });
+const askOne = () => inSample(() => { const l = working(); if (l.length < 2) { makeWorld(); return draw(); } const c = l[D.turn++ % l.length]; c.run.beats.unshift(B.ask([{ ask: pickFrom(['Which way should it go?', 'May I clear the old builds?', 'How narrow may it get?'], D.turn), options: [['The short way'], ['The thorough way']] }])); next(c); draw(); });
 const PLAYS = { messages: [['end', 'Finished'], ['run', 'At work']], composer: [['end', 'Empty'], ['text', 'Written'], ['run', 'At work']] };
 /** What one can have happen in a sample. */
 const Plays = ({ part }) => (part === 'row' || part === 'sidebar' ? html`<div class="d-plays"><button type="button" class="soft small" onClick=${endOne}>Finish one</button><button type="button" class="soft small" onClick=${askOne}>Have one ask</button></div>` : PLAYS[part] ? html`<div class="d-plays"><${Tabs} label="Sample" value=${PLAYS[part].some(([k]) => k === D.play) ? D.play : 'end'} list=${PLAYS[part]} pick=${(k) => { D.play = k; showChat(); setD({}); }} /></div>` : null);
@@ -200,11 +202,10 @@ const isAsIs = (part) => alike(own, DEFAULT, part);
 const Back = ({ part }) => html`<${IB} n="rotate-ccw" s=${14} t="As it was" c=${cx('back-it', isAsIs(part) && 'dim')} click=${() => { change((c) => { for (const path of pathsIn(part)) putAt(c, path, clone(get(DEFAULT, path))); }); }} />`;
 /** The part alone, or in the window it belongs to. */
 const Views = () => html`<div class="tabs evenly views" role="tablist" aria-label="Shown">${[['in', 'app-window', 'Window'], ['alone', 'scan', 'Focused']].map(([id, icon, name]) => html`<button type="button" role="tab" key=${id} aria-selected=${D.view === id} onClick=${() => setD({ view: id })}><${Icon} n=${icon} s=${14} />${name}</button>`)}</div>`;
-const Title = ({ part }) => html`<header><h2>${NAMES[part][0]}</h2><${Back} part=${part} /><${Keep_} part=${part} /><span class="gap" />${part !== 'window' && part !== 'do' && html`<${Views} />`}</header>`;
+const viewsOf = (part) => part !== 'window' && part !== 'do' && html`<${Views} />`;
 function Stage({ part }) {
   const alone = D.view === 'alone' && part !== 'window';
-  return html`<section class=${cx('d-stage', 'of-' + part)} aria-label="Sample"><${Title} part=${part} />
-    <div class="d-mid"><div class="d-floor">${alone ? dressed(html`<${Sample} part=${part} />`, 'worn') : html`<${Scene} part=${part} />`}${alone && html`<div class="d-below"><${Plays} part=${part} /></div>`}</div></div></section>`;
+  return html`<section class=${cx('d-stage', 'of-' + part)} aria-label="Sample"><div class="d-floor">${alone ? dressed(html`<${Sample} part=${part} />`, 'worn') : html`<${Scene} part=${part} />`}${alone && html`<div class="d-below"><${Plays} part=${part} /></div>`}</div></section>`;
 }
 
 // ---------- the window around it ----------
@@ -220,7 +221,7 @@ function seen([x, y, w, h], { w: W, h: H }) {
 /** The whole window over its sample chats, with the part that is customized in the light. The wheel makes it larger and smaller, and a drag moves it. */
 function Scene({ part }) {
   const box = useRef(), inner = useRef(), says = useRef(), size = useSize(box), [lies, setLies] = useState({}), near = part === 'window' ? '' : part;
-  useLayoutEffect(() => { const all = inner.current.getBoundingClientRect(), k = all.width / WIN_W, found = {}; for (const [id, sel] of Object.entries(NEAR)) { const el = inner.current.querySelector(id === 'now' && S.page === 'now' ? '.main' : sel); if (!el) continue; const r = el.getBoundingClientRect(); if (r.width) found[id] = [(r.left - all.left) / k, (r.top - all.top) / k, r.width / k, r.height / k].map((v) => Math.round(v)); } if (JSON.stringify(found) !== JSON.stringify(lies)) setLies(found); });
+  useLayoutEffect(() => { const all = inner.current.getBoundingClientRect(), k = all.width / WIN_W, found = {}; for (const [id, sel] of Object.entries(NEAR)) { const el = inner.current.querySelector(id === 'now' && D.part === 'now' ? '.main' : sel); if (!el) continue; const r = el.getBoundingClientRect(); if (r.width) found[id] = [(r.left - all.left) / k, (r.top - all.top) / k, r.width / k, r.height / k].map((v) => Math.round(v)); } if (JSON.stringify(found) !== JSON.stringify(lies)) setLies(found); });
   const at = lies[near]; if (CAM.of !== part) { CAM.of = part; CAM.own = false; box.current?.classList.remove('by-hand'); } if (size && !CAM.own && (at || !near)) Object.assign(CAM, seen(at || [0, 0, WIN_W, WIN_H], size));
   const place = () => { const s = inner.current.style; s.transform = `translate(${CAM.x.toFixed(1)}px,${CAM.y.toFixed(1)}px) scale(${CAM.k.toFixed(4)})`; s.setProperty('--k', (1 / CAM.k).toFixed(4)); says.current.textContent = Math.round(CAM.k * 100) + ' %'; };
   useLayoutEffect(place);
@@ -228,7 +229,7 @@ function Scene({ part }) {
   const paint = () => { const W = box.current.clientWidth, H = box.current.clientHeight; CAM.x = clamp(CAM.x, 70 - WIN_W * CAM.k, W - 70); CAM.y = clamp(CAM.y, 70 - WIN_H * CAM.k, H - 70); CAM.own = true; place(); };
   const zoomAt = (by, px = box.current.clientWidth / 2, py = box.current.clientHeight / 2) => { const k = clamp(CAM.k * by, 0.2, 4); CAM.x = px - ((px - CAM.x) / CAM.k) * k; CAM.y = py - ((py - CAM.y) / CAM.k) * k; CAM.k = k; paint(); };
   const still = (on) => box.current?.classList.toggle('by-hand', on);
-  useEffect(() => { const el = box.current, wheel = (e) => { if (S.room.w < 900 && S.room.h < 450 && !e.ctrlKey) return; e.preventDefault(); const r = el.getBoundingClientRect(), by = e.deltaY * (e.deltaMode ? 24 : 1); still(true); zoomAt(Math.exp(-by * (e.ctrlKey ? 0.008 : 0.0016)), e.clientX - r.left, e.clientY - r.top); }; el.addEventListener('wheel', wheel, { passive: false }); return () => el.removeEventListener('wheel', wheel); }, []);
+  useEffect(() => { const el = box.current, wheel = (e) => { if (roomOf(part).short && !e.ctrlKey) return; e.preventDefault(); const r = el.getBoundingClientRect(), by = e.deltaY * (e.deltaMode ? 24 : 1); still(true); zoomAt(Math.exp(-by * (e.ctrlKey ? 0.008 : 0.0016)), e.clientX - r.left, e.clientY - r.top); }; el.addEventListener('wheel', wheel, { passive: false }); return () => el.removeEventListener('wheel', wheel); }, []);
   const touches = useRef(new Map()).current;
   const down = (e) => {
     if (e.button || e.target.closest('.d-below')) return; touches.set(e.pointerId, [e.clientX, e.clientY]); const from = { x: CAM.x, y: CAM.y }, x0 = e.clientX, y0 = e.clientY; let moved = false;
@@ -243,7 +244,7 @@ function Scene({ part }) {
   };
   const step = (by) => { still(false); zoomAt(by); }, fits = () => { still(false); CAM.own = false; draw(); };
   const keys = (e) => { if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey) return; const go_ = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key]; if (go_) { e.preventDefault(); still(false); CAM.x += go_[0]; CAM.y += go_[1]; paint(); } else if (/^[+=]$/.test(e.key)) step(1.25); else if (e.key === '-') step(0.8); else if (e.key === '0') fits(); };
-  return html`<div class="scene" ref=${box} tabindex="0" role="group" aria-label="The window" onPointerDown=${down} onKeyDown=${keys}><div class="scene-in" ref=${inner} style=${`width:${WIN_W}px;height:${WIN_H}px`}><${InLook} look=${shownNow()}><${Sized} w=${WIN_W} h=${WIN_H}><${App} more="in-scene" /></${Sized}></${InLook}><${Again} />
+  return html`<div class="scene" ref=${box} tabindex="0" role="group" aria-label="The window" onPointerDown=${down} onKeyDown=${keys}><div class="scene-in" ref=${inner} style=${`width:${WIN_W}px;height:${WIN_H}px`}><${InSample}><${InLook} look=${shownNow()}><${Sized} w=${WIN_W} h=${WIN_H}><${App} more="in-scene" /></${Sized}></${InLook}><${Again} /></${InSample}><${OfWindow} />
     ${at && html`<i class="dims" style=${`left:${at[0]}px;top:${at[1]}px;width:${at[2]}px;height:${at[3]}px`} />`}</div>
     <div class="d-below"><div class="cv-tools"><${IB} n="minus" s=${14} t="Smaller" click=${() => step(0.8)} /><span class="w-zoom" ref=${says} /><${IB} n="plus" s=${14} t="Larger" click=${() => step(1.25)} /><i /><${IB} n="locate" s=${15} t="Center" click=${fits} /></div><${Plays} part=${part} /></div></div>`;
 }
@@ -251,35 +252,64 @@ function Scene({ part }) {
 // ---------- the page ----------
 // In the window the message box and the messages are those of the chat that shows what was asked for.
 const CHAT_FOR = { composer: { end: 'names', text: 'certs', run: 'tide' }, messages: { end: 'dates', run: 'tide' } };
-const showChat = () => { const id = CHAT_FOR[D.part]?.[D.play] || 'tide'; S.page = D.part === 'now' ? 'now' : 'chat'; if (S.chat !== id) { S.chat = id; const t = S.tabs.find((x) => x.chat === id); if (t) S.tab = t.id; else { const own_ = S.tabs.find((x) => x.id === 't0'); own_.chat = id; S.tab = 't0'; } } };
+const showChat = () => inSample(() => { const id = CHAT_FOR[D.part]?.[D.play] || 'tide'; S.page = D.part === 'now' ? 'now' : 'chat'; if (S.chat !== id) { S.chat = id; const t = S.tabs.find((x) => x.chat === id); if (t) S.tab = t.id; else { const own_ = S.tabs.find((x) => x.id === 't0'); own_.chat = id; S.tab = 't0'; } } });
 const choosePart_ = (part) => { D.tries = null; D.part = part; D.play = part === 'messages' ? 'run' : 'end'; showChat(); setD({}); };
 const OF_WHOLE = ['mode', 'dark', 'light', 'font', 'codeFont', 'text', 'codeText', 'leading', 'ligatures', 'game', 'corners', 'lines', 'frame', 'zoom', 'motion'];
 const isTouched = (part) => (part === 'window' ? OF_WHOLE.some((path) => !sameAs(path)) : !isAsIs(part));
-const Nav_ = () => html`<nav class="d-parts" aria-label="Parts">${NAMED_PARTS.map((id) => html`<button type="button" key=${id} class=${cx((id === 'do' || id === 'sidebar') && 'd-apart')} aria-current=${D.part === id ? 'true' : undefined} onClick=${() => choosePart_(id)}><${Icon} n=${NAMES[id][1]} s=${15} /><span>${NAMES[id][0]}</span>${isTouched(id) && html`<i class="d-touched" title="Changed" />`}</button>`)}</nav>`;
-const DeskHead = () => html`<header class=${cx('desk-head', S.room.w < 340 && 'tight')}><${Icon} n="paintbrush" s=${16} />${S.room.w >= 300 && html`<b>Customize</b>`}<span class="gap" /><${IB} n="undo-2" t="Undo" c=${past.length ? '' : 'dim'} click=${undo} /><${IB} n="redo-2" t="Redo" c=${ahead.length ? '' : 'dim'} click=${redo} /><button type="button" class="soft small" onPointerDown=${() => set({ peekLook: true })} onPointerUp=${() => set({ peekLook: false })} onPointerLeave=${() => S.peekLook && set({ peekLook: false })}><${Icon} n="eye" s=${14} /><span>Hold for the original</span></button><button type="button" class="go small" title=${S.room.w < 340 ? 'Done' : undefined} onClick=${closeDesk}>${S.room.w < 340 ? html`<${Icon} n="check" s=${14} />` : 'Done'}</button><${WinKeys} /></header>`;
-/** At the right the templates, large beside the sample, and the choices one goes on with. */
-const Column = ({ part }) => html`<div class="d-choices"><div class="halves-of"><${Tabs} label="Customize" c="evenly" value=${D.half} list=${[['templates', 'Templates'], ['choices', 'Choices']]} pick=${(half) => { D.tries = null; setD({ half }); }} /></div>${D.half === 'templates' ? html`<div class="scroll in-column" key=${part}><${Large} part=${part} /></div>` : html`<${Choices} part=${part} />`}</div>`;
-/** The parts at the left, the one that is chosen in the middle, and its choices at the right. */
-const Bench = () => html`<div class="desk"><${DeskHead} /><${Nav_} />${D.part === 'do' ? html`<div class="desk-in no-column"><div class="d-only"><div class="d-choices"><${Title} part="do" /><${Choices} part="do" /></div></div></div>` : html`<div class="desk-in"><${Stage} part=${D.part} /><${Column} part=${D.part} /></div>`}</div>`;
-/** Customize over the whole window, in the look that is made with it. */
-function Desk() {
-  const w = S.room.w, over = (e) => { if (S.menu && !e.target.closest('.menu') && !S.menu.anchor?.contains(e.target)) set({ menu: null }); if (S.opts.keying && !e.target.closest('.key-cap')) { S.opts.keying = ''; draw(); } };
+/** The parts as the list of Settings has them: those whose name holds `q`. */
+const partsNamed = (q) => NAMED_PARTS.filter((id) => NAMES[id][0].toLowerCase().includes(q));
+const PartEntries = ({ list }) => html`<div class="set-parts">${list.map((id) => { const on = isLook() && D.part === id; return html`<button type="button" key=${id} class=${cx(on && 'on', (id === 'do' || id === 'sidebar') && 'd-apart')} aria-current=${on ? 'true' : undefined} onClick=${() => customize(id)}><${Icon} n=${NAMES[id][1]} s=${15} /><span>${NAMES[id][0]}</span>${isTouched(id) && html`<i class="d-touched" title="Changed" />`}</button>`; })}</div>`;
+/** How the page is divided: the sample, and beside it the choices, or below it where that leaves too little of either. */
+function roomOf(part) {
+  const page = S.room.w - (S.room.w < 640 ? 0 : own.side.width + (own.frame === 'inset' ? 7 : 0)), has = part !== 'do', most = page - 360, beside = has && most >= 330 && S.room.h >= 300 ? Math.round(clamp(D.wide || clamp(page * 0.36, 330, 920), 330, most)) : 0;
+  return { page, beside, most, short: has && !beside && S.room.h < 450, narrow: page - beside - (beside || tabbed() ? 0 : 138) < (part === 'window' || part === 'do' ? 360 : 560) };
+}
+const Steps = ({ part }) => html`<${IB} n="undo-2" t="Undo" c=${past.length ? '' : 'dim'} click=${undo} /><${IB} n="redo-2" t="Redo" c=${ahead.length ? '' : 'dim'} click=${redo} />${part !== 'do' && html`<${IB} n="eye" t="Hold for the original" on=${S.peekLook} onPointerDown=${() => set({ peekLook: true })} onPointerUp=${() => set({ peekLook: false })} onPointerLeave=${() => S.peekLook && set({ peekLook: false })} />`}`;
+/** The templates, and the choices one goes on with. */
+const halves = (c) => html`<${Tabs} label="Customize" c=${c} value=${D.half} list=${[['templates', 'Templates'], ['choices', 'Choices']]} pick=${(half) => { D.tries = null; setD({ half }); }} />`;
+const Half = ({ part }) => (D.half === 'templates' ? html`<div class="scroll in-column" key=${part}><${Large} part=${part} /></div>` : html`<${Choices} part=${part} />`);
+/** The page of Look and behavior: the part as a chat stands, and below it the choices where they have no room beside it. */
+function DeskPage() {
+  const part = D.part, r = roomOf(part), about = html`<${Back} part=${part} /><${Keep_} part=${part} />`;
   useLayoutEffect(inStep);
-  return html`<${Edged} look=${cfg} low=${w < 900} short=${w < 900 && S.room.h < 450} phone=${w < 640} over=${over}><${Bench} key="bench" />${S.menu && html`<${Menu} key=${S.menu.kind + Math.round(S.menu.x)} />`}${S.dialogs.map((d) => { const X_ = DIALOGS[d.kind]; return X_ && html`<${X_} key=${d.id} d=${d} />`; })}
-    ${S.toast && ((t) => html`<div class="toast" role="status"><span>${t.text}</span>${t.act && html`<button type="button" onClick=${() => { set({ toast: null }); t.act.run(); }}>${t.act.name}</button>`}</div>`)(S.toast)}</${Edged}>`;
+  return html`<div class="desk-top"><header class="head desk-head">${!tabbed() && html`<${ToList} />`}<div class="title"><${Icon} n=${NAMES[part][1]} s=${15} /><b class="named">${NAMES[part][0]}</b></div>${!r.narrow && about}<span class="gap" />${!r.narrow && viewsOf(part)}<${Steps} part=${part} />${!r.beside && ends()}</header></div>
+    ${r.narrow && html`<div class="desk-bar"><div class="d-bar">${about}<span class="gap" />${viewsOf(part)}</div></div>`}
+    ${part === 'do' ? html`<div class="desk"><div class="d-only"><div class="d-choices"><${Choices} part="do" /></div></div></div>` : html`<div class=${cx('desk', !r.beside && 'low', r.short && 'short')}><${Stage} part=${part} />${!r.beside && html`<div class="d-choices"><div class="d-in"><div class="halves-of">${halves('evenly')}</div><${Half} part=${part} /></div></div>`}</div>`}`;
 }
-/** Its outermost element, which says how much room there is. */
-const Edged = ({ look, low, short, phone, over, children }) => { const v = varsOf(look); return html`<div class=${cx('as', look.game > 0 && 'px')} style=${v} data-base=${v.base} data-game=${look.game} data-lines=${look.lines} data-frame=${phone ? 'full' : look.frame} data-density=${look.density} data-motion=${look.motion} data-side=${look.side.at} data-tabs=${look.top.tabs ? '' : undefined} data-panel=${look.panel.at} data-low=${low ? '' : undefined} data-short=${short ? '' : undefined} data-phone=${phone ? '' : undefined} ...${waysData(look.row.way)} onPointerDownCapture=${over}>${children}</div>`; };
+/** The choices beside the page, as wide as they are made there. */
+function DeskBox() {
+  const part = D.part, r = roomOf(part); if (!r.beside) return null;
+  return html`<div class="desk-box" style=${`width:${r.beside}px`}><${Grip} of="choices" flip at=${() => roomOf(part).beside} low=${330} high=${() => r.most} first=${0} put=${(v) => setD({ wide: v })} /><div class="d-in"><header class="head">${halves()}<span class="gap" />${ends()}</header><${Half} part=${part} /></div></div>`;
+}
 
-// Its samples are chats of their own: those of the window wait meanwhile, as they stand.
-let real_ = null;
-const WORLD_OF = ['page', 'chat', 'sub', 'list', 'tabs', 'tab', 'panels', 'shown', 'folded', 'drafts', 'wires', 'feed', 'alerts', 'clock', 'pace', 'sheet', 'drawer', 'find', 'scope'];
-/** Opens Customize on a part, or closes it where that is asked for without one. */
-function customize(part = null) {
-  if (S.edit && !part) return closeDesk();
-  const kept = clone({}); for (const k of WORLD_OF) kept[k] = S[k];
-  if (!S.edit) { real_ = { S: kept, CHATS: [...CHATS] }; Object.assign(S, { edit: {}, menu: null, palette: null, peek: null, dialogs: [], alerts: [], sheet: false, drawer: false, find: null, shown: {}, folded: {}, panels: {}, tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0', chat: 'tide', sub: undefined, list: 'chats' }); deskWorld(); }
-  choosePart_(PARTS[part] && !PARTS[part].alias ? part : part === 'do' ? 'do' : D.part);
+// ---------- the chats of the samples ----------
+// They are others than those of the window. While a sample is drawn, or something happens in one, all reads theirs, and the
+// window's own wait as they stand.
+const OF_WORLD = ['page', 'chat', 'sub', 'list', 'tabs', 'tab', 'panels', 'shown', 'folded', 'drafts', 'wires', 'feed', 'alerts', 'clock', 'pace', 'sheet', 'drawer', 'find', 'scope', 'menu', 'dialogs', 'palette', 'peek', 'toast', 'focus', 'naming', 'deep', 'start', 'w', 'h'];
+let within = false, window_ = null, sample_ = null;
+const taken_ = () => { const s = {}; for (const k of OF_WORLD) s[k] = S[k]; return { s, chats: [...CHATS] }; }, given_ = ({ s, chats }) => { Object.assign(S, s); CHATS.splice(0, CHATS.length, ...chats); };
+function enter() {
+  if (within) return false; window_ = taken_(); within = true;
+  if (sample_) given_(sample_); else { Object.assign(S, { page: 'chat', chat: 'tide', sub: undefined, list: 'chats', menu: null, palette: null, peek: null, dialogs: [], alerts: [], toast: null, focus: '', naming: false, deep: true, start: null, sheet: false, drawer: false, find: null, shown: {}, folded: {}, panels: {}, drafts: [], tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0' }); deskWorld(); }
+  return true;
 }
-/** The window is as it was, in the look it has now. */
-function closeDesk() { const was = real_; real_ = null; D.tries = null; Object.assign(S, was.S, { edit: null, menu: null, dialogs: [], w: S.room.w, h: S.room.h }); CHATS.splice(0, CHATS.length, ...was.CHATS); S.opts.keying = ''; draw(); }
+function leave() { if (!within) return; sample_ = taken_(); given_(window_); within = false; }
+function inSample(fn) { const went = enter(); try { return fn(); } finally { if (went) leave(); } }
+const InSample = ({ children }) => { enter(); return children; }, OfWindow = () => { leave(); return null; };
+/** Something in a sample that is drawn again by itself would read the window's chats: all is drawn in its place. */
+htmPreact.options.debounceRendering = (again) => { setTimeout(() => { drawNow(); again(); }); };
+const beatSample = (dt) => { if (isLook() && D.part !== 'do' && sample_) inSample(() => beatOf(dt)); };
+
+// ---------- going there ----------
+const isLook = () => S.page === 'settings' && S.setting === 'look';
+/** Goes to where a part is customized, or where that was left, and back from there where that is asked for without one. */
+function customize(part = null) {
+  if (!part && isLook()) return leaveSettings();
+  // Words that do not lead there were for something else.
+  const sought = soughtSettings((S.findSetting || '').trim().toLowerCase()); if (!(sought.parts ? sought.parts.includes(part || D.part) : sought.list.some((s) => s.id === 'look'))) S.findSetting = '';
+  S.setting = 'look'; choosePart_(part === 'do' || part === 'window' ? part : PARTS[part]?.alias ? { live: 'messages', limits: 'composer', lists: 'sidebar' }[part] : PARTS[part] ? part : D.part); go('settings');
+}
+/** Goes to the part, and to the tab of what one can choose of it: the keys stand below all else the window does, and are in sight then. */
+function customizeAt([part, tab]) { if (tab) Object.assign(D, { half: 'choices', tab: { ...D.tab, [part]: tab } }); D.seeks = tab === 'keys'; customize(part); }
+/** Goes back from Settings to where one was, or to the list of chats where that of Settings filled the window. */
+function leaveSettings() { const list = !S.deep; D.tries = null; S.opts.keying = ''; S.findSetting = ''; goBack(); if (list) set({ deep: false }); }

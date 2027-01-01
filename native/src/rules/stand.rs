@@ -174,6 +174,9 @@ pub struct Kept {
     place: Place,
     /// The tabs, with the way back of each and the page of Usage and of Settings.
     stood: crate::model::nav::Stood,
+    /// Whether a part of the window was customized, and which is or would be, with how wide its choices were made.
+    customizes: bool,
+    choices: (&'static str, Option<f32>),
     panel: Option<(gpui_kit::SharedString, crate::frame::Panel)>,
     list: look::arranged::List,
     arranged: look::Arranged,
@@ -402,6 +405,7 @@ impl Stand {
             let staged = super::scenes::world::stage(world.workspace(), world.now, cx);
             staged.answers_for_others();
             screens::begin(cx);
+            crate::customize::begin(cx);
             super::scenes::world::opens_at(place, cx);
             // What moves is there at once: a place is looked at as it comes to be.
             cx.set_reduce_motion(true);
@@ -610,6 +614,13 @@ impl Stand {
         self.lets_go(at, button);
     }
 
+    /// Presses where nothing answers it, as one does to be done with something.
+    pub fn presses_beside(&mut self) {
+        let room = self.cx.update(|window, _| window.viewport_size());
+        let corner = point(room.width - px(1.), room.height - px(1.));
+        self.presses(corner, MouseButton::Left);
+    }
+
     /// Presses `button` at `at` and keeps it down.
     pub fn holds(&mut self, position: Point<Pixels>, button: MouseButton) {
         self.cx.simulate_event(MouseDownEvent {
@@ -812,7 +823,6 @@ impl Stand {
             open.extend(offers.then(|| "offers".to_owned()));
             open.extend(lies_over.then(|| "side panel".to_owned()));
             open.extend(frame.drawer.then(|| "drawer".to_owned()));
-            open.extend(frame.edit.is_some().then(|| "customize".to_owned()));
             open.extend(model.nav.read(cx).over().map(|(id, _)| id.to_string()));
             open.pop_if(|id| is_empty(id));
             open.extend(shown.menus.iter().cloned());
@@ -847,7 +857,6 @@ impl Stand {
             let open = self.app(|cx| {
                 let model = cx.model().clone();
                 model.frame.update(cx, |frame, cx| {
-                    frame.edit = None;
                     frame.drawer = false;
                     frame.sheet = false;
                     frame.naming = false;
@@ -920,6 +929,8 @@ impl Stand {
             Kept {
                 place: nav.place().clone(),
                 stood: nav.stood(),
+                customizes: crate::frame::customized(cx).is_some(),
+                choices: (frame.part, frame.choices),
                 list,
                 panel: nav.chat().map(|chat| (chat.clone(), frame.panel(chat, cx))),
                 arranged: (*look::chosen(cx)).clone(),
@@ -928,9 +939,10 @@ impl Stand {
         })
     }
 
-    /// Whether the window still shows the place it did then.
+    /// Whether the window still shows the place it did then, and Customize where that showed.
     pub fn is_still(&mut self, kept: &Kept) -> bool {
-        self.shown() == kept.place
+        let customizes = self.app(|cx| crate::frame::customized(cx).is_some());
+        self.shown() == kept.place && customizes == kept.customizes
     }
 
     /// Has all of that as it was, whatever changed it.
@@ -949,6 +961,7 @@ impl Stand {
                 }
             });
             model.frame.update(cx, |frame, cx| {
+                (frame.part, frame.choices) = kept.choices;
                 if let Some((chat, panel)) = kept.panel
                     && frame.panel(&chat, cx) != panel
                 {

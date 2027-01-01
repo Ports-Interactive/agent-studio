@@ -1,91 +1,18 @@
-//! Whole looks, each drawn as a small window in its own colors: those of the app and the reader's own, which
-//! are kept, copied and pasted. Settings shows them too.
+//! Whole looks: what of the one the window has is its reader's, and how it goes to another device and back as text.
 use crate::{
-    kit::{self, El, area, cancel, dialog, el, go, ib_of, open_dialog, shut_dialog, tell},
+    kit::{self, area, cancel, dialog, el, go, open_dialog, shut_dialog, tell},
     look::{
-        self, Mine, Mode,
-        arranged::{Arranged, LOOKS, Paint, SideKind, with_ways},
+        self, Mode,
+        arranged::{Arranged, Paint, with_ways},
         themes::Theme,
-        vars,
     },
     model::new_id,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString, Task,
-    Window,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, Window,
     base::input::{InputEvent, TextareaState},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, rc::Rc};
-
-/// The values of a look its picture is drawn with.
-const DRAWN: [&str; 11] = [
-    "--bg",
-    "--bg-sidebar",
-    "--surface-2",
-    "--surface-3",
-    "--border-hover",
-    "--border-strong",
-    "--text-muted",
-    "--text-faint",
-    "--accent",
-    "--accent-strong",
-    "--r1",
-];
-
-/// A look as its picture has it.
-struct Picture {
-    own: Arranged,
-    values: Vec<(String, String)>,
-}
-
-impl Picture {
-    fn new(look: &Value, themes: &[Theme], cx: &App) -> Self {
-        let own = Arranged::of(look);
-        let mode = own.preference().mode(look::mode(cx));
-        let mut values = vars::values(&own, mode, themes);
-        values.retain(|(name, _)| DRAWN.contains(&name.as_str()));
-        Self { own, values }
-    }
-
-    /// The look as a small window drawn in its own colors.
-    fn draw(&self) -> El {
-        let line = |wide: u32| el("b").style(format!("width:{wide}%"));
-        let rail = self.own.side.kind == SideKind::Rail;
-        let lines = [80, 60, 70, 50].into_iter().enumerate();
-        let lines = lines.map(|(at, wide)| line(wide).class_if(at == 0, "a"));
-        let side = el("i.lp-side").style(format!("width:{}%", if rail { 9 } else { 27 }));
-        let side = side.children((!rail).then_some(lines).into_iter().flatten());
-        let main = el("i.lp-main")
-            .child(el("b.lp-me"))
-            .child(line(78))
-            .child(line(58))
-            .child(el("b.lp-box").child(el("u")));
-        let panel = self
-            .own
-            .panel
-            .open
-            .then(|| el("i.lp-panel").children([el("b"), el("b"), el("b")]));
-        let whole = el("span.look-pic").class_if(self.own.is_pixels(), "px");
-        let values = self.values.iter();
-        let whole = values.fold(whole, |whole, (name, value)| whole.own(name, value));
-        whole.child(side).child(main).children(panel)
-    }
-}
-
-/// The looks there are, the reader's own after those the app has.
-pub struct Looks {
-    pictures: HashMap<String, Rc<Picture>>,
-    /// The reader's themes the pictures were made with.
-    themes: Rc<Vec<Theme>>,
-}
-
-/// Whether the window looks as `look` has it, whatever it does.
-fn wears(now: &Arranged, look: &Arranged) -> bool {
-    let mut worn = look.clone();
-    (worn.acts, worn.keys) = (now.acts.clone(), now.keys.clone());
-    worn == *now
-}
 
 /// What of the look differs from the app's own, without what the window does.
 pub(super) fn worn(cx: &App) -> Value {
@@ -95,65 +22,6 @@ pub(super) fn worn(cx: &App) -> Value {
         look.remove("keys");
     }
     look
-}
-
-impl Looks {
-    pub fn new(cx: &App) -> Self {
-        Self {
-            pictures: HashMap::new(),
-            themes: look::themes(cx),
-        }
-    }
-
-    fn picture(&mut self, look: &Value, cx: &App) -> Rc<Picture> {
-        let themes = look::themes(cx);
-        if !Rc::ptr_eq(&themes, &self.themes) {
-            self.pictures.clear();
-            self.themes = themes;
-        }
-        let made = self.pictures.entry(look.to_string());
-        let made = made.or_insert_with(|| Rc::new(Picture::new(look, &self.themes, cx)));
-        made.clone()
-    }
-
-    fn card(&mut self, id: &str, name: &str, look: Value, mine: bool, cx: &App) -> (El, bool) {
-        let picture = self.picture(&look, cx);
-        let chosen = wears(&look::chosen(cx), &picture.own);
-        let card = el("button.look")
-            .key(SharedString::from(format!("look/{id}")))
-            .pressed(chosen)
-            .child(picture.draw())
-            .child(el("span").child(name.to_owned()))
-            .press(move |_, _, cx| look::wear(&look, cx));
-        let id = id.to_owned();
-        let goes = mine.then(|| {
-            ib_of("x", 12., "Delete this look")
-                .class("look-x")
-                .key(SharedString::from(format!("look/{id}/delete")))
-                .press(move |_, _, cx| {
-                    // It lies on the look, which is not what is pressed.
-                    cx.stop_propagation();
-                    forget_look(&id, cx);
-                })
-        });
-        (el("span.look-box").child(card).children(goes), chosen)
-    }
-
-    /// All of them to press, and whether the window has one of them now.
-    pub fn gallery(&mut self, cx: &App) -> (El, bool) {
-        let mut cards: Vec<(El, bool)> = Vec::new();
-        for own in &LOOKS {
-            cards.push(self.card(own.id, own.name, (own.own)(), false, cx));
-        }
-        for own in look::mine(cx).iter() {
-            cards.push(self.card(&own.id, &own.name, own.look.clone(), true, cx));
-        }
-        let known = cards.iter().any(|own| own.1);
-        (
-            el("div.gallery").children(cards.into_iter().map(|own| own.0)),
-            known,
-        )
-    }
 }
 
 /// Deletes a look of the reader's own, which can be taken back.
@@ -174,23 +42,6 @@ pub(super) fn forget_look(id: &str, cx: &mut App) {
         });
     };
     kit::tell_undo(says, look::way_back(back, cx), cx);
-}
-
-/// Asks for a name and keeps the look the window has under it.
-pub fn keep_look(window: &mut Window, cx: &mut App) {
-    let keep = |name: SharedString, _: &mut Window, cx: &mut App| {
-        let look = Mine {
-            id: new_id().to_string(),
-            name: name.to_string(),
-            look: worn(cx),
-        };
-        look::change_mine(cx, |looks| looks.push(look.into()));
-        tell(format!("\u{201c}{name}\u{201d} is kept."), cx);
-        Task::ready(Ok(()))
-    };
-    kit::name("Keep this look", "Keep")
-        .value("My look")
-        .ask(keep, window, cx);
 }
 
 /// Copies how the window looks and what it does, as far as that is the reader's own, as text.

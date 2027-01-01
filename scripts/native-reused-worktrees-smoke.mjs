@@ -204,7 +204,7 @@ try {
   };
   /** Moves the chat that began with `words` to History, from the list of those in use. */
   const closes = async (words) => {
-    await window.click('TabItem', /^Chats/);
+    await window.list('Chats');
     await window.click('Button', new RegExp(`^${titled(words)}`));
     await window.click('Button', /^Move to history \(/);
     await until('It is in History', () => asked(words).archived);

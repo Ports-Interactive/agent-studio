@@ -107,6 +107,11 @@ fn is_pictured(pictures: &[Bounds<Pixels>], own: &Bounds<Pixels>) -> bool {
     pictures.iter().any(|picture| holds(picture, own))
 }
 
+/// Whether the text at `own` is in one of them, of which it may show a part alone: it is known by where all of it lies.
+fn is_written_in(pictures: &[Bounds<Pixels>], own: &Bounds<Pixels>) -> bool {
+    pictures.iter().any(|picture| picture.intersects(own))
+}
+
 fn plain(bounds: Bounds<ScaledPixels>, scale: f32) -> Bounds<Pixels> {
     bounds.map(|side| px(side.as_f32() / scale))
 }
@@ -164,7 +169,7 @@ impl Drawn {
         let mut texts = texts(window);
         let mut drawn = FxHasher::default();
         texts.retain(|(text, at)| {
-            let is_drawn = is_in(&pictures, at.center());
+            let is_drawn = is_written_in(&pictures, at);
             if is_drawn {
                 (
                     text,
@@ -176,7 +181,7 @@ impl Drawn {
             !is_drawn
         });
         let is_pictured_text = |thing: &Thing| {
-            matches!(thing.what, What::Text(_)) && is_in(&pictures, thing.at.center())
+            matches!(thing.what, What::Text(_)) && is_written_in(&pictures, &thing.at)
         };
         // It has nothing in it, so the others keep what they are in.
         for thing in own.things.iter_mut().filter(|own| is_pictured_text(own)) {
@@ -552,7 +557,7 @@ impl Look {
         let pictures = pictures(window);
         letters.retain(|own| !is_in(&pictures, own.bounds.intersect(&own.mask).center()));
         let mut texts = texts(window);
-        texts.retain(|(_, at)| !is_in(&pictures, at.center()));
+        texts.retain(|(_, at)| !is_written_in(&pictures, at));
         let named = window.debug_bounds().iter();
         let menus = named.filter_map(|(name, _)| name.strip_prefix(LIES_OVER).map(str::to_owned));
         let drawn = things(window);

@@ -62,8 +62,6 @@ pub struct Watch {
     reading: Option<SharedString>,
     /// The chats on screen, in front or not.
     shown: Vec<SharedString>,
-    /// Customize lies over all of the window, and none is.
-    covered: bool,
     view: SharedString,
     revision: u64,
     /// A look that waits for its turn, and whether another was asked for since.
@@ -123,7 +121,6 @@ impl Watch {
             computer,
             nav,
             clock,
-            frame,
             ..
         } = cx.model().clone();
         // A picture's or a test's clock stands elsewhere than this app's start.
@@ -153,13 +150,6 @@ impl Watch {
             .detach();
         cx.observe(&nav, |watch, _, cx| watch.follow_reader(cx))
             .detach();
-        cx.observe(&frame, |watch, frame, cx| {
-            let covered = frame.read(cx).edit.is_some();
-            if std::mem::replace(&mut watch.covered, covered) != covered {
-                watch.follow_reader(cx);
-            }
-        })
-        .detach();
         let mut watch = Self {
             finished: Finished::new(started),
             alerts: Tracker::new(started),
@@ -178,7 +168,6 @@ impl Watch {
             counting: false,
             reading: None,
             shown: on_screen(shown_chat(cx).as_ref(), cx),
-            covered: frame.read(cx).edit.is_some(),
             view: new_id(),
             revision: 0,
             looking: None,
@@ -621,12 +610,9 @@ impl Watch {
     }
 }
 
-/// The chat the window shows, if any: none while Customize lies over it.
+/// The chat the window shows, if any.
 fn shown_chat(cx: &App) -> Option<SharedString> {
-    let model = cx.model();
-    let covered = model.frame.read(cx).edit.is_some();
-    let open = model.nav.read(cx).chat().filter(|_| !covered);
-    open.cloned()
+    cx.model().nav.read(cx).chat().cloned()
 }
 
 /// The chats that are read as the window shows `chat`: every run of a comparison that stands in its place.

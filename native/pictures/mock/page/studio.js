@@ -62,20 +62,10 @@ const PICS = {
 const PicOf = ({ path, v }) => (PICS[path]?.[v] === undefined ? null : html`<svg class="pic" viewBox="0 0 64 44" aria-hidden="true" dangerouslySetInnerHTML=${{ __html: PICS[path][v] }} />`);
 
 // ---------- whole looks ----------
-const small = new Map();
-/** A whole look as a small window drawn in its own colors. */
-function LookPic({ over }) {
-  const key = JSON.stringify(over); if (!small.has(key)) small.set(key, merge(DEFAULT, over));
-  const l = small.get(key), v = varsOf(l), rail = l.side.kind === 'rail', px = l.game >= 1;
-  return html`<span class=${cx('look-pic', px && 'px')} style=${v}><i class="lp-side" style=${`width:${rail ? 9 : 27}%`}>${!rail && [0.8, 0.6, 0.7, 0.5].map((w, i) => html`<b style=${`width:${w * 100}%`} class=${i ? '' : 'a'} />`)}</i><i class="lp-main"><b class="lp-me" /><b style="width:78%" /><b style="width:58%" /><b class="lp-box"><u /></b></i>${l.panel.open && html`<i class="lp-panel"><b /><b /><b /></i>`}</span>`;
-}
 /** A look changes how things look and stand; what the window does stays the reader's. */
 const useLook = (l) => change((c) => { const { do: does, keys } = c; for (const k of Object.keys(c)) delete c[k]; Object.assign(c, merge(DEFAULT, l.cfg), { do: does, keys }); for (const p of Object.values(S.panels)) if (!p.at) p.open = c.panel.open; });
-const looksOnly = (c) => { const { do: a, keys: b, ...rest } = differs(c); return JSON.stringify(rest); };
-const lookNow = () => [...LOOKS, ...ownLooks()].find((l) => looksOnly(merge(DEFAULT, l.cfg)) === looksOnly(own));
 const ownLooks = () => (S.opts.looks ||= (store.get('looks') || []).map((l) => ({ ...l, cfg: broughtUp(l.cfg) })));
 const keepLook = (name) => { const { do: a, keys: b, ...rest } = differs(own); S.opts.looks = [...ownLooks(), { id: 'my' + Date.now(), name, mine: true, cfg: rest }]; store.put('looks', S.opts.looks); tell(`“${name}” is kept.`); };
-const LookCard = ({ l }) => html`<span class="look-box"><button type="button" class="look" aria-pressed=${lookNow()?.id === l.id} onClick=${() => useLook(l)}><${LookPic} over=${l.cfg} /><span>${l.name}</span></button>${l.mine && html`<${IB} n="x" s=${12} t="Delete this look" c="look-x" click=${() => { S.opts.looks = ownLooks().filter((x) => x !== l); store.put('looks', S.opts.looks); draw(); }} />`}</span>`;
 const lookText = () => { const d = differs(own); return Object.keys(d).length ? JSON.stringify(d) : '{}'; };
 
 // ---------- one option ----------

@@ -1,5 +1,5 @@
-//! What stands where in the window: the sidebar's box, the tabs above, the
-//! page on its sheet with the side panel beside it, and Customize at the end. This holds what is no
+//! What stands where in the window: the sidebar's box, the tabs above, and the
+//! page on its sheet with the side panel beside it. This holds what is no
 //! part of the look (`look::Arranged`) and is no place (`Nav`): which list stands at the side, what
 //! each chat's side panel shows, and what lies over the page in a narrow window. `shell.rs` draws it.
 mod head;
@@ -8,12 +8,12 @@ pub mod mac_buttons;
 mod tabs;
 mod window_keys;
 
-pub use head::{clear, clear_over, head_of, page_head, page_head_beneath};
+pub use head::{clear, clear_over, head_of, page_head, page_head_beneath, titled};
 pub use tabs::{TopTabs, Within, go_back, leading, leads_back, leads_out};
 pub use window_keys::window_keys;
 
 use crate::{
-    composer,
+    composer, customize,
     look::{
         self, HasLook,
         arranged::{Edge, PanelAt, PanelOf, Row, SideKind, Start, Tab},
@@ -50,11 +50,6 @@ impl Fit {
         }
     }
 
-    /// Too low for the sample of Customize above its choices, as at the largest zoom.
-    pub fn short(self) -> bool {
-        self.slim() && self.high < 450.
-    }
-
     /// As wide as a phone: the list or the page, never both.
     pub fn phone(self) -> bool {
         self.wide < 640.
@@ -63,6 +58,11 @@ impl Fit {
     /// Too narrow for a side panel beside the page: it lies over that.
     pub fn slim(self) -> bool {
         self.wide < 900.
+    }
+
+    /// Too low for all that can stand above and below a list, which would have no room left itself.
+    pub fn low(self) -> bool {
+        self.high < 340.
     }
 }
 
@@ -143,8 +143,10 @@ pub struct Frame {
     panels: HashMap<SharedString, Panel>,
     /// How often anything was done with one.
     led: u64,
-    /// The part of the window that is customized, over all of it.
-    pub edit: Option<&'static str>,
+    /// The part of the window that is customized where Settings shows Look and behavior.
+    pub part: &'static str,
+    /// How wide what one can choose of it was made, beside its sample.
+    pub choices: Option<f32>,
     /// Where the window was as it last went somewhere.
     last: Option<Place>,
     /// The tabs of the last time, until they are open again.
@@ -160,8 +162,11 @@ impl Frame {
         cx: &mut App,
     ) -> Entity<Self> {
         let before = device.read(cx).get(TABS).map(str::to_owned);
+        let (part, choices) = customize::left_on(device.read(cx));
         let frame = cx.new(|_| Self {
             before,
+            part,
+            choices,
             deep: true,
             ..Self::default()
         });
@@ -199,7 +204,6 @@ impl Frame {
                     frame.drawer = false;
                     frame.sheet = false;
                     frame.naming = false;
-                    frame.edit = None;
                     cx.notify();
                 }
             });
@@ -215,11 +219,10 @@ impl Frame {
         .detach();
         let own = frame.downgrade();
         cx.subscribe(nav, move |_, _: &Went, cx| {
-            // The place its reader goes to may be the one that is open already: beneath Customize, or on a phone behind
-            // the list, which shows in the place of the page there.
+            // The place its reader goes to may be the one that is open already, on a phone behind the list, which shows
+            // in the place of the page there.
             let _ = own.update(cx, |frame, cx| {
-                let was_deep = std::mem::replace(&mut frame.deep, true);
-                if frame.edit.take().is_some() || !was_deep {
+                if !std::mem::replace(&mut frame.deep, true) {
                     cx.notify();
                 }
             });
@@ -340,9 +343,18 @@ pub fn panel_least(window: &Window, cx: &App) -> f32 {
     PANEL_LEAST[usize::from(!cfg!(target_os = "macos") && !tabbed(window, cx))]
 }
 
+/// What stands at the side of the page that can be seen. Settings has its list there, without which nothing would lead to
+/// its pages, whether its reader has a list there otherwise or not.
+pub fn side_kind(cx: &App) -> SideKind {
+    match cx.model().nav.read(cx).on_screen() {
+        Place::Settings => SideKind::List,
+        _ => cx.own().side.kind,
+    }
+}
+
 pub fn lay(window: &Window, cx: &App) -> Lay {
     let (fit, own) = (Fit::of(window), cx.own());
-    let side = match own.side.kind {
+    let side = match side_kind(cx) {
         _ if fit.phone() => 0.,
         SideKind::Hidden => 0.,
         SideKind::Rail => RAIL,
@@ -553,13 +565,82 @@ pub fn open_again(cx: &mut App) {
     }
 }
 
-/// Opens Customize on the part of the window that is named, or on what it does (`do`). Where none is, it opens where
-/// it was left, or goes.
+/// The part of the window that is customized now, if Settings shows that.
+pub fn customized(cx: &App) -> Option<&'static str> {
+    let (model, nav) = (cx.model(), cx.model().nav.read(cx));
+    let shows = *nav.place() == Place::Settings && nav.page(&Place::Settings) == "look";
+    shows.then(|| model.frame.read(cx).part)
+}
+
+/// Goes to where the part of the window that is named is customized, or what it does (`do`). Where none is, it goes to
+/// where that was left, or back from there.
 pub fn customize(part: &str, cx: &mut App) {
-    match part {
-        "" if cx.model().frame.read(cx).edit.is_some() => crate::customize::close(cx),
-        part => crate::customize::open(part, cx),
+    if part.is_empty() && customized(cx).is_some() {
+        return leave_settings(cx);
     }
+    if !part.is_empty() {
+        let frame = cx.model().frame.clone();
+        frame.update(cx, |frame, cx| {
+            frame.part = customize::part(part).id;
+            cx.notify();
+        });
+    }
+    go_setting("look", cx);
+}
+
+/// Goes back from Settings to where its reader was, be that a chat, a sub-agent or a page. Where the list of Settings
+/// filled the window, as on a phone, that of the chats does again.
+pub fn leave_settings(cx: &mut App) {
+    let model = cx.model().clone();
+    let of_list = !model.frame.read(cx).deep;
+    model.nav.update(cx, |nav, cx| nav.leave(false, cx));
+    if of_list {
+        show_list(cx);
+    }
+    writes_again(cx);
+}
+
+/// The message that was left for Settings has the keyboard again, whether opening a chat gives it that or not.
+fn writes_again(cx: &mut App) {
+    if cx.model().nav.read(cx).place().has_box() {
+        composer::focus(cx);
+    }
+}
+
+/// Closes the tab `id`.
+pub fn close_tab(id: u64, cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    let leaves = nav.read(cx).tab() == id && *nav.read(cx).place() == Place::Settings;
+    nav.update(cx, |nav, cx| nav.close_tab(id, cx));
+    if leaves {
+        writes_again(cx);
+    }
+}
+
+/// Goes to Settings, or back from it: what its button does. That one stands in the list, in whose place the one of
+/// Settings shows, also where that fills the window.
+pub fn toggle_settings(cx: &mut App) {
+    let model = cx.model().clone();
+    if *model.nav.read(cx).place() == Place::Settings {
+        return leave_settings(cx);
+    }
+    let of_list = !model.frame.read(cx).deep;
+    model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
+    if of_list {
+        show_list(cx);
+    }
+}
+
+/// Has the list show in place of the page, where a window has room for one of the two alone: also as its reader just
+/// went somewhere, which has the page show.
+pub fn show_list(cx: &mut App) {
+    let frame = cx.model().frame.clone();
+    cx.defer(move |cx| {
+        frame.update(cx, |frame, cx| {
+            frame.deep = false;
+            cx.notify();
+        });
+    });
 }
 
 /// Goes to `place` from a list: in a tab of its own where one asks for that.

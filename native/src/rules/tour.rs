@@ -620,11 +620,8 @@ impl<'a> Walker<'a> {
 
     /// Whether the window shows the place it did before the first press, and no Customize that was not there.
     fn is_still_there(&mut self) -> bool {
-        let customizes = |open: &[String]| open.iter().any(|own| own == "customize");
-        let now = self.stand.open();
         let kept = self.at.clone();
         kept.is_some_and(|kept| self.stand.is_still(&kept))
-            && customizes(&now) == customizes(&self.open)
     }
 
     /// Presses `control`, and holds what comes of it to the rules. Answers what is new in the state it leads to, if it
@@ -918,7 +915,8 @@ impl<'a> Walker<'a> {
 
     /// The window changed by the press: whoever leaves and comes back finds it so.
     fn comes_back(&mut self, called: &str) {
-        // What shows for who has the keyboard on it goes as they do.
+        // What shows for who has the keyboard on it goes as they do, and what waits for them as they press elsewhere.
+        self.stand.presses_beside();
         self.stand.blurs();
         let before = self.now();
         let place = self.stand.shown();

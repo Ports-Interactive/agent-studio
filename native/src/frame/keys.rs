@@ -1,8 +1,8 @@
 //! What the window's keys do, whatever shows. Each can be given another key in Customize, which the
 //! device keeps with the look (`Arranged::keys`); every place that names a key asks for it here.
-use super::{on_mac, toggle_panel};
+use super::{close_tab, customized, leave_settings, on_mac, toggle_panel};
 use crate::{
-    composer, customize, kit,
+    composer, kit,
     look::{self, HasLook},
     menu_bar,
     model::{HasModel, Place, Start},
@@ -343,11 +343,6 @@ fn escaped(window: &mut Window, cx: &mut App) -> bool {
     if model.nav.read(cx).over().next().is_some() {
         return false;
     }
-    // It lies over all of the window, and has the keyboard only until its reader takes that elsewhere.
-    if model.frame.read(cx).edit.is_some() {
-        customize::close(cx);
-        return true;
-    }
     let panel_lies_over = panel::stands(window, cx).is_some_and(|(_, over)| over);
     let lies_over = panel_lies_over || model.frame.read(cx).drawer;
     if lies_over {
@@ -359,8 +354,14 @@ fn escaped(window: &mut Window, cx: &mut App) -> bool {
             }
             cx.notify();
         });
+        return true;
     }
-    lies_over
+    // Settings is left for the chats, whose list its own stands in the place of, but not by who writes in it.
+    let leaves = *model.nav.read(cx).place() == Place::Settings && !ui::typing(window);
+    if leaves {
+        leave_settings(cx);
+    }
+    leaves
 }
 
 /// Does it, unless something lies over the window that is answered first, or its chats are not read yet.
@@ -372,18 +373,7 @@ fn act(does: Does, window: &mut Window, cx: &mut App) -> bool {
     if !cx.model().workspace.read(cx).is_ready() {
         return false;
     }
-    if cx.model().frame.read(cx).edit.is_none() {
-        return run(does, window, cx);
-    }
-    // Customize shows in the place of the page, so what is about that has nothing to do. Going somewhere puts it away.
-    match does {
-        Panel | Find | Plan | Steer | Away => false,
-        Close => {
-            crate::customize::close(cx);
-            true
-        }
-        Search | New | Now | Back | Next | Prev | Needs => run(does, window, cx),
-    }
+    run(does, window, cx)
 }
 
 fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
@@ -411,8 +401,8 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
             sidebar::archive(&chat, cx);
         }
         Close => {
-            let nav = model.nav.clone();
-            nav.update(cx, |nav, cx| nav.close_tab(nav.tab(), cx));
+            let shows = model.nav.read(cx).tab();
+            close_tab(shows, cx);
         }
         // The message box knows whether there is a reply to steer.
         Steer | Panel | Find => return false,
@@ -451,7 +441,6 @@ pub fn pressed(event: &KeyDownEvent, cx: &mut App) -> bool {
         return false;
     };
     let covered = cx.model().nav.read(cx).over().next().is_some();
-    let covered = covered || cx.model().frame.read(cx).edit.is_some();
     // Alt with a digit chooses a project for a new chat.
     let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;
     let is_free = |cx: &App| Does::ALL.into_iter().all(|does| kept(does, cx) != told);
@@ -476,8 +465,16 @@ pub fn left_over(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
     }
     let model = cx.model().clone();
     let covered = model.nav.read(cx).over().next().is_some();
-    if covered || ui::typing(window) || model.frame.read(cx).edit.is_some() {
+    if covered || ui::typing(window) {
         return false;
+    }
+    // What was customized is taken back wherever the keyboard is, the lists beside the sample among that.
+    if key.key == "z" && key.modifiers.secondary(cx) && customized(cx).is_some() {
+        match key.modifiers.shift {
+            true => look::redo(cx),
+            false => look::undo(cx),
+        }
+        return true;
     }
     if key.key == "f2" && model.nav.read(cx).chat().is_some() {
         model.frame.update(cx, |frame, cx| {

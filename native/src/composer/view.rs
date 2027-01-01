@@ -17,13 +17,14 @@ use super::{
     talk::Tells,
 };
 use crate::{
-    kit,
+    frame, kit,
     model::{
         self, Chat, ChatSettings, Goal, HasModel, Place, Start,
         accounts::ModelInfo,
         next::ScratchesChanged,
         settings::{QueuedMessage, list_of},
     },
+    ui::{self, Item},
     usage::{self, Filled},
 };
 use gpui_kit::{
@@ -135,6 +136,11 @@ impl Composer {
             InputEvent::PressEnter { .. } => {}
         })
         .detach();
+        // As all of the box around it, which the menu of the text would hide.
+        let customizes = Item::new("customize", "Customize this", "paintbrush", |_, cx| {
+            frame::customize("composer", cx)
+        });
+        ui::field_menu_ends_with(&field, customizes, cx);
         // The caret moves without a change of the text.
         cx.observe(&field, |composer, _, cx| composer.look(true, cx))
             .detach();

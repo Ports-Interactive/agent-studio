@@ -34,7 +34,7 @@ pub(super) fn follow_settings<T: 'static>(
 
 /// Whether the page `page` of Settings shows: each stays as it was left while another does, and asks for nothing then.
 pub fn shows(page: &str, cx: &App) -> bool {
-    *cx.model().nav.read(cx).place() == Place::Settings && super::Settings::now(cx) == page
+    *cx.model().nav.read(cx).place() == Place::Settings && super::now(cx) == page
 }
 
 /// Waits for `work` and hands the card what it came to.

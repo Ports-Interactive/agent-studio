@@ -198,7 +198,7 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
             assert!(drew[holds] >= 10, "{page} by {by}: {drew:?}");
             let around = |name: &str| {
                 let page = [holds, "usage", "tabs"].contains(&name) || AROUND.contains(&name);
-                page || name.starts_with("sidebar/")
+                page || name.starts_with("sidebar")
             };
             // Those that come into sight are drawn then, two of a page's at most, and the one that
             // tells how long chats have worked goes on by the second.
@@ -794,7 +794,8 @@ fn the_pictures_of_customize_are_moved_as_they_were_drawn(cx: &mut TestAppContex
     cx.update(|_, cx| frame::customize("window", cx));
     settle(cx);
     let body = place("customize/body", cx).expect("the column");
-    let beside = point(body.left() + px(4.), body.center().y);
+    // Neither on a template nor on the edge that makes the column wider.
+    let beside = point(body.left() + px(11.), body.center().y);
     cx.simulate_mouse_move(beside, None, Modifiers::default());
     settle(cx);
     drawn();
@@ -815,6 +816,33 @@ fn the_pictures_of_customize_are_moved_as_they_were_drawn(cx: &mut TestAppContex
     assert_eq!(frames, 0);
 }
 
+/// Customize takes the place of a message box that has the keyboard, which the window has from the same moment on. Had it
+/// that a moment later, all of it would be drawn a second time.
+#[gpui_kit::test]
+fn customize_is_drawn_once_as_it_comes(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    for _ in 0..2 {
+        crate::testing::click("message", cx);
+        frames(cx);
+        drawn();
+        cx.update(|_, cx| frame::customize("row", cx));
+        cx.run_until_parked();
+        let first = drawn();
+        assert!(first["customize/seen"] <= 2, "{first:?}");
+        // Less than the second after which its sample goes on.
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        let after = drawn();
+        assert_eq!(after.get("customize/seen"), None, "{after:?}");
+        // And its keys are heard.
+        crate::testing::keys("escape", cx);
+        assert!(place("message", cx).is_some());
+    }
+}
+
 /// The seconds of its samples go on in Customize: they draw the sample, and nothing of what stands around it. Where none
 /// shows, or while its column scrolls, they draw nothing.
 #[gpui_kit::test]
@@ -824,8 +852,11 @@ fn a_second_of_customize_draws_its_sample_alone(cx: &mut TestAppContext) {
         drawn();
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
-        let mut own = drawn();
-        own.retain(|name, _| name.starts_with("customize"));
+        let mut own = counts();
+        // With each minute the sidebar tells how long something takes.
+        let tells = own.keys().any(|name| name.starts_with("sidebar/"));
+        let around = |name: &str| name == "settings/list" || name == "sidebar" && !tells;
+        own.retain(|name, _| name.starts_with("customize") || around(name));
         own
     };
     cx.update(|_, cx| frame::customize("row", cx));
@@ -833,8 +864,14 @@ fn a_second_of_customize_draws_its_sample_alone(cx: &mut TestAppContext) {
     second(cx);
     let own = second(cx);
     assert_eq!(own.get("customize/seen"), Some(&1), "{own:?}");
-    for around in ["head", "list", "title", "beside", "shot"] {
-        assert_eq!(own.get(&format!("customize/{around}")), None, "{own:?}");
+    for around in [
+        "customize/head",
+        "customize/beside",
+        "customize/shot",
+        "settings/list",
+        "sidebar",
+    ] {
+        assert_eq!(own.get(around), None, "{own:?}");
     }
     let body = place("customize/body", cx).expect("the column").center();
     cx.simulate_event(ScrollEvent {
@@ -943,12 +980,12 @@ fn the_sample_of_customize_is_moved_as_it_was_drawn(cx: &mut TestAppContext) {
             cx.update(|window, cx| window.simulate_next_frame(cx));
             cx.run_until_parked();
         }
-        let own = drawn();
+        let own = counts();
         let of = |name: &str| own.get(name).copied().unwrap_or_default();
         let around = [
             "customize/head",
-            "customize/list",
-            "customize/title",
+            "sidebar",
+            "settings/list",
             "customize/beside",
         ];
         let around = around.map(of).iter().sum();
@@ -1086,7 +1123,10 @@ fn frames(cx: &mut VisualTestContext) {
 /// seconds of the test's own clock, whatever it does meanwhile.
 fn counts() -> BTreeMap<String, usize> {
     let mut counts = drawn();
-    counts.remove("sidebar/foot");
+    let has_foot = counts.remove("sidebar/foot").is_some();
+    if has_foot && !counts.keys().any(|name| name.starts_with("sidebar/")) {
+        counts.remove("sidebar");
+    }
     if counts.keys().all(|name| AROUND.contains(&name.as_str())) {
         counts.clear();
     }
@@ -1098,15 +1138,15 @@ fn parts() -> BTreeSet<String> {
     counts().into_keys().collect()
 }
 
-/// What holds the parts, drawn with each frame that draws any, which costs next to nothing.
-const AROUND: [&str; 3] = ["shell", "sidebar", "chat"];
+/// What holds the parts and is drawn with any of them, which costs next to nothing.
+const AROUND: [&str; 2] = ["shell", "chat"];
 
+/// These parts with what holds them: the sidebar stays as it was drawn where none of its own is among them.
 fn are(names: &[&str]) -> BTreeSet<String> {
-    names
-        .iter()
-        .chain(&AROUND)
-        .map(|name| (*name).to_owned())
-        .collect()
+    let in_sidebar = names.iter().any(|name| name.starts_with("sidebar/"));
+    let names = names.iter().chain(&AROUND).copied();
+    let names = names.chain(in_sidebar.then_some("sidebar"));
+    names.map(str::to_owned).collect()
 }
 
 #[gpui_kit::test]
@@ -1522,6 +1562,31 @@ fn a_window_at_rest_draws_nothing_but_the_time(cx: &mut TestAppContext) {
     ];
     assert_eq!(names, are(&tells));
     assert!(counts["shell"] <= 2, "{counts:?}");
+}
+
+/// The prints alone tell how much of a wait is left, which turns with the time, and are drawn for no other second.
+#[gpui_kit::test]
+fn the_prints_alone_are_drawn_as_a_wait_goes_on(cx: &mut TestAppContext) {
+    let (staged, cx) = open(cx);
+    cx.update(|_, cx| look::set("side.kind", "rail", cx));
+    settle(cx);
+    let now = format::parse(NOW).unwrap();
+    let draws_them = |second: i64, cx: &mut VisualTestContext| {
+        frames(cx);
+        parts();
+        cx.update(|_, cx| {
+            let clock = cx.model().clock.clone();
+            clock.update(cx, |clock, cx| clock.put(now + second * 1000, cx));
+        });
+        frames(cx);
+        parts().contains("sidebar")
+    };
+    assert!(!draws_them(1, cx), "its chat works");
+    let rest = json!({ "id": "rest", "revision": 1, "category": "tool", "status": "running",
+        "name": "Rest", "operation": "rest", "detail": "See how the build stands", "startMs": 10,
+        "until": now + 40_000, "facts": [], "sources": [], "agents": [] });
+    staged.says("run", vec![json!({ "kind": "tool", "tool": rest })]);
+    assert!(draws_them(2, cx) && draws_them(3, cx), "its chat rests");
 }
 
 /// A part that is kept is laid out by itself, where a flex box would be as wide as what it holds,

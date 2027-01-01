@@ -1,9 +1,10 @@
-//! Customize: how the window looks and what it does. A part of it is drawn over chats nobody has (`samples`), in the
-//! window it belongs to or by itself, with its templates and all one can choose of it beside that (`bench.rs`, the
-//! page's desk.js). What is chosen is the look (`look::Arranged`) and nothing else, and Undo takes any of it back.
+//! Customize: how the window looks and what it does, which Settings has under Look and behavior. A part of the window is
+//! drawn over chats nobody has (`samples`), in the window it belongs to or by itself, where a chat stands. Beside that,
+//! where a chat has its side panel, are its templates and all one can choose of it (`bench.rs`, the page's desk.js), and
+//! the parts are in the list of Settings. What is chosen is the look (`look::Arranged`) and nothing else, and Undo takes
+//! any of it back.
 //!
-//! The frame says whether it is open and on which part (`Frame::edit`, `frame::customize`), and the shell gives it the
-//! window's whole room.
+//! The frame says which part it is (`Frame::part`), and whether that shows (`frame::customized`).
 mod alerting;
 mod bars;
 mod bench;
@@ -18,6 +19,7 @@ mod looks;
 mod order;
 mod parts;
 mod pictures;
+mod room;
 mod rows;
 mod samples;
 mod shots;
@@ -27,39 +29,25 @@ mod templates;
 mod tests;
 
 pub use bars::is_above;
-pub use bench::Bench;
-pub use looks::{Looks, copy_look, keep_look, paste};
+pub use bench::{beside, left_on, opens_at, page};
+pub use parts::{Named, entries, named_as, part};
 
-use crate::model::HasModel;
+use crate::{
+    frame,
+    kit::{El, ib},
+};
 use gpui_kit::App;
+
+/// The button its reader can have in a bar of the window, which leads here and back.
+pub fn brush(cx: &App) -> El {
+    ib("paintbrush", "Customize")
+        .key("customize")
+        .class_if(frame::customized(cx).is_some(), "is-on")
+        .press(|_, _, cx| frame::customize("", cx))
+}
 
 /// What is chosen goes to the app from now on where that keeps it.
 pub fn begin(cx: &mut App) {
     alerting::follow(cx);
     alerting::read(cx);
-}
-
-/// Opens it on the part `id` of the window, or where it was left for none.
-pub fn open(id: &str, cx: &mut App) {
-    let part = match id {
-        "" => bench::last_part(cx),
-        id => parts::part(id).id,
-    };
-    let frame = cx.model().frame.clone();
-    if frame.read(cx).edit.is_none() {
-        // Settings and another window of the app may have changed it meanwhile.
-        alerting::read(cx);
-    }
-    frame.update(cx, |frame, cx| {
-        frame.edit = Some(part);
-        cx.notify();
-    });
-}
-
-pub fn close(cx: &mut App) {
-    let frame = cx.model().frame.clone();
-    frame.update(cx, |frame, cx| {
-        frame.edit = None;
-        cx.notify();
-    });
 }

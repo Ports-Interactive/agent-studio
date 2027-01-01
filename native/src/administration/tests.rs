@@ -256,8 +256,12 @@ fn the_dialog_goes_with_the_page(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_page_of_settings_asks_for_nothing_while_another_shows(cx: &mut TestAppContext) {
     let (staged, cx) = staged("owner", cx);
-    click("setting/alerts", cx);
-    click("setting/agents", cx);
+    let goes = |page: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::frame::go_setting(page, cx));
+        settle(cx);
+    };
+    goes("alerts", cx);
+    goes("agents", cx);
     let asked =
         || ["relay_request", "desktop_notification_settings"].map(|name| staged.asked(name).len());
     let before = asked();
@@ -270,9 +274,9 @@ fn a_page_of_settings_asks_for_nothing_while_another_shows(cx: &mut TestAppConte
     settle(cx);
     assert_eq!(asked(), before);
     // It looks at once as it shows again.
-    click("setting/alerts", cx);
+    goes("alerts", cx);
     assert!(asked()[1] > before[1]);
     let before = asked();
-    click("setting/data", cx);
+    goes("data", cx);
     assert!(asked()[0] > before[0]);
 }

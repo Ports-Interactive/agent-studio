@@ -1,23 +1,21 @@
-/* Customize (desk.js; src/customize): the part one customizes, drawn over chats nobody has, with its templates and its
-   choices beside it. Every color is a token of the look. */
-.as .desk { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / 172px minmax(0, 1fr); background: var(--bg-sidebar); outline: 0; }
-.as .desk h2 { margin: 0; font-size: calc(var(--fs) + 2px); font-weight: 600; } .as .desk h4 { font-size: var(--fs); font-weight: 600; }
-.as .desk-head { grid-column: 1 / 3; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 0 0 16px; } .as .desk-head > .ic { color: var(--text-muted); margin-right: 3px; } .as .desk-head > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.as .d-parts { display: flex; flex-direction: column; gap: 1px; min-height: 0; padding: 4px 8px 8px; overflow: hidden auto; scrollbar-width: none; }
-.as .d-parts button { display: flex; align-items: center; gap: 9px; flex: none; height: 31px; padding: 0 8px; border-radius: var(--r2); color: var(--text-secondary); white-space: nowrap; } .as .d-parts button > span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.as .d-parts .ic { color: var(--text-muted); } .as .d-parts button:hover { background: var(--hover); } .as .d-parts [aria-current] { background: var(--selected); color: var(--text); font-weight: 500; } .as .d-parts [aria-current] .ic { color: var(--text); }
-.as .desk-top { grid-column: 1 / 3; display: flex; height: 44px; min-width: 0; } .as .d-side { display: flex; min-width: 0; min-height: 0; } .as .d-side > *, .as .d-side .d-parts, .as .desk-top .desk-head { width: 100%; height: 100%; }
-.as .d-parts .d-apart { margin-top: 11px; } .as .d-touched { width: 6px; height: 6px; border-radius: 99px; background: var(--accent-strong); flex: none; }
-.as .desk-in { position: relative; display: flex; min-width: 0; min-height: 0; margin: 0 7px 7px 0; border-radius: var(--r3); background: var(--bg); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
-.as .desk-in > .d-stage { flex: 1 1 0; min-width: 0; } .as .desk-in > .d-choices { flex: none; width: 41%; min-width: 330px; max-width: 920px; }
-.as .d-only { flex: 1; min-height: 0; display: flex; justify-content: center; } .as .d-only > .d-choices { width: 100%; max-width: 620px; }
+/* Customize (desk.js; src/customize): the part one customizes, drawn over chats nobody has, where a chat stands, and its
+   templates and choices where that has its side panel. Every color is a token of the look. */
+.as .desk-top { position: relative; z-index: 1; display: flex; flex: none; height: var(--bar); min-width: 0; container-type: inline-size; } .as .desk-top > *, .as .desk-bar > * { width: 100%; height: 100%; }
+.as .desk-head { gap: 6px; } .as .desk-head .title { flex: 0 1 auto; margin-right: 2px; } .as .desk-head .views { margin-right: 6px; }
+/* What is about the part has a row of its own where the head has no room for it. */
+.as .desk-bar { display: flex; flex: none; height: 40px; min-width: 0; container-type: inline-size; } .as .d-bar { display: flex; align-items: center; gap: 4px; padding: 0 9px 0 10px; overflow: auto hidden; scrollbar-width: none; background: var(--bg-sidebar); box-shadow: 0 1px 0 var(--line); } .as .d-bar > :not(.gap) { flex: none; }
+.as .tabs.views { flex: none; background: var(--surface-1); } .as .tabs.views button { gap: 6px; padding: 0 9px; } .as .views .ic { opacity: 0.8; } @container (max-width: 620px) { .as .desk-head .views .ic { display: none; } } @container (max-width: 330px) { .as .d-bar .views .ic { display: none; } }
+.as .d-touched { width: 6px; height: 6px; border-radius: 99px; background: var(--accent-strong); flex: none; }
+.as .desk { flex: 1; display: flex; width: 100%; min-width: 0; min-height: 0; } .as :is(.desk, .desk-box) h4 { font-size: var(--fs); font-weight: 600; } .as .desk > .d-stage { flex: 1 1 0; min-width: 0; }
+/* What the window does is a page as the others of Settings: as wide, and with its bar at the same edge. */
+.as .d-only { flex: 1; min-width: 0; min-height: 0; display: flex; } .as .d-only > .d-choices { width: 100%; } .as .d-only .choice-in { justify-items: center; padding: 18px 20px 30px; } .as .d-only .choice-in > * { width: min(100%, 700px); }
+/* Beside the page, as wide as its reader made it. */
+.as .desk-box { position: relative; display: flex; min-height: 0; background: var(--bg); box-shadow: -1px 0 0 var(--line); container-type: inline-size; } .as .desk-box > .grip { right: auto; left: -1px; } .as .d-in > .head { padding-left: 8px; }
 
 /* ---------- the stage ---------- */
-.as .d-stage { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; background: var(--bg-sidebar); box-shadow: 1px 0 0 var(--line); position: relative; }
-.as :is(.d-stage, .d-choices) > header { display: flex; align-items: center; gap: 4px; flex: none; height: 46px; padding: 0 9px 0 16px; box-shadow: 0 1px 0 var(--line); z-index: 1; } .as .desk h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.as .tabs.views { flex: none; background: var(--surface-1); } .as .tabs.views button { gap: 6px; padding: 0 9px; } .as .views .ic { opacity: 0.8; } @container (max-width: 460px) { .as .views .ic { display: none; } }
-.as .d-mid { flex: 1; min-height: 0; display: flex; } .as .d-floor { flex: 1; min-width: 0; position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; background: radial-gradient(var(--border-strong) 0.8px, transparent 1px) 50% 0 / 17px 17px; }
-.as .d-title { display: flex; align-items: center; gap: 4px; width: 100%; height: 100%; min-width: 0; } .as .d-in { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
+.as .d-stage { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; background: var(--bg-sidebar); position: relative; }
+.as .d-floor { flex: 1; min-width: 0; min-height: 0; position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; background: radial-gradient(var(--border-strong) 0.8px, transparent 1px) 50% 0 / 17px 17px; }
+.as .d-in { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
 /* A part by itself stands in a look of its own. */
 .as.worn { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; place-items: center; padding: 18px 22px 58px; overflow: hidden; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: none; }
 .as.worn > * { background: var(--bg-sidebar); box-shadow: 0 0 0 1px var(--border-hover), var(--shadow-lg); border-radius: var(--r3); overflow: hidden; }
@@ -46,6 +44,7 @@
 .as.in-shot { height: auto; background: none; overflow: visible; } .as.in-shot > .s-list { width: 100%; padding: 0; } .as.in-shot > .side { padding: 0; } .as.in-shot > .side-box .side { height: 520px; } .as.in-shot > .side-box .side:not(.rail) { width: 100% !important; } .as.in-shot > .s-foot { width: 100%; }
 .as.in-shot > .side-box { width: 100%; } .as.in-shot :is(.verb, .look-in) { animation: none !important; } .as.in-shot.whole { background: var(--bg-sidebar); } .as.in-shot > .win { height: 800px; }
 .as .keep-it { flex: none; margin-left: 2px; }
+.as .in-column > .acts { padding: 0 16px 24px; } .as .desk-box .d-large, .as .desk-box .head + .choice-in { padding-top: 14px; }
 .as .d-large { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); align-content: start; gap: 18px 16px; padding: 8px 16px 24px; }
 .as .large-box { position: relative; display: grid; } .as .large-one { display: grid; align-content: start; gap: 7px; color: var(--text-secondary); text-align: start; } .as .large-one b { font-weight: 500; } .as .large-one:hover, .as .large-one[aria-pressed='true'] { color: var(--text); } .as .large-one .shot { width: 100%; border-radius: var(--r3); } .as .large-one:hover .shot::after { box-shadow: inset 0 0 0 1px var(--text-muted); } .as .large-one[aria-pressed='true'] .shot { box-shadow: 0 0 0 2px var(--accent-strong); }
 .as .large-one b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .large-box.mine b { margin-right: 52px; }
@@ -54,7 +53,7 @@
 
 /* ---------- choices ---------- */
 .as .choice-tabs { flex: none; padding: 9px 12px 7px; overflow: auto hidden; scrollbar-width: none; } .as .choice-tabs .tabs { flex: none; } .as .choice-tabs .tabs button { padding: 0 8px; }
-.as .choice-in { display: grid; align-content: start; gap: 18px; padding: 6px 16px 24px; position: relative; } .as .choice-in > .switch { margin: -6px 0; } .as .d-only .choice-in { padding-top: 16px; }
+.as .choice-in { display: grid; align-content: start; gap: 18px; padding: 6px 16px 24px; position: relative; } .as .choice-in > .switch { margin: -6px 0; }
 .as .d-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } .as .d-cards.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .as .d-cards.pics-cards { grid-template-columns: repeat(auto-fill, minmax(92px, 130px)); }
 @container (min-width: 620px) { .as .d-cards:not(.pics-cards) { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); } .as .knobs { max-width: 560px; } }
 @container (min-width: 760px) { .as .d-cards:not(.pics-cards) { grid-template-columns: repeat(auto-fill, minmax(206px, 1fr)); } } @container (min-width: 880px) { .as .d-cards:not(.pics-cards) { grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); } }
@@ -69,10 +68,8 @@
 .as .dots5 { display: flex; flex: none; gap: 4px; } .as .dots5 i { flex: none; width: 9px; height: 9px; border-radius: 99px; } .as .d-sets span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .as .hues { display: grid; gap: 3px; } .as .hues > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; } .as .hues > .is-off { opacity: 0.45; } .as .hues > div > span { color: var(--text-secondary); } .as .hues p { display: flex; justify-content: space-between; max-width: 400px; } .as .hues button { display: grid; place-items: center; width: 24px; height: 28px; border-radius: 7px; } .as .hues button i { width: 14px; height: 14px; border-radius: 99px; } .as .hues button:hover { background: var(--hover); } .as .hues [aria-pressed='true'] { box-shadow: inset 0 0 0 1.5px var(--text); }
 
-/* A narrow window: the parts in a row above, the sample over its choices. */
-.as[data-low] .desk { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); } .as[data-low] :is(.desk-head, .desk-top) { grid-column: 1; } .as[data-low] .d-side { height: 39px; } .as[data-low] .d-parts { flex-direction: row; padding: 0 10px 8px; overflow: auto hidden; } .as[data-low] .d-parts button { padding: 0 10px; } .as[data-low] .d-parts .d-apart { margin: 0; }
-.as[data-low] .desk-in { flex-direction: column; margin-left: 7px; } .as[data-low] .desk-in > .d-stage { flex: 55 1 0; box-shadow: none; } .as[data-low] .desk-in > .d-choices { flex: 45 1 0; width: auto; max-width: none; box-shadow: 0 -1px 0 var(--line); }
-.as[data-low] .desk-in > .d-choices { min-width: 0; }
+/* A narrow page: the sample over its choices. */
+.as .desk.low { flex-direction: column; } .as .desk.low > .d-stage { flex: 55 1 0; } .as .desk.low > .d-choices { flex: 45 1 0; min-width: 0; box-shadow: 0 -1px 0 var(--line); }
 /* Too low for both: one goes down from the sample to its choices. */
-.as[data-short] .desk-in { overflow: hidden auto; } .as[data-short] .desk-in > .d-stage { flex: none; height: 196px; } .as[data-short] .desk-in > .d-choices { flex: none; height: 240px; }
-.as[data-phone] .desk-head { gap: 2px; padding-left: 10px; } .as .desk-head.tight { gap: 0; } .as .desk-head.tight .ib { width: 30px; } .as[data-phone] .desk-head > :not(b):not(.gap) { flex: none; } .as[data-phone] .desk-head > .ic, .as[data-phone] .desk-head .soft > span { display: none; } .as[data-phone] .desk-head .soft { padding: 0 8px; } .as[data-phone] .d-stage > header { padding-left: 11px; } .as[data-phone] .d-stage h2 { font-size: var(--fs); }
+.as .desk.short { overflow: hidden auto; } .as .desk.short > .d-stage { flex: none; height: 196px; } .as .desk.short > .d-choices { flex: none; height: 240px; }
+@container (max-width: 420px) { .as .desk-head { gap: 0; } .as .desk-head .ib { width: 30px; } }

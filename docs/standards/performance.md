@@ -65,6 +65,8 @@ The rules for kept parts, parts that slide and news are in the rules of the nati
 - What a view draws is made ten times faster than it is laid out and painted. So something that many events may change is made again, compared by all
   it shows, and mostly not drawn.
 - A value on an element (`El::own`, `El::style`) makes another element of all that is in it. What changes with every frame goes through `El::adjust`.
+- What stands beside a page is kept as well. Drawn with each frame of it the sidebar took a tenth of that on every page, so the shell has it drawn
+  again only as something of it changes (`Sidebar::in_box`).
 - A frame is drawn again until nothing changes any more, four times at most, before it shows. So say how wide something will be
   (`ui::container_width_of`, `El::comes_out`), or each opening costs two drawings.
 - A page of parts that slide is laid out whole for each size of the window. Resizing is therefore the slowest thing there is.

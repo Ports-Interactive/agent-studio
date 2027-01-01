@@ -233,7 +233,7 @@ impl Pages {
         }
     }
 
-    /// Customize over the window: opened and ended, going from part to part, its window looked at from nearer and
+    /// Customize in the place of a chat: gone to and left, going from part to part, its window looked at from nearer and
     /// from elsewhere, and its templates.
     async fn customizes(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
         let turns = |on: &'static str, cx: &mut AsyncApp| cx.update(|cx| frame::customize(on, cx));
@@ -241,8 +241,8 @@ impl Pages {
         self.stage.rest(900, cx).await;
         if part == "customize" {
             let watching = Watching::begin(&self.stage, true, cx)?;
-            for _ in 0..8 {
-                turns("", cx);
+            for on in ["row", ""].into_iter().cycle().take(8) {
+                turns(on, cx);
                 self.stage.rest(600, cx).await;
             }
             return Ok(watching.end(part));

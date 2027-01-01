@@ -2,6 +2,7 @@
 //! pointer or the keyboard is on and the part the one that is pressed; or all one can choose of it, in tabs.
 use super::{
     bench::Bench,
+    looks,
     parts::{self, Group, Holds},
     rows::{FEW, few_high},
     samples::{Sample, Worn},
@@ -9,7 +10,7 @@ use super::{
     templates::{self, Shown},
 };
 use crate::{
-    kit::{El, el, ib_of, item, menu_here, tabs},
+    kit::{El, el, ib_of, item, menu_here, soft, tabs},
     look::{self, Arranged},
     ui::{asks_menu, pointed},
 };
@@ -86,7 +87,17 @@ impl Bench {
             "window" | "panel" | "now" => "div.d-large.wide",
             _ => "div.d-large",
         };
-        let own = el("div.scroll.in-column").child(el(sign).children(cards));
+        // A whole look goes to another device as text.
+        let as_text = (part == "window").then(|| {
+            let copies = soft("Copy as text").key("look-copy");
+            let pastes = soft("Paste a look").key("look-paste");
+            el("div.acts")
+                .child(copies.press(|_, _, cx| looks::copy_look(cx)))
+                .child(pastes.press(|_, window, cx| looks::paste(false, window, cx)))
+        });
+        let own = el("div.scroll.in-column")
+            .child(el(sign).children(cards))
+            .children(as_text);
         self.scrolled(format!("templates/{part}"), own, window, cx)
     }
 
@@ -195,7 +206,17 @@ impl Bench {
                 let head = el("h4").child(group.name);
                 all.push(el("section.part-of").child(head).children(own));
             }
-            all.push(el("section.part-of").child(self.keys(cx)));
+            let keys = el("section.part-of").child(self.keys(cx));
+            let bench = cx.weak_entity();
+            all.push(match self.seeks_keys {
+                true => keys.lies(move |at, window, cx| {
+                    let bench = bench.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = bench.update(cx, |bench, cx| bench.shows_keys(at, cx));
+                    });
+                }),
+                false => keys,
+            });
             let own = el("div.scroll.choice-in").children(all);
             return vec![self.scrolled("do".into(), own, window, cx)];
         }
@@ -214,7 +235,7 @@ impl Bench {
                 move |tab, _, cx| {
                     let _ = bench.update(cx, |bench, cx| {
                         bench.left.tabs.insert(part.into(), tab.into());
-                        bench.keep(cx);
+                        bench.left.keep(cx);
                         cx.notify();
                     });
                 },

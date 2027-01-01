@@ -732,12 +732,12 @@ fn what_came_out_of_sight_does_not_come_again(cx: &mut TestAppContext) {
     staged.ends("seen-run", "complete");
     settle(cx);
     assert!(came("seen", cx).0, "it ended before its reader's eyes");
-    // Beneath Customize nobody sees the list.
+    // Where the list of Settings stands nobody sees this one.
     cx.update(|_, cx| crate::frame::customize("row", cx));
     settle(cx);
     staged.ends("covered-run", "complete");
     settle(cx);
-    keys("escape", cx);
+    click("settings/back", cx);
     assert!(has("chat:covered", cx) && !came("covered", cx).0);
     let folder = of_kind("folder:active/", cx).remove(0);
     click(&format!("folder:active/{folder}"), cx);

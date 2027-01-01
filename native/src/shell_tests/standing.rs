@@ -210,14 +210,15 @@ fn a_kept_page_opens_whole_on_another_of_its_pages(cx: &mut TestAppContext) {
     staged.holds("desktop_notification_settings");
     cx.update(|_, cx| frame::go_setting("alerts", cx));
     cx.run_until_parked();
-    assert!(
-        place("find-setting", cx).is_none(),
-        "it shows before it has all"
-    );
+    // The list stands at the side at once, and the page before it in its place until then.
+    let shows = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| *cx.model().nav.read(cx).on_screen() == Place::Settings)
+    };
+    assert!(!shows(cx), "it shows before it has all");
     let known = json!({ "enabled": true, "sound": true });
     staged.release("desktop_notification_settings", Ok(known));
     cx.run_until_parked();
-    assert!(place("find-setting", cx).is_some() && place("chime", cx).is_some());
+    assert!(shows(cx) && place("chime", cx).is_some());
 }
 
 /// A page is as it was left once one comes back to it from a chat, and looks after nothing meanwhile.

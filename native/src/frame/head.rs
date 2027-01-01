@@ -69,7 +69,8 @@ pub fn page_head_beneath(
     head_of(vec![titled(name.into(), glyph)], acts, false, window, cx)
 }
 
-fn titled(name: SharedString, glyph: Option<&str>) -> El {
+/// What a page is called, as its head has it.
+pub fn titled(name: SharedString, glyph: Option<&str>) -> El {
     let mark: Option<Child> = glyph.map(|name| icon(name, 15.).into());
     el("div.title")
         .key("head/title")

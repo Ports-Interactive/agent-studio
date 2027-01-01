@@ -12,7 +12,7 @@ mod strip;
 
 pub use self::back::{Within, go_back, leads_back, leads_out};
 use self::moves::{Held, Laid, Stays};
-use super::{Fit, mac_buttons, window_keys};
+use super::{Fit, close_tab, mac_buttons, show_list, side_kind, window_keys};
 use crate::{
     chat, composer, frame,
     kit::{self, Child, El, Item, Sign, el, ib, icon, item, menu_here, print, signed, standing},
@@ -171,11 +171,6 @@ fn writes_in(place: &Place, window: &Window, cx: &mut App) {
     }
 }
 
-fn close(id: u64, cx: &mut App) {
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.close_tab(id, cx));
-}
-
 pub struct TopTabs {
     scroll: ScrollHandle,
     mover: Option<Mover>,
@@ -215,7 +210,7 @@ impl TopTabs {
         if !tabs.iter().any(|tab| tab.id == id && tab.place == *place) {
             return;
         }
-        close(id, cx);
+        close_tab(id, cx);
         if by_pointer {
             self.stay(id, cx);
         }
@@ -367,7 +362,7 @@ fn tab_menu(id: u64, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut 
                     .icon("x")
                     .keys(frame::keys::of(frame::keys::Does::Close, cx))
                     .off(!can_close)
-                    .press(does(crate::model::Nav::close_tab))
+                    .press(move |_, cx| close_tab(id, cx))
                     .into(),
                 item("Close the others")
                     .icon("layers")
@@ -396,18 +391,13 @@ pub fn leading(window: &Window, cx: &App) -> [Option<El>; 2] {
 /// The button that shows the list where none stands at the side.
 fn to_list(window: &Window, cx: &App) -> Option<El> {
     let fit = Fit::of(window);
-    let frame = cx.model().frame.clone();
     if fit.phone() {
         let back = ib("arrow-left", "Back").key("to-list");
-        return Some(back.press(move |_, _, cx| {
-            frame.update(cx, |frame, cx| {
-                frame.deep = false;
-                cx.notify();
-            });
-        }));
+        return Some(back.press(|_, _, cx| show_list(cx)));
     }
+    let frame = cx.model().frame.clone();
     let on = frame.read(cx).drawer;
-    (cx.own().side.kind == SideKind::Hidden).then(|| {
+    (side_kind(cx) == SideKind::Hidden).then(|| {
         ib("menu", "Chats")
             .key("to-list")
             .class_if(on, "is-on")

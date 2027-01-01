@@ -467,13 +467,13 @@ impl Real {
         Ok(told_of)
     }
 
-    /// Customize opens beside a chat and closes again.
+    /// Customize comes in the place of a chat and goes again.
     async fn customizes(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
         self.shows(&self.long, cx).await?;
         self.settles(cx).await;
         let watching = Watching::begin(&self.stage, true, cx)?;
-        for _ in 0..8 {
-            cx.update(|cx| frame::customize("", cx));
+        for on in ["row", ""].into_iter().cycle().take(8) {
+            cx.update(|cx| frame::customize(on, cx));
             self.stage.rest(400, cx).await;
         }
         Ok(watching.end(part))

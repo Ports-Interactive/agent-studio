@@ -1,6 +1,8 @@
 /* What only the window has, beside the design's page: its own caption buttons, the views its parts are, and what
    GPUI draws in them. The page's own rules are in the other sheets. */
 .as .view { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+/* One that is kept as it was drawn is a layout of its own, which fills the room it was given. */
+.as .view.is-kept { width: 100%; height: 100%; }
 /* Each as wide as Windows has it, as high as what they end, and the last of them to its very corner: a press counts on
    all of that. What shows under the pointer, and around it with the keyboard, is a square in the middle, as large and as
    round as that of any button which is an icon. */
@@ -117,7 +119,7 @@
 /* ---------- the chat ---------- */
 .as .day { display: flex; justify-content: center; margin: 4px 0 -6px; color: var(--text-faint); font: 400 var(--fs-s) / 1.4 var(--ui); }
 .as .story > .aside { padding: 0 0 6px 32px; } .as .aside.is-warn { color: var(--warning); } .as .aside.is-bad { color: var(--danger); } .as .aside > span { min-width: 0; } .as .asides { display: grid; gap: 4px; }
-.as .after b.del { color: var(--danger); } .as .after { margin-left: -7px; } .as .story > .after { margin-left: 25px; } .as .after > button:first-of-type { margin-left: 0; } .as .after > .stopped:first-child { padding-left: 7px; } .as .after > .stopped + button:first-of-type { margin-left: -7px; } .as .look[aria-pressed='true'] .look-pic { box-shadow: 0 0 0 1px var(--border-hover), 0 0 0 3px var(--accent-strong); } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
+.as .after b.del { color: var(--danger); } .as .after { margin-left: -7px; } .as .story > .after { margin-left: 25px; } .as .after > button:first-of-type { margin-left: 0; } .as .after > .stopped:first-child { padding-left: 7px; } .as .after > .stopped + button:first-of-type { margin-left: -7px; } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
 .as .mine > .st-head { min-width: 180px; } .as .mine > .st-head .st-what > span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
 .as .letter-in small { display: flex; gap: 3px; min-width: 0; white-space: nowrap; } .as .letter-in .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

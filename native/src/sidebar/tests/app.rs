@@ -100,10 +100,10 @@ fn a_reply_that_ends_behind_a_page_marks_its_chat(cx: &mut TestAppContext) {
     assert_eq!(label("chat:first", cx), "First task");
 }
 
-/// Customize lies over all of the window: what comes of the chat beneath it is news as behind a page, until its reader is
-/// back at that.
+/// Customize has the place of the chat and of the list: what comes of that chat is news as behind any page, until its
+/// reader is back at it.
 #[gpui_kit::test]
-fn a_reply_that_ends_beneath_customize_marks_its_chat(cx: &mut TestAppContext) {
+fn a_reply_that_ends_behind_customize_marks_its_chat(cx: &mut TestAppContext) {
     let (staged, cx) = one_at_work(cx);
     click("chat:first", cx);
     let customize = |part: &'static str, cx: &mut VisualTestContext| {

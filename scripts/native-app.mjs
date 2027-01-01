@@ -238,11 +238,19 @@ export function windowOf(desktop, app, title = product) {
       async () => (await parts(role, name)).find(({ width, enabled }) => width && enabled),
       timeout,
     );
-  /** The page of Settings by that name, which the sidebar may have a button of the same name before. */
+  /** The page of Settings by that name, out of its list: what stands around that may have a button of the same name. */
   const settings = async (name) => {
     await click('Button', 'Settings');
     await find('Button', 'Sync and data');
-    await press((await parts('Button', name)).filter(({ width }) => width).at(-1));
+    const told = await parts(/./);
+    const list = told.slice(told.findIndex((part) => part.name === 'Find a setting'));
+    await press(list.find((part) => part.role === 'Button' && part.name === name && part.width));
+  };
+  /** One of the lists of the sidebar, as Chats or History, in whose place that of Settings may stand. */
+  const list = async (name) => {
+    const [back] = await parts('Button', /^Settings, back,/);
+    if (back) await press(back);
+    await click('TabItem', new RegExp(`^${name}`));
   };
   /** The process whose windows alone may be clicked, if any one's. */
   let only = 0;
@@ -302,13 +310,14 @@ export function windowOf(desktop, app, title = product) {
     click,
     drag,
     settings,
+    list,
     /** Has a click fail from here on where another program's window lies: for a check over the user's own files. */
     onlyIts: () => {
       only = app;
     },
     /** Opens a chat of History, where a start of the app moves them. */
     openChat: async (title) => {
-      await click('TabItem', /^History/);
+      await list('History');
       await click('Button', new RegExp(`^${title}`));
     },
     /** Types into what has the keyboard. */

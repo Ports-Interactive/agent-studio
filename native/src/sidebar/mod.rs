@@ -63,9 +63,9 @@ use crate::{
     frame::{self, Fit, RAIL},
     kit::{Child, El, el, ib, kept, scrolled, standing},
     look::{HasLook, arranged::SideKind},
-    model::{HasModel, Row, started},
-    stops,
-    ui::{Drags as _, draws},
+    model::{HasModel, Place, Row, started},
+    settings, stops,
+    ui::{Drags as _, draws, made_of},
 };
 use flights::Flights;
 use gpui_kit::{
@@ -179,6 +179,8 @@ pub struct Sidebar {
     /// The tab of the list that shows.
     tab: FocusHandle,
     list: Entity<List>,
+    /// The list of Settings, in whose place the chats stand otherwise.
+    settings: Entity<settings::List>,
     flights: Entity<Flights>,
 }
 
@@ -235,8 +237,50 @@ impl Sidebar {
             list,
             tab,
             stage: stage.clone(),
+            settings: cx.new(|cx| settings::List::new(window, cx)),
             flights: cx.new(|cx| Flights::new(&stage, cx)),
         }
+    }
+
+    /// The sidebar in its box, in which it is drawn again only as something of it changes, and with each minute, as what
+    /// tells in it how long something takes.
+    pub fn in_box(own: &Entity<Self>, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let (fit, wide) = (Fit::of(window), Self::wide(window, cx));
+        let clear = frame::mac_buttons::by_list(wide, top::LEAST, window, cx);
+        let above = frame::mac_buttons::above_rail(window, cx);
+        let room = [fit.wide, fit.high, clear.0, clear.1, above];
+        // Nothing is told as what can be seen turns (`Nav::came`), nor as the window fills the screen.
+        let of = made_of((
+            standing(cx),
+            room.map(f32::to_bits),
+            frame::side_kind(cx) == SideKind::Rail,
+            Self::has_settings(cx),
+            cx.now() / 60_000,
+        ));
+        let lies = StyleRefinement::default().flex_none().w(px(wide));
+        own.clone().cached_while(lies, of)
+    }
+
+    /// How wide it is: all of a window as narrow as a phone, and over the page as it was made beside one.
+    fn wide(window: &Window, cx: &App) -> f32 {
+        let fit = Fit::of(window);
+        match frame::side_kind(cx) {
+            _ if fit.phone() => fit.wide,
+            SideKind::Rail => RAIL,
+            SideKind::Hidden => cx.own().side.width.min(frame::most_side(fit)),
+            SideKind::List => frame::lay(window, cx).side.max(RAIL),
+        }
+    }
+
+    /// Whether the list of Settings stands in the place of the chats. Where no chats stand otherwise it comes and goes
+    /// with the page, whose room it takes.
+    fn has_settings(cx: &App) -> bool {
+        let nav = cx.model().nav.read(cx);
+        let place = match cx.own().side.kind {
+            SideKind::List => nav.place(),
+            _ => nav.on_screen(),
+        };
+        *place == Place::Settings
     }
 
     /// The prints alone, one below another, with what the list has at its top and its foot.
@@ -244,12 +288,14 @@ impl Sidebar {
         self.stage.borrow_mut().pegs.clear();
         // A sub-agent on its page has no print of its own there.
         let shown = cx.model().nav.read(cx).of_chat().cloned();
+        let mut tells_time = false;
         let pegs: Vec<El> = lights::active_chats(cx)
             .into_iter()
             .filter_map(|id| {
                 let row = cx.model().workspace.read(cx).row(&id)?.clone();
                 let used = used(&row, &row, cx);
                 let light = lights::of(&id, cx);
+                tells_time |= light.tells_time();
                 let on = shown.as_ref() == Some(&id);
                 let peg = rows::peg(&id, row.title.clone(), &used, &light, on);
                 let stage = self.stage.clone();
@@ -258,7 +304,9 @@ impl Sidebar {
                 }))
             })
             .collect();
-        let on = *cx.model().nav.read(cx).place() == crate::model::Place::Settings;
+        if tells_time {
+            cx.clock();
+        }
         let stage = self.stage.clone();
         let list = el("div.scroll").child(el("div.rows").children(pegs));
         let list = list.lies(move |bounds, _, _| stage.borrow_mut().rail = Some(bounds));
@@ -280,15 +328,7 @@ impl Sidebar {
                     .occlude()
                     .press(menus::past),
             )
-            .child(
-                ib("settings", "Settings")
-                    .key("settings")
-                    .class_if(on, "is-on")
-                    .occlude()
-                    .press(|_, window, cx| {
-                        foot::toggle(crate::model::Place::Settings, window, cx);
-                    }),
-            )
+            .child(foot::settings(cx).occlude())
             .still(self.flights.clone())
             .still(top::pending(cx))
     }
@@ -319,21 +359,14 @@ fn atop(
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("sidebar");
-        let own = cx.own();
-        let phone = Fit::of(window).phone();
-        if own.side.kind == SideKind::Rail && !phone {
+        let (own, kind) = (cx.own(), frame::side_kind(cx));
+        let (fit, phone) = (Fit::of(window), Fit::of(window).phone());
+        if kind == SideKind::Rail && !phone {
             return self.rail(window, cx);
         }
         self.stage.borrow_mut().rail = None;
-        // On a phone it is all of the window.
-        let wide = match phone {
-            true => Fit::of(window).wide,
-            // Hidden, it lies over the page as wide as it stood beside that.
-            false if own.side.kind == SideKind::Hidden => {
-                own.side.width.min(frame::most_side(Fit::of(window)))
-            }
-            false => frame::lay(window, cx).side.max(RAIL),
-        };
+        let wide = Self::wide(window, cx);
+        let has_settings = Self::has_settings(cx);
         let inner = px(wide);
         let foot = kept(
             "sidebar/foot",
@@ -342,7 +375,8 @@ impl Render for Sidebar {
             (
                 own.foot.clone(),
                 own.meters,
-                cx.model().nav.read(cx).place() == &crate::model::Place::Usage,
+                fit.low(),
+                cx.model().nav.read(cx).place() == &Place::Usage,
             ),
             |window, cx| foot::foot(window, cx).into_any_element(),
             window,
@@ -361,27 +395,42 @@ impl Render for Sidebar {
         let lights = own.side.lights;
         let lights = lights.then(|| atop("sidebar/lights", inner, (), top::fleet, window, cx));
         let tabs = move |cx: &mut App| top::row_of_lists(&tab, cx);
-        let tabs = atop("sidebar/lists", inner, (), tabs, window, cx);
+        let tabs = (!has_settings).then(|| atop("sidebar/lists", inner, (), tabs, window, cx));
         // Drawn again only as what is in it changes, not with what is around it.
         let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
-        let list = self.list.clone().cached_while(fills, standing(cx));
+        let list = match has_settings {
+            true => {
+                // What a row told under the pointer goes with it.
+                peek::shut(cx);
+                let list = self.settings.clone().cached_while(fills, standing(cx));
+                list.into_any_element()
+            }
+            false => {
+                let list = self.list.clone().cached_while(fills, standing(cx));
+                list.into_any_element()
+            }
+        };
         // Not by the sheet's own value, by which every element in it would be worked out again for each width.
         let whole = el("aside.side");
         let whole = match phone {
             true => whole,
             false => whole.adjust(move |style| style.size.width = Some(inner.into())),
         };
-        self.lies(whole)
-            .class_if(own.side.kind == SideKind::Hidden && !phone, "drawer")
+        let whole = self
+            .lies(whole)
+            .class_if(kind == SideKind::Hidden && !phone, "drawer")
             .child(top)
             .children(lights)
-            .child(tabs)
+            .children(tabs)
             .put(list)
             .children(foot::update(window, cx))
             .children(stops::coming(cx))
             .child(foot)
-            .still(self.flights.clone())
-            .still(top::pending(cx))
+            .still(top::pending(cx));
+        match has_settings {
+            true => whole,
+            false => whole.still(self.flights.clone()),
+        }
     }
 }
 

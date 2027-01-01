@@ -108,19 +108,24 @@ impl Sieve {
         };
         let is_over = view.is_on_top_at(event.locationInWindow());
         if own.is_over.replace(is_over) && !is_over {
-            let away = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                NSEventType::MouseMoved,
-                view.convertPoint_toView(OUTSIDE, None),
-                NSEventModifierFlags::empty(),
-                NSProcessInfo::processInfo().systemUptime(),
-                event.windowNumber(),
-                None,
-                0,
-                0,
-                0.,
-            );
+            // By that it left, and not by where it is now: since macOS 27 WebKit hears of no move to where its view is
+            // not on top, and leaves the page as it was.
+            // SAFETY: AppKit's own, for an area that has no data.
+            let away = unsafe {
+                NSEvent::enterExitEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_trackingNumber_userData(
+                    NSEventType::MouseExited,
+                    view.convertPoint_toView(OUTSIDE, None),
+                    NSEventModifierFlags::empty(),
+                    NSProcessInfo::processInfo().systemUptime(),
+                    event.windowNumber(),
+                    None,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
             if let Some(away) = away {
-                self.pass(sel!(mouseMoved:), &away);
+                self.pass(sel!(mouseExited:), &away);
             }
         }
         is_over

@@ -46,7 +46,8 @@ in it: what they liked, what they turned down, and what they never want again.
 - "I don't like that on my screen it's aligned to left with a lot of empty space."
 - "It shouldn't repeat the title twice."
 - "Make all cards from here be full width so they all align." The same group looks the same wherever it stands.
-- Large to press, small to see: a window button takes its whole corner, and shows a small rounded square under the pointer.
+- Large to press, smaller to see: a window button takes its whole corner, and shows a rounded square under the pointer. At 30 pixels they wanted that
+  "slightly bigger", and took 34.
 - "More similar to linear app", for the frame of the window.
 - A look is judged in use. The grey of chats at work was picked from a page and turned down after a day.
 

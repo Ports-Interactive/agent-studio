@@ -13,11 +13,15 @@ use agent_studio_native::{
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{App, AsyncApp, Window};
 use serde_json::Value;
-use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::ClientToScreen,
-    System::Threading::GetCurrentThreadId,
     UI::{
         Input::{
             Ime::{
@@ -28,15 +32,14 @@ use windows_sys::Win32::{
             KeyboardAndMouse::{VK_CONTROL, VK_DOWN, VK_ESCAPE},
         },
         WindowsAndMessaging::{
-            AppendMenuW, CreatePopupMenu, DestroyMenu, GUI_INMENUMODE, GUI_INMOVESIZE,
-            GUITHREADINFO, GetClientRect, GetGUIThreadInfo, GetWindowRect, HTBOTTOMRIGHT,
-            HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, IsIconic,
-            IsZoomed, MF_STRING, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SW_SHOWNOACTIVATE,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, ShowWindow,
-            TPM_RETURNCMD, TrackPopupMenu, WM_CANCELMODE, WM_DPICHANGED, WM_IME_COMPOSITION,
-            WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_MOUSEMOVE, WM_NCHITTEST,
-            WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND, WM_XBUTTONDOWN, WM_XBUTTONUP,
-            XBUTTON1,
+            DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTBOTTOMRIGHT, HTCAPTION,
+            HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, IsIconic, IsZoomed,
+            KillTimer, MSG, PostQuitMessage, SC_MINIMIZE, SC_RESTORE, SW_SHOWNOACTIVATE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos,
+            ShowWindow, TranslateMessage, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE,
+            WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+            WM_IME_STARTCOMPOSITION, WM_MOUSEMOVE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+            WM_SYSCOMMAND, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
         },
     },
 };
@@ -282,6 +285,63 @@ async fn the_frame_is_the_systems(
     Ok(())
 }
 
+/// A loop on this thread as the system has one while a window is moved or a menu is open: the window hears that it
+/// begins and ends, and all messages are taken in it meanwhile. The system's own hold the mouse besides, and that is the
+/// one of whoever is at the computer, also from a desktop nobody sees: a move put their pointer on the window's head, and
+/// their next click ended it and did nothing where it was meant.
+#[derive(Default)]
+struct Loop {
+    goes: Cell<bool>,
+    is_to_end: Cell<bool>,
+}
+
+impl Loop {
+    /// How long it goes on where nothing of the app's does, which is what ends it.
+    const LONGEST: Duration = Duration::from_secs(5);
+
+    fn goes_round(&self, window: isize, [begins, ends]: [u32; 2]) {
+        let (began, none) = (Instant::now(), std::ptr::null_mut());
+        self.goes.set(true);
+        // Of a menu both messages say that it is one that opened by itself, as the tray's.
+        let says = usize::from(begins == WM_ENTERMENULOOP);
+        // SAFETY: messages of plain numbers to this thread's own window, and a timer and messages of this thread's own.
+        unsafe {
+            SendMessageW(window as _, begins, says, 0);
+            let wakes = SetTimer(none, 0, 500, None);
+            let mut message = MSG::default();
+            while !self.is_to_end.get() && began.elapsed() < Self::LONGEST {
+                if GetMessageW(&mut message, none, 0, 0) <= 0 {
+                    // The app ends, which is for its own loop to hear.
+                    PostQuitMessage(message.wParam as i32);
+                    break;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            KillTimer(none, wakes);
+            SendMessageW(window as _, ends, says, 0);
+        }
+        self.goes.set(false);
+    }
+}
+
+/// Does `what` within a message of this thread's, as what a press on the window's head begins.
+fn in_a_message(what: impl FnOnce() + 'static) {
+    thread_local! {
+        static DOES: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+    unsafe extern "system" fn comes(_: HWND, _: u32, timer: usize, _: u32) {
+        // SAFETY: the timer whose message this is.
+        unsafe { KillTimer(std::ptr::null_mut(), timer) };
+        if let Some(what) = DOES.take() {
+            what();
+        }
+    }
+    DOES.set(Some(Box::new(what)));
+    // SAFETY: a timer of this thread's own, which ends with its first message.
+    unsafe { SetTimer(std::ptr::null_mut(), 0, 0, Some(comes)) };
+}
+
 /// What moves in it and what the app does go on while the system has a loop of its own on this thread: as the window is
 /// moved, which begins in a message, and with a menu of the system's open, as the tray's, which begins in what the app
 /// does.
@@ -318,42 +378,27 @@ async fn it_goes_on_in_a_loop_of_the_systems(
         stage.rest(600, cx).await;
         [0, 1].map(|at| count.get()[at] - before[at])
     }
-    let is_in = |flag: u32| {
-        let size = size_of::<GUITHREADINFO>() as u32;
-        let mut told = GUITHREADINFO {
-            cbSize: size,
-            ..Default::default()
-        };
-        // SAFETY: fills a structure of the size it says, about this thread.
-        unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut told) != 0 && told.flags & flag != 0 }
-    };
     let own = stage.native();
     let usual = went(stage, &count, cx).await;
-    for (what, flag) in [
-        ("while it is moved", GUI_INMOVESIZE),
-        ("with a menu open", GUI_INMENUMODE),
+    for (what, tells) in [
+        ("while it is moved", [WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE]),
+        ("with a menu open", [WM_ENTERMENULOOP, WM_EXITMENULOOP]),
     ] {
-        if flag == GUI_INMOVESIZE {
-            stage.post(own, WM_SYSCOMMAND, SC_MOVE as usize, 0);
+        let here = Rc::new(Loop::default());
+        let begins = here.clone();
+        if tells[0] == WM_ENTERSIZEMOVE {
+            in_a_message(move || begins.goes_round(own, tells));
         } else {
-            cx.spawn(async move |_| {
-                // SAFETY: a menu that is made and let go of here, over this thread's own window.
-                unsafe {
-                    let menu = CreatePopupMenu();
-                    AppendMenuW(menu, MF_STRING, 1, windows_sys::w!("One"));
-                    TrackPopupMenu(menu, TPM_RETURNCMD, 0, 0, 0, own as _, std::ptr::null());
-                    DestroyMenu(menu);
-                }
-            })
-            .detach();
+            cx.spawn(async move |_| begins.goes_round(own, tells))
+                .detach();
         }
         stage.rest(200, cx).await;
-        ensure!(is_in(flag), "{what}: the system has no loop here");
+        ensure!(here.goes.get(), "{what}: nothing goes on in its loop");
         let meanwhile = went(stage, &count, cx).await;
-        ensure!(is_in(flag), "{what}: its loop is over already");
-        stage.post(own, WM_CANCELMODE, 0, 0);
+        ensure!(here.goes.get(), "{what}: nothing went on in its loop");
+        here.is_to_end.set(true);
         stage.rest(200, cx).await;
-        ensure!(!is_in(flag), "{what}: its loop goes on");
+        ensure!(!here.goes.get(), "{what}: its loop goes on");
         let after = went(stage, &count, cx).await;
         for (at, kind) in ["frames", "tasks"].into_iter().enumerate() {
             ensure!(
@@ -368,7 +413,7 @@ async fn it_goes_on_in_a_loop_of_the_systems(
     goes.set(false);
     stage.rest(200, cx).await;
     say(
-        "ok - what moves in it goes on while it is moved and with a menu of the system's open, and so does the app",
+        "ok - what moves in it goes on in a loop as the system's while it is moved or a menu is open, and so does the app",
     );
     Ok(())
 }

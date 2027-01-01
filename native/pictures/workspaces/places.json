@@ -78,6 +78,8 @@
 {"name":"readtime","place":"reads","steps":[["click","tile/time"],["click","time/more/reply"],["wheel","time/copy-reply",8],["away"]],"world":8},
 {"name":"chat","place":"00000000-0000-4000-8000-000000000021","steps":[],"world":0},
 {"name":"peek","place":"00000000-0000-4000-8000-000000000021","steps":[["hover","chat:00000000-0000-4000-8000-000000000044"],["wait",900]],"world":0},
+{"name":"onminimize","place":"00000000-0000-4000-8000-000000000021","steps":[["hover","minimize"]],"world":0},
+{"name":"onclose","place":"00000000-0000-4000-8000-000000000021","steps":[["hover","close"]],"world":0},
 {"name":"widebar","place":"wide","steps":[["click","wide reply/work//history"],["hover","thumb/across/wide reply/work//came/wide-1/printed"]],"world":11},
 {"name":"wideheld","place":"wide","steps":[["click","wide reply/work//history"],["press","thumb/across/wide reply/work//came/wide-1/printed"]],"world":11},
 {"name":"saw","place":"saw","steps":[],"world":14},

@@ -1285,7 +1285,7 @@
   }
   .workflow-tools button[aria-pressed='true']:not(:disabled):hover {
     background: var(--accent-soft-hover);
-    color: var(--accent-hover);
+    color: var(--accent-text-hover);
   }
   /* Too narrow for the buttons' names, they keep their icons and their names on hover. */
   @container (max-width: 37.2em) {

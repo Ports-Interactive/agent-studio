@@ -636,7 +636,7 @@
     padding-top: 0;
   }
   .result-note.failed {
-    color: var(--danger);
+    color: var(--code-danger);
   }
   .result-images {
     display: flex;

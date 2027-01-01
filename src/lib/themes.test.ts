@@ -114,9 +114,14 @@ describe('built-in themes', () => {
       reads('--accent-text', [...pages, '--surface-2']);
       reads('--accent-text', [...pages, '--surface-2'], '--accent-soft');
       for (const key of ['success', 'warning', 'danger', 'info'].filter((key) => !named(key))) {
-        reads(`--${key}`, [...pages, '--surface-2', '--code-bg']);
+        reads(`--${key}`, [...pages, '--surface-2']);
         reads(`--${key}`, pages, `--${key}-soft`);
       }
+      for (const [key, wash] of [
+        ['success', '--diff-add-bg'],
+        ['danger', '--diff-remove-bg'],
+      ].filter(([key]) => !named(key)))
+        for (const own of [undefined, wash]) reads(`--code-${key}`, ['--code-bg'], own);
       const washes = ['--diff-add-bg', '--diff-remove-bg', '--diff-hunk-bg'];
       const codes = ['comment', 'keyword', 'string', 'number', 'title', 'type'];
       for (const key of codes.filter((key) => !named(key)))
@@ -127,11 +132,62 @@ describe('built-in themes', () => {
     }
   });
 
+  it('have the accent as text reach 4.5 to 1 where it is pointed at', () => {
+    for (const each of presets) {
+      const tokens = { ...sheet[each.mode], ...lookOf(each).tokens };
+      const text = rgb(tokens['--accent-text-hover']);
+      for (const page of ['--bg', '--bg-sidebar', '--surface-1']) {
+        const ground = shownOn(tokens['--accent-soft-hover'], rgb(tokens[page]));
+        const ratio = Math.round(contrast(text, ground) * 100) / 100;
+        expect(ratio, `${each.name} on ${page}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+  });
+
   it('show the colors they name as they name them', () => {
     for (const each of presets) {
       const { shown } = themeLook(each);
       for (const [key, color] of Object.entries(each.colors))
         expect(shown[key as keyof typeof shown], `${each.name} ${key}`).toBe(color);
+    }
+  });
+});
+
+// Code stands on a ground of its own, which may be light where the window is dark.
+describe('the ground of code', () => {
+  const colors = { accent: '#3daa46', background: '#444444', text: '#ffffff' };
+  const ofCode = /^--(code|syntax|diff)-/;
+  const outside = (tokens: Record<string, string>) =>
+    Object.entries(tokens).filter(([name]) => !ofCode.test(name));
+
+  it('changes nothing outside of it', () => {
+    for (const code of ['#ffffff', '#000000', '#7ed6a2']) {
+      const own = themeLook({ colors: { ...colors, code }, contrast: 0 });
+      expect(outside(own.tokens), code).toEqual(
+        outside(themeLook({ colors, contrast: 0 }).tokens),
+      );
+    }
+  });
+
+  it('has what went well and what failed in colors that read there, and elsewhere in others', () => {
+    for (const code of ['#ffffff', '#000000', '#444444', undefined]) {
+      const own = themeLook({ colors: { ...colors, code }, contrast: 0 });
+      const tokens = { ...sheet.dark, ...own.tokens };
+      const ground = rgb(tokens['--code-bg']);
+      for (const name of ['--code-success', '--code-danger', '--code-text', '--syntax-deletion'])
+        expect(contrast(rgb(tokens[name]), ground), `${name} on ${code}`).toBeGreaterThan(4.45);
+      for (const [name, wash] of [
+        ['--diff-add-text', '--diff-add-bg'],
+        ['--diff-remove-text', '--diff-remove-bg'],
+        ['--diff-hunk-text', '--diff-hunk-bg'],
+      ]) {
+        const line = shownOn(tokens[wash], ground);
+        expect(contrast(rgb(tokens[name]), line), `${name} on ${code}`).toBeGreaterThan(4.45);
+      }
+      for (const name of ['--success', '--warning', '--danger', '--info'])
+        for (const page of ['--bg', '--bg-sidebar'])
+          expect(contrast(rgb(tokens[name]), rgb(tokens[page])), name).toBeGreaterThan(4.45);
     }
   });
 });

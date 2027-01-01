@@ -630,7 +630,7 @@
   .picker-trigger.accent:not(:disabled):hover,
   .picker-trigger.accent.expanded,
   .picker-trigger.accent.expanded:not(:disabled):hover {
-    color: var(--accent-hover);
+    color: var(--accent-text-hover);
     background: var(--accent-soft-hover);
   }
   .picker-popover {

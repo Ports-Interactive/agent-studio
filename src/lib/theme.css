@@ -97,6 +97,8 @@
   --accent-fg: #172107;
   --accent-strong: #c4e88c;
   --accent-text: #cbeb99;
+  /* The same as it is pointed at, on the stronger wash that has then. */
+  --accent-text-hover: #d5ebb3;
   --accent-soft: rgb(196 232 140 / 0.1);
   --accent-soft-hover: rgb(196 232 140 / 0.16);
   --accent-border: rgb(196 232 140 / 0.34);
@@ -170,6 +172,9 @@
   --code-bg: #0c0c0e;
   --code-inline-bg: rgb(255 255 255 / 0.07);
   --code-text: #dcdce0;
+  /* What went well and what failed, as a command printed it: code stands on a ground of its own. */
+  --code-success: #7ed6a2;
+  --code-danger: #f4877d;
   /* A shown 3D model that carries no colour of its own */
   --model-surface: #b9bcc4;
   --syntax-comment: #848590;
@@ -382,6 +387,7 @@
   --accent-fg: #1b2c06;
   --accent-strong: #6ba32a;
   --accent-text: #49770d;
+  --accent-text-hover: #3a5b11;
   --accent-soft: rgb(132 204 22 / 0.12);
   --accent-soft-hover: rgb(132 204 22 / 0.2);
   --accent-border: rgb(77 124 15 / 0.42);
@@ -443,6 +449,8 @@
   --code-bg: #f6f6f8;
   --code-inline-bg: rgb(0 0 0 / 0.05);
   --code-text: #27272a;
+  --code-success: #00783d;
+  --code-danger: #c22d27;
   --model-surface: #7c808b;
   --syntax-comment: #696873;
   --syntax-keyword: #8a3fd1;

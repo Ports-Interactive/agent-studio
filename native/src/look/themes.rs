@@ -422,6 +422,9 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     } else {
         deeper(&chosen_on, 4.6)
     };
+    // The same as it is pointed at, on the stronger wash that has then.
+    let pointed_on = washed(&[background, sidebar, surface], strong, either(0.16, 0.2));
+    let pointed_text = readable(accent_text.mix(text, 0.3), &pointed_on, 4.5);
     // What tints behind and around text: on a light ground, the darker accent keeps it visible.
     let ring = if dark { strong } else { accent_text };
 
@@ -475,6 +478,7 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     set("--accent-fg", ink_on(accent).hex());
     set("--accent-strong", strong.hex());
     set("--accent-text", accent_text.hex());
+    set("--accent-text-hover", pointed_text.hex());
     set("--accent-soft", strong.with_alpha(either(0.1, 0.12)));
     set("--accent-soft-hover", strong.with_alpha(either(0.16, 0.2)));
     set("--accent-border", ring.with_alpha(either(0.34, 0.42)));
@@ -488,13 +492,13 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         Rgb::parse(value).unwrap_or(text)
     };
     let pages = [background, sidebar, surface];
-    // A color as text on a page, a raised part, a line of code, and on a wash of itself.
-    let told = |color: Rgb, alpha: f64| {
+    // A color as text on each of `onto`, and on a wash of itself over those of `under`.
+    let told = |color: Rgb, onto: &[Rgb], under: &[Rgb], alpha: f64| {
         let mut shown = color;
         // The wash goes with the color, which that hardly moves again.
         for _ in 0..3 {
-            let mut onto = vec![raised, code];
-            onto.extend(washed(&pages, shown, alpha));
+            let mut onto = onto.to_vec();
+            onto.extend(washed(under, shown, alpha));
             shown = readable(color, &onto, 4.5);
         }
         shown
@@ -502,7 +506,7 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     let status = |key: &str, name: &str| {
         let chosen = own(key, &[background]);
         let usual = base_color(name);
-        let color = chosen.unwrap_or_else(|| told(usual, either(0.12, 0.1)));
+        let color = chosen.unwrap_or_else(|| told(usual, &[raised], &pages, either(0.12, 0.1)));
         // A meter is no text: it keeps its color until that can hardly be seen.
         let seen = chosen.unwrap_or_else(|| readable(usual, &[background], 3.0));
         let meter = (chosen.is_some() || seen.hex() != usual.hex()).then_some(seen);
@@ -512,13 +516,41 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     let warning = status("warning", "--warning");
     let danger = status("danger", "--danger");
     let info = status("info", "--info");
+    // The same in code, which stands on a ground of its own: each reads there, and neither ground says anything of the other.
+    let coded = |key: &str, name: &str, alpha: f64| {
+        let usual = base_color(name);
+        let color = own(key, &[code]).unwrap_or_else(|| told(usual, &[], &[code], alpha));
+        (color, color.hex() != usual.hex())
+    };
+    let added = coded("success", "--success", 0.1);
+    let removed = coded("danger", "--danger", either(0.1, 0.08));
+    let hunk = coded("info", "--info", either(0.08, 0.07));
+    if let (color, true) = added {
+        set("--code-success", color.hex());
+        set("--diff-add-bg", color.with_alpha(0.1));
+        let line = color.mix(text, either(0.48, 0.36));
+        let onto = washed(&[code], color, 0.1);
+        set("--diff-add-text", readable(line, &onto, 4.5).hex());
+    }
+    if let (color, true) = removed {
+        set("--code-danger", color.hex());
+        set("--diff-remove-bg", color.with_alpha(either(0.1, 0.08)));
+        let line = color.mix(text, either(0.5, 0.3));
+        let onto = washed(&[code], color, either(0.1, 0.08));
+        set("--diff-remove-text", readable(line, &onto, 4.5).hex());
+        set("--syntax-deletion", readable(color, &onto, 4.5).hex());
+    }
+    if let (color, true) = hunk {
+        set("--diff-hunk-bg", color.with_alpha(either(0.08, 0.07)));
+        let onto = washed(&[code], color, either(0.08, 0.07));
+        set(
+            "--diff-hunk-text",
+            readable(color.mix(text, 0.3), &onto, 4.5).hex(),
+        );
+    }
     if let (color, true, _) = success {
         set("--success", color.hex());
         set("--success-soft", color.with_alpha(either(0.12, 0.1)));
-        set("--diff-add-bg", color.with_alpha(0.1));
-        let added = color.mix(text, either(0.48, 0.36));
-        let onto = washed(&[code], color, 0.1);
-        set("--diff-add-text", readable(added, &onto, 4.5).hex());
     }
     if let Some(color) = success.2 {
         set("--pace-good", color.hex());
@@ -562,11 +594,6 @@ fn worked_out(theme: &Theme) -> ThemeLook {
             ..tone
         };
         set("--danger-solid-hover", Rgb::from(pressed).hex());
-        set("--diff-remove-bg", color.with_alpha(either(0.1, 0.08)));
-        let removed = color.mix(text, either(0.5, 0.3));
-        let onto = washed(&[code], color, either(0.1, 0.08));
-        set("--diff-remove-text", readable(removed, &onto, 4.5).hex());
-        set("--syntax-deletion", readable(color, &onto, 4.5).hex());
     }
     if let Some(color) = danger.2 {
         set("--pace-danger", color.hex());
@@ -575,10 +602,6 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     if let (color, true, _) = info {
         set("--info", color.hex());
         set("--info-soft", color.with_alpha(either(0.12, 0.1)));
-        set("--diff-hunk-bg", color.with_alpha(either(0.08, 0.07)));
-        let hunk = color.mix(text, 0.3);
-        let onto = washed(&[code], color, either(0.08, 0.07));
-        set("--diff-hunk-text", readable(hunk, &onto, 4.5).hex());
     }
     if let Some(color) = info.2 {
         set("--pace-steady", color.hex());
@@ -606,9 +629,9 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     // Code stands on its own ground, and in a change on the washes of what was added and taken out.
     let lines = [
         code,
-        code.mix(success.0, 0.1),
-        code.mix(danger.0, either(0.1, 0.08)),
-        code.mix(info.0, either(0.08, 0.07)),
+        code.mix(added.0, 0.1),
+        code.mix(removed.0, either(0.1, 0.08)),
+        code.mix(hunk.0, either(0.08, 0.07)),
     ];
     set(
         "--code-text",

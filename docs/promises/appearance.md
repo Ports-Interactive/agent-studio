@@ -21,6 +21,7 @@ is a fault, unless the owner asked for it. **1.x**, **2.0** and **the phone** sa
   copy of your own as you do. In **2.0** the theme is marked as changed until you keep it under a name or go back.
 - **Text stays readable whatever you pick,** and so do the controls that take it back. A color that could not be read shows as the nearest one that
   can. **1.x** and **the phone** say so where you picked it.
+- Code stands on a background of its own, with colors of its own on it. What you pick there changes nothing anywhere else.
 - With another background the colors that came with the theme for the old one go, and those you picked yourself stay.
 - A theme can be copied as text and brought in on another device, also out of a chat. All three read each other's.
 - An account and a model are known by the same color in every theme.

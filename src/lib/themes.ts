@@ -637,6 +637,9 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
   const accentText = dark
     ? readable(mix(accent, white, 0.12), chosenOn, 4.5)
     : deeper(chosenOn, 4.6);
+  // The same as it is pointed at, on the stronger wash that has then.
+  const pointedOn = washed([background, sidebar, surface], strong, dark ? 0.16 : 0.2);
+  const pointedText = readable(mix(accentText, text, 0.3), pointedOn, 4.5);
   // What tints behind and around text: on a light ground, the darker accent keeps it visible.
   const ring = dark ? strong : accentText;
 
@@ -674,6 +677,7 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
   set('--accent-fg', inkOn(accent));
   set('--accent-strong', strong);
   set('--accent-text', accentText);
+  set('--accent-text-hover', pointedText);
   tokens['--accent-soft'] = withAlpha(strong, dark ? 0.1 : 0.12);
   tokens['--accent-soft-hover'] = withAlpha(strong, dark ? 0.16 : 0.2);
   tokens['--accent-border'] = withAlpha(ring, dark ? 0.34 : 0.42);
@@ -684,17 +688,17 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
   // Status colours stay theme.css's until the theme names its own or they stop being readable.
   const defaults = baseColors[base];
   const pages = [background, sidebar, surface];
-  /** `color` as text on a page, a raised part, a line of code, and on a wash of itself. */
-  const told = (color: Rgb, alpha: number) => {
+  /** `color` as text on each of `onto`, and on a wash of itself over those of `under`. */
+  const told = (color: Rgb, onto: Rgb[], under: Rgb[], alpha: number) => {
     let shown = color;
     // The wash goes with the colour, which that hardly moves again.
     for (let turn = 0; turn < 3; turn++)
-      shown = readable(color, [raised, code, ...washed(pages, shown, alpha)], 4.5);
+      shown = readable(color, [...onto, ...washed(under, shown, alpha)], 4.5);
     return shown;
   };
   const status = (key: OtherColor, name: keyof typeof defaults) => {
     const chosen = own(key);
-    const color = chosen ?? told(rgb(defaults[name]), dark ? 0.12 : 0.1);
+    const color = chosen ?? told(rgb(defaults[name]), [raised], pages, dark ? 0.12 : 0.1);
     const changed = !!chosen || toHex(color) !== defaults[name];
     if (changed) set(name, color);
     // A meter is no text: it keeps its colour until that can hardly be seen.
@@ -706,11 +710,37 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
   const warning = status('warning', '--warning');
   const danger = status('danger', '--danger');
   const info = status('info', '--info');
+  /**
+   * The same in code, which stands on a ground of its own: each reads there, and neither ground says
+   * anything of the other.
+   */
+  const coded = (key: OtherColor, name: keyof typeof defaults, alpha: number) => {
+    const color = own(key, [code]) ?? told(rgb(defaults[name]), [], [code], alpha);
+    return { color, changed: toHex(color) !== defaults[name] };
+  };
+  const added = coded('success', '--success', 0.1);
+  const removed = coded('danger', '--danger', dark ? 0.1 : 0.08);
+  const hunk = coded('info', '--info', dark ? 0.08 : 0.07);
+  if (added.changed) {
+    set('--code-success', added.color);
+    tokens['--diff-add-bg'] = withAlpha(added.color, 0.1);
+    const line = mix(added.color, text, dark ? 0.48 : 0.36);
+    set('--diff-add-text', readable(line, washed([code], added.color, 0.1), 4.5));
+  }
+  if (removed.changed) {
+    set('--code-danger', removed.color);
+    tokens['--diff-remove-bg'] = withAlpha(removed.color, dark ? 0.1 : 0.08);
+    const lost = washed([code], removed.color, dark ? 0.1 : 0.08);
+    set('--diff-remove-text', readable(mix(removed.color, text, dark ? 0.5 : 0.3), lost, 4.5));
+    set('--syntax-deletion', readable(removed.color, lost, 4.5));
+  }
+  if (hunk.changed) {
+    tokens['--diff-hunk-bg'] = withAlpha(hunk.color, dark ? 0.08 : 0.07);
+    const line = washed([code], hunk.color, dark ? 0.08 : 0.07);
+    set('--diff-hunk-text', readable(mix(hunk.color, text, 0.3), line, 4.5));
+  }
   if (success.changed) {
     tokens['--success-soft'] = withAlpha(success.color, dark ? 0.12 : 0.1);
-    tokens['--diff-add-bg'] = withAlpha(success.color, 0.1);
-    const added = mix(success.color, text, dark ? 0.48 : 0.36);
-    set('--diff-add-text', readable(added, washed([code], success.color, 0.1), 4.5));
   }
   if (success.meter) {
     set('--pace-good', success.meter);
@@ -739,10 +769,6 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
     const tone = toOklch(solid);
     // Darker as it is pointed at, in the dark too: its text reads by no more than it needs.
     set('--danger-solid-hover', fromOklch({ ...tone, l: tone.l - 0.05 }));
-    tokens['--diff-remove-bg'] = withAlpha(danger.color, dark ? 0.1 : 0.08);
-    const lost = washed([code], danger.color, dark ? 0.1 : 0.08);
-    set('--diff-remove-text', readable(mix(danger.color, text, dark ? 0.5 : 0.3), lost, 4.5));
-    set('--syntax-deletion', readable(danger.color, lost, 4.5));
   }
   if (danger.meter) {
     set('--pace-danger', danger.meter);
@@ -750,9 +776,6 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
   }
   if (info.changed) {
     tokens['--info-soft'] = withAlpha(info.color, dark ? 0.12 : 0.1);
-    tokens['--diff-hunk-bg'] = withAlpha(info.color, dark ? 0.08 : 0.07);
-    const hunk = washed([code], info.color, dark ? 0.08 : 0.07);
-    set('--diff-hunk-text', readable(mix(info.color, text, 0.3), hunk, 4.5));
   }
   if (info.meter) set('--pace-steady', info.meter);
 
@@ -770,9 +793,9 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
   // Code stands on its own ground, and in a change on the washes of what was added and taken out.
   const lines = [
     code,
-    mix(code, success.color, 0.1),
-    mix(code, danger.color, dark ? 0.1 : 0.08),
-    mix(code, info.color, dark ? 0.08 : 0.07),
+    mix(code, added.color, 0.1),
+    mix(code, removed.color, dark ? 0.1 : 0.08),
+    mix(code, hunk.color, dark ? 0.08 : 0.07),
   ];
   set('--code-text', readable(over(level(step.codeText)), lines, 4.5));
   const comment = own('comment', [code]) ?? readable(over(level(step.comment)), lines, 4.5);

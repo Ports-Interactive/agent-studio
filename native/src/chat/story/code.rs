@@ -213,8 +213,8 @@ impl Printed {
             count: all,
             longest: Vec::new(),
             streams,
-            fails: look.danger,
-            works: look.success,
+            fails: look.code_danger,
+            works: look.code_success,
             well: false,
         };
         if let Some(most) = most {
@@ -487,7 +487,7 @@ mod tests {
         let printed = Printed::new(streams(), Some(2), &look);
         let lines: Vec<_> = (0..printed.count()).map(|at| printed.text(at)).collect();
         assert_eq!((lines, printed.hidden()), (vec!["three", "error: four"], 2));
-        assert_eq!(printed.line(1).color, Some(look.danger));
+        assert_eq!(printed.line(1).color, Some(look.code_danger));
         assert_eq!(Printed::new(streams(), None, &look).count(), 4);
         assert!(Printed::new(vec![code("")], Some(5), &look).is_empty());
         // What its CLI tells the agent after it is none of it.

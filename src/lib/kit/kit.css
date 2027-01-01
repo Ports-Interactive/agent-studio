@@ -1181,10 +1181,10 @@ k-icon :where(svg) {
   white-space: pre;
 }
 .k-log :where(.ok) {
-  color: var(--k-success);
+  color: var(--k-code-success);
 }
 .k-log :where(.no) {
-  color: var(--k-danger);
+  color: var(--k-code-danger);
 }
 
 /* ---------- boxes and the lines between them ---------- */

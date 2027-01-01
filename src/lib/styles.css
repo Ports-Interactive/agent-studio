@@ -284,7 +284,7 @@ pre {
   color: var(--accent-text);
 }
 .text-button:not(:disabled):hover {
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
 }
 .muted {
   color: var(--text-muted);
@@ -1920,7 +1920,7 @@ pre {
 }
 .update-button:not(:disabled):hover {
   background: var(--accent-soft-hover);
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
 }
 :is(.costs-button, .connections-button, .settings-button).active {
   background: var(--selected);
@@ -1933,7 +1933,7 @@ pre {
 }
 .icon-button:is(.snooze-toggle, .pin-toggle)[aria-pressed='true']:not(:disabled):hover {
   background: var(--accent-soft-hover);
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
 }
 /* So does the sidebar's Shut down when chats finish while it watches. */
 .shutdown-toggle[aria-pressed='true'] {
@@ -1942,7 +1942,7 @@ pre {
 }
 .shutdown-toggle[aria-pressed='true']:not(:disabled):hover {
   background: var(--accent-soft-hover);
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
 }
 /* The computer is reserved for a measurement: quiet while other chats' work finishes, in the
    accent while the measurement runs. */
@@ -1955,7 +1955,7 @@ pre {
 }
 .pc-reserved.measuring:not(:disabled):hover {
   background: var(--accent-soft-hover);
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
 }
 .main-area {
   min-width: 0;
@@ -3151,7 +3151,7 @@ pre {
   background: var(--accent-soft);
 }
 .fast-toggle[aria-pressed='true']:not(:disabled):hover {
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
   background: var(--accent-soft-hover);
 }
 .fast-toggle.blocked[aria-pressed='true'],

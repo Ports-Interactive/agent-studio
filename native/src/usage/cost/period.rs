@@ -5,7 +5,7 @@ use super::{
     clock::{self, HOUR},
     facts::{Fact, Facts, Tally},
 };
-use crate::format::{Millis, start_of_day};
+use crate::format::Millis;
 use gpui_kit::SharedString;
 use std::collections::{BTreeMap, HashMap};
 
@@ -50,15 +50,6 @@ impl Range {
         }
     }
 
-    /// When it begins, or none for one that goes back to the first reply.
-    pub fn since(self, now: Millis) -> Option<Millis> {
-        let days = self.days()?;
-        // A day of another length than the others is still the day before.
-        Some(start_of_day(
-            start_of_day(now) - (days - 1) * 86_400_000 + 43_200_000,
-        ))
-    }
-
     fn days(self) -> Option<i64> {
         match self {
             Self::Today => Some(1),
@@ -96,7 +87,12 @@ pub struct Period {
 /// The days a range covers: today and those before it, whole weeks so weekdays compare
 /// (`costPeriod`).
 pub fn period(range: Range, facts: &Facts, now: Millis) -> Period {
-    let first = facts.facts.first().map_or(now, |fact| fact.at);
+    period_since(range, facts.facts.first().map(|fact| fact.at), now)
+}
+
+/// The same for replies of which the first was at `first`.
+pub fn period_since(range: Range, first: Option<Millis>, now: Millis) -> Period {
+    let first = first.unwrap_or(now);
     let ever = || {
         let past = clock::day_start(now, 0) - clock::day_start(first, 0);
         ((past as f64 / 86_400_000.).round() as i64 + 1).max(1)
@@ -255,40 +251,51 @@ pub struct Bucket<'a> {
     pub facts: Vec<&'a Fact>,
 }
 
-/// A period cut into columns: a day's hours, days while they fit in `room` columns, else weeks that
-/// end today, else months (`costBuckets`).
-pub fn buckets<'a>(facts: &[&'a Fact], period: &Period, room: i64) -> (Unit, Vec<Bucket<'a>>) {
+/// How many weeks hold so many days.
+pub fn weeks_of(days: i64) -> i64 {
+    days.unsigned_abs().div_ceil(7) as i64
+}
+
+/// A period cut into pieces of a unit, one after another: weeks end as it does.
+pub fn spans(period: &Period, unit: Unit) -> Vec<Span> {
     let Span { from, to } = period.span;
     let days = period.days;
-    let weeks = days.unsigned_abs().div_ceil(7) as i64;
     let mut starts: Vec<Millis> = Vec::new();
-    let unit = if days == 1 {
-        let end = clock::day_start(from, 1);
-        starts.extend((from..end).step_by(HOUR as usize));
-        starts.push(end);
-        Unit::Hour
-    } else if days <= room.max(7) {
-        starts.extend((0..=days).map(|day| clock::day_start(from, day)));
-        Unit::Day
-    } else if weeks <= room.max(1) {
-        starts.extend(
-            (0..=weeks)
-                .rev()
-                .map(|week| clock::day_start(to, 1 - 7 * week)),
-        );
-        Unit::Week
-    } else {
-        let mut month = 0;
-        while starts.last().is_none_or(|start| *start <= to) {
-            starts.push(clock::month_start(from, month));
-            month += 1;
+    match unit {
+        Unit::Hour => {
+            let end = clock::day_start(from, 1);
+            starts.extend((from..end).step_by(HOUR as usize));
+            starts.push(end);
         }
-        Unit::Month
-    };
+        Unit::Day => starts.extend((0..=days).map(|day| clock::day_start(from, day))),
+        Unit::Week => {
+            let weeks = (0..=weeks_of(days)).rev();
+            starts.extend(weeks.map(|week| clock::day_start(to, 1 - 7 * week)));
+        }
+        Unit::Month => {
+            let mut month = 0;
+            while starts.last().is_none_or(|start| *start <= to) {
+                starts.push(clock::month_start(from, month));
+                month += 1;
+            }
+        }
+    }
     let spans = starts.windows(2).map(|pair| Span {
         from: pair[0],
         to: pair[1],
     });
+    spans.collect()
+}
+
+/// A period cut into columns: a day's hours, days while they fit in `room` columns, else weeks that
+/// end today, else months (`costBuckets`).
+pub fn buckets<'a>(facts: &[&'a Fact], period: &Period, room: i64) -> (Unit, Vec<Bucket<'a>>) {
+    let unit = match period.days {
+        1 => Unit::Hour,
+        days if days <= room.max(7) => Unit::Day,
+        days if weeks_of(days) <= room.max(1) => Unit::Week,
+        _ => Unit::Month,
+    };
     let bucket = |span: Span| {
         let from = facts.partition_point(|fact| fact.at < span.from);
         let to = facts.partition_point(|fact| fact.at < span.to);
@@ -297,7 +304,7 @@ pub fn buckets<'a>(facts: &[&'a Fact], period: &Period, room: i64) -> (Unit, Vec
             span,
         }
     };
-    (unit, spans.map(bucket).collect())
+    (unit, spans(period, unit).into_iter().map(bucket).collect())
 }
 
 /// Something of each hour of the week by day, Monday first, of each hour of the day, and of each

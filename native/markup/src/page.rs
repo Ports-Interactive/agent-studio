@@ -419,6 +419,21 @@ pub fn within<R>(placed: &Rc<Placed>, kinds: Kinds, within: impl FnOnce() -> R) 
     result
 }
 
+/// Does `within`, whose elements are only asked for their look: what is laid out next is the same child of what it stands
+/// in as without them, and has the same before it.
+pub fn aside<R>(within: impl FnOnce() -> R) -> R {
+    let Some(step) = WALK.with_borrow(|walk| walk.last().cloned()) else {
+        return within();
+    };
+    let (seen, last) = (step.seen.borrow().clone(), step.last.borrow().clone());
+    let children = step.children.get();
+    let result = within();
+    step.children.set(children);
+    step.seen.replace(seen);
+    step.last.replace(last);
+    result
+}
+
 /// The element that what is drawn now stands in.
 pub fn around() -> Option<Rc<Placed>> {
     WALK.with_borrow(|walk| walk.last().map(|step| step.placed.clone()))
@@ -950,11 +965,11 @@ mod tests {
     use crate::{
         El, Name, el,
         motion::tests::{passes, window},
-        room, standing,
+        notes, room, standing, stands_as,
     };
     use gpui_kit::{
         App, AppContext as _, Context, IntoElement, ParentElement as _, Render, RenderOnce,
-        StatefulInteractiveElement as _, TestAppContext, Window, div, px,
+        StatefulInteractiveElement as _, TestAppContext, VisualTestContext, Window, div, px,
     };
     use std::{
         cell::{Cell, RefCell},
@@ -997,6 +1012,43 @@ mod tests {
             told.borrow_mut().clear();
             passes(cx, 0);
             assert_eq!(*told.borrow(), by, "off by {off}");
+        }
+    }
+
+    /// Asks for the look of so many others before it draws its own.
+    #[derive(IntoElement)]
+    struct Asks(usize);
+
+    impl RenderOnce for Asks {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            for _ in 0..self.0 {
+                stands_as(&["p.asked", "b"], window, cx);
+            }
+            el("p").child(el("i").child("One"))
+        }
+    }
+
+    /// What a view only asks for the look of is not there. Whatever it asks, what it draws is the same element with every
+    /// frame, by which the pointer, the keyboard and a hint that waits know it.
+    #[gpui_kit::test]
+    fn what_is_only_asked_for_its_look_leaves_no_trace(cx: &mut TestAppContext) {
+        let asks = Rc::new(Cell::new(0));
+        let own = asks.clone();
+        let cx = window(
+            move || el("div").child(el("b").child("Two")).put(Asks(own.get())),
+            cx,
+        );
+        let drawn = |cx: &mut VisualTestContext| {
+            notes::watch();
+            passes(cx, 0);
+            let seen = notes::seen().into_iter();
+            seen.map(|own| (own.sign, own.path)).collect::<Vec<_>>()
+        };
+        let before = drawn(cx);
+        assert!(before.iter().any(|(sign, _)| sign == "i"), "{before:?}");
+        for count in 1..3 {
+            asks.set(count);
+            assert_eq!(drawn(cx), before, "as {count} were asked for");
         }
     }
 

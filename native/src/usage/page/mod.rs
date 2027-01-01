@@ -5,7 +5,7 @@ pub mod context;
 mod limits;
 #[cfg(test)]
 mod tests;
-mod time;
+pub mod time;
 
 pub use limits::{limit_cards, purses, read_all};
 

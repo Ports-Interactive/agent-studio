@@ -1,7 +1,7 @@
 //! The words and marks of the report's amounts, days and hours (src/lib/cost-report.ts).
 use super::{
     clock::{self, HOUR},
-    period::{Bucket, Unit},
+    period::{Bucket, Span, Unit},
     rows::Measure,
 };
 use crate::{
@@ -95,7 +95,11 @@ pub fn weekday(weekday: usize, look: Look) -> String {
 
 /// A column's name: under it, where there is room, and whole (`bucketNames`).
 pub fn named(bucket: &Bucket, unit: Unit, count: usize) -> (SharedString, SharedString) {
-    let (from, to) = (bucket.span.from, bucket.span.to);
+    called(bucket.span, unit, count)
+}
+
+/// What a piece of a period is called that is cut into `count`.
+pub fn called(Span { from, to }: Span, unit: Unit, count: usize) -> (SharedString, SharedString) {
     let on = |at: Millis, look: Look| format::time(at, look);
     let (mark, title) = match unit {
         Unit::Hour => (on(from, Look::Hour), between(from, to)),

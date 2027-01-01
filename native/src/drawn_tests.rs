@@ -180,6 +180,7 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
         ("now", "now"),
         ("usage/limits", "usage/limits"),
         ("usage/costs", "costs"),
+        ("usage/time", "usage/time"),
         ("usage/context", "usage/context"),
         ("settings/accounts", "settings"),
     ];

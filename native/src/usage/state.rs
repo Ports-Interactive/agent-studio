@@ -15,6 +15,7 @@ use super::{
     estimate::{AccountKeys, Estimate, Estimator, Live, records::Records},
     kept::{self, Shown},
     limits::{Shows, Slot, visible_limits},
+    page::time,
 };
 use crate::{
     format::Millis,
@@ -55,14 +56,7 @@ struct Source {
 impl Source {
     fn read(model: &Model, cx: &App) -> Self {
         let workspace = model.workspace.read(cx);
-        let chats = workspace.rows().map(|row| {
-            let runs = row.running().and_then(|_| workspace.held(&row.id));
-            match runs {
-                // What its running reply told since the lists last heard of it.
-                Some(chat) => chat.read(cx).spent(),
-                None => row.spent.clone(),
-            }
-        });
+        let chats = workspace.rows().map(|row| workspace.spent(row, cx));
         let mut readings: Vec<_> = model.accounts.read(cx).readings().collect();
         readings
             .sort_by_key(|(key, _)| (key.provider.id(), key.connection.clone(), key.model.clone()));
@@ -146,8 +140,10 @@ pub struct Usage {
     /// Cost reports that show now, each worked out again every minute.
     reports: usize,
     minutes: Option<Task<()>>,
-    /// What the reader of the cost report chose.
+    /// What the reader of the cost report chose, whose period is the one of the page Time too.
     pub choices: Choices,
+    /// What the reader of that page chose.
+    pub time: time::choices::Choices,
     /// The kinds of limit each account showed, which only its readings change.
     shown: Rc<RefCell<Shown>>,
     keeping: Option<Task<()>>,
@@ -261,6 +257,7 @@ impl Usage {
                 reports: 0,
                 minutes: None,
                 choices: Choices::default(),
+                time: time::choices::Choices::default(),
                 shown: Rc::default(),
                 keeping: None,
                 untitled: HashSet::new(),

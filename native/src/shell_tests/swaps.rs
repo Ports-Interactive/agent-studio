@@ -396,6 +396,28 @@ fn what_agents_are_told_shows_as_it_stays(cx: &mut TestAppContext) {
     tour.ends();
 }
 
+/// How long chats take is worked out beside the window, which waits for that as it goes there.
+#[gpui_kit::test]
+fn how_long_chats_take_shows_as_it_stays(cx: &mut TestAppContext) {
+    let world = workspace("world");
+    let [one, other] = [0, 1].map(|at| {
+        let id = world["conversations"][at]["id"].as_str().unwrap();
+        Place::Chat(id.to_owned().into())
+    });
+    let (_, cx) = open(world, Place::NewChat, cx);
+    let mut tour = Tour::new(cx);
+    tour.goes(&one);
+    tour.goes(&other);
+    tour.faults.clear();
+    tour.does("its page", |cx| {
+        cx.update(|_, cx| crate::frame::go_usage("time", cx));
+    });
+    for place in [&one, &Place::Usage, &other, &Place::Usage] {
+        tour.goes(place);
+    }
+    tour.ends();
+}
+
 /// The page of a sub-agent takes the place of its chat, and gives it back, as another chat would.
 #[gpui_kit::test]
 fn a_sub_agent_shows_as_it_stays(cx: &mut TestAppContext) {

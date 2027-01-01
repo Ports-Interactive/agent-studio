@@ -52,7 +52,7 @@ pub use lines::{Gap, Shape, Sizes, Standing};
 pub use menus::of_chat as chat_menu;
 pub use opening::begin;
 pub use peek::peeks;
-pub use rows::{Is, Stands, ago, used};
+pub use rows::{Is, Stands, Used, ago, used};
 pub use shutdown::shutdown;
 pub use state::is_agent_open;
 pub use watch::{look_again, reads};

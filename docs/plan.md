@@ -450,6 +450,9 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   list of chats has 40 lines unless more are asked for.
 - **Time and costs:** what comes first where several things hold a reply up at once: its user, a compaction, the model, hooks, calls and sub-agents,
   background work. Hours against normal are read with 100 points of normal use beside each.
+- **How long chats take (2.0, Usage → Time):** [what an average counts](decisions/how-long-chats-take-over-time.md); a press on a week has all that
+  stands below tell of that week, against the one before; the differences turn to models and projects, and a press on one shows it alone; the line of
+  Today tells of the 24 hours up to each hour; the page opens on the average chat and its lines after each start.
 - **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, only games and editors wait once
   what it waits for has run for half an hour, and longer in each round for what was let in meanwhile, which lets a measurement begin later (four
   minutes on average, two and a half hours at worst), a build is held without a word for two minutes (20 seconds in Codex), and a forgotten server is

@@ -17,6 +17,7 @@ import * as long from './long.mjs';
 import * as prints from './prints.mjs';
 import * as saw from './saw.mjs';
 import * as stopped from './stopped.mjs';
+import * as times from './times.mjs';
 import * as trees from './trees.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -200,6 +201,7 @@ MORE.sawone = MORE.sawlist = MORE.sawlook = MORE.saw;
 /** The chat whose replies used skills and memories. */
 MORE.knew = { ...kinds([knew.chat(kind('one'))]), answers: knew.answers(world) };
 for (const name of Object.keys(context.PLACES)) MORE[name] = { answers: context.answers(world) };
+for (const name of Object.keys(times.PLACES)) MORE[name] = { conversations: times.few[name]?.(world) ?? times.conversations(world) };
 for (const name of ['knewread', 'knewmemory', 'knewskill', 'knewedit']) MORE[name] = MORE.knew;
 /** The chat whose context is told of along its replies, on the tab that shows it. */
 const HOLDS = {
@@ -412,7 +414,7 @@ const PLACES = {
   costs: ['usage/costs'],
   hours: ['usage/costs', ['wheel', 'costs/over-time', 60], ['click', 'costs/by-hour'], ['key', 'left']],
   normal: ['usage/costs', ['click', 'costs/Weekly limits'], ['click', 'tab/Per $100'], ['wheel', 'costs/over-time', 60], ['click', 'costs/by-week'], ['key', 'down', 3]],
-  time: ['usage/time'],
+  ...Object.fromEntries(Object.entries(times.PLACES).map(([name, steps]) => [name, ['usage/time', ['click', 'tab/4 weeks'], ...steps, ...(name === 'timetip' ? [] : [['away']])]])),
   computer: ['usage/computer'],
   settings: ['settings/accounts'],
   agents: ['settings/agents'],

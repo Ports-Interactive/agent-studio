@@ -1,14 +1,11 @@
-//! Every account in one table, by agent: how much of its limits it used beside even use of them, when
-//! they start again, and whether new chats may take it. A press on one tells more of it.
+//! Every account in one table, by agent: how much of its limits it used beside what is expected of them by now,
+//! when they start again, and whether new chats may take it. A press on one tells more of it.
 use super::{column_in, shows, while_shown, wide_in};
 use crate::{
     composer,
     connections::{self, Standing},
-    format::{self, Look, Millis},
-    kit::{
-        self, Child, Choice, El, Tone, dot, el, icon, meter, pick, print, slides_but_for, soft,
-        tabs,
-    },
+    format::Millis,
+    kit::{self, Child, Choice, El, dot, el, icon, pick, print, slides_but_for, soft, tabs},
     look::HasLook,
     model::{
         HasModel, Provider,
@@ -20,11 +17,12 @@ use crate::{
     usage::{
         controls::{self, Whose},
         credits,
-        limits::{account_limits, percentage, reset_time},
-        pace::{self, Pace, State},
+        limits::account_limits,
+        pace::Pace,
         pool,
         readings::{self, Stands},
         shown::Limit,
+        stand::Stand,
         state,
     },
     workflows,
@@ -114,28 +112,6 @@ impl Row {
     }
 }
 
-/// How a limit stands, as the bars are colored.
-fn tone(pace: &Pace) -> Tone {
-    match pace.tone() {
-        pace::Tone::Good => Tone::Good,
-        pace::Tone::Steady => Tone::Even,
-        pace::Tone::Watch => Tone::Warn,
-        pace::Tone::Danger => Tone::Bad,
-        pace::Tone::Muted => Tone::Plain,
-    }
-}
-
-/// A moment in a few letters: its time today, its weekday too within the week, else its day.
-pub fn at(at: Millis, now: Millis) -> String {
-    let clock = format::time(at, Look::Time24);
-    let days = (format::start_of_day(at) - format::start_of_day(now)).abs() / 86_400_000;
-    match days {
-        0 => clock,
-        1..7 => format!("{} {clock}", format::time(at, Look::ShortWeekday)),
-        _ => format::time(at, Look::MonthDay),
-    }
-}
-
 /// The accounts connected on the computer `on`, or on any, in the workspace's order.
 pub(super) fn rows(on: Option<&ComputerView>, cx: &mut App) -> Vec<Row> {
     let now = state::now(cx);
@@ -176,13 +152,9 @@ pub(super) fn rows(on: Option<&ComputerView>, cx: &mut App) -> Vec<Row> {
                 .any(|own| fleet.is_on(&own.environment_id, &computer.id))
         });
         let snapshot = stands.reading.snapshot.as_ref();
-        let paces = pace::Standing {
-            failed: stands.reading.failed,
-            renewing: !stands.reading.failed,
-        };
         let windows = account_limits(snapshot, account.provider, false).into_iter();
         let limits = windows
-            .map(|window| Limit::new(window, snapshot, now, paces))
+            .map(|window| Limit::new(window, snapshot, now, stands.standing()))
             .collect();
         Some(Row {
             account: account.id.clone(),
@@ -201,8 +173,9 @@ pub(super) fn rows(on: Option<&ComputerView>, cx: &mut App) -> Vec<Row> {
 /// The agents, in the order the design has them.
 pub(super) const AGENTS: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Gemini];
 
-/// Every account as one small bar, by agent: how high the limit stands that would stop it first.
+/// Every account as one small column, by agent: how the limit stands that would stop it first.
 pub fn purses(cx: &mut App) -> Option<El> {
+    let now = state::now(cx);
     let rows = rows(None, cx);
     let mut all = String::from("Limits of every account");
     let groups = AGENTS.into_iter().filter_map(|agent| {
@@ -213,19 +186,16 @@ pub fn purses(cx: &mut App) -> Option<El> {
         let bars: Vec<El> = own
             .map(|row| {
                 let first = row.tightest();
-                let used = first.and_then(Limit::used);
-                let says = match (first, used) {
-                    (Some(limit), Some(used)) => {
-                        format!("{}: {} {}%", row.name, limit.window.label, used.round())
+                let says = match first {
+                    Some(limit) => {
+                        let name = named(&limit.window, agent);
+                        format!("{}, {name}: {}", row.name, limit.says(now))
                     }
-                    _ => row.name.to_string(),
+                    None => row.name.to_string(),
                 };
                 all.push_str(&format!(", {says}"));
-                let shown = first.map_or(Tone::Plain, |limit| tone(&limit.pace));
-                el("i")
-                    .attr("data-tone", shown.word())
-                    .title(says)
-                    .own("--v", format!("{}%", used.unwrap_or(0.).clamp(6., 100.)))
+                let stand = first.map_or(Stand::new(None, Pace::UNKNOWN, false), Limit::stand);
+                stand.column().title(says)
             })
             .collect();
         let named = el("small").child(agent.name());
@@ -253,27 +223,8 @@ pub fn limit_cards(account: &str, cx: &mut App) -> Vec<El> {
     let Some(row) = rows.iter().find(|row| row.account == *account) else {
         return Vec::new();
     };
-    let shown = row
-        .limits
-        .iter()
-        .filter_map(|limit| Some((limit, limit.used()?)));
-    let cards = shown.map(|(limit, used)| {
-        let stands = tone(&limit.pace);
-        let resets = reset_time(&limit.window.resets_at).map(|then| at(then, now));
-        let resets = resets.map(|then| match limit.pace.state {
-            State::Exhausted => format!("Back {then}"),
-            _ => format!("Resets {then}"),
-        });
-        el("div.limit")
-            .attr("data-tone", stands.word())
-            .child(
-                el("span")
-                    .child(el("b").child(named(&limit.window, row.provider)))
-                    .children(resets.map(|says| el("small").child(says))),
-            )
-            .child(meter(used, limit.pace.recommended(), stands))
-            .child(el("span").child(el("b").child(format!("{}%", used.round()))))
-    });
+    let shown = row.limits.iter().filter(|limit| limit.used().is_some());
+    let cards = shown.map(|limit| limit.card(named(&limit.window, row.provider), now));
     cards.collect()
 }
 
@@ -353,30 +304,29 @@ impl LimitsView {
     }
 
     fn cell(limit: Option<&Limit>, now: Millis) -> El {
-        let Some((limit, used)) = limit.and_then(|limit| Some((limit, limit.used()?))) else {
+        let Some(limit) = limit.filter(|limit| limit.used().is_some()) else {
             return el("span.lt-v.none").child("–");
         };
-        let shown = tone(&limit.pace);
-        let cell = el("span.lt-v")
-            .attr("data-tone", shown.word())
-            .says(format!("{} {}", limit.window.label, limit.bar_value(now)))
-            .child(meter(used, limit.pace.recommended(), shown))
-            .child(el("b").child(format!("{}%", used.round())));
-        match limit.title(now) {
-            Some(title) => cell.title(title),
-            None => cell,
-        }
+        let says = limit.says(now);
+        let cell = Self::stands(&limit.stand());
+        cell.says(format!("{} {says}", limit.window.label))
+            .title(says)
+    }
+
+    /// How a limit stands, in its column.
+    fn stands(stand: &Stand) -> El {
+        el("span.lt-v.paced")
+            .attr("data-tone", stand.tone().word())
+            .child(stand.bar())
+            .child(el("b").child(stand.percent()))
+            .children(stand.words())
     }
 
     /// When its limits start again: of the one that is used up, else of its longest.
     fn resets(row: &Row, now: Millis) -> El {
         let small = el("small.lt-reset");
-        let of = |limit: &Limit| reset_time(&limit.window.resets_at).map(|then| at(then, now));
-        if let Some(full) = row
-            .limits
-            .iter()
-            .find(|limit| limit.pace.state == State::Exhausted)
-        {
+        let of = |limit: &Limit| limit.resets(now);
+        if let Some(full) = row.limits.iter().find(|limit| limit.is_full()) {
             let back = of(full).map_or("Used up".into(), |then| format!("Back {then}"));
             return small.child(el("b").child(back));
         }
@@ -389,26 +339,25 @@ impl LimitsView {
         }
     }
 
-    /// What is left of one limit, in words.
-    fn left(limit: &Limit, now: Millis) -> String {
-        let until = reset_time(&limit.window.resets_at).map(|then| at(then, now));
-        let until = until.unwrap_or_else(|| "its reset".into());
-        let used = limit.used().unwrap_or(0.);
-        let past = limit.pace.recommended().map(|even| used - even);
-        match (limit.pace.state, limit.pace.budget, past) {
-            (State::Exhausted, ..) => format!("Used up, back {until}"),
-            (State::Ahead, _, Some(past)) => {
-                format!("Ahead of even use by {}%", past.round().max(1.))
-            }
-            (_, Some(budget), _) => {
-                format!(
-                    "{} {} lasts until {until}",
-                    percentage(budget.share),
-                    per(budget.unit)
-                )
-            }
-            _ => format!("{}% used", used.round()),
-        }
+    /// How one limit stands, in words, and how much of it a day lasts until its reset.
+    fn left(limit: &Limit, now: Millis) -> El {
+        let stand = limit.stand();
+        let line = el("span").child(format!("{} used", stand.percent()));
+        let Some(off) = stand.sentence() else {
+            return line;
+        };
+        let expected = stand.expected().map(|expected| {
+            let by = limit.pace.by_when(now);
+            format!(", {}% expected {by}", expected.round())
+        });
+        let then = match limit.is_full() {
+            true => limit.resets(now).map(|then| format!(", back {then}")),
+            false => limit.lasts(now).map(|lasts| format!(", {lasts}")),
+        };
+        line.children(expected)
+            .child(", ")
+            .child(off)
+            .children(then)
     }
 
     fn more(&self, row: &Row, now: Millis, window: &mut Window, cx: &mut Context<Self>) -> El {
@@ -416,11 +365,7 @@ impl LimitsView {
         for limit in &row.limits {
             let says = Self::left(limit, now);
             let name = named(&limit.window, row.provider);
-            lines.push(
-                el("p")
-                    .child(el("b").child(name))
-                    .child(el("span").child(says)),
-            );
+            lines.push(el("p").child(el("b").child(name)).child(says));
         }
         let snapshot = row.stands.reading.snapshot.as_ref();
         let credits = credits::reading(row.provider, snapshot);
@@ -611,17 +556,14 @@ impl LimitsView {
                 let Some(limit) = limit else {
                     return el("span");
                 };
-                let shown = tone(&limit.pace);
                 let of = kit::many(limit.counted, "account", "accounts");
-                let even = limit.pace.recommended().map(percentage).unwrap_or_default();
-                el("span.lt-v")
-                    .attr("data-tone", shown.word())
-                    .title(format!(
-                        "Average of {of}: {} used, {even} would be even",
-                        percentage(limit.used),
-                    ))
-                    .child(meter(limit.used, None, shown))
-                    .child(el("b").child(format!("{}%", limit.used.round())))
+                let stand = Stand::new(Some(limit.used), limit.pace, false);
+                let expected = stand.expected().unwrap_or(0.).round();
+                let off = limit.pace.sentence(limit.used).unwrap_or_default();
+                Self::stands(&stand).title(format!(
+                    "Average of {of}: {} used, {expected}% expected, {off}",
+                    stand.percent(),
+                ))
             })
             .collect();
         Some(
@@ -688,12 +630,6 @@ impl LimitsView {
         let on = computers.iter().find(|computer| computer.id == self.on);
         rows(on, cx)
     }
-}
-
-/// `day` as `a day`.
-fn per(unit: &str) -> String {
-    let article = if unit.starts_with('h') { "an" } else { "a" };
-    format!("{article} {unit}")
 }
 
 /// `text`, its end cut off where it is longer than `most`.
@@ -810,20 +746,10 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_is_told_as_near_as_it_is() {
-        crate::format::set_locale("en-US");
-        let now = crate::format::start_of_day(1_797_951_600_000) + 10 * 3_600_000;
-        let hours = |count: i64| now + count * 3_600_000;
-        assert_eq!(at(hours(5), now), "15:00");
-        assert!(at(hours(48), now).ends_with(" 10:00"));
-        assert!(!at(hours(24 * 12), now).contains(':'));
+    fn a_long_title_ends_in_an_ellipsis() {
         assert_eq!(
             cut("Show the wind under the tide of tomorrow", 28),
             "Show the wind under the tid…"
-        );
-        assert_eq!(
-            (per("day"), per("hour")),
-            ("a day".into(), "an hour".into())
         );
     }
 }

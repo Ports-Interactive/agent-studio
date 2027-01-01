@@ -24,7 +24,7 @@ use crate::{
         next::ScratchesChanged,
         settings::{QueuedMessage, list_of},
     },
-    usage::{self, Share},
+    usage::{self, Filled},
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, ScrollHandle,
@@ -68,7 +68,7 @@ pub struct Composer {
     follows_chat: Option<Subscription>,
     pub(super) goal: Option<Goal>,
     /// How much of its context the chat uses.
-    pub(super) context: Option<Share>,
+    pub(super) context: Option<Filled>,
     pub(super) models: Vec<ModelInfo>,
     pub(super) steers: Steers,
     pub(super) tells: Tells,

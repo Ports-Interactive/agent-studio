@@ -36,7 +36,7 @@ import type { Conversation, ProviderId } from './domain';
 import { chatCache, idleCompactPlan } from './idle-compact';
 import { accountKeys, estimateLimitUse, limitTotals, type LimitUse } from './limit-use';
 import { createReplyReader } from './limit-replies';
-import { contextPace, quotaPace } from './pace';
+import { contextPace, limitTitle, paceWords, quotaPace } from './pace';
 import { accountChanges, chatSpend, earlierUsage, replyTokens } from './spend';
 import { timeReport, timeReportMarkdown } from './time-report';
 import {
@@ -52,6 +52,10 @@ import {
 
 // Hours are the reader's: these are read in UTC on both sides.
 process.env.TZ = 'UTC';
+
+/** What a limit says without its moments, in the reader's own hours and words: each side's tests hold those. */
+const timeless = (says: string) =>
+  says.replace(/ by (?!now,)[^,]+,/, ' by then,').replace(/\. Resets .+$/, '. Resets then.');
 
 const folder = new URL('../../native/src/usage/', import.meta.url);
 
@@ -97,9 +101,16 @@ function someWindow(
 ) {
   const at = NOW / 1000;
   const reset = at + r.between(-0.1, 1) * minutes * 60;
+  const names: Record<number, string> = {
+    180: '3-hour',
+    300: '5-hour',
+    10080: 'Weekly',
+    40320: '28-day',
+    43200: '30-day',
+  };
   return {
     id,
-    label: minutes === 300 ? '5-hour' : model ? `${model} weekly` : 'Weekly',
+    label: model && minutes !== 300 ? `${model} weekly` : names[minutes],
     usedPercent: r.chance(0.07) ? null : r.pick([0, 100, r.below(101), cents(r.between(0, 104))]),
     resetsAt: r.pick([Math.round(reset), new Date(reset * 1000).toISOString(), null]),
     windowMinutes: r.chance(0.05) ? null : minutes,
@@ -112,10 +123,14 @@ function someWindow(
 function someSnapshot(r: Random, provider: ProviderId): UsageSnapshot {
   const scoped = { claude: 'fable', codex: 'GPT-5.3-Codex-Spark', gemini: 'pro' }[provider];
   const windows = [
-    ...(r.chance(0.8) ? [someWindow(r, provider, 'five_hour', 300, null)] : []),
+    ...(r.chance(0.8)
+      ? [someWindow(r, provider, 'five_hour', r.pick([300, 300, 300, 180]), null)]
+      : []),
     ...(r.chance(0.9) ? [someWindow(r, provider, 'seven_day', 10080, null)] : []),
     ...(r.chance(0.5) ? [someWindow(r, provider, 'scoped', r.pick([300, 10080]), scoped)] : []),
-    ...(r.chance(0.2) ? [someWindow(r, provider, 'month', 43200, null)] : []),
+    ...(r.chance(0.3)
+      ? [someWindow(r, provider, 'month', r.pick([43200, 43200, 40320]), null)]
+      : []),
   ];
   const maybe = <T>(value: T) => (r.chance(0.15) ? null : value);
   return {
@@ -176,11 +191,12 @@ function limitCase(r: Random) {
     paces: digits(
       windows.map((window) => {
         const pace = quotaPace(window, snapshot, NOW, failed, renewing);
-        const { state, detail, advice, guide, allowance, allowanceUnit } = pace;
+        const { state, guide, allowance, allowanceUnit } = pace;
+        const old = failed || isStale(snapshot, window, NOW, renewing);
         return {
           state,
-          detail,
-          advice,
+          words: paceWords(window.usedPercent, pace),
+          says: timeless(limitTitle(window, pace, NOW, old)),
           guide,
           allowance,
           unit: allowance == null ? null : allowanceUnit,
@@ -206,9 +222,8 @@ function poolCase(r: Random) {
     ...{ provider, now: NOW, readings },
     limits: digits(
       poolUsage(provider, readings, NOW).map(
-        ({ id, counted, unread, usedPercent, expectedPercent, pace }) => ({
-          ...{ id, counted, unread, usedPercent, expectedPercent },
-          ...{ state: pace.state, detail: pace.detail },
+        ({ id, counted, unread, usedPercent, pace: { state, expectedPercent } }) => ({
+          ...{ id, counted, unread, usedPercent, expectedPercent, state },
         }),
       ),
     ),

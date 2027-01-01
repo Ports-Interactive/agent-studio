@@ -144,7 +144,7 @@ impl TimeView {
                         .key(SharedString::from(format!("time/{id}")))
                         .child(print(&used.mark, 17., used.account))
                         .child(el("span").child(row.title.clone()))
-                        .child(meter(seconds / most * 100., None, Tone::Plain))
+                        .child(meter(seconds / most * 100., Tone::Plain))
                         .child(el("b").child(time(*seconds)))
                         .press(move |_, _, cx| {
                             sidebar::open(&opened, cx);

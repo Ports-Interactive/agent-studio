@@ -159,6 +159,29 @@ async fn an_account_is_read_again_after_a_reply_used_it(cx: &mut TestAppContext)
     assert_eq!(of_reply["model"], "opus", "as the reply asked for it");
 }
 
+/// Each chat reads its account for its own model, and all of them show the one account.
+#[gpui_kit::test]
+fn an_account_can_be_read_or_not_whichever_model_it_was_asked_for(cx: &mut TestAppContext) {
+    let (staged, model) = stage(workspace(Value::Null), cx);
+    let reads = |of: &str, cx: &mut TestAppContext| {
+        let accounts = &model.accounts;
+        accounts.update(cx, |accounts, cx| {
+            accounts.read_usage(&key("one", of), true, cx)
+        });
+        cx.run_until_parked();
+        accounts.read_with(cx, |accounts, _| {
+            ["", "opus", "sonnet"].map(|of| accounts.usage(&key("one", of)).error.is_some())
+        })
+    };
+    assert_eq!(reads("", cx), [false; 3]);
+    staged.answers("read_usage", |_| Err("Offline".into()));
+    assert_eq!(reads("opus", cx), [true; 3]);
+    let week = limit("seven_day", "Weekly", Some(40.), json!(null), 10_080., None);
+    let read = serde_json::to_value(reading(Provider::Claude, 1., vec![week])).unwrap();
+    staged.answers("read_usage", move |_| Ok(read.clone()));
+    assert_eq!(reads("sonnet", cx), [false; 3]);
+}
+
 #[gpui_kit::test]
 fn a_title_made_with_an_account_has_it_read_again(cx: &mut TestAppContext) {
     let mut started = workspace(Value::Null);

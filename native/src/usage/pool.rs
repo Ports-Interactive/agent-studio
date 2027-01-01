@@ -1,6 +1,6 @@
 //! What the accounts new chats may take used together (`poolUsage` and `poolHold` in
-//! src/lib/account-balance.ts): of each limit the average share used against the average of their
-//! even-use guides.
+//! src/lib/account-balance.ts): of each limit the average share used against the average of what is
+//! expected of them by now.
 use super::{
     limits::Slot,
     pace::{Guide, Pace, against},
@@ -31,11 +31,11 @@ pub struct Together {
     pub counted: usize,
     /// The average share used.
     pub used: f64,
-    /// Against the average of what using each account evenly would have used.
+    /// Against the average of what is expected of each by now.
     pub pace: Pace,
 }
 
-/// What each used of a limit and its even-use guide, together. Only current readings have a guide:
+/// What each used of a limit and what is expected of it, together. Only current readings have a guide:
 /// the last reading of an account that can be read, however old, until a newer one replaces it.
 pub fn together(own: impl Iterator<Item = (f64, Guide)>) -> Option<Together> {
     let (mut counted, mut used, mut from, mut to, mut daily) = (0, 0., 0., 0., false);
@@ -103,8 +103,8 @@ mod tests {
     fn accounts_count_the_same_against_the_average_of_their_guides() {
         let week = together([(20., guide(15.)), (80., guide(100.))].into_iter()).unwrap();
         assert_eq!((week.counted, week.used), (2, 50.));
-        assert_eq!(week.pace.recommended(), Some(57.5));
-        assert_eq!(week.pace.state, State::OnTrack);
+        assert_eq!(week.pace.expected(), Some(57.5));
+        assert_eq!(week.pace.state, State::OnPace);
         assert_eq!(together(std::iter::empty()), None);
     }
 

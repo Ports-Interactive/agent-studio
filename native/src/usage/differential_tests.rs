@@ -12,7 +12,9 @@ use super::{
     credits,
     estimate::{AccountKeys, Estimator, Live, Use, records, totals},
     limits::{self, Shows, Slot, visible_limits},
-    meter, pace, pool, spend,
+    meter, pace, pool,
+    shown::Limit,
+    spend,
     time::{apart, kinds, reading::report, words as time_words},
 };
 use crate::{
@@ -79,10 +81,10 @@ fn provider(case: &Value) -> Provider {
 
 fn state(state: pace::State) -> &'static str {
     match state {
-        pace::State::Below => "below",
-        pace::State::OnTrack => "on-track",
-        pace::State::Ahead => "ahead",
-        pace::State::Exhausted => "exhausted",
+        pace::State::Under => "under",
+        pace::State::OnPace => "on-pace",
+        pace::State::Over => "over",
+        pace::State::UsedUp => "used-up",
         pace::State::Unknown => "unknown",
     }
 }
@@ -130,13 +132,14 @@ fn limit_case(case: &Value) -> (Value, Value) {
         .map(|window| json!([window.id, window.label, window.used_percent]));
     let windows = || snapshot.into_iter().flat_map(|snapshot| &snapshot.windows);
     let paces = windows().map(|window| {
-        let pace = pace::pace(window, snapshot, now, standing);
+        let limit = Limit::new(window.clone(), snapshot, now, standing);
+        let pace = limit.pace;
         let guide = pace.guide.map(|guide| {
             json!({ "daily": guide.daily, "from": guide.from, "to": guide.to, "until": guide.until })
         });
         json!({
-            "state": state(pace.state), "detail": pace.detail, "advice": pace.advice,
-            "guide": guide,
+            "state": state(pace.state), "guide": guide, "says": timeless(&limit.says(now)),
+            "words": limit.used().and_then(|used| pace.words(used)).unwrap_or_default(),
             "allowance": pace.budget.map(|budget| budget.share),
             "unit": pace.budget.map(|budget| budget.unit),
         })
@@ -162,30 +165,40 @@ fn pool_case(case: &Value) -> (Value, Value) {
         provider,
         ..Shows::default()
     };
-    // What each account that can be read used of a kind of limit, with its guide.
-    let own = |slot: Slot| {
-        let mut own = Vec::new();
-        for reading in case["readings"].as_array().unwrap() {
-            let snapshot: Option<UsageSnapshot> = read(&reading["snapshot"]);
-            let failed = reading["failed"] == true;
-            let standing = pace::Standing {
-                failed,
-                renewing: !failed,
+    // What each account that can be read used of a kind of limit, with its guide. Those of another length than the
+    // usual one stand by themselves.
+    let mut own: Vec<(Slot, bool, SharedString, Vec<_>)> = Vec::new();
+    for reading in case["readings"].as_array().unwrap() {
+        let snapshot: Option<UsageSnapshot> = read(&reading["snapshot"]);
+        let failed = reading["failed"] == true;
+        let standing = pace::Standing {
+            failed,
+            renewing: !failed,
+        };
+        for window in visible_limits(snapshot.as_ref(), shows) {
+            let slot = Slot::of(&window);
+            let usual = slot.is_usual(&window);
+            let id = if usual {
+                slot.id().into()
+            } else {
+                window.label.clone()
             };
-            let windows = visible_limits(snapshot.as_ref(), shows).into_iter();
-            for window in windows.filter(|window| Slot::of(window) == slot) {
-                let guide = pace::pace(&window, snapshot.as_ref(), now, standing).guide;
-                own.extend(window.used_percent.zip(guide));
-            }
+            let at = own.iter().position(|(.., known, _)| *known == id);
+            let at = at.unwrap_or_else(|| {
+                own.push((slot, !usual, id, Vec::new()));
+                own.len() - 1
+            });
+            let guide = pace::pace(&window, snapshot.as_ref(), now, standing).guide;
+            own[at].3.extend(window.used_percent.zip(guide));
         }
-        own
-    };
-    let limits = Slot::ALL.into_iter().filter_map(|slot| {
-        let limit = pool::together(own(slot).into_iter())?;
+    }
+    own.sort_by_key(|(slot, unusual, ..)| (*slot, *unusual));
+    let limits = own.into_iter().filter_map(|(.., id, used)| {
+        let limit = pool::together(used.into_iter())?;
         Some(json!({
-            "id": slot.id(), "counted": limit.counted,
-            "usedPercent": limit.used, "expectedPercent": limit.pace.recommended(),
-            "state": state(limit.pace.state), "detail": limit.pace.detail,
+            "id": id, "counted": limit.counted,
+            "usedPercent": limit.used, "expectedPercent": limit.pace.expected(),
+            "state": state(limit.pace.state),
         }))
     });
     // 1.x also has the limits that wait for their first reading, and counts those it cannot read.
@@ -520,6 +533,19 @@ fn estimate_case(case: &Value) -> (Value, Value) {
         }).collect::<Vec<_>>(),
     });
     (found, expected)
+}
+
+/// What a limit says without its moments, in the reader's own hours and words: each side's tests hold those.
+fn timeless(says: &str) -> String {
+    let (own, reset) = match says.split_once(". Resets ") {
+        Some((own, _)) => (own, ". Resets then."),
+        None => (says, ""),
+    };
+    let then = own.split_once(" by ").and_then(|(before, after)| {
+        let (by, after) = after.split_once(',')?;
+        (by != "now").then(|| format!("{before} by then,{after}"))
+    });
+    then.unwrap_or_else(|| own.to_owned()) + reset
 }
 
 /// Compares the case of each line, telling every one that differs.

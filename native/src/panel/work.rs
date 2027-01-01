@@ -14,7 +14,7 @@ use crate::{
         background::RunKind,
     },
     panels, sidebar,
-    usage::panel::{Shown, context_tile, limits_tile},
+    usage::panel::{Shown, context_tile, limits_tile, limits_told},
     work::{
         self, plan,
         visual::{Mark, fact},
@@ -53,10 +53,12 @@ fn tiles(of: &Of, cx: &mut App) -> Option<El> {
             Tile::Changes => changes::tile(of, cx),
         };
         let warns = context::warning(cx).filter(|_| *tile == Tile::Context);
+        let told = shown.as_ref().filter(|_| *tile == Tile::Limits);
+        let told = told.map(limits_told).filter(|told| !told.is_empty());
         let (tile, id) = (*tile, of.id.clone());
         let button = el("button")
             .key(SharedString::from(format!("tile/{}", tile.word())))
-            .title(tile_name(tile))
+            .title(told.map_or(tile_name(tile).into(), SharedString::from))
             .children(holds)
             .children(warns.map(state_dot))
             .press(move |_, _, cx| match tile {

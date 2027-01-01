@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     chat,
-    kit::{Child, El, MenuAt, dot, el, icon, item, meter},
+    kit::{Child, El, MenuAt, dot, el, icon, item},
     model::{ChatSettings, HasModel, Provider},
     usage::{Share, Slot, limits_of},
 };
@@ -20,7 +20,7 @@ type Chooses = Rc<dyn Fn(&Offer, &mut Window, &mut App)>;
 /// The limits the accounts of `provider` have a bar for.
 fn limits(provider: Provider, shares: &[Vec<Share>]) -> Vec<Slot> {
     let mut all = shares.iter().flatten();
-    let short = all.any(|share| share.slot == Some(Slot::FiveHour));
+    let short = all.any(|share| share.slot == Slot::FiveHour);
     let shows = |slot: &Slot| match slot {
         Slot::FiveHour => short,
         Slot::Weekly => true,
@@ -55,26 +55,36 @@ fn shares(offers: &[Offer], settings: &ChatSettings, cx: &mut App) -> Vec<Vec<Sh
     offers.iter().map(of).collect()
 }
 
-/// How much of one limit is used, or when there is more again.
+/// How one limit stands, or when there is more again.
 fn cell(column: Column, shares: &[Share]) -> El {
     let Some(slot) = column else {
         return el("span");
     };
-    let Some(share) = shares.iter().find(|own| own.slot == Some(slot)) else {
+    let Some(share) = shares.iter().find(|own| own.slot == slot) else {
         return el("span.none").child("–");
     };
-    if share.is_full() {
+    // The column says which limit it is, but where an account has one of another length in its place.
+    let own_name = share.own_name.clone();
+    let own_name = own_name.map(|name| el("small").child(name));
+    if share.stand.is_full() {
         let back = share.back.as_ref();
         let says = back.map_or("Used up".into(), |back| format!("Back {back}"));
-        return el("span.acc-back").child(says);
+        let says = el("span").child(says);
+        return el("span.acc-back").child(says).children(own_name);
     }
-    let Some(used) = share.used else {
+    if share.stand.used.is_none() {
         return el("span.none").child("–");
-    };
-    el("span.acc-v")
-        .attr("data-tone", share.tone.word())
-        .child(meter(used, share.even, share.tone))
-        .child(el("b").child(share.percent()))
+    }
+    let cell = el("span.acc-v.paced")
+        .attr("data-tone", share.stand.tone().word())
+        .child(share.stand.bar())
+        .child(el("b").child(share.stand.percent()));
+    let words = share.stand.words();
+    match own_name {
+        // Beside one another, or over one another where the text is large.
+        Some(name) => cell.child(el("span.acc-own").child(name).children(words)),
+        None => cell.children(words),
+    }
 }
 
 /// `full`: nothing is left of one of its limits that count for the model chosen. `stays`: the menu shows
@@ -140,7 +150,7 @@ fn rows(
     for (offer, shares) in offers.into_iter().zip(shares) {
         let on = chosen.is_some_and(|chosen| offer.connection.as_ref() == Some(chosen));
         let full = limits_of(&with(settings, &offer), false, cx);
-        let full = full.iter().any(Share::is_full);
+        let full = full.iter().any(|share| share.stand.is_full());
         rows.push(row(offer, (on, full, stays), (shares, columns), choose));
     }
     let list = el("div.acc-list").children(rows);
@@ -270,7 +280,7 @@ pub fn use_account(
         let used = limits_of(&with(&settings, &offer), false, cx);
         let used = used
             .iter()
-            .filter_map(|share| share.used)
+            .filter_map(|share| share.stand.used)
             .fold(0., f64::max);
         order.push((offer.wrong.is_some(), used, offer.connection));
     }

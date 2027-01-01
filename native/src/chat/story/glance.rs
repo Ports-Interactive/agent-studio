@@ -171,7 +171,7 @@ fn going(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El 
     match (lines, against) {
         (Some(lines), _) => lines,
         (None, Some((share, last))) => el("div.look-build")
-            .child(meter(share, None, Tone::Plain))
+            .child(meter(share, Tone::Plain))
             .child(el("small").child(format!("{last} last time"))),
         (None, None) => el("pre.look-out").child(el("span").child("…")),
     }

@@ -20,33 +20,44 @@ const pcOf = (id) => { const p = PLACES[projectOf(id).on]; return p.here ? '' : 
 const HUE = { red: '#fb8276', orange: '#fca864', yellow: '#eed469', green: '#7cdd93', teal: '#5fd3cf', blue: '#71b2fb', violet: '#aa94fd', pink: '#f79cd0', brown: '#c5a482', gray: '#abb1be' };
 // name, agent, color, where it is signed in, used: weekly, Fable weekly, 5-hour, 30-day; when the week starts again.
 const ACCOUNTS = Object.fromEntries([
-  ['a1', 'harbor.keeper.dev', 'Claude', 'yellow', 'win wsl', { week: 63, fable: 88 }, 'Sat 09:00', 57],
-  ['a2', 'harbor.games.dev', 'Claude', 'orange', 'win wsl', { week: 34, fable: 41 }, 'Fri 10:00', 71],
-  ['a3', 'harborkeeperb', 'Claude', 'violet', 'win wsl', { week: 78, fable: 100 }, 'Thu 14:00', 86],
-  ['a4', 'hkeepb', 'Claude', 'red', 'win wsl', { week: 12, fable: 9 }, 'Tue 21:00', 29],
-  ['a5', 'team@northwind.example', 'Claude', 'green', 'win wsl', { h5: 46, week: 51, fable: 22 }, 'Mon 08:00', 43],
-  ['c1', 'harbor.keeper.dev', 'Codex', 'teal', 'win wsl', { week: 44 }, 'Sun 18:00', 57],
-  ['c2', 'harbor.games.dev', 'Codex', 'pink', 'win wsl', { month: 71 }, 'Jan 9', 48],
-  ['c3', 'harborkeeperb', 'Codex', 'brown', 'win wsl', { week: 18 }, 'Wed 07:00', 14],
-  ['g1', 'Gemini CLI login', 'Gemini', 'blue', 'win', { week: 26 }, 'Mon 00:00', 43],
-  ['a6', 'Claude CLI login', 'Claude', 'blue', 'wsl', { week: 5, fable: 0 }, 'Tue 12:00', 29],
-  ['a7', 'harborkeeperb', 'Claude', 'red', 'wsl', { week: 91, fable: 64 }, 'Fri 16:00', 71],
-  ['a8', 'hkeepb', 'Claude', 'green', 'wsl', { week: 27, fable: 55 }, 'Sat 20:00', 57],
-  ['a9', 'Claude CLI login', 'Claude', 'gray', 'wsl', { week: 40, fable: 12 }, 'Sun 06:00', 43],
-  ['a10', 'Northwind', 'Claude', 'gray', 'wsl', { h5: 100, week: 66, fable: 73 }, 'Mon 08:00', 43],
-  ['a11', 'Northwind 2', 'Claude', 'pink', 'wsl', { h5: 8, week: 19, fable: 4 }, 'Mon 08:00', 43],
-  ['c4', 'Codex CLI login', 'Codex', 'violet', 'wsl', { month: 9 }, 'Jan 17', 22],
-  ['a12', 'harbor.games.dev', 'Claude', 'brown', 'vps', { week: 30, fable: 17 }, 'Fri 10:00', 71],
-  ['a13', 'Northwind', 'Claude', 'green', 'vps', { h5: 31, week: 48, fable: 39 }, 'Mon 08:00', 43],
-  ['c5', 'Codex CLI login', 'Codex', 'red', 'vps', { week: 3 }, 'Wed 13:00', 14],
-  ['g2', 'Gemini CLI login', 'Gemini', 'orange', 'vps', { week: 0 }, 'Mon 00:00', 43],
-  ['a14', 'harbor.games.dev', 'Claude', 'teal', '', {}, '', 0],
-  ['a15', 'Claude CLI login', 'Claude', 'violet', '', {}, '', 0],
-  ['a16', 'Claude CLI login', 'Claude', 'pink', '', {}, '', 0],
-].map(([id, name, agent, hue, on, used, reset, even]) => [id, { id, name, agent, hue, color: HUE[hue], on: on ? on.split(' ') : [], used, reset, even, share: 'This computer’s context', pool: !!on }]));
+  ['a1', 'harbor.keeper.dev', 'Claude', 'yellow', 'win wsl', { week: 63, fable: 88 }, 'Sat 09:00'],
+  ['a2', 'harbor.games.dev', 'Claude', 'orange', 'win wsl', { week: 34, fable: 41 }, 'Fri 10:00'],
+  ['a3', 'harborkeeperb', 'Claude', 'violet', 'win wsl', { week: 78, fable: 100 }, 'Thu 14:00'],
+  ['a4', 'hkeepb', 'Claude', 'red', 'win wsl', { week: 12, fable: 9 }, 'Tue 21:00'],
+  ['a5', 'team@northwind.example', 'Claude', 'green', 'win wsl', { h5: 46, week: 51, fable: 22 }, 'Mon 08:00'],
+  ['c1', 'harbor.keeper.dev', 'Codex', 'teal', 'win wsl', { week: 44 }, 'Sun 18:00'],
+  ['c2', 'harbor.games.dev', 'Codex', 'pink', 'win wsl', { month: 71 }, 'Jan 9'],
+  ['c3', 'harborkeeperb', 'Codex', 'brown', 'win wsl', { week: 18 }, 'Wed 07:00'],
+  ['g1', 'Gemini CLI login', 'Gemini', 'blue', 'win', { week: 26 }, 'Mon 00:00'],
+  ['a6', 'Claude CLI login', 'Claude', 'blue', 'wsl', { week: 5, fable: 0 }, 'Tue 12:00'],
+  ['a7', 'harborkeeperb', 'Claude', 'red', 'wsl', { week: 91, fable: 64 }, 'Fri 16:00'],
+  ['a8', 'hkeepb', 'Claude', 'green', 'wsl', { week: 27, fable: 55 }, 'Sat 20:00'],
+  ['a9', 'Claude CLI login', 'Claude', 'gray', 'wsl', { week: 40, fable: 12 }, 'Sun 06:00'],
+  ['a10', 'Northwind', 'Claude', 'gray', 'wsl', { h5: 100, week: 66, fable: 73 }, 'Mon 08:00'],
+  ['a11', 'Northwind 2', 'Claude', 'pink', 'wsl', { h5: 8, week: 19, fable: 4 }, 'Mon 08:00'],
+  ['c4', 'Codex CLI login', 'Codex', 'violet', 'wsl', { month: 9 }, 'Jan 17'],
+  ['a12', 'harbor.games.dev', 'Claude', 'brown', 'vps', { week: 30, fable: 17 }, 'Fri 10:00'],
+  ['a13', 'Northwind', 'Claude', 'green', 'vps', { h5: 31, week: 48, fable: 39 }, 'Mon 08:00'],
+  ['c5', 'Codex CLI login', 'Codex', 'red', 'vps', { week: 3 }, 'Wed 13:00'],
+  ['g2', 'Gemini CLI login', 'Gemini', 'orange', 'vps', { week: 0 }, 'Mon 00:00'],
+  ['a14', 'harbor.games.dev', 'Claude', 'teal', '', {}, ''],
+  ['a15', 'Claude CLI login', 'Claude', 'violet', '', {}, ''],
+  ['a16', 'Claude CLI login', 'Claude', 'pink', '', {}, ''],
+].map(([id, name, agent, hue, on, used, reset]) => [id, { id, name, agent, hue, color: HUE[hue], on: on ? on.split(' ') : [], used, reset, share: 'This computer’s context', pool: !!on }]));
 const LIMIT_NAMES = { h5: '5-hour', week: 'Weekly', fable: 'Fable weekly', month: '30-day' };
-/** The limits an account reports, with even use beside each; an account shows no limit it does not report. */
-const limitsOf = (a, model) => ['h5', 'week', 'fable', 'month'].filter((k) => a.used[k] !== undefined && (k !== 'fable' || !model || model === 'fable')).map((k) => ({ id: k, name: LIMIT_NAMES[k], used: a.used[k], even: k === 'h5' ? 52 : a.even, reset: k === 'h5' ? '15:10' : a.reset }));
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** The minutes until a moment as the window writes one: it is Thursday, 24 December, 11:58. */
+const until = (text) => { const [day, at] = text.split(' '), of = (clock) => { const [h, m] = clock.split(':').map(Number); return h * 60 + m - 718; }; if (!at) return of(day); if (day === 'Jan') return (7 + +at) * 1440 + of('09:00'); const left = ((WEEKDAYS.indexOf(day) - 4 + 7) % 7) * 1440 + of(at); return left > 0 ? left : left + 7 * 1440; };
+/** What is expected of a limit by now: of a week the shares of its days with today's, each ending at the hour of its reset, and of five hours the time that is gone. */
+const expected = (k, reset) => { const left = until(reset); if (k === 'h5') { const gone = ((300 - left) / 300) * 100; return { from: gone - 5, to: gone, most: gone + 5 }; } const n = k === 'month' ? 30 : 7, days = Math.ceil(left / 1440); return { from: ((n - days) / n) * 100, to: ((n - days + 1) / n) * 100, most: ((n - days + 1) / n) * 100, days }; };
+/** The limits an account reports, each with what is expected of it by now; an account shows no limit it does not report. */
+const limitsOf = (a, model) => ['h5', 'week', 'fable', 'month'].filter((k) => a.used[k] !== undefined && (k !== 'fable' || !model || model === 'fable')).map((k) => { const reset = k === 'h5' ? (a.used.h5 < 100 ? '14:30' : '15:10') : a.reset; return { id: k, name: LIMIT_NAMES[k], used: a.used[k], reset, ...expected(k, reset) }; });
+/** How one stands: by the whole numbers one reads, but for five hours, which have five points to either side. */
+const stands = (l) => { const r = l.id === 'h5' ? (v) => v : Math.round; return l.used >= 100 ? 'bad' : r(l.used) > r(l.most) ? 'warn' : r(l.used) < r(l.from) ? 'good' : 'even'; };
+const offBy = (l) => { const t = stands(l), n = Math.max(1, Math.abs(Math.round(l.used) - Math.round(l.to))); return t === 'bad' ? 'used up' : t === 'even' ? 'on pace' : `${n}% ${t === 'warn' ? 'over' : 'under'}`; }, pacedBy = (l) => offBy(l) + (/over|under/.test(offBy(l)) ? ' pace' : '');
+/** The end of today's part of a week, or now. */
+const byWhen = (l) => (!l.days ? 'by now' : l.id === 'month' ? `by Fri 09:00` : `by ${WEEKDAYS[(WEEKDAYS.indexOf(l.reset.slice(0, 3)) - (l.days - 1) + 14) % 7]} ${l.reset.slice(4)}`);
+const inWords = (l) => (l.used >= 100 ? `Used up. Resets ${l.reset}.` : `${Math.round(l.used)}% used, ${Math.round(l.to)}% expected ${byWhen(l)}, ${pacedBy(l)}. Resets ${l.reset}.`);
 /** The limit that would stop it first. */
 const tightest = (a, model) => limitsOf(a, model).reduce((x, y) => (y.used > (x?.used ?? -1) ? y : x), null);
 const accountsAt = (place, agent) => Object.values(ACCOUNTS).filter((a) => a.on.includes(place) && (!agent || a.agent === agent));

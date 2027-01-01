@@ -317,7 +317,7 @@ impl CostPage {
                 .says(whole.collect::<Vec<_>>().join(", "))
                 .child(mark)
                 .child(el("span").child(name))
-                .child(meter(share, None, Tone::Plain))
+                .child(meter(share, Tone::Plain))
                 .child(el("b").child(amount))
                 .press(move |_, _, cx| toggles(cx));
             match says.is_empty() {

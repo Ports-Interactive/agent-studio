@@ -61,23 +61,11 @@ impl Tone {
     }
 }
 
-/// How a limit stands of which `used` percent are used where `even` would be even.
-pub fn tone(used: f64, even: Option<f64>) -> Tone {
-    let even = even.unwrap_or(100.);
-    match used {
-        used if used >= 100. => Tone::Bad,
-        used if used > even + 6. => Tone::Warn,
-        used if used > even - 12. => Tone::Even,
-        _ => Tone::Good,
-    }
-}
-
-/// A bar `used` percent full, with a mark where `even` would be.
-pub fn meter(used: f64, even: Option<f64>, tone: Tone) -> El {
+/// A bar `used` percent full.
+pub fn meter(used: f64, tone: Tone) -> El {
     el("span.meter")
         .attr("data-tone", tone.word())
         .child(el("i").style(format!("width:{}%", used.clamp(0., 100.))))
-        .children(even.map(|even| el("u").style(format!("left:{even}%"))))
 }
 
 /// How many lines were added and removed.

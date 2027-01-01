@@ -4,8 +4,9 @@ use super::{
     world::{BELOW, Model},
 };
 use crate::{
-    kit::{El, Sign, Tone, el, ib, ib_of, icon, meter, nums},
+    kit::{El, Sign, Tone, el, ib, ib_of, icon, nums},
     look::arranged::{Tab, Tile},
+    usage::{Stand, filled},
 };
 
 const PLAN: [(&str, &str); 5] = [
@@ -46,24 +47,17 @@ const ENDED: [(&str, Model, &str, &str); 4] = [
 
 impl Of<'_> {
     fn tile(tile: Tile) -> El {
-        let bar = |name: &'static str, used: f64| {
-            el("span.tile-bar")
-                .attr("data-tone", "warn")
-                .child(el("small").child(name))
-                .child(meter(used, None, Tone::Warn))
-                .child(el("b").child(format!("{used}%")))
-        };
         let own = el("button");
         match tile {
             Tile::Context => own
                 .child(el("small").child("Context"))
                 .child(el("b").child("36%"))
-                .child(meter(36., None, Tone::Plain))
+                .child(filled(36., Tone::Plain))
                 .child(el("small").child("144K of 400K")),
             Tile::Limits => own
                 .child(el("small").child("Limits"))
-                .child(bar("Week", 63.))
-                .child(bar("Fable", 88.)),
+                .child(Stand::sample(63., 57.).tile("Week"))
+                .child(Stand::sample(34., 57.).tile("Fable")),
             Tile::Time => {
                 let parts = [("t1", 57), ("t2", 33), ("t3", 6), ("t4", 4)];
                 let parts = parts

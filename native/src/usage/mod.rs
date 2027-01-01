@@ -27,6 +27,7 @@ mod reply;
 mod short;
 mod shown;
 mod spend;
+mod stand;
 mod state;
 #[cfg(test)]
 mod testing;
@@ -40,12 +41,13 @@ pub fn is_reported(cx: &mut App) -> bool {
 }
 
 pub use estimate::records;
-pub use limits::Slot;
-pub use line::{Share, context_of, limits_of};
+pub use limits::{Slot, at};
+pub use line::{Filled, Share, context_of, limits_of, tightest};
 #[cfg(test)]
 pub use page::context::tests::many_files;
-pub use page::{at, limit_cards, purses, read_all, while_shown, wide_in};
+pub use page::{limit_cards, purses, read_all, while_shown, wide_in};
 pub use reply::{Total, chat_cost, spend};
+pub use stand::{Stand, filled};
 
 use crate::model::{Message, Provider};
 use gpui_kit::{AnyView, App, SharedString, Window};
@@ -57,7 +59,7 @@ pub fn start(cx: &mut App) {
     state::state(cx);
 }
 
-pub use short::{context_line, model_line, tightest};
+pub use short::{context_line, model_line};
 
 /// What `messages`, a chat of `provider`, used and cost altogether.
 pub fn chat_total(provider: Provider, messages: &[Message]) -> Total {

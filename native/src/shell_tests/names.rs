@@ -2,10 +2,11 @@
 //! name is, which gives way to it. A window with short names and the same with long ones are held to each other.
 use super::{chat, chats_of, go, open};
 use crate::{
+    format, frame,
     kit::{self, el},
-    look::{self, HasLook},
+    look::{self, HasLook, arranged::Tab},
     model::Place,
-    testing::{click, place, settle, stage},
+    testing::{click, keys, place, settle, stage},
 };
 use gpui_kit::{Bounds, IntoElement, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
@@ -600,6 +601,92 @@ fn what_a_sub_agents_page_says_is_whole_beside_long_names() {
         "1 of 2",
     ] {
         assert!(has(text), "{text} is not there: {:?}", short.keys());
+    }
+}
+
+/// The name of an account gives way to how its limits stand, which is drawn as beside a short one: beside the chat, where
+/// one chooses who answers, and on the page of all accounts.
+#[test]
+fn how_a_limit_stands_is_whole_beside_long_names() {
+    let shown = |name: &str| {
+        let at = format::parse("2026-12-22T15:00:00.000Z").unwrap() / 1000;
+        // Half-way through each: half of the five hours is expected, and four of the week's days.
+        let read = |five: f64, week: f64| {
+            let window = |(id, label, minutes, used): (&str, &str, i64, f64)| {
+                json!({ "id": id, "label": label, "usedPercent": used, "windowMinutes": minutes,
+                    "resetsAt": at + minutes * 30, "model": "" })
+            };
+            let windows = [
+                ("five_hour", "5-hour", 300, five),
+                ("seven_day", "Weekly", 10_080, week),
+            ];
+            json!({ "provider": "claude", "checkedAt": at, "windows": windows.map(window) })
+        };
+        let mut all = chats_of(vec![chat("first", "12:00", json!({}))], json!({}));
+        let account = |id: &str, name: &str| {
+            let own = json!({ "id": id, "name": name });
+            with(own, json!({ "provider": "claude", "purpose": "personal" }))
+        };
+        let fleet = &mut all["fleet"];
+        fleet["accounts"] = json!([account("me", name), account("spare", &format!("{name} 2"))]);
+        let spare = json!({ "id": "other", "environmentId": "win", "accountId": "spare",
+            "profile": "isolated" });
+        fleet["connections"].as_array_mut().unwrap().push(spare);
+        let accounts = &mut all["accounts"];
+        accounts["statuses"]["other"] = accounts["statuses"]["mine"].clone();
+        accounts["usage"] = json!({ "mine": read(70., 88.), "other": read(10., 34.) });
+        let mut cx = TestAppContext::single();
+        let (_, cx) = open(all, Place::Chat("first".into()), &mut cx);
+        let mut shows = BTreeMap::new();
+        for (wide, letters) in [(1500., 13.), (1000., 13.), (1300., 18.)] {
+            cx.update(|_, cx| look::set("text", letters, cx));
+            cx.simulate_resize(size(px(wide), px(1000.)));
+            for place in ["beside the chat", "who answers", "all accounts"] {
+                cx.update(|_, cx| match place {
+                    "all accounts" => frame::go_usage("limits", cx),
+                    _ => go(Place::Chat("first".into()), cx),
+                });
+                settle(cx);
+                match place {
+                    "beside the chat" => cx.update(|_, cx| {
+                        frame::show_in_panel(Tab::Work, Some(frame::At::new("limits")), cx)
+                    }),
+                    "who answers" => click("engine", cx),
+                    _ => {}
+                }
+                settle(cx);
+                let drawn = cx.update(|window, _| window.drawn_texts()).into_iter();
+                let drawn = drawn.filter(|(text, _)| !text.contains(NAMED) && !text.contains('…'));
+                for (text, at) in drawn {
+                    let known: &mut Vec<_> = shows
+                        .entry((format!("{place}, {wide} wide, {letters} high"), text))
+                        .or_default();
+                    known.push([at.size.width, at.size.height].map(|side| side.as_f32().round()));
+                }
+                if place == "who answers" {
+                    keys("escape", cx);
+                }
+            }
+        }
+        shows
+    };
+    let [short, long @ ..] = NAMES.map(shown);
+    for (what, sizes) in &short {
+        for long in &long {
+            assert_eq!(long.get(what), Some(sizes), "{what:?}");
+        }
+    }
+    let has = |place: &str, text: &str| {
+        let mut all = short.keys();
+        let is_there = all.any(|(at, own)| at.starts_with(place) && own == text);
+        assert!(is_there, "{place} has no {text}: {:?}", short.keys());
+    };
+    has("beside the chat", "31% over pace");
+    has("beside the chat", "57% expected");
+    has("beside the chat", "23% under");
+    for text in ["20% over", "31% over", "40% under", "23% under"] {
+        has("who answers", text);
+        has("all accounts", text);
     }
 }
 

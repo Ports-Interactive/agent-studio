@@ -1,19 +1,17 @@
-//! How the share used of a limit compares with even use of it (src/lib/pace.ts), which the bars'
-//! arrows, colors and guides tell.
+//! How the share used of a limit compares with what is expected of it by now (src/lib/pace.ts), were it
+//! used evenly: whether it is over that or under, by how much, and in which words.
 //!
 //! A limit longer than a day is shared out by day: its window splits into days that each end at the
 //! reset's time of day, each with an equal share of the limit, so a night without use costs nothing.
-use super::{
-    limits::{self, percentage, soon},
-    words::fixed,
-};
+use super::limits;
 use crate::{
     format::Millis,
+    kit,
     model::accounts::{LimitWindow, UsageSnapshot},
 };
 const DAY: f64 = 86_400_000.;
 const HOUR: f64 = 3_600_000.;
-/// How far beside even use a limit shorter than a day still is on track, in points.
+/// How far beside what is expected a limit shorter than a day still is on pace, in points.
 const MARGIN: f64 = 5.;
 
 /// What color tells of something.
@@ -31,42 +29,43 @@ impl Tone {
     pub fn warns(self) -> bool {
         matches!(self, Self::Watch | Self::Danger)
     }
+
+    /// As the window's own bars have it.
+    pub fn shown(self) -> kit::Tone {
+        match self {
+            Self::Good => kit::Tone::Good,
+            Self::Steady => kit::Tone::Even,
+            Self::Watch => kit::Tone::Warn,
+            Self::Danger => kit::Tone::Bad,
+            Self::Muted => kit::Tone::Plain,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    Below,
-    OnTrack,
-    Ahead,
-    Exhausted,
+    Under,
+    OnPace,
+    Over,
+    UsedUp,
     Unknown,
 }
 
 impl State {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Below => "Below pace",
-            Self::OnTrack => "On track",
-            Self::Ahead => "Ahead of pace",
-            Self::Exhausted => "Limit reached",
-            Self::Unknown => "Pace unavailable",
-        }
-    }
-
     pub fn tone(self) -> Tone {
         match self {
-            Self::Below => Tone::Good,
-            Self::OnTrack => Tone::Steady,
-            Self::Ahead => Tone::Watch,
-            Self::Exhausted => Tone::Danger,
+            Self::Under => Tone::Good,
+            Self::OnPace => Tone::Steady,
+            Self::Over => Tone::Watch,
+            Self::UsedUp => Tone::Danger,
             Self::Unknown => Tone::Muted,
         }
     }
 }
 
-/// Even use of a limit at the time of a reading: anywhere from what the earlier days' shares add
-/// up to (`from`) to those shares with today's (`to`), or at the reading itself for a limit
-/// shorter than a day, `from` and `to` alike.
+/// What is expected of a limit at the time of a reading: anywhere from what the earlier days' shares
+/// add up to (`from`) to those shares with today's (`to`), or the time that is gone at the reading
+/// for a limit shorter than a day, `from` and `to` alike.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Guide {
     /// The limit is shared out by day, being longer than one.
@@ -85,73 +84,99 @@ pub struct Budget {
     pub unit: &'static str,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pace {
     pub state: State,
-    pub detail: String,
-    pub advice: &'static str,
     /// None where the pace is unknown.
     pub guide: Option<Guide>,
     pub budget: Option<Budget>,
 }
 
 impl Pace {
-    pub fn unknown(detail: impl Into<String>) -> Self {
-        Self {
-            state: State::Unknown,
-            detail: detail.into(),
-            advice: "",
-            guide: None,
-            budget: None,
-        }
-    }
+    pub const UNKNOWN: Self = Self {
+        state: State::Unknown,
+        guide: None,
+        budget: None,
+    };
+    /// Of a limit with nothing left, where nobody can tell what is expected of it.
+    const USED_UP: Self = Self {
+        state: State::UsedUp,
+        ..Self::UNKNOWN
+    };
 
-    /// The share even use reaches, the bars' recommended fill (`expectedPercent`).
-    pub fn recommended(&self) -> Option<f64> {
+    /// The share expected to be used: by the end of today's share for a limit shared out by day, by
+    /// the reading for a shorter one (`expectedPercent`).
+    pub fn expected(&self) -> Option<f64> {
         self.guide.map(|guide| guide.to)
     }
 
     pub fn tone(&self) -> Tone {
         self.state.tone()
     }
+
+    /// How far `used` is off what is expected by now, in the words that stand beside a bar: `6%
+    /// over`, `23% under`, `on pace` or `used up`, and nothing where no pace is known (`paceWords`).
+    pub fn words(&self, used: f64) -> Option<String> {
+        let off = |expected: f64| (whole(used) - expected.round()).abs().max(1.);
+        match (self.state, self.expected()) {
+            (State::UsedUp, _) => Some("used up".into()),
+            (State::Unknown, _) | (_, None) => None,
+            (State::OnPace, _) => Some("on pace".into()),
+            (State::Over, Some(expected)) => Some(format!("{}% over", off(expected))),
+            (State::Under, Some(expected)) => Some(format!("{}% under", off(expected))),
+        }
+    }
+
+    /// The same where it stands by itself: `6% over pace` (`paceSentence`).
+    pub fn sentence(&self, used: f64) -> Option<String> {
+        let words = self.words(used)?;
+        Some(match self.state {
+            State::Over | State::Under => format!("{words} pace"),
+            _ => words,
+        })
+    }
+
+    /// By when so much is expected: the end of today's share of a week, now for a limit of hours.
+    pub fn by_when(&self, now: Millis) -> String {
+        match self.guide.and_then(|guide| guide.until) {
+            Some(until) => format!("by {}", limits::at(until, now)),
+            None => "by now".into(),
+        }
+    }
 }
 
-/// How a share used compares with even use (`guidePace`). A limit shared out by day is ahead of
-/// pace past the shares of the days so far, today's included, and below it short of the earlier
-/// days'; a shorter one beyond `MARGIN` points either side. A limit used up is reached.
+/// A share of a limit as it is read: a whole number, and 100 only once all of it is used
+/// (`wholeShare`).
+pub fn whole(share: f64) -> f64 {
+    match share < 100. {
+        true => share.round().min(99.),
+        false => share.round(),
+    }
+}
+
+/// How a share used compares with what is expected (`guidePace`). A limit shared out by day is over
+/// past the shares of the days so far, today's included, and under short of the earlier days', by the
+/// whole numbers one reads: 29% used where 29% is expected is neither. A shorter one is so beyond
+/// `MARGIN` points either side. A limit with nothing left is used up.
 pub fn against(used: f64, guide: Guide) -> Pace {
-    let margin = if guide.daily { 0. } else { MARGIN };
-    let (over, under) = (used - guide.to, guide.from - used);
-    let past = over > margin + 1e-6;
-    let short = under > margin + 1e-6;
+    let (over, under) = match guide.daily {
+        true => (
+            used.round() > guide.to.round(),
+            used.round() < guide.from.round(),
+        ),
+        false => (
+            used - guide.to > MARGIN + 1e-6,
+            guide.from - used > MARGIN + 1e-6,
+        ),
+    };
     let state = match () {
-        () if used >= 100. => State::Exhausted,
-        () if past => State::Ahead,
-        () if short => State::Below,
-        () => State::OnTrack,
-    };
-    let points = |value: f64| format!("{} percentage points", fixed(value.abs(), 1));
-    let detail = match (guide.daily, past, short) {
-        (true, true, _) => format!("{} past today's share.", points(over)),
-        (true, _, true) => format!("{} of earlier days' shares unused.", points(under)),
-        (true, ..) => "Within today's share.".into(),
-        (false, true, _) | (false, _, true) => {
-            let side = if over > 0. { "above" } else { "below" };
-            format!("{} {side} the even-use guide.", points(over))
-        }
-        (false, ..) => "Within 5 percentage points of the even-use guide.".into(),
-    };
-    let advice = match (state, guide.daily) {
-        (State::Exhausted, _) => "Wait for reset or switch provider.",
-        (State::Ahead | State::Unknown, _) => "",
-        (State::Below, _) => "Room to spare compared with evenly spread usage.",
-        (State::OnTrack, true) => "Stay within a day's share a day to last until reset.",
-        (State::OnTrack, false) => "Keep usage close to the guide to last until reset.",
+        () if used >= 100. => State::UsedUp,
+        () if over => State::Over,
+        () if under => State::Under,
+        () => State::OnPace,
     };
     Pace {
         state,
-        detail,
-        advice,
         guide: Some(guide),
         budget: None,
     }
@@ -177,10 +202,10 @@ pub fn pace(
 ) -> Pace {
     let used = window.used_percent.filter(|used| used.is_finite());
     let (Some(snapshot), Some(used)) = (snapshot, used) else {
-        return Pace::unknown("A reported usage percentage is needed to compare pace.");
+        return Pace::UNKNOWN;
     };
     if standing.failed || limits::is_stale(window, Some(snapshot), now, standing.renewing) {
-        return Pace::unknown("Waiting for a current usage reading to compare pace.");
+        return Pace::UNKNOWN;
     }
     let now = now as f64;
     let duration = window.window_minutes.unwrap_or(0.) * 60_000.;
@@ -196,8 +221,10 @@ pub fn pace(
             && now < *reset
             && used >= 0.
     };
+    // Nothing left until its reset is used up, also where nobody can tell what is expected.
+    let spent = used >= 100. && reset.is_none_or(|reset| now < reset);
     let Some(reset) = reset.filter(known) else {
-        return Pace::unknown("A valid reset time and window duration are needed to compare pace.");
+        return if spent { Pace::USED_UP } else { Pace::UNKNOWN };
     };
     // The time budget goes with the reading and not with the ticking clock: an unchanged reading
     // must not slowly look more favorable.
@@ -242,37 +269,6 @@ pub fn days_until(reset: f64, time: f64) -> f64 {
     ((reset - time) / DAY).ceil().max(1.)
 }
 
-/// What a bar's hover and value recommend: by the end of today's share for a limit shared out by
-/// day (`recommended 57.1% by 21:00`), at the reading for a shorter one.
-pub fn recommendation(pace: &Pace, now: Millis) -> String {
-    let Some(guide) = pace.guide else {
-        return String::new();
-    };
-    let value = format!("recommended {}", percentage(guide.to));
-    match guide.until {
-        Some(until) => format!("{value} by {}", soon(until, now)),
-        None => value,
-    }
-}
-
-/// A bar's hover: the share used beside the recommendation, or what keeps it from one
-/// (`recommendationTitle`).
-pub fn recommendation_title(used: f64, pace: &Pace, now: Millis) -> String {
-    let Some(guide) = pace.guide else {
-        return pace.detail.clone();
-    };
-    let when = if guide.daily {
-        ""
-    } else {
-        " at the time of this reading"
-    };
-    format!(
-        "{} used; {}{when}.",
-        percentage(used),
-        recommendation(pace, now)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,22 +310,24 @@ mod tests {
     }
 
     #[test]
-    fn pace_is_told_around_even_use_with_what_is_left() {
+    fn what_is_used_is_told_beside_what_is_expected_with_what_is_left() {
         let states = [
-            (30., State::Below),
-            (45., State::OnTrack),
-            (55., State::OnTrack),
-            (56., State::Ahead),
-            (100., State::Exhausted),
+            (30., State::Under, "20% under"),
+            (45., State::OnPace, "on pace"),
+            (55., State::OnPace, "on pace"),
+            (56., State::Over, "6% over"),
+            (100., State::UsedUp, "used up"),
         ];
-        for (used, state) in states {
-            assert_eq!(of(&five_hours(used)).state, state, "{used}");
+        for (used, state, words) in states {
+            let pace = of(&five_hours(used));
+            assert_eq!(pace.state, state, "{used}");
+            assert_eq!(pace.words(used).as_deref(), Some(words), "{used}");
         }
-        let ahead = of(&five_hours(70.));
-        assert_eq!(ahead.recommended(), Some(50.));
-        assert_eq!(ahead.budget.unwrap().unit, "hour");
-        near(ahead.budget.unwrap().share, 12.);
-        assert_eq!((ahead.tone(), ahead.advice), (Tone::Watch, ""));
+        let over = of(&five_hours(70.));
+        assert_eq!(over.expected(), Some(50.));
+        assert_eq!(over.budget.unwrap().unit, "hour");
+        near(over.budget.unwrap().share, 12.);
+        assert_eq!(over.tone(), Tone::Watch);
     }
 
     #[test]
@@ -339,18 +337,20 @@ mod tests {
         let half = 3.5 * DAY;
         let pace = of(&week(50., half));
         let guide = pace.guide.unwrap();
-        assert_eq!(pace.state, State::OnTrack);
+        assert_eq!(pace.state, State::OnPace);
         assert_eq!(guide.until, Some(NOW + 12 * 3_600_000));
         near(guide.from, 300. / 7.);
         near(guide.to, 400. / 7.);
         near(pace.budget.unwrap().share, 12.5);
-        assert_eq!(pace.detail, "Within today's share.");
+        // By the whole numbers one reads.
         let states = [
-            (42.8, State::Below),
-            (43., State::OnTrack),
-            (57., State::OnTrack),
-            (57.2, State::Ahead),
-            (100., State::Exhausted),
+            (42.4, State::Under),
+            (42.8, State::OnPace),
+            (43., State::OnPace),
+            (57., State::OnPace),
+            (57.4, State::OnPace),
+            (58., State::Over),
+            (100., State::UsedUp),
         ];
         for (used, state) in states {
             assert_eq!(of(&week(used, half)).state, state, "{used}");
@@ -358,47 +358,60 @@ mod tests {
         // A night without use costs nothing.
         let later = NOW + 10 * 3_600_000;
         let night = at(&week(57., half), later, later, Standing::default());
-        assert_eq!(night.state, State::OnTrack);
-        let past = of(&week(60., half)).detail;
-        assert_eq!(past, "2.9 percentage points past today's share.");
+        assert_eq!(night.state, State::OnPace);
+        let past = of(&week(60., half)).sentence(60.);
+        assert_eq!(past.as_deref(), Some("3% over pace"));
         // 75% used with less than a day to go is short of the earlier days' shares, and all that
         // is left is today's.
         let last = of(&week(75., 20. * HOUR));
-        assert_eq!(last.state, State::Below);
-        near(last.recommended().unwrap(), 100.);
+        assert_eq!(last.state, State::Under);
+        near(last.expected().unwrap(), 100.);
         near(last.budget.unwrap().share, 25.);
-        assert_eq!(
-            last.detail,
-            "10.7 percentage points of earlier days' shares unused."
-        );
+        assert_eq!(last.words(75.).as_deref(), Some("25% under"));
         let first = of(&week(10., 7. * DAY));
         assert_eq!(first.guide.unwrap().from, 0.);
         near(first.budget.unwrap().share, 90. / 7.);
-        assert_eq!(of(&week(15., 7. * DAY)).state, State::Ahead);
+        assert_eq!(of(&week(15., 7. * DAY)).state, State::Over);
+    }
+
+    /// A seventh of a week is no whole number, and a provider reports whole ones.
+    #[test]
+    fn two_numbers_that_read_alike_are_never_over_or_under_one_another() {
+        for left in 1..=7 {
+            for used in 0..100 {
+                let used = f64::from(used);
+                let pace = of(&week(used, (f64::from(left) - 0.5) * DAY));
+                let guide = pace.guide.unwrap();
+                let (from, to) = (guide.from.round(), guide.to.round());
+                let (state, words) = match () {
+                    () if used > to => (State::Over, format!("{}% over", used - to)),
+                    () if used < from => (State::Under, format!("{}% under", to - used)),
+                    () => (State::OnPace, "on pace".to_owned()),
+                };
+                assert_eq!(pace.state, state, "{used} with {left} days left");
+                assert_eq!(pace.words(used), Some(words), "{used} with {left} left");
+            }
+        }
+        assert_eq!([99.4, 99.7, 100., 0.4].map(whole), [99., 99., 100., 0.]);
     }
 
     #[test]
-    fn a_bar_says_what_it_recommends_and_until_when() {
+    fn so_much_is_expected_by_the_end_of_today_s_share_or_by_now() {
         format::set_locale("en-US");
         let pace = of(&week(50., 3.5 * DAY));
         let until = pace.guide.unwrap().until.unwrap();
-        let today = recommendation(&pace, until);
-        assert!(today.starts_with("recommended 57.1% by ") && !today.contains(','));
-        let days = recommendation(&pace, until - 2 * DAY as Millis);
-        assert!(days.contains("day, "), "{days}");
-        assert_eq!(
-            recommendation_title(70., &of(&five_hours(70.)), NOW),
-            "70% used; recommended 50% at the time of this reading."
-        );
-        let unknown = Pace::unknown("No reading.");
-        assert_eq!(recommendation_title(70., &unknown, NOW), "No reading.");
-        assert_eq!(recommendation(&unknown, NOW), "");
+        let today = pace.by_when(until);
+        assert!(today.starts_with("by ") && today.len() == 8, "{today}");
+        let days = pace.by_when(until - 2 * DAY as Millis);
+        assert!(days.len() == 12 && days.contains(':'), "{days}");
+        assert_eq!(of(&five_hours(70.)).by_when(NOW), "by now");
+        assert_eq!(Pace::UNKNOWN.words(70.), None);
     }
 
     #[test]
     fn the_guide_stands_at_the_reading_and_not_at_the_clock() {
         let later = at(&five_hours(70.), NOW, NOW + 120_000, Standing::default());
-        near(later.recommended().unwrap(), 50.);
+        near(later.expected().unwrap(), 50.);
     }
 
     #[test]
@@ -431,6 +444,16 @@ mod tests {
             change(&mut window);
             assert_eq!(of(&window).state, State::Unknown, "{window:?}");
         }
+        // Nothing left is used up, whatever is known of its reset.
+        let mut spent = five_hours(100.);
+        spent.resets_at = Value::Null;
+        assert_eq!(of(&spent).words(100.).as_deref(), Some("used up"));
+        let old = at(&spent, NOW, NOW + 180_001, Standing::default());
+        assert_eq!(old.words(100.), None);
+        // Once its reset is due, a reading taken since that still has it tells nothing.
+        spent.resets_at = seconds(NOW as f64 - 10_000.);
+        let due = at(&spent, NOW - 5_000, NOW, Standing::default());
+        assert_eq!(due.state, State::Unknown);
     }
 
     #[test]
@@ -441,7 +464,7 @@ mod tests {
             ..Standing::default()
         };
         let later = NOW + 3_600_000;
-        assert_eq!(at(&window, NOW, later, renewing).state, State::Ahead);
+        assert_eq!(at(&window, NOW, later, renewing).state, State::Over);
         // Not past its reset, which a reading from before it cannot tell.
         let past = at(&window, NOW, NOW + 3 * 3_600_000, renewing);
         assert_eq!(past.state, State::Unknown);

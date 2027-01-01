@@ -36,6 +36,7 @@ docs/promises/sessions.md has what its user counts on, docs/decisions/native-ses
 
 **What a reply runs with.**
 
+- On a Mac an app opened from the Dock has launchd's PATH, without Homebrew or node: as it starts it takes the one its user's shell says (`src-tauri/core/src/search_path.rs`).
 - Chats run with full access and no approval prompts; title and usage queries stay restricted, in runtimes of their own, and inherit none of a chat's settings.
 - A choice made while a reply runs is the next one's, and says so. Each reply keeps the settings it ran with.
 - **New chats begin with what was last chosen by hand,** and nothing else changes that (the owner's words): not opening a chat, a reply, a retry, or a choice the app made.

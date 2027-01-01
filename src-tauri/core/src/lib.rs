@@ -53,6 +53,8 @@ pub mod runner;
 pub mod runtime;
 pub mod saved;
 pub mod screens;
+#[cfg(target_os = "macos")]
+pub mod search_path;
 pub mod sends;
 pub mod sent;
 pub mod server;
@@ -130,6 +132,8 @@ pub fn manage_states(app: &App) {
 /// none (`server::serve`). Its panics are reported from here on only once `panics::install` ran,
 /// which each interface does first.
 pub fn start(app: &App) {
+    #[cfg(target_os = "macos")]
+    search_path::follow();
     // The app syncs the chats with the relay itself, when no window polls too.
     relay_sync::keep_synced(app);
     // And sends what its chats wait for: queued messages, and those a usage limit stopped.

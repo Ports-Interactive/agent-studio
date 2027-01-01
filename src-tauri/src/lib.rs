@@ -168,6 +168,8 @@ pub fn run() {
             product_name: context.config().product_name.clone(),
         }));
     }
+    #[cfg(target_os = "macos")]
+    agent_studio_core::search_path::begin(&context.config().identifier);
     // The window opens in the background its page last had.
     let appearance = appearance::Appearance::saved(&context.config().identifier);
     for window in &mut context.config_mut().app.windows {

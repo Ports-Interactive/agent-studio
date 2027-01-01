@@ -293,6 +293,9 @@ const PLACES = {
   chat: [chat('tide')],
   // The card of a chat in the list, once the pointer rests on it.
   peek: [chat('tide'), ['hover', `chat:${chat('forecast')}`], ['wait', 900]],
+  // The pointer on the window's own buttons, which the page has as drawings alone.
+  onminimize: [chat('tide'), ['hover', 'minimize']],
+  onclose: [chat('tide'), ['hover', 'close']],
   wide: ['wide', ['click', 'wide reply/work//history'], ['away']],
   widebar: ['wide', ['click', 'wide reply/work//history'], ['hover', wideBar]],
   wideheld: ['wide', ['click', 'wide reply/work//history'], ['press', wideBar]],

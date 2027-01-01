@@ -20,6 +20,8 @@ use std::{collections::BTreeSet, time::Duration};
 
 /// As wide as Windows has those of its own captions, which 1.x's are too.
 const WIDE: Pixels = px(46.);
+/// As large as the square is that shows in one under the pointer: slightly more than the usual 30 of an icon's.
+const SQUARE: Pixels = px(34.);
 /// What a length may be off by, which is laid out in parts of a pixel.
 const HAIR: Pixels = px(0.05);
 /// As wide as each letter is in a test, at the size of the window's own.
@@ -62,9 +64,10 @@ fn near(one: Pixels, other: Pixels) -> bool {
     (one - other).abs() <= HAIR
 }
 
-/// Each is as wide as the system's, from the upper edge of what they stand in down, and the last of them ends
-/// where that does: in its very corner a press closes the window. Nothing pushes them out of a window that is
-/// narrower than any, as one is that is zoomed in, beside a sidebar as wide as it can be made.
+/// Each is as wide as the system's, from the upper edge of what they stand in down to its lower one, or a pixel past
+/// that beside the tabs, as far as their square goes, and the last of them ends where that does: in its very corner a
+/// press closes the window. Nothing pushes them out of a window that is narrower than any, as one is that is zoomed in,
+/// beside a sidebar as wide as it can be made.
 #[gpui_kit::test]
 fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext) {
     if cfg!(target_os = "macos") {
@@ -118,7 +121,11 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
             settle(cx);
             let ends = place(if tabs { "tabs" } else { "sheet" }, cx).expect("the top");
             let own = buttons(cx);
-            let head = if tabs { ends.size.height } else { px(46.) };
+            let head = match (tabs, frame) {
+                (true, "inset") => ends.size.height + px(1.),
+                (true, _) => ends.size.height,
+                _ => px(46.),
+            };
             for (at, own) in own.iter().enumerate() {
                 assert!(near(own.size.width, WIDE), "{says}: {own:?}");
                 assert!(near(own.top(), ends.top()), "{says}: {own:?} in {ends:?}");
@@ -155,26 +162,34 @@ fn boxes(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, Pixels, bool)> {
     })
 }
 
-/// What shows under the pointer is a rounded square around the icon, as large as that of any button which is an
-/// icon, wherever on the button the pointer is. The ring of the keyboard goes around the same.
+/// What shows under the pointer is a rounded square around the icon, wherever on the button the pointer is, right in
+/// the middle of the bar: none that is larger moves the icon. The ring of the keyboard goes around the same, whole.
 #[gpui_kit::test]
 fn a_rounded_square_shows_in_the_middle_of_each(cx: &mut TestAppContext) {
     if cfg!(target_os = "macos") {
         return;
     }
-    const SQUARE: Pixels = px(30.);
     let (_, cx) = open(workspace("world"), Place::Now, cx);
     cx.simulate_resize(size(px(1294.), px(860.)));
     let away = point(px(700.), px(700.));
-    for tabs in [true, false] {
-        cx.update(|_, cx| look::set("top.tabs", tabs, cx));
+    // The tabs stand below the edge of the window, where the buttons begin. Without a frame around the page a line
+    // lies right under them, which a larger square would touch.
+    for (tabs, frame, middle, large) in [
+        (true, "inset", px(23.5), SQUARE),
+        (false, "inset", px(23.), SQUARE),
+        (false, "full", px(23.), SQUARE),
+        (true, "full", px(20.), px(30.)),
+    ] {
+        cx.update(|_, cx| {
+            look::set("top.tabs", tabs, cx);
+            look::set("frame", frame, cx);
+        });
         settle(cx);
         area(away, cx);
         settle(cx);
         let ends = place(if tabs { "tabs" } else { "sheet" }, cx).expect("the top");
-        // The tabs stand below the edge of the window, where the buttons begin.
-        let middle = ends.top() + if tabs { px(23.5) } else { px(23.) };
-        for (own, (name, _)) in buttons(cx).into_iter().zip(BUTTONS) {
+        let middle = ends.top() + middle;
+        for (own, (name, part)) in buttons(cx).into_iter().zip(BUTTONS) {
             let before = boxes(cx);
             area(own.origin + point(px(1.), px(1.)), cx);
             // It has come by then, and what the button is called has not.
@@ -186,38 +201,48 @@ fn a_rounded_square_shows_in_the_middle_of_each(cx: &mut TestAppContext) {
             let mut shows = boxes(cx);
             shows.retain(|one| !before.contains(one));
             let is_round = shows.iter().any(|(_, round, _)| *round > px(4.));
-            assert!(is_round, "{name}, tabs: {tabs}: {shows:?}");
+            assert!(is_round, "{name}, tabs: {tabs}, {frame}: {shows:?}");
             for (square, _, _) in shows {
-                let says = format!("{name}, tabs: {tabs}: {square:?} in {own:?}");
-                assert!(near(square.size.width, SQUARE), "{says}");
-                assert!(near(square.size.height, SQUARE), "{says}");
-                let [is, of] = [square.center(), own.center()];
-                assert!((is.x - of.x).abs() < px(1.), "{says}");
-                assert!((is.y - middle).abs() < px(1.), "{says}");
+                let says = format!("{name}, tabs: {tabs}, {frame}: {square:?} in {own:?}");
+                assert!(near(square.size.width, large), "{says}");
+                assert!(near(square.size.height, large), "{says}");
+                let is = square.center();
+                assert!(near(is.x, own.center().x), "{says}");
+                assert!(near(is.y, middle), "{says}, not at {middle:?}");
+                // All that is lit is the button's, its first and its last row as well. In a window that does not fill
+                // the screen Windows has the upper edge size it, here too, which no test sees.
+                for y in [square.top() + px(0.25), square.bottom() - px(0.25)] {
+                    assert_eq!(area(point(is.x, y), cx), Some(part), "{says}, at {y:?}");
+                }
             }
             area(away, cx);
             settle(cx);
         }
     }
-    cx.update(|_, cx| look::set("top.tabs", true, cx));
-    settle(cx);
-    click("tab-1", cx);
-    for _ in 0..8 {
-        keys("tab", cx);
-        if focused(cx).as_deref() == Some("minimize") {
-            break;
+    for (frame, large) in [("full", px(34.)), ("inset", SQUARE + px(6.))] {
+        cx.update(|_, cx| look::set("frame", frame, cx));
+        settle(cx);
+        click("tab-1", cx);
+        for _ in 0..8 {
+            keys("tab", cx);
+            if focused(cx).as_deref() == Some("minimize") {
+                break;
+            }
         }
+        assert_eq!(focused(cx).as_deref(), Some("minimize"));
+        let own = buttons(cx)[0];
+        let rings = boxes(cx).into_iter().filter(|(ring, _, is_line)| {
+            *is_line && near(ring.center().x, own.center().x) && ring.size.width < WIDE
+        });
+        // Each is drawn in parts, all of which know where it lies.
+        let mut rings: Vec<_> = rings.map(|(ring, _, _)| ring).collect();
+        rings.dedup();
+        let sheet = place("sheet", cx).expect("the page");
+        let says = format!("{frame}: {rings:?} over the page at {:?}", sheet.top());
+        assert_eq!(rings.len(), 1, "{says}");
+        assert!(near(rings[0].size.width, large), "{says}");
+        assert!(rings[0].bottom() <= sheet.top(), "{says}");
     }
-    assert_eq!(focused(cx).as_deref(), Some("minimize"));
-    let own = buttons(cx)[0];
-    let rings = boxes(cx).into_iter().filter(|(ring, _, is_line)| {
-        let is_around = (ring.center().x - own.center().x).abs() < px(1.);
-        *is_line && is_around && near(ring.size.width, SQUARE + px(6.))
-    });
-    // Each is drawn in parts, all of which know where it lies.
-    let mut rings: Vec<_> = rings.map(|(ring, _, _)| ring).collect();
-    rings.dedup();
-    assert_eq!(rings.len(), 1, "{rings:?}");
 }
 
 /// While the window is customized they end the head of what stands at its end, however narrow it is: that of the choices

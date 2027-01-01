@@ -17,7 +17,8 @@ reaches everyone who never chose another.
 
 - The message box begins with room for three lines ("Make the tall chat box the default style"). Only the Terminal look begins with one.
 - Templates stands beside the + of the message box, and not in its menu alone.
-- The window's own buttons are 46 pixels wide, as Windows has them, with a small rounded square under the pointer where Windows lights all of it.
+- The window's own buttons are 46 pixels wide, as Windows has them, with a rounded square under the pointer where Windows lights all of it. That is 34
+  pixels, slightly more than the usual 30 of an icon button, and 30 beside the tabs of a window without a frame, where a line lies right under them.
 - History has no search field of its own: Ctrl K finds what is there.
 
 **What else was tried.** A second interface that reads like a game, a village of agents at work, was asked for on 18 December, tried for a week and

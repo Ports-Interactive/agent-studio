@@ -4,12 +4,13 @@
 /* One that is kept as it was drawn is a layout of its own, which fills the room it was given. */
 .as .view.is-kept { width: 100%; height: 100%; }
 /* Each as wide as Windows has it, as high as what they end, and the last of them to its very corner: a press counts on
-   all of that. What shows under the pointer, and around it with the keyboard, is a square in the middle, as large and as
-   round as that of any button which is an icon. */
+   all of that. What shows under the pointer, and around it with the keyboard, is a square in the middle, as round as that
+   of any button which is an icon and slightly larger than their usual 30 pixels. What it has over those takes no room, or
+   it would push the icon down in the row of the tabs, which is low. */
 .as .winkeys.real { gap: 0; padding: 0; align-self: stretch; }
 .as .winkeys.real button { display: grid; place-items: center; width: 46px; border-radius: 0; color: var(--text-muted); transition: color 0.12s; }
 .as .winkeys.real button > i, .as .winkeys.real button::before { grid-area: 1 / 1; }
-.as .winkeys.real button::before { content: ''; width: 30px; height: 30px; border-radius: var(--r2); transition: background-color 0.12s; } .as.px .winkeys.real button::before { border-radius: var(--soft-md) !important; border-shape: var(--round-md); }
+.as .winkeys.real button::before { content: ''; width: 34px; height: 34px; margin: -2px; border-radius: var(--r2); transition: background-color 0.12s; } .as.px .winkeys.real button::before { border-radius: var(--soft-md) !important; border-shape: var(--round-md); }
 .as .winkeys.real button:hover { color: var(--text); } .as .winkeys.real button:hover::before { background: var(--hover); }
 .as .winkeys.real button:last-child:hover { color: var(--on-solid, #fff); } .as .winkeys.real button:last-child:hover::before { background: var(--danger-solid); }
 .as .winkeys.real button:focus-visible { outline: 0; } .as .winkeys.real button:focus-visible::before { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
@@ -19,8 +20,12 @@
 /* The tabs are drawn by themselves, within the bar they stand in, and all of them once for the row that scrolls. */
 .as .tt-all { display: flex; gap: 2px; width: 100%; height: 100%; }
 .as .toptabs-in { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 4px; width: 100%; min-width: 0; height: 100%; }
-.as .toptabs .winkeys.real { margin-top: -7px; } .as .toptabs .winkeys.real button { padding-top: 7px; }
-.as[data-frame='full'] .toptabs .winkeys.real { margin-top: -3px; } .as[data-frame='full'] .toptabs .winkeys.real button { padding-top: 3px; }
+/* Beside the tabs they begin above that row, at the edge of the window, and go on for a pixel below it, in the gap over
+   the page, as far as the square does, so that its last row can be pressed as well. */
+.as .toptabs .winkeys.real { margin: -7px 0 -1px; } .as .toptabs .winkeys.real button { padding: 7px 0 1px; }
+/* Without a frame a line lies right under the tabs, which a larger one would cover, and at which its ring would be cut. */
+.as[data-frame='full'] .toptabs .winkeys.real { margin: -3px 0 0; } .as[data-frame='full'] .toptabs .winkeys.real button { padding: 3px 0 0; }
+.as[data-frame='full'] .toptabs .winkeys.real button::before { width: 30px; height: 30px; margin: 0; outline-offset: 0; }
 /* As faint as the page has it, by its color: with opacity it would be drawn apart from all else, and so would all of the
    window at every frame of a light in the tab beside it. Its lines cross, so the color lets nothing through. */
 .as .tt-back.dim { opacity: 1; color: color-mix(in srgb, var(--text-muted) 35%, var(--bg)); } .as .toptabs .tt-back.dim { color: color-mix(in srgb, var(--text-muted) 35%, var(--bg-sidebar)); }

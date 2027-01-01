@@ -52,8 +52,9 @@ Then `node scripts/native-prints.mjs`, and for the look in pixels the design's `
 then the line shows its provider's sign. A color in the charts it gets only if that stays apart from all others for color-blind eyes too: Gemini's
 lines share one for want of four that do.
 
-**The app's own mark** is drawn in `scripts/brand-icons.mjs` and in `BrandMark.svelte`. Change both, and let the script make every icon. Up to 32
-pixels it is heavier, and at 16 without its crossbar.
+**The app's own mark,** Wing ([why](../decisions/green-look-and-wing.md)), stands in `src/lib/brand-marks.json`, which the page, 2.0 and
+`scripts/brand-icons.mjs` read. After a change let that script make every icon. The design's page has a copy, and a test fails where that differs. It
+has four drawings: the smaller the icon, the wider the gaps between its parts.
 
 ## Lengths in the page (1.x and the phone)
 

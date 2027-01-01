@@ -39,6 +39,7 @@ function differs(cfg, base = DEFAULT) {
 const LOOKS = [
   { id: 'studio', name: 'Studio', cfg: {} },
   { id: 'paper', name: 'Paper', cfg: { mode: 'light' } },
+  { id: 'leaf', name: 'Leaf', cfg: { dark: { theme: 'leaf-dark' }, light: { theme: 'leaf-light' }, row: { way: { work: ['full', 'sweep'], colors: { work: 'green', name: 'mint', sweep: 'aqua', done: 'blue' } } } } },
   { id: 'focus', name: 'Focus', cfg: { side: { kind: 'rail' }, top: { tabs: false }, panel: { open: false }, limits: 'ring', chat: { width: 'narrow', work: 'line', live: 'line', thoughts: 'hidden', strip: false }, chatText: 15, chatFont: 'Source Serif 4', lines: 'none' } },
   { id: 'control', name: 'Control room', cfg: { dark: { theme: 'midnight' }, density: 'compact', row: { lines: 2 }, side: { width: 310, group: 'state' }, limits: 'bars', frame: 'full', corners: 'subtle', lines: 'strong', chat: { work: 'all' } } },
   { id: 'pixels', name: 'Pixels', cfg: { game: 1 } },
@@ -84,7 +85,7 @@ function varsOf(cfg, name = 'as') {
   };
   // Drawn in pixels every corner goes in steps of one pixel (pixels.css).
   if (px) Object.assign(out, { '--r1': 'var(--p)', '--r2': 'var(--p)', '--r3': 'var(--p)', '--r4': 'var(--p)', '--pill': 'var(--p)', '--dot': '0px' });
-  Object.assign(out, waysVars(cfg.row.way, look.base));
+  Object.assign(out, waysVars(cfg.row.way, look.base, look.shown));
   out.base = look.base;
   kept.set(key, out);
   return out;

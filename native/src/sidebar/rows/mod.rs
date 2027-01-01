@@ -353,6 +353,8 @@ mod tests {
             // One that only moves goes over names in a soft white.
             (json!(["sweep"]), [soft, soft, text, muted]),
             (json!(["white"]), [text, text, text, soft]),
+            // In full color it is the same everywhere, and beside it what waits is quieter.
+            (json!(["full"]), [blue, mixed(soft, 0.5, quiet), blue, blue]),
             (
                 json!(["grey", "tint", "sweep"]),
                 [

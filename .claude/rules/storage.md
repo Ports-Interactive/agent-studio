@@ -34,4 +34,4 @@ paths:
 
 **Memory.** An allocation Windows refuses waits up to a minute before Rust ends the app (`memory.rs`). Keep it, and stream what is large.
 
-`state-file.ts` imports nothing of the project: the VPS's updater has only its few files.
+`state-file.ts` imports nothing of the project: the VPS's updater has only its few files. It also reads the relay's chats, and of a host `installation.json`, `workspace.json` and `chats/` (`hostReplies` in `scripts/vps/update.ts`): where one of these changes its form, that has to read both.

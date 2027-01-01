@@ -84,8 +84,8 @@ fn due_now(app: &App) -> Result<Vec<presence::Own>, String> {
     let accounts = &app.state::<Sends>().inner().accounts;
     // A server checks its accounts again only while it runs nothing, as its window did.
     let runs = app.state::<crate::runner::Runs>();
-    let idle = runs.0.lock().is_ok_and(|runs| runs.is_empty())
-        && app.state::<Devices>().lock().work.is_empty();
+    let idle =
+        runs.0.lock().is_ok_and(|runs| runs.is_empty()) && app.state::<Devices>().work().is_empty();
     let server = crate::server::active() && idle;
     let checks = &app.state::<Devices>().inner().checks;
     let mut seen = checks.seen.lock().unwrap_or_else(PoisonError::into_inner);

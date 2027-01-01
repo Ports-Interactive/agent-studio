@@ -22,7 +22,9 @@
 // waited for, a command an earlier updater left running is stopped before the next begins, and a
 // check that cannot tell systemd of its start begins nothing. A beta is installed only once the
 // updater follows them, stays when it no longer does, and gives way to the latest stable release,
-// older than it, when the updater is told to go back. The first release is built from
+// older than it, when the updater is told to go back. A reply that runs on the server itself is
+// waited for by the host alone, however long ago the relay went on, also under a unit that hides
+// the home the host's app keeps its chats in. The first release is built from
 // source; the others are that build with another relay/start.ts, or a build that only waits or
 // only works. Each release also runs as
 // the server's host (agent-studio-qa-host.service): a stand-in server that only stays up, or,
@@ -154,7 +156,8 @@ async function remote(upload) {
     apiPort: 4398,
     hostService: 'agent-studio-qa-host',
     hostUser: 'agent-studio-qa-host',
-    hostHome: '/var/lib/agent-studio-qa-host',
+    // Where the server's own is: the updater's unit can hide /home from it, and once did.
+    hostHome: '/home/agent-studio-qa-host',
     // Another device of the QA workspace, which asks the host for work.
     viewer: crypto.randomUUID(),
   };
@@ -264,6 +267,7 @@ async function remote(upload) {
     '9.1.3': 'f3',
     '9.1.4': 'a4',
     '9.1.5': 'b5',
+    '9.1.6': 'e7',
     '9.2.0': 'c6',
     '8.0.0': 'e4',
   };
@@ -357,7 +361,30 @@ async function remote(upload) {
       writeFileSync(stub, `#!/bin/sh\necho "0.0.0 (${cli} QA stand-in)"\n`);
       chmodSync(stub, 0o755);
     }
-    sh('chown', ['-R', `${qa.hostUser}:${qa.hostUser}`, qa.hostHome]);
+    // What the host's app keeps there, in the form it writes (profiles.rs and chat_files.rs in
+    // src-tauri/core/src), since the servers that stand in for it only stay up. A real one goes on with it.
+    const app = join(qa.hostHome, '.local', 'share', 'com.vinicius.agentstudio');
+    const own = { id: crypto.randomUUID(), computerId: crypto.randomUUID(), name: 'QA server' };
+    mkdirSync(join(app, 'chats'), { recursive: true });
+    writeFileSync(join(app, 'installation.json'), JSON.stringify({ ...own, platform: 'linux' }));
+    let saves = 0;
+    const appKeeps = (...chats) => {
+      saves++;
+      const listed = chats.map((chat) => {
+        const text = JSON.stringify(chat);
+        const file = `${chat.id}.${saves}.json`;
+        writeFileSync(join(app, 'chats', file), text);
+        return { id: chat.id, file, bytes: Buffer.byteLength(text) };
+      });
+      const fleet = { computers: [], environments: [], accounts: [], connections: [] };
+      const preferences = { lastProvider: 'claude', modelByProvider: {}, reasoningByProvider: {} };
+      const rest = { version: 3, fleet, preferences };
+      const list = join(app, 'workspace.json');
+      writeFileSync(`${list}.new`, JSON.stringify({ version: 4, saves, chats: listed, rest }));
+      renameSync(`${list}.new`, list);
+      sh('chown', ['-R', `${qa.hostUser}:${qa.hostUser}`, qa.hostHome]);
+    };
+    appKeeps();
     // Like a production file may, it names the data folder and the port: systemd lets it
     // override the unit's Environment=, and a trial must read its copy all the same.
     writeFileSync(
@@ -583,6 +610,7 @@ await import('./relay-start.ts');
       ['9.1.3', good, qaKey, fakeServer(true)],
       ['9.1.4', stuckBuild, qaKey, fakeServer(true)],
       ['9.1.5', busyBuild, qaKey, fakeServer(true)],
+      ['9.1.6', good, qaKey, fakeServer(true)],
       ['9.2.0', good, qaKey, fakeServer(true)],
       ['8.0.0', good, qaKey, fakeServer(true)],
     ]) {
@@ -810,6 +838,61 @@ await import('./relay-start.ts');
         signal: AbortSignal.timeout(10_000),
       });
       return { status: response.status, body: await response.json() };
+    };
+    /** Publishes what `change` makes of the settings, as a device does: again where another came first. */
+    const publish = async (change) => {
+      for (;;) {
+        const { body } = await relay('GET', 'v1/state/meta', undefined, qa.viewer);
+        const sent = { revision: body.revision, ...change(body.meta) };
+        const answer = await relay('POST', 'v1/state/patch', sent, qa.viewer);
+        if (answer.status === 200) return;
+        expect(answer.status === 409, `a chat was refused: ${JSON.stringify(answer.body)}`);
+      }
+    };
+    /** A chat whose reply runs on a computer, on the relay as the devices publish it; and its end. */
+    const replyOn = async ({ id: environmentId, computerId, name }) => {
+      const [account, connection] = [crypto.randomUUID(), crypto.randomUUID()];
+      const createdAt = new Date().toISOString();
+      const settings = {
+        provider: 'claude',
+        model: 'haiku',
+        reasoning: 'high',
+        instructions: '',
+        connectionId: connection,
+      };
+      const [id, runId, asked, answered] = Array.from({ length: 4 }, () => crypto.randomUUID());
+      const text = [{ type: 'markdown', text: 'Work for a while.' }];
+      const chat = (status) => ({
+        id,
+        title: 'A chat of the check',
+        settings,
+        createdAt,
+        updatedAt: new Date().toISOString(),
+        messages: [
+          { id: asked, role: 'user', status: 'complete', createdAt, blocks: text },
+          { id: answered, role: 'assistant', status, createdAt, settings, runId, blocks: [] },
+        ],
+      });
+      await publish((meta) => {
+        const { computers, environments, accounts, connections } = meta.fleet;
+        if (!computers.some(({ id }) => id === computerId))
+          computers.push({ id: computerId, name });
+        if (!environments.some(({ id }) => id === environmentId))
+          environments.push({ id: environmentId, computerId, name, platform: 'linux' });
+        accounts.push({ id: account, name: 'QA', provider: 'claude', purpose: 'work' });
+        connections.push({
+          id: connection,
+          environmentId,
+          accountId: account,
+          profile: 'existing',
+        });
+        return { meta, upsert: [chat('running')] };
+      });
+      return {
+        running: chat('running'),
+        ended: chat('complete'),
+        ends: () => publish(() => ({ upsert: [chat('complete')] })),
+      };
     };
 
     let run = await update('trust', trustFile);
@@ -1093,8 +1176,7 @@ WantedBy=multi-user.target
         environment: server.environmentId,
         features: server.features,
       });
-      // The app's own sync must not touch the checkpoints the next scenarios write.
-      sh('systemctl', ['stop', qa.hostService]);
+      // It runs on, so that the next update reads whether it replies from what a real app keeps.
     }
     passed('runs the release as the server host from its signed server, with the relay key');
 
@@ -1102,12 +1184,11 @@ WantedBy=multi-user.target
     // listens: what the 30-second check of earlier updaters rolled back on 2026-11-13.
     prepare('9.0.1', 'slow');
     latest = '9.0.1';
-    const checkpoint = join(qa.data, 'workspace.json');
-    writeFileSync(
-      checkpoint,
-      JSON.stringify({ workspace: { conversations: [{ messages: [{ status: 'running' }] }] } }),
-    );
-    sh('chown', [`${qa.user}:${qa.user}`, checkpoint]);
+    const elsewhere = await replyOn({
+      id: qa.viewer,
+      computerId: qa.viewer,
+      name: 'Another computer',
+    });
     run = await update('check');
     expect(
       run.status === 0 && run.output.includes('Staged v9.0.1'),
@@ -1120,7 +1201,7 @@ WantedBy=multi-user.target
     expect(selected() === commit['9.0.0'] && active(qa.service), 'relay changed while a reply ran');
     run = await update('check');
     expect(run.status === 0 && run.output.trim() === '', 'waiting was not quiet');
-    rmSync(checkpoint);
+    await elsewhere.ends();
 
     // An updater killed while its trial runs: systemd stops the trial with it, the relay is
     // untouched, and the next check removes the copy of the data before anything else.
@@ -1440,6 +1521,7 @@ WantedBy=multi-user.target
       ['9.1.1', 'liveBroken'],
       ['9.1.2', 'dyingLate'],
       ['9.1.3', 'slow'],
+      ['9.1.6', 'plain'],
       ['9.2.0', 'plain'],
     ])
       prepare(version, relay);
@@ -1970,6 +2052,71 @@ WantedBy=multi-user.target
     run = await update('channel', 'nightly');
     expect(run.status === 1 && run.output.includes('Usage:'), `channel nightly: ${run.output}`);
     passed('keeps a beta when it stops following them, and goes back when told to');
+
+    // 22. A reply that runs on the server itself, as on 31 December 2026. After two hours the relay
+    // goes on, since it runs on without it. The host would end it, and waits until it is over. The
+    // updater reads that where the host's app keeps its chats, in a home its own unit has to show it:
+    // under one that hides it, it cannot tell, which once passed for no reply at all.
+    latest = '9.1.6';
+    const reply = await replyOn(own);
+    appKeeps(reply.running);
+    hostProcess = hostPid();
+    const untouched = (when) =>
+      expect(
+        hostVersion() === '9.1.3' && hostPid() === hostProcess && active(qa.hostService),
+        `the host was restarted under its reply, ${when}:\n${run.output.slice(-4000)}`,
+      );
+    run = await update('check');
+    expect(
+      run.status === 0 &&
+        run.output.includes(
+          'Waiting up to two hours before activating v9.1.6: 1 reply is running.',
+        ),
+      `the relay did not wait:\n${run.output.slice(-4000)}`,
+    );
+    const waited = state();
+    const staged = Date.parse(waited.release.staged) - 2 * 60 * 60 * 1000;
+    waited.release.staged = new Date(staged).toISOString();
+    writeFileSync(stateFile, JSON.stringify(waited, null, 2), { mode: 0o600 });
+    run = await update('check');
+    untouched('as the relay went on');
+    for (const text of [
+      'Activating v9.1.6 although 1 reply is still marked running.',
+      'Activated v9.1.6',
+      'Staged the v9.1.6 host.',
+      'The v9.1.6 host waits until no reply runs on this server, however long that takes.',
+    ])
+      expect(run.output.includes(text), `missing "${text}":\n${run.output.slice(-6000)}`);
+    unitChanges = { env: {}, properties: ['ProtectHome=yes'] };
+    run = await update('check');
+    unitChanges = { env: {}, properties: [] };
+    untouched('under a unit that hides its home');
+    expect(
+      run.status === 0 &&
+        run.output.includes(
+          'The v9.1.6 host waits, since the updater cannot tell whether a reply runs on this server:',
+        ),
+      `a home that cannot be seen passed for one without a reply:\n${run.output.slice(-4000)}`,
+    );
+    run = await update('check');
+    untouched('at the next check');
+    run = await update('check');
+    untouched('at the one after');
+    expect(run.status === 0 && run.output.trim() === '', `waiting was not quiet: ${run.output}`);
+    appKeeps(reply.ended);
+    await reply.ends();
+    run = await update('check');
+    expect(
+      run.status === 0 &&
+        run.output.includes('The host runs v9.1.6.') &&
+        hostVersion() === '9.1.6' &&
+        hostPid() !== hostProcess &&
+        active(qa.hostService),
+      `the host did not go on once its reply was over:\n${run.output.slice(-4000)}`,
+    );
+    passed(
+      'the host waits for a reply that runs on the server itself, and goes on once it is over',
+    );
 
     const productionAfter = production();
     const changed = Object.keys(productionBefore).filter(

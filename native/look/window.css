@@ -152,7 +152,7 @@
 /* Two texts of which either can be long: both are whole while there is room for them, else each has half of it at least. */
 .as .both { flex: 1; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content); justify-content: space-between; align-items: center; gap: 9px; } .as .both > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as .card .both + time { margin-left: -2px; } .as .looked .both { justify-content: start; align-items: baseline; gap: 8px; } .as .peek .both { gap: 12px; }
-.as .look-plan i { flex: none; } .as .steps i { flex: none; margin-top: 4px; } .as .steps { grid-template-columns: minmax(0, 1fr); } .as .steps li { align-items: flex-start; } .as .steps li > span { min-width: 0; overflow-wrap: anywhere; }
+.as .look-plan i { flex: none; } .as .steps i { flex: none; margin-top: 4px; } .as .steps .done i { margin-top: 6px; } .as .steps { grid-template-columns: minmax(0, 1fr); } .as .steps li { align-items: flex-start; } .as .steps li > span { min-width: 0; overflow-wrap: anywhere; }
 .as .st-what > :is(span, small, b) { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .as .st-what > :is(small, .how) { flex-shrink: 1; } .as .st-what > b:not(.how) { flex-shrink: 1000000; } .as .st-what > .less { flex-shrink: 1000000000000; } .as .st-what > code { flex-shrink: 1000000000000000000; }
 .as .st-read { color: var(--text-secondary) !important; } .as .st-read i { font-style: normal; color: var(--text-faint); }
 .as .st-path { display: flex; min-width: 0; } .as .st-path i { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }

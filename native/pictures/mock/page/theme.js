@@ -167,6 +167,12 @@ const presets = [
     preset('graphite', 'Graphite', 'dark', ['#111113', '#ececee', '#c4e88c'], {
         sidebar: '#0c0c0e',
     }),
+    // Graphite in the green of work: the thinking in a reply's time is green too, and its commands are blue.
+    preset('leaf-dark', 'Leaf Dark', 'dark', ['#111113', '#ececee', '#7cdd93'], {
+        sidebar: '#0c0c0e',
+        model: '#7cdd93',
+        commands: '#5296ee',
+    }),
     preset('black', 'Black', 'dark', ['#000000', '#ededf0', '#c4e88c'], {
         sidebar: '#000000',
         surface: '#0b0b0d',
@@ -317,6 +323,11 @@ const presets = [
         comment: '#728c95',
     }),
     preset('paper', 'Paper', 'light', ['#ffffff', '#18181b', '#bde37c'], { sidebar: '#f6f6f7' }),
+    preset('leaf-light', 'Leaf Light', 'light', ['#ffffff', '#18181b', '#1d8749'], {
+        sidebar: '#f6f6f7',
+        model: '#1d8749',
+        commands: '#2a75d8',
+    }),
     preset('sepia', 'Sepia', 'light', ['#f8f1e3', '#3b2f22', '#a85f2a'], {
         sidebar: '#efe6d3',
         code: '#f1e8d6',
@@ -528,6 +539,8 @@ const baseColors = {
         '--syntax-number': '#f0b77e',
         '--syntax-title': '#8fc0f6',
         '--syntax-type': '#7fd3c3',
+        '--time-model': '#3987e5',
+        '--time-work': '#199e70',
         '--viz-1': '#c4e88c',
         '--viz-2': '#85cfc4',
         '--viz-3': '#ebb57c',
@@ -545,6 +558,8 @@ const baseColors = {
         '--syntax-number': '#a84e00',
         '--syntax-title': '#1965ca',
         '--syntax-type': '#007470',
+        '--time-model': '#2a78d6',
+        '--time-work': '#1baf7a',
         '--viz-1': '#5f9a1f',
         '--viz-2': '#178f82',
         '--viz-3': '#d27a22',
@@ -763,6 +778,15 @@ function themeLook(theme) {
     tokens['--meter-track'] = wash(step.track);
     tokens['--meter-unmeasured'] = wash(step.unmeasured);
     tokens['--quota-share-stripe'] = withAlpha(dark ? below(0.16) : background, dark ? 0.6 : 0.68);
+    // What a reply's time went to: the model and its commands.
+    const spent = (key, name) => {
+        const color = own(key) ?? rgb(defaults[name]);
+        if (toHex(color) !== defaults[name])
+            set(name, color);
+        return toHex(color);
+    };
+    const model = spent('model', '--time-model');
+    const commands = spent('commands', '--time-work');
     set('--time-overhead', over(step.overhead));
     set('--time-unknown', over(step.unknown));
     set('--chart-rest', over(step.rest));
@@ -832,6 +856,8 @@ function themeLook(theme) {
             title,
             type,
             comment: toHex(comment),
+            model,
+            commands,
         },
     };
 }
@@ -1130,5 +1156,5 @@ const base = {
  }
 };
 const art = {"--art-opus-0":"#4a1f2e","--art-opus-1":"#c8744a","--art-opus-2":"#f0b58a","--art-opus-3":"#7a3b1f","--art-opus-4":"#fbe3c8","--art-sonnet-0":"#2e2a6b","--art-sonnet-1":"#b3a6f2","--art-sonnet-2":"#6d5bd0","--art-sonnet-3":"#f0a5c8","--art-fable-0":"#6b1d3f","--art-fable-1":"#d45a8a","--art-fable-2":"#f6b38e","--art-fable-3":"#eba2bd","--art-fable-4":"#fde0ea","--art-haiku-0":"#e3f5e6","--art-haiku-1":"#f2b8c6","--art-haiku-2":"#9fd5a9","--art-haiku-3":"#3f8f6b","--art-mythos-0":"#1c1a3a","--art-mythos-1":"#e3cb7b","--art-mythos-2":"#8a6a1f","--art-mythos-3":"#b8433a","--art-astra-0":"#8fd3e8","--art-astra-1":"#0f2340","--art-astra-2":"#e0f6fc","--art-astra-3":"#9b8cf0","--art-sol-0":"#fff1c9","--art-sol-1":"#f0c46b","--art-sol-2":"#e0762f","--art-sol-3":"#8a2a14","--art-luna-0":"#1a2033","--art-luna-1":"#4d5a7a","--art-luna-2":"#c3cde0","--art-luna-3":"#f2f5fb","--art-terra-0":"#e9e0c0","--art-terra-1":"#c47a4a","--art-terra-2":"#b6c98a","--art-terra-3":"#5f7a3a","--art-terra-4":"#4a3522","--art-gpt-0":"#173d36","--art-gpt-1":"#3a8a78","--art-gpt-2":"#b9ddcc","--art-gpt-3":"#e8f6f0","--art-flash-0":"#f2d56b","--art-flash-1":"#2a2418","--art-flash-2":"#d99a2b","--art-pro-0":"#142a5c","--art-pro-1":"#8fb6f2","--art-pro-2":"#e2ecfd","--art-pro-3":"#2b4f9e","--art-pro-4":"#5a86dc","--art-neon-0":"#170f2b","--art-neon-1":"#5e1c55","--art-neon-2":"#ff5a4d","--art-neon-3":"#ffe2b8","--art-neon-4":"#ffab2e","--art-carbon-0":"#ece5d7","--art-carbon-1":"#211f21","--art-carbon-2":"#5b5857","--art-carbon-3":"#aaa59d","--art-hydrogen-0":"#2fb4a9","--art-hydrogen-1":"#0c3a45","--art-hydrogen-2":"#f2fffc","--art-hydrogen-3":"#a8ede2","--art-argon-0":"#3a1a6e","--art-argon-1":"#7a3fd6","--art-argon-2":"#c79bf5","--art-argon-3":"#f6e8ff","--art-gemini-0":"#25305e","--art-gemini-1":"#a9bff0","--art-gemini-2":"#e6a8d8","--art-gemini-3":"#f4f0ff"};
-return { presets, presetTheme, accents, lookOf, themeLook, base, art, parseColor, toHex, mix, contrast, luminance };
+return { presets, presetTheme, accents, lookOf, themeLook, base, art, parseColor, toHex, mix, contrast, luminance, readable };
 })();

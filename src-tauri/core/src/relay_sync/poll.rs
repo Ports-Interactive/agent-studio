@@ -986,8 +986,14 @@ async fn publish(
     let fleet = local_meta.get("fleet").cloned().unwrap_or(Value::Null);
     let dead =
         |conversation: &Value, message: &Value| dead_run(app, &fleet, host, conversation, message);
+    let records = app.try_state::<crate::reply_record::Records>();
+    let own = |chat: &str, run: &str| {
+        let records = records.as_ref();
+        records.is_some_and(|records| records.recorded(chat, run))
+    };
     let options = chats::Options {
         dead_run: Some(&dead),
+        own_run: Some(&own),
         ..chats::Options::default()
     };
     let base_list: Vec<&Value> = part.iter().filter_map(|id| base_chats.get(id)).collect();

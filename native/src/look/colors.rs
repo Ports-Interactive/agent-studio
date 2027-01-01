@@ -107,6 +107,11 @@ impl Rgb {
         0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
     }
 
+    /// Whether white reads better on it than black does.
+    pub fn is_dark(self) -> bool {
+        self.luminance() < 0.179
+    }
+
     pub fn hsv(self) -> Hsv {
         let [red, green, blue] = [self.r / 255.0, self.g / 255.0, self.b / 255.0];
         let high = red.max(green).max(blue);

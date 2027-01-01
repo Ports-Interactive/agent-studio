@@ -3,6 +3,7 @@ import {
   copiedReplyError,
   interruptedReplyError,
   messageText,
+  unreachedError,
   type ChatLocation,
   type ChatSettings,
   type Conversation,
@@ -200,7 +201,8 @@ export const iso = (at: number) => new Date(at).toISOString();
 const interrupted = (message: Message) =>
   message.error === interruptedReplyError ||
   message.error === abandonedReplyError ||
-  message.error === copiedReplyError;
+  message.error === copiedReplyError ||
+  message.error === unreachedError;
 // A reply its requester lost touch with may still be running on its computer.
 const uncertain = (message: Message) =>
   /relay|disconnected|request expired|will not be replayed|no longer available|connection lost/i.test(
@@ -235,6 +237,8 @@ export class RunDriver {
   written = 0;
   private dirty = false;
   private writing: Promise<void> | undefined;
+  /** The run's end under way, which stops its replies one after the other: a tick is over once it is. */
+  private ending: Promise<void> | undefined;
   /** Set when the run's document is gone from the store. */
   removed = false;
   /** Set by the supervisor while its lease is unconfirmed: nothing new starts. */
@@ -356,6 +360,7 @@ export class RunDriver {
       if (this.run.mode === 'static') await this.tickStatic();
       else if (mission) await mission(this);
     }
+    await this.ending;
     if (this.run.mode === 'static') this.updateDetail();
     await this.flush();
   }
@@ -388,7 +393,8 @@ export class RunDriver {
           }
           break;
         case 'stop':
-          if (run.status === 'running' || run.status === 'paused') void this.stop('Stopped');
+          if (run.status === 'running' || run.status === 'paused')
+            this.ending = this.stop('Stopped');
           break;
         case 'driver':
           // Where the run continues: the computer it prefers and those that may take over.
@@ -1051,7 +1057,7 @@ export class RunDriver {
       wait: undefined,
       waitFor: undefined,
     });
-    void this.stop(`${node?.title || node?.key || 'A step'} failed: ${error}`, 'failed');
+    this.ending = this.stop(`${node?.title || node?.key || 'A step'} failed: ${error}`, 'failed');
   }
 
   wait(

@@ -557,13 +557,43 @@ fn passes(computed: &Computed, cx: &App) -> Option<LightPasses> {
         let at = value::px(&filled(&own.value, &computed.own), units)?;
         Some((frame.at, px(at - stands)))
     });
-    let places = places.collect();
-    Some(LightPasses {
+    let places: Vec<(f32, Pixels)> = places.collect();
+    let behind = (animation.after / animation.takes.max(1.)).rem_euclid(1.);
+    (!places.is_empty()).then(|| LightPasses {
         period: Duration::from_secs_f32(animation.takes / 1000.),
-        places,
+        places: begun_later(&places, behind).into_iter().collect(),
         min_frame_interval: PASSES,
     })
-    .filter(|passes| !passes.places.is_empty())
+}
+
+/// The `places` of a round, each with its share of it, for one that is `behind` by such a share (`animation-delay`): it
+/// begins with what is left of the round before.
+fn begun_later(places: &[(f32, Pixels)], behind: f32) -> Vec<(f32, Pixels)> {
+    let (Some(first), Some(last)) = (places.first(), places.last()) else {
+        return Vec::new();
+    };
+    if behind == 0. {
+        return places.to_vec();
+    }
+    let (from, to) = ((0., first.1), (1., last.1));
+    let whole: Vec<_> = [from].iter().chain(places).chain([&to]).copied().collect();
+    let cut = 1. - behind;
+    let mut two = whole.windows(2);
+    let seam = two.find(|two| two[1].0 >= cut).map_or(last.1, |two| {
+        let ((from, a), (to, b)) = (two[0], two[1]);
+        let share = if to > from {
+            (cut - from) / (to - from)
+        } else {
+            1.
+        };
+        a + (b - a) * share
+    });
+    let left = whole.iter().filter(|(at, _)| *at > cut);
+    let left = left.map(|(at, place)| (at - cut, *place));
+    let own = whole.iter().filter(|(at, _)| *at <= cut);
+    let own = own.map(|(at, place)| (at + behind, *place));
+    let both = [(0., seam)].into_iter().chain(left).chain(own);
+    both.chain([(1., seam)]).collect()
 }
 
 /// How `computed` pulses, if anything of it goes on for as long as it is there.
@@ -700,6 +730,7 @@ pub(crate) mod tests {
         .lined::before { content: ''; position: absolute; left: 10px; top: 0; bottom: 0; width: 1px; background: #ff0000 }
         .lined::after { content: ''; position: absolute; left: 0; bottom: 0; width: 3px; height: 2px; background: #0000ff }
         .sweeps { width: 200px; height: 20px; color: #000000; background: linear-gradient(90deg, currentcolor 980px, #ff0000 1045px, #ffffff 1070px, #ff0000 1095px, currentcolor 1160px) -1200px 0 / 2200px 100%; background-clip: text; animation: sweep 4s linear infinite }
+        .sweeps.later { animation-delay: calc(var(--place, 0) * 0.5s - 400s) }
         .lit { width: 200px; height: 20px; color: #000000; background-image: linear-gradient(270deg, #ff0000, #0000ff 25%, currentcolor 75%); background-clip: text }
         .tag { height: 20px; color: #0000ff; background: #ff0000; animation: goes 2.6s ease-in-out infinite }
         .tag s { color: #00ff00 }
@@ -961,6 +992,37 @@ pub(crate) mod tests {
         assert_eq!(brightest(cx) - first, 150);
         let quads = cx.update(|window, _| window.painted_quads().len());
         assert_eq!(quads, 0, "it fills no box");
+    }
+
+    /// By how much its animation begins later than another's, a light is behind that one, whenever both began.
+    #[gpui_kit::test]
+    fn a_light_that_begins_later_is_that_far_behind(cx: &mut TestAppContext) {
+        let row = |place: &'static str| el("div.sweeps.later").own("--place", place).child("Hours");
+        let rows = move || {
+            let first = el("div").child(el("div.sweeps").child("Hours"));
+            first.children(["0", "1", "3", "8", "9"].map(row))
+        };
+        let cx = window(rows, cx);
+        passes(cx, 0);
+        let brightest = |cx: &mut VisualTestContext| -> Vec<i32> {
+            let all = lights(cx).into_iter();
+            all.map(|own| own[2].1).collect()
+        };
+        let began = brightest(cx)[0];
+        // It goes 600 pixels in the first two seconds of the four a round takes, and waits there for the others. Each
+        // place is half a second later, so the fourth is a whole round behind, which is where the first is.
+        let mut had = 0;
+        for (passed, due) in [
+            (250, [75, 75, 600, 600, 75, 600]),
+            (1750, [525, 525, 375, 75, 525, 375]),
+            (3000, [600, 600, 600, 450, 600, 600]),
+        ] {
+            cx.executor()
+                .advance_clock(Duration::from_millis(passed - had));
+            had = passed;
+            let all = brightest(cx).into_iter().map(|at| at - began);
+            assert_eq!(all.collect::<Vec<_>>(), due, "after {passed} ms");
+        }
     }
 
     #[gpui_kit::test]

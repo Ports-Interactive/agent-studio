@@ -8,6 +8,7 @@ import {
   appearanceText,
   defaultAppearance,
   mergedAppearance,
+  newerText,
   openingLooks,
   readAppearance,
   rowsText,
@@ -25,6 +26,7 @@ export type ThemePreference = ThemeMode | 'system';
 const modeKey = 'agent-studio.theme';
 const settingsKey = 'agent-studio.appearance';
 const rowsKey = 'agent-studio.rows';
+const newerKey = 'agent-studio.appearance-newer';
 /** What the script in app.html shows before the app has loaded. */
 const openingKey = 'agent-studio.opening-looks';
 /** How long changes made one after another, as a drag makes them, wait to be saved together. */
@@ -116,10 +118,10 @@ function take(storage = deviceStorage()) {
   const saved = storage?.getItem(modeKey);
   const preference = saved === 'light' || saved === 'system' ? saved : 'dark';
   if (appearance.preference === kept.preference) appearance.preference = preference;
-  const settings = readAppearance(
-    storage?.getItem(settingsKey) ?? null,
-    storage?.getItem(rowsKey) ?? null,
+  const [text, rows, newer] = [settingsKey, rowsKey, newerKey].map(
+    (key) => storage?.getItem(key) ?? null,
   );
+  const settings = readAppearance(text, rows, newer);
   appearance.settings = mergedAppearance(kept.settings, appearance.settings, settings);
   Object.assign(kept, { preference, settings });
 }
@@ -144,6 +146,7 @@ function save() {
     for (const [key, text] of [
       [settingsKey, appearanceText(settings)],
       [rowsKey, rowsText(settings)],
+      [newerKey, newerText(settings)],
     ] as const)
       if (text) storage?.setItem(key, text);
       else storage?.removeItem(key);
@@ -194,7 +197,8 @@ export function initAppearance() {
     });
     // Another tab of the Viewer changed it.
     window.addEventListener('storage', (event) => {
-      if (event.key !== null && ![modeKey, settingsKey, rowsKey].includes(event.key)) return;
+      if (event.key !== null && ![modeKey, settingsKey, rowsKey, newerKey].includes(event.key))
+        return;
       read();
       crossOver();
     });

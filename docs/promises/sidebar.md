@@ -12,8 +12,8 @@ and **the phone** say where a line holds; without one it holds in all three. The
 - **2.0** and **the phone:** one sees whose turn it is without opening anything. What works or waits by itself steps back, what is the user's turn
   does not, and a question, a failure or an answer nobody saw stands out until it was opened or answered. It says since when, and what was read
   goes on saying so, quieter.
-- **2.0** and **the phone:** how all of that looks is each user's own, on each device: the names of chats at work, the marks, the light beside a row,
-  the color of each state, any number of ways together. The colors stay readable whatever is picked.
+- **2.0** and **the phone:** how all of that looks is each user's own, on each device: the names of chats at work and the light over them, the marks, the
+  light beside a row, the color of each of these, any number of ways together. The colors stay readable whatever is picked.
 - Which chats were read is each window's own memory: the marks on another device stay, and it is never saved. Only the phone's alerts go by what was
   read elsewhere ([notifications.md](notifications.md)).
 - Under a chat lies what works for it. **2.0** and **the phone:** only what works now, not what is done. In **2.0** a small robot on the print says

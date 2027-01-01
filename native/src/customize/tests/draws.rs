@@ -282,8 +282,9 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
         let is = world.arrange(&none);
         for (word, name) in of.all() {
             // Those that color or weigh what is there, which the tests of the rows hold.
-            const INKS: [&str; 9] = [
-                "grey", "soft", "white", "tint", "sweep", "faded", "name", "bold", "letters",
+            const INKS: [&str; 10] = [
+                "grey", "soft", "white", "tint", "full", "sweep", "faded", "name", "bold",
+                "letters",
             ];
             if INKS.contains(&word) {
                 continue;

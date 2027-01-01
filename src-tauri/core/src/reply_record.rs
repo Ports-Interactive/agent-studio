@@ -341,6 +341,13 @@ impl Records {
         lock(&self.recorded).contains_key(chat)
     }
 
+    /// Whether this app records the reply `run` in the chat `chat`, or did since it started: nobody knows
+    /// better how it goes and ended.
+    pub(crate) fn recorded(&self, chat: &str, run: &str) -> bool {
+        let recorded = lock(&self.recorded);
+        recorded.get(chat).is_some_and(|runs| runs.contains(run))
+    }
+
     /// The records of the chat `chat`'s replies that may change its reply messages now.
     fn live_in(&self, chat: &str) -> Vec<Arc<Record>> {
         let mut live: Vec<Arc<Record>> = lock(&self.running)

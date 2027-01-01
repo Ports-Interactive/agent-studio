@@ -3,6 +3,7 @@
 //! conversation.
 use super::{js, markdown};
 use crate::{
+    devices::routed::UNREACHED,
     relay_sync::{
         chats::{COPIED, INTERRUPTED},
         json::{get, list, message_text, text},
@@ -108,7 +109,10 @@ pub fn persists(settings: Option<&Value>) -> bool {
 
 /// Whether a reply ended without an end of its own, so it runs again.
 pub fn interrupted(message: &Value) -> bool {
-    matches!(error(message), Some(INTERRUPTED | ABANDONED | COPIED))
+    matches!(
+        error(message),
+        Some(INTERRUPTED | ABANDONED | COPIED | UNREACHED)
+    )
 }
 
 fn says(cell: &'static OnceLock<regex::Regex>, pattern: &str, message: &Value) -> bool {

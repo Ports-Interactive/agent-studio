@@ -18,6 +18,7 @@ docs/standards/design-system.md has how to choose a color, a length and a contro
 
 - Tokens only. They live in `theme.css`, shared parts in `styles.css`. No raw color, no uppercase micro-label, and no native `select`: `ChoicePicker`, with `field` in forms.
 - **Each device may change theme, fonts, sizes and corners,** and only what differs is written over `theme.css`. So sizes are tokens or pixels times their scale (`--text-scale`, `--chat-scale`, `--code-scale`), heights `--control-*`, corners `--radius-*`, and container queries go by `em`. A token that depends on background, text or accent is worked out in `themeLook` too. A built-in theme never changes.
+- **A page of an older release may be open beside this one,** and leaves out what it does not know as it saves. A new theme, color or way of the rows goes into `settingsThere` (`appearance-settings.ts`), by which it comes back.
 - A new chat shows no suggestions and no line on the CLI's login: both were there and were taken out.
 - As few words as can be: headings, labels, values, states, errors, warnings, one line where something is missing. No introduction, description or tip, and no hover text that says the label again. The same holds for text the host writes.
 - The composer's tools are icons alone but for Build/Plan, Model and Reasoning, which show what they hold (the owner's words). On a phone all stand in one line.

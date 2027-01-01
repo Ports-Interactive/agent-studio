@@ -161,13 +161,13 @@ test('a theme shows at once, and a color changed in it makes a theme of your own
     await expect(theme(page, 'Nord')).toBeChecked();
     await expect(theme(page, 'Nord')).toBeFocused();
   }
-  await expect.poll(() => saved(page)).toEqual({ version: 1, themes: { dark: 'nord' } });
+  await expect.poll(() => saved(page)).toEqual({ version: 2, themes: { dark: 'nord' } });
   // The app's own look saves nothing.
   await theme(page, 'Graphite').click();
   await expect.poll(() => saved(page)).toBeNull();
-  expect(
-    await page.locator('html').evaluate((html) => html.style.getPropertyValue('--bg')),
-  ).toBe('');
+  expect(await page.locator('html').evaluate((html) => html.style.getPropertyValue('--bg'))).toBe(
+    '',
+  );
 });
 
 test('fonts and sizes reach the text they are for, and Reset gives them back @webkit', async ({
@@ -837,7 +837,7 @@ test('what another tab saves comes in beside what was just changed here', async 
     localStorage.setItem('agent-studio.appearance', JSON.stringify({ version: 1, corners: 0 })),
   );
   await expect.poll(() => kept('agent-studio.rows')).toMatchObject({ power: 10 });
-  expect(await kept('agent-studio.appearance')).toEqual({ version: 1, corners: 0 });
+  expect(await kept('agent-studio.appearance')).toEqual({ version: 2, corners: 0 });
   // Nor is what it chose of Dark, Light and System, until one of these is chosen here.
   const mode = () => page.evaluate(() => localStorage.getItem('agent-studio.theme'));
   await strength.focus();
@@ -855,12 +855,60 @@ test('what another tab saves comes in beside what was just changed here', async 
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
+// It is open in another tab still, or comes from a computer that has yet to be updated.
+test('a page of a release that knows no Leaf takes nothing of it away', async ({ page }) => {
+  await start(page);
+  await openSettings(page);
+  await theme(page, 'Leaf Dark').click();
+  const rows = page.getByRole('group', { name: 'Chats in the list', exact: true });
+  await rows.getByRole('combobox', { name: 'Template', exact: true }).click();
+  await page.getByRole('option', { name: 'Leaf', exact: true }).click();
+  const kept = (key: string) =>
+    page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), key);
+  await expect
+    .poll(() => kept('agent-studio.appearance-newer'))
+    .toMatchObject({ rows: { work: ['full', 'sweep'], colors: { name: 'mint', sweep: 'aqua' } } });
+  // What 2.0.5 saves of both as its user changes the corners and how strong the light beside a row is.
+  const saves = (texts: Record<string, object>) =>
+    page.evaluate((texts) => {
+      for (const [key, value] of Object.entries(texts)) {
+        localStorage.setItem(key, JSON.stringify({ version: 1, ...value }));
+        dispatchEvent(new StorageEvent('storage', { key }));
+      }
+    }, texts);
+  const there = { work: ['sweep'], colors: { work: 'green', done: 'blue' }, power: 80 };
+  await saves({ 'agent-studio.appearance': { corners: 2 }, 'agent-studio.rows': there });
+  const strength = rows.getByRole('slider', { name: 'Strength', exact: true });
+  await expect(strength).toHaveAttribute('aria-valuetext', '80');
+  const root = page.locator('html');
+  const isLeaf = async () => {
+    await expect(theme(page, 'Leaf Dark')).toBeChecked();
+    await expect(root).toHaveAttribute('data-row-work', 'full sweep');
+    await expect(root).toHaveCSS('--row-works', '#acfdd1');
+    await expect(root).toHaveCSS('--row-core', '#77e8dc');
+    await expect(root).toHaveCSS('--radius-scale', '2');
+  };
+  await isLeaf();
+  await page.reload();
+  await openSettings(page);
+  await isLeaf();
+  // What is chosen there of the very thing is the last word on it.
+  await saves({
+    'agent-studio.appearance': { themes: { dark: 'nord' }, corners: 2 },
+    'agent-studio.rows': { ...there, work: ['white'] },
+  });
+  await expect(theme(page, 'Nord')).toBeChecked();
+  await expect(root).toHaveAttribute('data-row-work', 'white');
+});
+
 test('themes and colors work from the keyboard', async ({ page }) => {
   await start(page);
   await openSettings(page);
   await page.getByRole('radio', { name: 'Dark', exact: true }).focus();
   await page.keyboard.press('Tab');
   await expect(theme(page, 'Graphite')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(theme(page, 'Leaf Dark')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(theme(page, 'Black')).toBeFocused();
   await expect(theme(page, 'Black')).toBeChecked();

@@ -7,7 +7,7 @@ use super::{checks, jobs, Devices};
 use crate::{
     background_work::{Registry, Snapshot},
     live_usage::{LiveUsage, Update},
-    relay::{self, Relay},
+    relay::{self, Relay, Unanswered},
     relay_sync::json::{list, text},
     reply_record::is_uuid,
     runner::Runs,
@@ -173,18 +173,29 @@ pub(crate) async fn ask(
     path: &str,
     body: Option<&Value>,
 ) -> Result<(u64, Value), String> {
+    Ok(exchange(app, link, method, path, body).await?)
+}
+
+/// The same, with a relay that is away told apart from one that refuses.
+pub(super) async fn exchange(
+    app: &App,
+    link: u64,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(u64, Value), Unanswered> {
     let relay = app.state::<Relay>();
     // A request of one connection never goes to the next.
     if relay.link().is_none_or(|(_, number, _)| number != link) {
-        return Err(UNLINKED.into());
+        return Err(Unanswered::Unasked(UNLINKED.into()));
     }
-    let body = body
-        .map(serde_json::to_vec)
-        .transpose()
-        .map_err(|_| "Cannot encode the relay request")?;
-    let mut answer = relay::request(&relay, method, path, body).await?;
-    let status = answer["status"].as_u64().unwrap_or(0);
-    Ok((status, answer["body"].take()))
+    let body = body.map(serde_json::to_vec).transpose();
+    let body = body.map_err(|_| Unanswered::Unasked("Cannot encode the relay request".into()))?;
+    match relay::exchange(&relay, method, path, body).await? {
+        // It is there and can do nothing now, as while its disk takes nothing.
+        (status, body) if status >= 500 => Err(Unanswered::Away(reason(status, &body))),
+        answer => Ok(answer),
+    }
 }
 
 /// A refused request's reason, as the relay gives it.

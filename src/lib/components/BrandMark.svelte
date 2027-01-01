@@ -1,13 +1,13 @@
 <script lang="ts">
-  // The Agent A mark: its frame follows the text color and the agent uses the accent.
-  // App icons are generated from the same geometry by scripts/brand-icons.mjs.
+  import { small } from '$lib/brand-marks.json';
+  // The mark, Wing, as it is drawn for small sizes: its wings follow the text color and the kite over
+  // them the accent. App icons are generated from the same drawings by scripts/brand-icons.mjs.
   let { size = 18 }: { size?: number } = $props();
 </script>
 
 <svg class="brand-mark" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-  <path class="frame" d="M12 56 L32 25 L52 56" />
-  <circle class="agent" cx="32" cy="10.5" r="7" />
-  <path class="bar" d="M23.5 45 H40.5" />
+  <path class="kite" d={small.kite} />
+  <path class="wings" d={small.wings} />
 </svg>
 
 <style>
@@ -15,21 +15,10 @@
     flex-shrink: 0;
     overflow: visible;
   }
-  .frame,
-  .bar {
-    fill: none;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .wings {
+    fill: currentColor;
   }
-  .frame {
-    stroke: currentColor;
-    stroke-width: 8.5;
-  }
-  .agent {
+  .kite {
     fill: var(--accent-strong);
-  }
-  .bar {
-    stroke: var(--accent-strong);
-    stroke-width: 5.5;
   }
 </style>

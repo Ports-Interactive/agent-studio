@@ -19,6 +19,11 @@
 .as[data-work~='sweep'] .row.is-work .name > span { background: linear-gradient(90deg, currentcolor 980px, var(--band) 1045px, var(--core) 1070px, var(--band) 1095px, currentcolor 1160px) -1200px 0 / 2200px 100%; background-clip: text; -webkit-text-fill-color: transparent; }
 .as[data-work~='sweep']:not([data-motion='off']) .row.is-work .name > span { animation: sweep 3.8s linear infinite; }
 @keyframes sweep { from { background-position-x: -1150px; } 70%, to { background-position-x: -560px; } }
+/* Over names in full color it is another color, wide enough to be seen as one, and comes to each name a little later than
+   to the one above, so that it goes down the list at a slant. All began long ago, so that none waits for its turn. */
+.as[data-work~='full'] .row.on.is-work { --when: var(--when-on); } .as[data-work~='full'] .row.on.is-work > button:first-child { color: var(--works); }
+.as[data-work~='full'][data-work~='sweep'] .row.is-work .name > span { background: linear-gradient(90deg, currentcolor 964px, var(--core) 1048px, var(--core) 1092px, currentcolor 1176px) -1200px 0 / 2200px 100%; background-clip: text; }
+.as[data-work~='full'][data-work~='sweep']:not([data-motion='off']) .row.is-work .name > span { animation: sweep 4.2s linear infinite; animation-delay: calc(var(--place, 0) * 0.14s - 4200s); }
 /* How far the plan is, as a line beneath the row. */
 .as[data-work~='line'] .row.planned::after { content: ''; position: absolute; left: 34px; right: 8px; bottom: 1px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--fill, var(--c-rest)) var(--at), var(--hover) 0); }
 .as[data-work~='line'] .row.is-work { --fill: color-mix(in srgb, var(--c-work) 72%, transparent); }

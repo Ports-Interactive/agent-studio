@@ -500,6 +500,16 @@ const jobInput = z
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid question response' });
   });
+/** How a request goes, as the computer that does it tells. */
+const jobUpdate = z.object({
+  status: z.enum(['running', 'complete', 'cancelled', 'error']),
+  events: z.array(z.unknown()),
+  result: z.unknown().optional(),
+  error: z.string().optional(),
+  cutOff: cutOffSchema.optional().catch(undefined),
+  // What was asked and by whom, for a relay that does not know it (src-tauri/core/src/devices/jobs.rs).
+  request: z.record(z.string(), z.unknown()).optional(),
+});
 const presenceInput = z.object({
   accountUpdates: z.array(accountUpdateSchema).optional(),
   features: z.array(z.enum(['signIn', 'server'])).optional(),
@@ -813,6 +823,8 @@ export function createRelay({
         // computer that stops reporting for 45 seconds ends it.
         if (!terminal(job.status) && now() - job.updated > 45_000) {
           job.status = 'error';
+          // It may run on all the same, so what that computer tells of it later stands.
+          job.silent = true;
           job.error =
             'The execution environment disconnected or the request expired. It will not be replayed automatically.';
           job.updated = now();
@@ -1396,11 +1408,29 @@ export function createRelay({
         }
         const match = url.pathname.match(/^\/v1\/jobs\/([a-f0-9-]+)(\/cancel)?$/);
         if (match) {
-          const job = jobs.get(match[1]);
+          // Only the computer that does a request tells how it goes.
+          const tells =
+            req.method === 'PUT' && !match[2] && (jobs.get(match[1])?.target ?? actor) === actor;
+          const update = tells ? jobUpdate.parse(await body(req, authorized)) : undefined;
+          let job = jobs.get(match[1]);
+          // Requests are in memory alone, so none is known after a start: the computer that does one
+          // tells it anew, and whoever asked follows it, and can stop it, as before.
+          if (!job && update?.request && bearer) {
+            job = {
+              ...jobInput.parse({ ...update.request, id: match[1], target: actor }),
+              status: 'running',
+              events: [],
+              cancel: false,
+              created: now(),
+              updated: now(),
+            };
+            jobs.set(job.id, job);
+          }
           if (!job) {
             send(404, {
-              error:
-                'Request is no longer available. The relay may have restarted; check the executing device before retrying.',
+              error: match[2]
+                ? 'It can only be stopped on the computer that runs it.'
+                : 'Request is no longer available. The relay may have restarted; check the executing device before retrying.',
             });
             return;
           }
@@ -1422,17 +1452,11 @@ export function createRelay({
               jobs.delete(job.id);
             return;
           }
-          if (req.method === 'PUT' && actor === job.target && !terminal(job.status)) {
-            const update = z
-              .object({
-                status: z.enum(['running', 'complete', 'cancelled', 'error']),
-                events: z.array(z.unknown()),
-                result: z.unknown().optional(),
-                error: z.string().optional(),
-                cutOff: cutOffSchema.optional().catch(undefined),
-              })
-              .parse(await body(req, authorized));
-            Object.assign(job, { ...update, updated: now() });
+          if (update && actor === job.target && (!terminal(job.status) || job.silent)) {
+            const { request: _, ...how } = update;
+            delete job.silent;
+            delete job.error;
+            Object.assign(job, { ...how, updated: now() });
             push.jobUpdated(job);
             send(200, job);
             return;

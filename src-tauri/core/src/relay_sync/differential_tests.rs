@@ -79,6 +79,7 @@ pub fn rust_merge(case: &Value) -> Result<Value, String> {
             .then_some(&dead_run as &(dyn Fn(&Value, &Value) -> bool + Sync)),
         received: (!received.is_empty())
             .then_some(&received_here as &(dyn Fn(&str) -> bool + Sync)),
+        own_run: None,
         newer_here: case["newerHere"] == true,
     };
     let list = |side: &str| -> Vec<&Value> {

@@ -167,7 +167,7 @@ struct Looks {
 }
 
 /// Looks for abandoned replies every ten seconds, for the app's life.
-pub(super) fn keep_ending(app: &App, host: String) {
+pub(crate) fn keep_ending(app: &App, host: String) {
     let app = app.clone();
     crate::runtime::spawn(async move {
         let mut looks = Looks::default();

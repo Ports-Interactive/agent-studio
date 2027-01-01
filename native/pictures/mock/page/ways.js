@@ -4,20 +4,23 @@
 
 const clone_ = (o) => JSON.parse(JSON.stringify(o));
 const WAYS = {
-  work: [['grey', 'Grey'], ['soft', 'Soft white'], ['white', 'White'], ['tint', 'In its color'], ['sweep', 'Moving light'], ['line', 'Line of steps'], ['faded', 'Faded icons']],
+  work: [['grey', 'Grey'], ['soft', 'Soft white'], ['white', 'White'], ['tint', 'In its color'], ['full', 'In full color'], ['sweep', 'Moving light'], ['line', 'Line of steps'], ['faded', 'Faded icons']],
   mark: [['ground', 'Colored row'], ['edge', 'Edge'], ['name', 'Colored name'], ['tag', 'Tag with its time'], ['says', 'What it says'], ['badge', 'On its icon'], ['bold', 'Bold']],
   read: [['same', 'The same, quieter'], ['check', 'Hollow check'], ['time', 'Since when'], ['name', 'Tinted name'], ['edge', 'Thin edge'], ['ground', 'Faint row']],
   light: [['wash', 'Soft row'], ['strip', 'Strip at the edge'], ['halo', 'Lamp'], ['rim', 'Lit outline'], ['line', 'Line below'], ['letters', 'On the letters'], ['breath', 'Fading in and out']],
 };
-const STATES_OF = { work: 'Working', wait: 'Waiting', done: 'Finished', read: 'Read', asks: 'Question', bad: 'Failed' };
+const STATES_OF = { work: 'Working', name: 'Name at work', sweep: 'Moving light', wait: 'Waiting', done: 'Finished', read: 'Read', asks: 'Question', bad: 'Failed' };
 // The same names of colors in the dark and in the light, where they have to be darker to be read.
 const HUES = {
-  dark: { white: '#ececee', grey: '#8b8b94', red: '#f4877d', orange: '#fca864', amber: '#f2bd6b', yellow: '#eed469', lime: '#c4e88c', green: '#7cdd93', teal: '#5fd3cf', blue: '#8ebdf5', violet: '#aa94fd', pink: '#f79cd0' },
-  light: { white: '#1d1d21', grey: '#76767f', red: '#cf3f34', orange: '#c4600a', amber: '#a86a00', yellow: '#8b7000', lime: '#578514', green: '#1f8a4b', teal: '#0b8782', blue: '#2b6fd2', violet: '#6b4fdc', pink: '#bb3a87' },
+  dark: { white: '#ececee', grey: '#8b8b94', red: '#f4877d', orange: '#fca864', amber: '#f2bd6b', yellow: '#eed469', lime: '#c4e88c', green: '#7cdd93', mint: '#acfdd1', aqua: '#77e8dc', teal: '#5fd3cf', blue: '#8ebdf5', violet: '#aa94fd', pink: '#f79cd0' },
+  light: { white: '#1d1d21', grey: '#76767f', red: '#cf3f34', orange: '#c4600a', amber: '#a86a00', yellow: '#8b7000', lime: '#578514', green: '#1f8a4b', mint: '#059864', aqua: '#009fac', teal: '#0b8782', blue: '#2b6fd2', violet: '#6b4fdc', pink: '#bb3a87' },
 };
-// The colors of working, waiting, finished, a question and failed. Read has that of finished until it gets one of its own.
-const SETS = [['Blue and green', 'blue grey green amber red'], ['Lime and blue', 'lime grey blue amber red'], ['White and lime', 'white grey lime amber red'], ['Teal and violet', 'teal grey violet yellow red'], ['Yellow and green', 'yellow grey green violet red'], ['Grey and orange', 'grey grey orange pink red'], ['Blue and white', 'blue grey white amber red'], ['Violet and pink', 'violet grey pink yellow red']];
-const colorsOf = (set) => { const [work, wait, done, asks, bad] = set.split(' '); return { work, wait, done, read: '', asks, bad }; };
+// The colors of working, waiting, finished, a question and failed, and where they have their own those of names at work and
+// of the light over them. Read has that of finished until it gets one of its own, and the last two that of working.
+const SETS = [['Blue and green', 'blue grey green amber red'], ['Green and blue', 'green grey blue amber red mint aqua'], ['Lime and blue', 'lime grey blue amber red'], ['White and lime', 'white grey lime amber red'], ['Teal and violet', 'teal grey violet yellow red'], ['Yellow and green', 'yellow grey green violet red'], ['Grey and orange', 'grey grey orange pink red'], ['Blue and white', 'blue grey white amber red'], ['Violet and pink', 'violet grey pink yellow red']];
+const colorsOf = (set) => { const [work, wait, done, asks, bad, name = '', sweep = ''] = set.split(' '); return { work, name, sweep, wait, done, read: '', asks, bad }; };
+/** What a color that has none of its own follows. */
+const FOLLOWS = { read: 'done', name: 'work', sweep: 'work' };
 /** The rows as they are from the start: the user's pick of 2026-12-28. */
 const WAY_FIRST = { work: ['grey', 'tint', 'sweep'], mark: ['tag', 'badge'], read: ['same'], light: ['strip'], sides: ['right'], power: 60, reach: 35, colors: colorsOf(SETS[0][1]) };
 
@@ -25,16 +28,22 @@ const WAY_FIRST = { work: ['grey', 'tint', 'sweep'], mark: ['tag', 'badge'], rea
 const mix_ = (a, share, b) => `color-mix(in srgb, ${a} ${+share.toFixed(2)}%, ${b})`;
 /** Several colors in one, each by the same share. */
 const blend = (list) => list.reduce((had, one, i) => (had ? mix_(one, 100 / (i + 1), had) : one), '');
-function waysVars(w, base) {
-  const of = w.colors, hue = (state) => HUES[base][of[state] || of.done], works = hue('work'), T = 'var(--text)', S2 = 'var(--text-secondary)', M = 'var(--text-muted)', Q = 'var(--text-quiet)';
+function waysVars(w, base, shows) {
+  // In a theme that shows these, one that would not read on the list's ground or on the open chat's is lighter or darker.
+  const [ground, ink, faint, white, black] = [shows.sidebar, shows.text, shows.muted, '#fff', '#000'].map((own) => THEME.parseColor(own)), best = (on) => Math.max(...[white, black].map((end) => Math.min(...on.map((own) => THEME.contrast(end, own)))));
+  const both = [ground, THEME.mix(ground, ink, 0.08)], grounds = best(both) >= 4.5 ? both : [ground], ratio = Math.min(4.5, 0.75 * best(grounds)), reads = (own) => THEME.toHex(THEME.readable(THEME.parseColor(THEME.toHex(own)), grounds, ratio)), isDark = THEME.luminance(ground) < 0.179;
+  const of = w.colors, hue = (state) => reads(THEME.parseColor(HUES[base][of[state] || of[FOLLOWS[state]]])), works = hue('work'), names = hue('name'), read = hue('read'), light = hue('sweep'), T = 'var(--text)', S2 = 'var(--text-secondary)', M = 'var(--text-muted)', Q = 'var(--text-quiet)';
   // For a name at work, one that waits, one under another chat, and the time.
-  const inks = { grey: [Q, Q, Q, Q], soft: [S2, S2, M, M], white: [T, T, S2, M], tint: [mix_(works, 55, S2), S2, mix_(works, 40, M), mix_(works, 40, M)] };
+  const inks = { grey: [Q, Q, Q, Q], soft: [S2, S2, M, M], white: [T, T, S2, M], tint: [mix_(names, 55, S2), S2, mix_(names, 40, M), mix_(names, 40, M)], full: [names, mix_(S2, 50, Q), names, Q] };
   const own = w.work.filter((way) => inks[way]); if (!own.length) own.push('soft');
   const [work, wait, below, when] = [0, 1, 2, 3].map((i) => blend(own.map((way) => inks[way][i])));
+  // The light over names has its own color. Where they show that very one it is brighter, or nothing of it would be seen, and
+  // so it is where it goes in the color of what works over names that show none.
+  const is = own.includes('tint') || own.includes('full') ? names : works, [band, core] = light !== is ? [light, light] : [own.includes('tint') ? mix_(light, 50, isDark ? '#ececee' : '#101014') : light, mix_(light, 45, isDark ? '#ffffff' : '#000000')];
   return {
-    '--c-work': works, '--c-wait': hue('wait'), '--c-rest': mix_(hue('wait'), 70, 'var(--bg-sidebar)'), '--c-done': hue('done'), '--c-read': HUES[base][of.read || of.done], '--c-dim': mix_(HUES[base][of.read || of.done], 66, M), '--c-asks': hue('asks'), '--c-bad': hue('bad'),
-    '--works': work, '--waits': wait, '--below': below, '--when': when, '--open': own.every((way) => way === 'grey') ? S2 : T,
-    '--band': own.includes('tint') ? mix_(works, 50, base === 'dark' ? '#ececee' : '#101014') : works, '--core': mix_(works, 45, base === 'dark' ? '#ffffff' : '#000000'),
+    '--c-work': works, '--c-wait': hue('wait'), '--c-rest': mix_(hue('wait'), 70, 'var(--bg-sidebar)'), '--c-done': hue('done'), '--c-read': read, '--c-dim': reads(THEME.mix(faint, THEME.parseColor(read), 0.66)), '--c-asks': hue('asks'), '--c-bad': hue('bad'),
+    '--works': work, '--waits': wait, '--below': below, '--when': when, '--when-on': reads(faint), '--open': own.every((way) => way === 'grey') ? S2 : T,
+    '--band': band, '--core': core,
   };
 }
 const waysData = (w) => ({ 'data-work': w.work.join(' '), 'data-mark': w.mark.join(' '), 'data-read': w.read.join(' '), 'data-light': w.light.join(' ') });

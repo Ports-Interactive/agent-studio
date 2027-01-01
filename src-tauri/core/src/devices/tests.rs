@@ -782,19 +782,27 @@ async fn a_reply_goes_on_while_the_relay_cannot_be_reached_and_tells_its_end_the
     let job = scene.ended(&sent.run).await;
     assert_eq!(job["status"], "complete");
     assert_eq!(job["events"][0]["text"], "Fixed.");
-    // A relay that started again knows nothing of a request, whose reply ends here all the same.
-    let sent = scene.sends(OTHER, "And test it").await;
-    let played = plays(&mut scene).await;
-    scene.relay.held.lock().unwrap().jobs.clear();
-    played.says("Tested.");
-    tokio::time::sleep(Duration::from_millis(900)).await;
-    played.completes();
-    scene.theater.ends(OTHER, "complete").await;
-    assert_eq!(message_text(&scene.theater.messages(OTHER)[1]), "Tested.");
-    let idle = |scene: &Scene| scene.theater.app.state::<Devices>().work().is_empty();
-    scene.sees("idle", idle).await;
-    let held = scene.relay.held.lock().unwrap();
-    assert!(!held.jobs.contains_key(&sent.run));
+    // A relay that started again knows nothing of a request. It hears of it anew, but for an earlier
+    // release, and the reply ends here all the same.
+    for (chat, older) in [(OTHER.to_owned(), false), (id(), true)] {
+        let sent = scene.sends(&chat, "And test it").await;
+        let played = plays(&mut scene).await;
+        {
+            let mut held = scene.relay.held.lock().unwrap();
+            held.jobs.clear();
+            held.older = older;
+        }
+        played.says("Tested.");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        played.completes();
+        scene.theater.ends(&chat, "complete").await;
+        assert_eq!(message_text(&scene.theater.messages(&chat)[1]), "Tested.");
+        let done = |scene: &Scene| scene.theater.app.state::<Devices>().lock().work.is_empty();
+        scene.sees("told", done).await;
+        let held = scene.relay.held.lock().unwrap();
+        let told = held.jobs.get(&sent.run).map(|job| &job["result"]);
+        assert_eq!(told, (!older).then_some(&json!("complete")));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

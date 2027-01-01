@@ -53,6 +53,7 @@ import {
   restoreBackup,
   restoreDone,
   retry,
+  hostReplies,
   runningReplies,
   spaceShort,
   stepArguments,
@@ -69,6 +70,9 @@ import {
   type Work,
 } from '../../scripts/vps/update.ts';
 import { serverAsset } from '../../scripts/release.ts';
+import { savedState } from '../../relay/saved-state.ts';
+import type { Conversation, Message } from './domain';
+import { emptyShared } from './sync';
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -232,6 +236,9 @@ function fake() {
     host: undefined as string | undefined,
     hostUp: (_version?: string) => true,
     provisionError: undefined as Error | undefined,
+    /** The replies its host runs, or why the updater cannot tell, and what begins as it is prepared. */
+    hostRunning: 0 as number | Error,
+    provisioned: () => {},
     relayKey: undefined as string | undefined,
     hostKey: undefined as string | undefined,
   };
@@ -319,6 +326,10 @@ function fake() {
       tried.release = undefined;
     },
     runningReplies: () => env.running,
+    hostReplies: () => {
+      if (typeof env.hostRunning !== 'number') throw env.hostRunning;
+      return env.hostRunning;
+    },
     stopService: () => {
       calls.push('stop');
       env.active = false;
@@ -424,6 +435,7 @@ function fake() {
     provisionHost: async () => {
       calls.push('provision host');
       if (env.provisionError) throw env.provisionError;
+      env.provisioned();
     },
     selectHost: (version) => {
       calls.push(`select host ${version}`);
@@ -737,6 +749,154 @@ describe('running replies', () => {
     // A file it cannot read stops the count, as it always did: no release activates on a guess.
     writeFileSync(join(data, 'workspace.json'), '{"workspace":{"conversations":[{"messages":');
     expect(() => runningReplies(data)).toThrow(SyntaxError);
+  });
+
+  it('counts for the host only what runs on the server itself', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'studio-vps-'));
+    temporary.push(folder);
+    const [data, app] = ['relay', 'host'].map((name) => join(folder, name));
+    for (const path of [data, app, join(app, 'chats')]) mkdirSync(path);
+    const [vps, desk, there, here] = Array.from({ length: 4 }, () => crypto.randomUUID());
+    const workspace = emptyShared();
+    for (const [id, name, platform] of [
+      [vps, 'VPS', 'linux'],
+      [desk, 'Desk', 'windows'],
+    ] as const) {
+      workspace.fleet.computers.push({ id, name });
+      workspace.fleet.environments.push({ id, computerId: id, name, platform });
+    }
+    const account = crypto.randomUUID();
+    workspace.fleet.accounts.push({
+      id: account,
+      name: 'Work',
+      provider: 'claude',
+      purpose: 'work',
+    });
+    for (const [id, environmentId] of [
+      [there, vps],
+      [here, desk],
+    ])
+      workspace.fleet.connections.push({
+        id,
+        environmentId,
+        accountId: account,
+        profile: 'existing',
+      });
+    const settings = (connectionId?: string) => ({
+      provider: 'claude' as const,
+      model: 'opus',
+      reasoning: 'high' as const,
+      instructions: '',
+      ...(connectionId ? { connectionId } : {}),
+    });
+    const reply = (status: Message['status'], connectionId?: string): Message => ({
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      status,
+      runId: crypto.randomUUID(),
+      settings: settings(connectionId),
+      blocks: [],
+      createdAt: '2026-12-31T18:25:07.204Z',
+    });
+    const chat = (messages: Message[], environmentId?: string): Conversation => ({
+      id: crypto.randomUUID(),
+      title: 'A chat',
+      settings: settings(),
+      ...(environmentId
+        ? { location: { computerId: environmentId, environmentId, path: '/srv' } }
+        : {}),
+      createdAt: '2026-12-31T18:25:07.204Z',
+      updatedAt: '2026-12-31T18:25:07.204Z',
+      messages,
+    });
+    const runs = chat([reply('running', there)]);
+    const own = [
+      runs,
+      // One that names no account runs where its folder is.
+      chat([reply('complete', here), reply('running')], vps),
+    ];
+    const others = [
+      chat([reply('running', here)]),
+      chat([reply('running')], desk),
+      // A later reply followed it, so it runs no more.
+      chat([reply('running', there), reply('complete', there)]),
+      chat([reply('complete', there)]),
+      // Nothing can run it.
+      chat([{ ...reply('running', there), runId: undefined }]),
+    ];
+    // As the relay itself saves them.
+    const saves = (conversations: Conversation[]) =>
+      savedState(data, Date.now).save({
+        instanceId: crypto.randomUUID(),
+        version: 2,
+        revision: 1,
+        workspace: { ...workspace, conversations },
+        chatRevisions: {},
+        metaRevision: 1,
+      });
+    saves([...own, ...others]);
+    // Without this file, which the app writes as it first starts, the updater does not see its data: inside its
+    // own service, which hid /home, that once passed for a host without a reply.
+    expect(() => hostReplies(data, app)).toThrow(
+      `${join(app, 'installation.json')} is not there, or the updater's own service hides it`,
+    );
+    writeFileSync(join(app, 'installation.json'), JSON.stringify({ id: vps, computerId: vps }));
+    expect(hostReplies(data, app)).toBe(2);
+    expect(runningReplies(data)).toBe(6);
+
+    // What the host has of them itself, as its app saves it (src-tauri/core/src/chat_files.rs).
+    let saved = 0;
+    const keeps = (...copies: Conversation[]) => {
+      saved += 1;
+      const chats = copies.map(({ id }) => ({ id, file: `${id}.${saved}.json`, bytes: 1 }));
+      copies.forEach((copy, at) =>
+        writeFileSync(join(app, 'chats', chats[at].file), JSON.stringify(copy)),
+      );
+      writeFileSync(
+        join(app, 'workspace.json'),
+        JSON.stringify({ version: 4, saves: saved, chats }),
+      );
+      return chats.map(({ file }) => join(app, 'chats', file));
+    };
+    const stands = (of: Conversation, status: Message['status']) => ({
+      ...of,
+      messages: of.messages.map((message) => ({ ...message, status })),
+    });
+    keeps(runs, ...others);
+    expect(hostReplies(data, app)).toBe(2);
+    // One ended there, and the relay has yet to hear so.
+    keeps(stands(runs, 'complete'));
+    expect(hostReplies(data, app)).toBe(1);
+    // It began one itself, and the relay has yet to hear so. One it saved long ago is no such reply.
+    const begun = chat([reply('complete', there), reply('running', there)]);
+    const [, file] = keeps(runs, begun);
+    expect(hostReplies(data, app)).toBe(3);
+    const before = Date.now() / 1000 - 11 * 60;
+    utimesSync(file, before, before);
+    expect(hostReplies(data, app)).toBe(2);
+    // Another device took one of its replies for ended.
+    saves([stands(runs, 'error'), ...own.slice(1), ...others]);
+    keeps(runs);
+    expect(hostReplies(data, app)).toBe(2);
+    saves([...own, ...others]);
+    // A copy whose file was lost proves nothing.
+    for (const lost of keeps(stands(runs, 'complete'))) rmSync(lost);
+    expect(hostReplies(data, app)).toBe(2);
+    // A chat deleted meanwhile has no file on the relay any more.
+    rmSync(join(data, 'chats', `${runs.id}.json`));
+    expect(hostReplies(data, app)).toBe(1);
+
+    // A relay of 1.5.0 and before has its chats in the one file.
+    const whole = { version: 2, workspace: { ...workspace, conversations: [...own, ...others] } };
+    writeFileSync(join(data, 'workspace.json'), JSON.stringify(whole));
+    expect(hostReplies(data, app)).toBe(2);
+    // What it cannot read it does not guess.
+    writeFileSync(join(app, 'workspace.json'), '{"version":5,"chats":[]}');
+    expect(() => hostReplies(data, app)).toThrow('in a way this updater does not know');
+    writeFileSync(join(data, 'workspace.json'), '{"workspace":{"conversations":[{"messages":');
+    expect(() => hostReplies(data, app)).toThrow(SyntaxError);
+    writeFileSync(join(app, 'installation.json'), '{}');
+    expect(() => hostReplies(data, app)).toThrow('does not say which computer it is');
   });
 });
 
@@ -2197,19 +2357,40 @@ describe('server host', () => {
     expect(f.env.state.host?.previous).toBeUndefined();
   });
 
-  it('restarts the host only once no reply runs, or after two hours', async () => {
+  it('restarts the host only once it runs no reply, however long that takes', async () => {
     const f = fake();
     f.publish('0.9.0', B, { linux: true });
     f.env.current = B;
     f.env.host = '0.8.9';
-    f.env.running = 1;
+    f.env.hostRunning = 1;
     await f.run({ host });
     expect(f.calls).toContain(`install host 0.9.0 ${server.length}`);
     expect(f.calls).not.toContain('restart host');
     expect(f.env.state.host).toMatchObject({ phase: 'staged', waiting: 'replies' });
+    for (let day = 0; day < 9; day++) {
+      f.advance(24 * 60 * 60 * 1000);
+      await f.run({ host });
+    }
+    const waits =
+      'The v0.9.0 host waits until no reply runs on this server, however long that takes.';
+    expect(f.logs.filter((line) => line === waits)).toHaveLength(1);
+    // Where it cannot tell it waits as well, and says so.
+    f.env.hostRunning = new Error('systemd does not say whether agent-studio-host runs');
     await f.run({ host });
-    expect(f.logs.filter((line) => line.includes('waits up to two hours'))).toHaveLength(1);
-    f.advance(2 * 60 * 60 * 1000);
+    await f.run({ host });
+    expect(f.logs.filter((line) => line.includes('cannot tell whether a reply runs'))).toEqual([
+      'The v0.9.0 host waits, since the updater cannot tell whether a reply runs on this server: systemd does not say whether agent-studio-host runs',
+    ]);
+    expect(f.calls).not.toContain('provision host');
+    // One that begins while the server is prepared is not cut off either.
+    f.env.hostRunning = 0;
+    f.env.provisioned = () => (f.env.hostRunning = 1);
+    await f.run({ host });
+    expect(f.calls.at(-1)).toBe('provision host');
+    f.env.provisioned = () => {};
+    f.env.hostRunning = 0;
+    // The replies of the other computers go on, and are nothing to it.
+    f.env.running = 19;
     await f.run({ host });
     expect(f.calls.slice(-4)).toEqual([
       'provision host',
@@ -2218,6 +2399,50 @@ describe('server host', () => {
       'prune host 0.9.0 0.8.9',
     ]);
     expect(f.env.state.host).toMatchObject({ phase: 'active', previous: '0.8.9' });
+    for (const field of ['waiting', 'said', 'now'])
+      expect(f.env.state.host).not.toHaveProperty(field);
+  });
+
+  it('goes on from the state an updater with a time limit left, and at once when told to', async () => {
+    const f = fake();
+    f.publish('2.0.5', B, { linux: true });
+    f.env.current = B;
+    f.env.host = '2.0.4';
+    await f.run();
+    // As that updater wrote it on 31 December 2026.
+    f.env.state.host = {
+      tag: 'v2.0.5',
+      version: '2.0.5',
+      commit: B,
+      phase: 'staged',
+      attempts: 1,
+      seen: '2026-12-31T18:54:49.622Z',
+      windowless: true,
+      staged: '2026-12-31T18:54:51.361Z',
+      waiting: 'replies',
+    };
+    f.env.hostStaged.add('2.0.5');
+    f.env.hostRunning = 1;
+    f.calls.length = f.logs.length = 0;
+    // Long after the two hours it had then.
+    f.advance(Date.parse('2027-01-03T00:00:00Z') - f.now());
+    await f.run({ host });
+    await f.run({ host });
+    expect(f.calls).toEqual([]);
+    expect(f.logs).toEqual([
+      'The v2.0.5 host waits until no reply runs on this server, however long that takes.',
+    ]);
+    // At the owner's word (docs/standards/vps.md).
+    f.env.state.host.now = true;
+    await f.run({ host });
+    expect(f.calls).toEqual([
+      'provision host',
+      'select host 2.0.5',
+      'restart host',
+      'prune host 2.0.5 2.0.4',
+    ]);
+    expect(f.env.state.host).toMatchObject({ phase: 'active', previous: '2.0.4' });
+    expect(f.env.state.host).not.toHaveProperty('now');
   });
 
   it('refuses a server from another key or for another version and keeps the host', async () => {
@@ -3147,6 +3372,16 @@ describe('the updater’s own unit', () => {
     );
   });
 
+  it('shows it the home where the host’s app keeps its chats, and lets it write nothing there', () => {
+    const unit = file('scripts/vps/agent-studio-update.service').split('\n');
+    expect(unit.filter((line) => /^(Protect|Inaccessible|Temporary|Private)/.test(line))).toEqual([
+      'ProtectHome=read-only',
+      'PrivateTmp=yes',
+    ]);
+    // The trial's own host has its home there too, or it would pass under a unit that hides them.
+    expect(file('scripts/vps/smoke.mjs')).toContain("hostHome: '/home/agent-studio-qa-host',");
+  });
+
   it('counts the updater’s own code running, or its commands working, as signs of life', () => {
     const limit = minutes(15);
     // Its own code runs every ten seconds, for three hours: never hung.
@@ -3425,6 +3660,26 @@ describe('an interrupted host switch', () => {
     );
     expect(f.env.state.host).toMatchObject({ phase: 'active', previous: '0.8.9' });
     expect(f.env.state.host?.activation).toBeUndefined();
+
+    // A reply that began there since is waited for as before a switch, and said once.
+    const h = await ready();
+    h.kill('selectHost', 'after');
+    await expect(h.run({ host })).rejects.toThrow(Killed);
+    h.revive();
+    h.calls.length = h.logs.length = 0;
+    h.env.hostRunning = 1;
+    await h.run({ host });
+    await h.run({ host });
+    expect(h.calls).toEqual([]);
+    expect(h.logs).toEqual([
+      'The v0.9.0 host waits until no reply runs on this server, however long that takes.',
+    ]);
+    h.env.hostRunning = 0;
+    await h.run({ host });
+    expect(h.calls).toEqual(['select host 0.9.0', 'restart host', 'prune host 0.9.0 0.8.9']);
+    expect(h.env.state.host).toMatchObject({ phase: 'active', previous: '0.8.9' });
+    for (const field of ['waiting', 'said', 'activation'])
+      expect(h.env.state.host).not.toHaveProperty(field);
 
     // The same with no record of a switch at all, as after a link changed by hand.
     const g = await ready();

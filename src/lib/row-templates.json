@@ -20,6 +20,16 @@
   },
   "templates": [
     { "name": "Studio" },
+    {
+      "name": "Leaf",
+      "colors": "Green and blue",
+      "work": ["full", "sweep"],
+      "mark": ["tag", "badge"],
+      "read": ["same"],
+      "light": ["strip"],
+      "sides": ["right"],
+      "reach": 35
+    },
     { "name": "Quiet", "colors": "Blue and green", "read": ["check"] },
     {
       "name": "Lamps",

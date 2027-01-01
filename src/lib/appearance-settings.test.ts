@@ -8,6 +8,7 @@ import {
   defaultAppearance,
   editTheme,
   isOwn,
+  newerText,
   openingLooks,
   readAppearance,
   rowsText,
@@ -21,16 +22,31 @@ import {
   mergedAppearance,
   type AppearanceSettings,
 } from './appearance-settings';
-import { firstWays, rowTemplates } from './row-ways';
+import { firstWays, rowTemplates, waysThere } from './row-ways';
 import { presetTheme } from './themes';
 
 const css = readFileSync('src/lib/theme.css', 'utf8');
+const template = (name: string) => rowTemplates.find((own) => own.name === name)!.ways;
 const changed = (change: Partial<AppearanceSettings>): AppearanceSettings => ({
   ...defaultAppearance,
   ...change,
 });
 const again = (settings: AppearanceSettings) =>
-  readAppearance(appearanceText(settings) ?? null, rowsText(settings) ?? null);
+  readAppearance(
+    appearanceText(settings) ?? null,
+    rowsText(settings) ?? null,
+    newerText(settings) ?? null,
+  );
+
+/** The settings as a page of 2.0.5 has them, which makes something else of what it does not know of the rows. */
+function there(settings: AppearanceSettings): AppearanceSettings {
+  const { ways, colors } = settings.ownRows;
+  const ownRows = {
+    ...(ways && { ways: waysThere(ways) }),
+    ...(colors && { colors: waysThere({ ...firstWays, colors }).colors }),
+  };
+  return withRows({ ...settings, ownRows }, waysThere(settings.rows));
+}
 
 describe('saved appearance', () => {
   it("saves nothing while the look is the app's own, so a later release's look reaches it", () => {
@@ -63,7 +79,7 @@ describe('saved appearance', () => {
     const settings = withRows(changes, { ...firstWays, mark: ['edge'], power: 80 });
     const text = appearanceText(settings)!;
     expect(JSON.parse(text)).toEqual({
-      version: 1,
+      version: 2,
       themes: { dark: 'nord', light: 'mine' },
       own: [expect.objectContaining({ id: 'mine', name: 'Paper copy', from: 'paper' })],
       fonts: { chat: 'Georgia' },
@@ -77,7 +93,7 @@ describe('saved appearance', () => {
       subchats: 'workflows',
     });
     // By itself: a tab left open on a release without it would leave it out of what it saves.
-    expect(JSON.parse(rowsText(settings)!)).toEqual({ version: 1, mark: ['edge'], power: 80 });
+    expect(JSON.parse(rowsText(settings)!)).toEqual({ version: 2, mark: ['edge'], power: 80 });
     expect(again(settings)).toEqual(settings);
   });
 
@@ -86,8 +102,8 @@ describe('saved appearance', () => {
     const made = withRows(defaultAppearance, own);
     expect(JSON.parse(rowsText(made)!)).toMatchObject({ power: 90, colors: { bad: 'pink' } });
     expect(JSON.parse(rowsText(made)!)).not.toHaveProperty('own');
-    const quiet = again(withRows(again(made), rowTemplates[1].ways));
-    expect(quiet.rows).toEqual(rowTemplates[1].ways);
+    const quiet = again(withRows(again(made), template('Quiet')));
+    expect(quiet.rows).toEqual(template('Quiet'));
     expect(quiet.ownRows).toEqual({ ways: own, colors: own.colors });
     // Reset as well.
     const first = again(withRows(quiet, firstWays));
@@ -199,6 +215,132 @@ describe('saved appearance', () => {
     expect(readAppearance('{"atWork":"off"}', 'not json').rows).toMatchObject({
       work: ['soft', 'faded'],
     });
+  });
+
+  // Such a page may still be open in another tab, or come from a computer that has yet to be updated.
+  it('loses nothing to a page of a release that knows no Leaf', () => {
+    const leaf = template('Leaf');
+    const colors = { ...presetTheme('nord')!.colors, model: '#112233', commands: '#445566' };
+    const mine = { ...presetTheme('nord')!, id: 'mine', name: 'Mine', colors };
+    const { model: _, commands: _commands, ...known } = colors;
+    const settings = withRows(
+      changed({ themes: { dark: 'leaf-dark', light: 'leaf-light' }, own: [mine] }),
+      leaf,
+    );
+    const kept = newerText(settings)!;
+    expect(again(settings)).toEqual(settings);
+    // What it makes of both texts as it saves something of its own, as 2.0.5 did.
+    const rowsThere = { work: ['sweep'], colors: { work: 'green', done: 'blue' } };
+    const saved = (there: object = {}, rows: object = rowsThere) =>
+      readAppearance(
+        JSON.stringify({ own: [{ ...mine, colors: known }], ...there, version: 1 }),
+        JSON.stringify({ ...rows, version: 1 }),
+        kept,
+      );
+    expect(saved()).toEqual(settings);
+    // Whatever was changed there stays, beside what comes back.
+    const more = saved({ corners: 2 }, { ...rowsThere, power: 75 });
+    expect(more).toMatchObject({ corners: 2, themes: settings.themes, own: [mine] });
+    expect(more.rows).toEqual({ ...leaf, power: 75 });
+    expect(saved({ themes: { dark: 'nord' } }).themes).toEqual({
+      dark: 'nord',
+      light: 'leaf-light',
+    });
+    const accent = { ...known, accent: '#ff8800' };
+    expect(saved({ own: [{ ...mine, colors: accent }] }).own).toEqual([
+      { ...mine, colors: { ...colors, accent: '#ff8800' } },
+    ]);
+    // One that was deleted there stays so, and so does one that was made.
+    expect(saved({ own: [] }).own).toEqual([]);
+    const made = { ...presetTheme('nord')!, id: 'made' };
+    expect(saved({ own: [made] }).own).toEqual([made]);
+    // How names at work look is one choice, and the color of what works is part of it.
+    for (const chosen of [
+      { ...rowsThere, work: ['white'] },
+      { ...rowsThere, colors: { work: 'lime', done: 'blue' } },
+    ]) {
+      const { rows } = saved({}, chosen);
+      expect(rows).toMatchObject({ work: chosen.work, colors: { work: chosen.colors.work } });
+      expect([rows.colors.name, rows.colors.sweep]).toEqual([undefined, undefined]);
+    }
+    // Another template was chosen there, and no rows are left as one's own that nobody made.
+    const quiet = saved({}, JSON.parse(rowsText(withRows(there(settings), template('Quiet')))!));
+    expect(quiet.rows).toEqual(template('Quiet'));
+    expect(quiet.ownRows).toEqual({});
+  });
+
+  // It makes something else of them, and leaves out what is the same as what shows.
+  it("keeps the rows of one's own that such a page does not know", () => {
+    const colors = { ...firstWays.colors, asks: 'mint' as const };
+    const made = withRows(defaultAppearance, { ...firstWays, colors });
+    for (const shown of [firstWays, template('Quiet'), template('Leaf')]) {
+      const settings = withRows(made, shown);
+      expect(settings.ownRows).toEqual({ ways: made.rows, colors });
+      const saved = (rows: AppearanceSettings) =>
+        readAppearance(
+          JSON.stringify({ version: 1, corners: 2 }),
+          rowsText(rows)?.replace('"version":2', '"version":1') ?? null,
+          newerText(settings),
+        );
+      expect(saved(there(settings))).toEqual({ ...settings, corners: 2 });
+      // So they are as another template is chosen there, or something is made of the rows.
+      const lamps = saved(withRows(there(settings), template('Lamps')));
+      expect([lamps.rows, lamps.ownRows]).toEqual([template('Lamps'), settings.ownRows]);
+      const own = saved(withRows(there(settings), { ...waysThere(shown), reach: 90 }));
+      expect(own.rows).toEqual({ ...shown, reach: 90 });
+      expect(own.ownRows).toEqual({ ways: own.rows, colors });
+    }
+  });
+
+  // The storage can be full, or the page closed, between any two of its texts.
+  it('loses nothing where a save of its own ends halfway', () => {
+    const leaf = withRows(
+      changed({ themes: { dark: 'leaf-dark', light: 'paper' } }),
+      template('Leaf'),
+    );
+    // An older page saved last, and then this one something of its own.
+    const [text, rows, newer] = [
+      JSON.stringify({ version: 1, corners: 0 }),
+      JSON.stringify({ version: 1, work: ['sweep'], colors: { work: 'green', done: 'blue' } }),
+      newerText(leaf)!,
+    ];
+    const before = readAppearance(text, rows, newer);
+    expect(before).toEqual({ ...leaf, corners: 0 });
+    const colors = { ...before.rows.colors, work: 'pink' as const };
+    const after = withRows({ ...before, corners: 2 }, { ...before.rows, colors });
+    expect(readAppearance(appearanceText(after)!, rows, newer)).toEqual({ ...before, corners: 2 });
+    expect(readAppearance(appearanceText(after)!, rowsText(after)!, newer)).toEqual(after);
+    expect(readAppearance(appearanceText(after)!, rowsText(after)!, newerText(after)!)).toEqual(
+      after,
+    );
+    // What this one takes back is not brought back by what was kept for older ones.
+    const back = { ...before, themes: { dark: 'graphite', light: 'paper' } };
+    expect(readAppearance(appearanceText(back)!, rows, newer)).toEqual(back);
+  });
+
+  it('brings back each color of the rows by itself that such a page does not know', () => {
+    const colors = { ...firstWays.colors, asks: 'aqua' as const, bad: 'mint' as const };
+    const settings = withRows(defaultAppearance, { ...firstWays, colors });
+    const saved = (rows: object) =>
+      readAppearance(null, JSON.stringify({ version: 1, ...rows }), newerText(settings)!).rows;
+    expect(saved({}).colors).toEqual(colors);
+    expect(saved({ colors: { bad: 'orange' } }).colors).toEqual({ ...colors, bad: 'orange' });
+    expect(saved({ colors: { work: 'lime' } }).colors).toEqual({ ...colors, work: 'lime' });
+  });
+
+  it('keeps nothing twice where every release knows all of it', () => {
+    expect(newerText(defaultAppearance)).toBeUndefined();
+    const nord = withRows(changed({ themes: { dark: 'nord', light: 'paper' }, corners: 2 }), {
+      ...firstWays,
+      power: 90,
+    });
+    expect(newerText(copyTheme(nord, 'dark', 'mine'))).toBeUndefined();
+    expect(newerText(changed({ themes: { dark: 'leaf-dark', light: 'paper' } }))).toBeDefined();
+    expect(
+      newerText(
+        copyTheme(changed({ themes: { dark: 'leaf-dark', light: 'paper' } }), 'dark', 'mine'),
+      ),
+    ).toBeDefined();
   });
 
   it("shows the app's own look for each value it cannot read, and keeps the others", () => {

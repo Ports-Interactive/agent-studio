@@ -218,7 +218,7 @@ fn a_template_shows_under_the_pointer_and_stays_once_it_is_pressed(cx: &mut Test
     assert!(says("customize/window", "14m ago", cx));
     // With the keyboard as well.
     click("tab/Templates", cx);
-    keys("tab tab tab", cx);
+    keys("tab tab tab tab", cx);
     assert_eq!(focused(cx).as_deref(), Some("template/row/quiet"));
     assert!(!says("customize/window", "14m ago", cx));
     keys("enter", cx);
@@ -756,6 +756,17 @@ fn any_number_of_ways_are_on_at_once(cx: &mut TestAppContext) {
         None,
         "it goes with what is finished"
     );
+    // So do names at work, and the light over them, with what works.
+    let names = |cx: &mut VisualTestContext| {
+        let colors = own(cx).row.way.colors;
+        (colors.name, colors.sweep)
+    };
+    click("choice/name at work/mint", cx);
+    click("choice/moving light/aqua", cx);
+    assert_eq!(names(cx), (Some(Hue::Mint), Some(Hue::Aqua)));
+    click("choice/name at work/teal", cx);
+    click("choice/moving light/teal", cx);
+    assert_eq!(names(cx), (None, None));
 }
 
 #[gpui_kit::test]

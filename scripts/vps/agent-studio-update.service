@@ -21,6 +21,8 @@ WatchdogSec=5min
 WatchdogSignal=SIGKILL
 TimeoutStartSec=infinity
 UMask=0077
-ProtectHome=yes
+# It reads there, and only reads, which replies run on this server: its host's app keeps its chats in the home of its
+# user (hostReplies in update.ts). Hidden, it could not tell, and would never update the host.
+ProtectHome=read-only
 PrivateTmp=yes
 NoNewPrivileges=yes

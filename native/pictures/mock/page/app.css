@@ -169,7 +169,7 @@
 /* A name while it is changed: the field lies over the room of its text, which stands where it stood, and the box is drawn
    around that. It goes on past the text, where the caret stands as one writes at the end. */
 .as .renames { position: relative; display: flex; min-width: 60px; overflow: visible; cursor: text; } .as .renames::before { content: ''; position: absolute; inset: 0; border-radius: 2px; background: var(--input-bg); box-shadow: 0 0 0 5px var(--input-bg), 0 0 0 6px var(--accent-border); }
-.as .renames > .room { overflow: hidden; white-space: pre; } .as .renames > .types { position: absolute; inset: 0 -12px 0 0; display: flex; align-items: center; } .as .room { visibility: hidden; }
+.as .renames > .unseen { overflow: hidden; white-space: pre; } .as .renames > .types { position: absolute; inset: 0 -12px 0 0; display: flex; align-items: center; } .as .unseen { visibility: hidden; }
 .as .title:has(> .renames) { align-self: stretch; margin: 0 -6px; padding: 0 6px; }
 
 /* ---------- chat ---------- */

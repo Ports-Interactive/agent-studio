@@ -37,7 +37,7 @@ pub fn renames(state: &Entity<InputState>, label: impl Into<SharedString>, cx: &
             focuses.focus_handle(cx).focus(window, cx);
             window.prevent_default();
         })
-        .child(el("span.room").child(state.read(cx).value()))
+        .child(el("span.unseen").child(state.read(cx).value()))
         .child(el("div.types").child(typed(state, label)))
 }
 

@@ -176,6 +176,8 @@ pub struct Kept {
     panel: Option<(gpui_kit::SharedString, crate::frame::Panel)>,
     list: look::arranged::List,
     arranged: look::Arranged,
+    /// What the device kept: a switch of a dialog it remembers shows something else there the next time.
+    device: BTreeMap<String, String>,
 }
 
 /// A picture of one pixel, as a file.
@@ -914,6 +916,7 @@ impl Stand {
                 list,
                 panel: nav.chat().map(|chat| (chat.clone(), frame.panel(chat, cx))),
                 arranged: (*look::chosen(cx)).clone(),
+                device: model.device.read(cx).all().clone(),
             }
         })
     }
@@ -931,6 +934,13 @@ impl Stand {
                 look::change(cx, |own| *own = kept.arranged);
             }
             let model = cx.model().clone();
+            model.device.update(cx, |device, cx| {
+                let now = device.all().clone();
+                let others = now.keys().filter(|name| !kept.device.contains_key(*name));
+                for name in kept.device.keys().chain(others) {
+                    device.set(name, kept.device.get(name).cloned(), cx);
+                }
+            });
             model.frame.update(cx, |frame, cx| {
                 [frame.usage, frame.setting] = kept.pages;
                 if let Some((chat, panel)) = kept.panel

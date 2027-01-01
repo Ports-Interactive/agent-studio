@@ -161,7 +161,7 @@ fn known_at(row: &Row, cx: &mut App) -> Option<(Option<Arc<Repository>>, Reads)>
     }
     let known = &own.read(cx).0[&key];
     let (shown, mut reads) = (known.repository.shown().cloned(), known.repository.lists());
-    if known.after != after && known.repository.reads() != Reads::On {
+    if known.after != after && known.repository.asked().is_none() {
         if reads != Reads::Done {
             reads = Reads::On;
         }

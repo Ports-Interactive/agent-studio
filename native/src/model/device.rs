@@ -48,6 +48,12 @@ impl Device {
         self.kept.get(name).map(String::as_str)
     }
 
+    /// All that is kept, by its names.
+    #[cfg(test)]
+    pub fn all(&self) -> &BTreeMap<String, String> {
+        &self.kept
+    }
+
     /// What is kept as JSON under `name`, or none when it is no `T`.
     pub fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
         serde_json::from_str(self.get(name)?).ok()

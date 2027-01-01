@@ -1333,6 +1333,9 @@ fn at_state(
         }
     };
     let is_near = is_for_some() && state.route.len() < NEAR;
+    // How it stood at first. What was pressed since may be remembered where nobody puts it back, as how far a picture is
+    // zoomed: that window is none to go on in, since it has controls nobody finds there by this way.
+    let first = walker.rest.clone();
     for (at, control) in controls.iter().enumerate() {
         let since = Instant::now();
         let mut news = catch_unwind(AssertUnwindSafe(|| walker.presses(control)));
@@ -1398,7 +1401,14 @@ fn at_state(
             }
             // From the page Now on, in the same window where nothing of it is another.
             let window = came.takes(walker);
-            match walks(places, state, USUAL, is_whole.then_some(window)) {
+            let mut next = walks(places, state, USUAL, is_whole.then_some(window));
+            if let Ok(own) = &next
+                && !own.is_first
+                && !is_as(&first, &own.rest, None)
+            {
+                next = walks(places, state, USUAL, None);
+            }
+            match next {
                 Ok(next) => walker = next,
                 Err(why) => {
                     misses(came, &controls[at + 1..], &why);

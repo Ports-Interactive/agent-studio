@@ -134,7 +134,7 @@ impl AppUpdates {
         let others = others.filter(move |word| *word != own);
         el("span.in-turn")
             .child(el("span").child(own))
-            .children(others.map(|word| el("span.room").child(word)))
+            .children(others.map(|word| el("span.unseen").child(word)))
     }
 
     /// What can be done now: look for one, or restart into the one that waits.

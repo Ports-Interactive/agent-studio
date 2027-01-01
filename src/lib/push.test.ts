@@ -346,6 +346,29 @@ it('notifies once for a finished local reply, never replays history, and persist
   expect(data).not.toContain('Ready to ship');
   expect(data).not.toContain('synthetic-notification-pairing-key');
 });
+it('goes by what a request says it is for where its chat has yet to come', async () => {
+  const f = fixture();
+  const own = workspace('complete').conversations[0].id;
+  const text = [{ kind: 'text', text: 'Yes, twice.' }];
+  // The relay's copy of the chat ends in a reply to its user, and knows nothing of this one.
+  const quiet = runJob(own, 'complete', text);
+  (quiet.args.request as Record<string, unknown>).worksFor = crypto.randomUUID();
+  f.service.jobUpdated(quiet);
+  await f.settle();
+  expect(f.send).not.toHaveBeenCalled();
+  // Nor once the chat's Monitors ended, which kept it at work beside that.
+  const computer = crypto.randomUUID();
+  await f.heartbeat(computer, own);
+  const beside = runJob(own, 'complete', text);
+  (beside.args.request as Record<string, unknown>).worksFor = crypto.randomUUID();
+  f.service.jobUpdated(beside);
+  await f.heartbeat(computer);
+  await f.settle();
+  expect(f.send).not.toHaveBeenCalled();
+  f.service.jobUpdated(runJob(own, 'complete', text));
+  await f.settle();
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledTimes(1));
+});
 it('describes remote jobs from their events when they end before the final checkpoint', async () => {
   const f = fixture();
   const conversationId = crypto.randomUUID();
@@ -1201,6 +1224,38 @@ it('never alerts for what a started chat did for its starter, and does for what 
     value.conversations.push(failed, saved);
   });
   expect((await alerted()).filter((alert) => alert.conversationId !== starter.id)).toEqual([]);
+  // Nor is what a chat of the user's own answers an agent that needs it, though what they had one
+  // write there is theirs to hear of.
+  const own = (more: Partial<Message>) => {
+    const { startedBy: _starter, messages: all, ...chat } = asked();
+    return { ...chat, messages: [{ ...all[0], ...more }, all[1]] };
+  };
+  const [needed, wished] = [own({ answerTo: starter.id }), own({})];
+  await write((value) => value.conversations.push(needed, wished));
+  expect(await alerted()).toEqual([
+    expect.objectContaining({ conversationId: wished.id, kind: 'complete' }),
+  ]);
+  // The end its user waited for is told though an agent asked it something at once, and so is a question it
+  // asks them meanwhile.
+  const next = workspace('running').conversations[0];
+  await write((value) => value.conversations.push(next));
+  expect(await alerted()).toEqual([]);
+  await write((value) => {
+    const chat = value.conversations.find((c) => c.id === next.id)!;
+    chat.messages[0].status = 'complete';
+    const [ask, answer] = own({ answerTo: starter.id }).messages;
+    chat.messages.push(ask, { ...answer, status: 'running', runId: crypto.randomUUID() });
+  });
+  expect(await alerted()).toEqual([
+    expect.objectContaining({ conversationId: next.id, kind: 'complete' }),
+  ]);
+  await write((value) => {
+    const chat = value.conversations.find((c) => c.id === next.id)!;
+    chat.messages.at(-1)!.questions = [{ ...question, id: crypto.randomUUID() }];
+  });
+  expect(await alerted()).toEqual([
+    expect.objectContaining({ conversationId: next.id, kind: 'attention' }),
+  ]);
   // What it answers the user is told as any reply is.
   const { messages, ...work } = asked();
   const theirs = { ...messages[0], id: crypto.randomUUID(), senders: undefined };

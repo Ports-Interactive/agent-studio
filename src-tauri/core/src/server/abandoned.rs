@@ -10,7 +10,7 @@
 //! A window held every chat in memory. The app reads a chat again only once a save gave it another
 //! file, since a save never writes over one (chat_files.rs).
 use crate::{
-    chat_files::{Entry, Found, WORKSPACE},
+    chat_files::{Entry, Found, Stamp, WORKSPACE},
     chats, light_chats,
     relay::Relay,
     relay_sync::json::text,
@@ -25,7 +25,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// How often the app looks. Tests look more often.
@@ -108,14 +108,6 @@ fn ending(text: &str) -> Option<Ending> {
     })
 }
 
-/// What tells a workspace file from the one that replaces it: its size and when it was written.
-type Stamp = (u64, SystemTime);
-
-fn stamp(root: &Path) -> Option<Stamp> {
-    let file = std::fs::metadata(root.join("workspace.json")).ok()?;
-    Some((file.len(), file.modified().ok()?))
-}
-
 /// The list of chats and what ends each, kept from look to look.
 #[derive(Default)]
 struct Read {
@@ -130,7 +122,7 @@ impl Read {
     /// What ends each chat as saved now: the list read again only once another took its place, a
     /// chat only once a save gave it another file.
     fn endings(&mut self, root: &Path) -> Vec<Arc<Ending>> {
-        let now = stamp(root);
+        let now = WORKSPACE.stamp(root);
         if now.is_none() || now != self.stamp {
             if let Ok(Found::Listed(mut listed)) = WORKSPACE.read(root) {
                 self.fleet = listed.rest.remove("fleet").unwrap_or_default();
@@ -350,6 +342,7 @@ async fn end(app: &App, chat: &str, message: String) -> Result<Option<bool>, Str
         found.insert("status".into(), "cancelled".into());
         found.insert("error".into(), ABANDONED.into());
         found.remove("backgroundWait");
+        found.remove("awaits");
         found.remove("resting");
         let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
         Ok((

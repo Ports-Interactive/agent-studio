@@ -40,4 +40,4 @@ docs/promises/desktop.md has what is promised, docs/standards/diagnostics.md why
 - By itself it restarts only as the core finds every chat ready at that moment, and no more once anything went wrong.
 - Only the released app restarts a computer, and only through `restart::now`, never by calling `shutdown::restart`. Any other build writes `restart-dry-run.txt`.
 
-These rules stand two and three times, in the core, in the page and in 2.0's window (`native/src/model/cut_off.rs`): `same_stops` and `sameStops`; `cut_off_with`, `waitsAfterStop` and `waits`; `times`, `stopsInARow` and `in_a_row`. Change them together. `node scripts/native-stops-smoke.mjs` tries all of it in a real window, up to a dry restart.
+These rules stand two and three times, in the core, in the page and in 2.0's window (`native/src/model/cut_off.rs`): `same_marks` and `sameMarks`; `cut_off_with`, `waitsAfterStop` and `waits`; `times`, `stopsInARow` and `in_a_row`. Change them together. `node scripts/native-stops-smoke.mjs` tries all of it in a real window, up to a dry restart.

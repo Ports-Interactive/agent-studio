@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { Conversation } from './domain.ts';
 import { jsonEqual } from './json-equal.ts';
 import { atLimit, type LimitedChat } from './limit-resets.ts';
-import { asksReader, failedLast, pendingChatCount } from './notifications.ts';
-import { startedRows, waitsAfterStop, withStarted } from './started-chats.ts';
+import { asksReader, failedReply, pendingChatCount } from './notifications.ts';
+import { startedRows, toldReply, waitsAfterStop, withStarted } from './started-chats.ts';
 
 /**
  * A comparison (docs/promises/worktrees.md): one task sent as several runs, each a chat of its own
@@ -232,7 +232,7 @@ export function monitoredRows<C extends Chat>(
   const index = comparisonIndex(list);
   const rows = new Set<string>();
   for (const chat of chats) {
-    if (!monitored.has(chat.id) || failedLast(chat.messages, runStatuses)) continue;
+    if (!monitored.has(chat.id) || failedReply(toldReply(chat.messages), runStatuses)) continue;
     const comparison = index.get(chat.id);
     rows.add(comparison ? leadChat(comparison) : chat.id);
   }
@@ -326,7 +326,7 @@ export function quietRun<C extends Chat>(
       !!chat &&
       (chat.messages.some((m) => m.status === 'running') ||
         !chat.messages.some((m) => m.role === 'assistant') ||
-        (monitored.has(chat.id) && !failedLast(chat.messages)))
+        (monitored.has(chat.id) && !failedReply(toldReply(chat.messages))))
     );
   });
 }

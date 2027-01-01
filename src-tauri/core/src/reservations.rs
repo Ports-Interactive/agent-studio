@@ -49,6 +49,7 @@
 //! step's action wait for a measurement, a build slot or room for a run as a chat's commands wait,
 //! then count among the work a window waits for and hold their grant until they end. Each goes by
 //! an id of its own (`WORKFLOW`, `SCREEN`) where a chat goes by its conversation.
+mod asked;
 mod awaits;
 mod behind;
 pub mod builds;
@@ -69,6 +70,7 @@ mod soon;
 pub mod tools;
 pub mod train;
 
+pub use asked::{Answer, Letter, Open, Question, ReadBy, Unread, Why};
 use awaits::TurnedAway;
 pub use behind::Halt;
 use behind::{Halted, Stuck};
@@ -534,6 +536,8 @@ pub struct Broker {
     background: Background,
     history: Option<PathBuf>,
     release: std::sync::OnceLock<Release>,
+    /// Tells the app that a question between chats waits for an answer, or a chat is to go on (`asked`).
+    asked: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     settings: Mutex<Settings>,
     /// How it reads the computer: `machine::read`, or nothing in tests, which give their own.
     read: Mutex<fn() -> Option<machine::Reading>>,
@@ -594,6 +598,10 @@ struct State {
     turned_away: HashMap<(String, Option<String>), Vec<TurnedAway>>,
     /// Messages their chats have not read yet, oldest first.
     messages: Vec<Message>,
+    /// What chats asked others that reply (`asked`).
+    questions: Vec<asked::Question>,
+    /// What replies left of that as they ended, which the app sees to.
+    unread: Vec<Arc<Unread>>,
     /// The replies whose own agent read that the computer restarts, or that it does not after all
     /// (`notices`), and of which restart.
     heard: HashMap<(notices::Urgent, String), u64>,
@@ -1065,6 +1073,10 @@ struct Message {
     text: String,
     /// The chat holding the computer asks the reader to hand over what it holds.
     hand_over: bool,
+    /// Where what its reader answers goes, where the chat that sent it said so.
+    answer_goes: Option<Answer>,
+    /// What the app sees to where its reader's reply ends before it read it.
+    keeps: Option<Arc<Unread>>,
     /// A chat's message: its number and when it was sent, for the window (`MailView`).
     sent: Option<Sent>,
     /// The reservation whose window waits for nothing but background work, which it tells of
@@ -1106,6 +1118,8 @@ impl Message {
             agent: None,
             text,
             hand_over: false,
+            answer_goes: None,
+            keeps: None,
             sent: None,
             about: None,
             read_by: vec![],
@@ -1452,6 +1466,7 @@ impl Broker {
             background,
             history,
             release: std::sync::OnceLock::new(),
+            asked: std::sync::OnceLock::new(),
             settings: Mutex::new(settings),
             read: Mutex::new(if cfg!(test) { || None } else { machine::read }),
             runner: Mutex::new(None),
@@ -1895,9 +1910,10 @@ impl Broker {
     /// A reply of `conversation` began on this computer. It takes on the turns its chat's last
     /// reply left (`TURN_KEEP`).
     pub fn run_started(&self, run_id: &str, conversation: &str) {
-        let snapshot = {
+        let (snapshot, left) = {
             let mut state = self.lock();
             let before = notices::takes_on(&mut state, conversation, run_id);
+            let left = asked::leaves(&mut state, conversation, &before);
             let run = Run {
                 before,
                 ..Run::of(conversation)
@@ -1917,10 +1933,13 @@ impl Broker {
             for native in state.natives.iter_mut().filter(|n| n.to == conversation) {
                 native.idle = None;
             }
-            taken.then(|| self.view(&state))
+            ((taken || left).then(|| self.view(&state)), left)
         };
         if let Some(snapshot) = snapshot {
             self.publish(snapshot);
+        }
+        if left {
+            self.asks_the_app();
         }
     }
 
@@ -2232,7 +2251,7 @@ impl Broker {
 
     /// The reply `run_id` ended: its commands with it, and a reservation it held.
     pub fn run_ended(&self, run_id: &str) {
-        let (report, snapshot, kept, unread) = {
+        let (report, snapshot, kept, unread, left) = {
             let mut state = self.lock();
             let now = Instant::now();
             let (ended, worked) = match state.runs.remove(run_id) {
@@ -2276,7 +2295,7 @@ impl Broker {
                 Some(conversation)
                     if !state.runs.values().any(|r| r.conversation == conversation) =>
                 {
-                    self.reply_gone(&mut state, &conversation, now)
+                    self.reply_gone(&mut state, &conversation, run_id, now)
                 }
                 _ => false,
             };
@@ -2288,8 +2307,12 @@ impl Broker {
                 (None, None) => None,
             };
             let unread = state.natives.iter().any(|n| n.idle == Some(now));
-            (report, snapshot, kept, unread)
+            let left = !state.unread.is_empty();
+            (report, snapshot, kept, unread, left)
         };
+        if left {
+            self.asks_the_app();
+        }
         if let Some(report) = &report {
             self.keep(report);
         }
@@ -2369,10 +2392,11 @@ impl Broker {
         }
     }
 
-    /// `conversation` no longer replies: what it was asked to hand over ends, and the messages
-    /// it did not read go back to their senders as a notice. Returns whether an ask ended or a
-    /// chat's message went, which the window shows.
-    fn reply_gone(&self, state: &mut State, conversation: &str, now: Instant) -> bool {
+    /// `conversation` no longer replies, whose last reply here was `run`: what it was asked to hand
+    /// over ends, and the messages it did not read go back to their senders as a notice, but for what
+    /// the app sees to (`asked`). Returns whether an ask ended or a chat's message went, which the
+    /// window shows.
+    fn reply_gone(&self, state: &mut State, conversation: &str, run: &str, now: Instant) -> bool {
         let mut ended = false;
         // What it stopped without reserving afterwards reports nowhere.
         state.prepared.retain(|s| s.by != conversation);
@@ -2433,7 +2457,10 @@ impl Broker {
         ended |= unread.iter().any(|m| m.sent.is_some());
         for message in unread {
             let read = !message.read_by.is_empty();
-            let Some(from) = message.from.filter(|_| !read) else {
+            if read || asked::outlives(state, &message, run) {
+                continue;
+            }
+            let Some(from) = message.from else {
                 continue;
             };
             if state.runs.values().any(|r| r.conversation == from) {
@@ -2444,6 +2471,7 @@ impl Broker {
                 state.messages.push(Message::notice(&from, text));
             }
         }
+        self.left_unanswered(state, conversation, run);
         ended
     }
 
@@ -2457,7 +2485,24 @@ impl Broker {
         text: &str,
         hand_over: bool,
     ) -> Result<String, String> {
-        let to = self.resolve(to)?;
+        let letter = Letter {
+            from,
+            needed_for: "",
+            to,
+            text,
+            reader: ReadBy::default(),
+            answer_goes: None,
+            answers: None,
+            comes_back: false,
+            marks: &serde_json::Value::Null,
+            plans: false,
+        };
+        self.sends(letter, hand_over)
+    }
+
+    fn sends(&self, letter: Letter, hand_over: bool) -> Result<String, String> {
+        let from = letter.from;
+        let to = self.resolve(letter.to)?;
         if to == from {
             return Err("That is this chat.".into());
         }
@@ -2469,7 +2514,7 @@ impl Broker {
         }
         let snapshot = {
             let mut state = self.lock();
-            if !state.runs.values().any(|r| r.conversation == to) {
+            if !asked::reads(&state, &to, letter.reader) {
                 return Err(format!(
                     "{} is not replying now, so it cannot read messages. pc_status lists what it left running, which pc_stop stops.",
                     capitalized(&self.named(&to))
@@ -2508,16 +2553,28 @@ impl Broker {
                 id: state.next,
                 at: epoch_ms(),
             };
+            let letter = Letter {
+                to: &to,
+                text: letter.text.trim(),
+                ..letter
+            };
+            let keeps = self.wrote(&mut state, sent.id, &letter);
             state.messages.push(Message {
                 from: Some(from.into()),
                 hand_over,
+                answer_goes: letter.answer_goes,
+                keeps,
                 sent: Some(sent),
-                ..Message::notice(&to, text.trim().into())
+                ..Message::notice(&to, letter.text.into())
             });
             self.settled(&mut state, now);
             self.view(&state)
         };
         self.publish(snapshot);
+        let asks = letter.answer_goes == Some(Answer::Here);
+        if asks {
+            self.asks_the_app();
+        }
         Ok(if hand_over {
             format!(
                 "Sent: {} reads it with its next tool call, and its commands run again until it hands over. Your window stays closed until it hands over or its reply ends: call pc_wait.",
@@ -2531,14 +2588,11 @@ impl Broker {
         })
     }
 
-    /// Whether the chat `name` names takes messages now: one that replies on this computer reads
-    /// them with its next tool call (`message`), and a job of a workflow or a screen never does,
-    /// which `message` says. Any other chat takes one only as its next message, which the window
-    /// sends to a chat the asking one started (`providers::chat_calls`).
-    pub fn reads(&self, name: &str) -> bool {
-        self.resolve(name).is_ok_and(|chat| {
-            is_job(&chat) || self.lock().runs.values().any(|r| r.conversation == chat)
-        })
+    /// Whether `name` names a job of a workflow or a screen, which reads no messages, as `message` says.
+    /// What a chat's name or id stands for the app tells, among all chats of the user's
+    /// (`started_chats::listed`).
+    pub fn names_a_job(&self, name: &str) -> bool {
+        self.resolve(name).is_ok_and(|chat| is_job(&chat))
     }
 
     /// Whether a message waits for `conversation` to read it, of those that came `since`.
@@ -2704,10 +2758,9 @@ impl Broker {
                             message.text
                         )
                     }
-                    None if message.from.is_some() => format!(
-                        "A message from {from}, another agent working on this computer (not the user): {}\nAnswer it with chat_message (Claude: mcp__agent_studio__chat_message) when it asks you something.",
-                        message.text
-                    ),
+                    None if message.from.is_some() => {
+                        asked::letter(&from, &message)
+                    }
                     None => format!("Agent Studio: {}", message.text),
                 });
                 // What came for a sub-agent's own work is no message of the reply's, and what one of its
@@ -2876,6 +2929,51 @@ impl Broker {
         if idle {
             self.sweep_after(UNREAD_KEPT);
         }
+    }
+
+    /// The app itself brought the chat `to` a message from the chat `from`, with which its next reply
+    /// began, or that its reply waited for: the window shows it travel there, as one its reader took at
+    /// once.
+    pub fn carried(&self, from: &str, to: &str) {
+        let snapshot = {
+            let mut state = self.lock();
+            state.next += 1;
+            let sent = Sent {
+                id: state.next,
+                at: epoch_ms(),
+            };
+            let id = format!("carried:{}", state.next);
+            state.natives.push(Native {
+                id,
+                from: from.into(),
+                to: to.into(),
+                socket: None,
+                sent,
+                read: Some(Instant::now()),
+                idle: None,
+            });
+            self.view(&state)
+        };
+        self.publish(snapshot);
+        self.sweep_after(READ_SHOWN);
+    }
+
+    /// The chat `from` answered what the agent of `to` had asked it, for which a reply there waited: that
+    /// reply shows the answer as any message of another chat's.
+    pub fn answered(&self, from: &str, to: &str, text: &str) {
+        let (id, sink) = {
+            let mut state = self.lock();
+            state.next += 1;
+            let mut readers = state.readers.values();
+            let reader = readers.find(|reader| reader.conversation == to);
+            let sink = reader.and_then(|reader| reader.sink.clone());
+            (format!("studio-message:{to}:{}", state.next), sink)
+        };
+        if let Some(sink) = sink {
+            let named = self.named(from);
+            sink(ToolActivity::received_message(&id, &named, text, false));
+        }
+        self.carried(from, to);
     }
 
     /// One of the messages `ids`, which a chat's session sent another in that order, was turned
@@ -5984,7 +6082,7 @@ impl Broker {
             if !replying.is_empty() {
                 replying.sort();
                 text.push_str(&format!(
-                    "\nOther chats replying now, which chat_message reaches: {}.",
+                    "\nOther chats replying now, which read a chat_message as they work: {}.",
                     replying.join(", ")
                 ));
             }

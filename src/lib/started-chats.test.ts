@@ -3,8 +3,11 @@ import { listedPendingCount } from './comparisons';
 import { conversationSchema, historyFor, type Conversation, type Message } from './domain';
 import { forkConversation } from './forks';
 import {
+  answeredNext,
+  answersAgent,
   atWork,
   endedChats,
+  goesOnFor,
   hasStarterInstructions,
   resultText,
   standing,
@@ -12,7 +15,11 @@ import {
   startedRows,
   starterInstructions,
   starters,
+  through,
+  toldEnd,
+  toldReply,
   withStarted,
+  worksForAgent,
   worksForStarter,
 } from './started-chats';
 import { emptyShared, mergeShared, sameOrigin } from './sync';
@@ -145,6 +152,38 @@ describe('whom a started chat’s reply works for', () => {
     expect(endedChats(asked(1), id(1))).toEqual([]);
     expect(endedChats(message('assistant', 'Done.'), id(1))).toEqual([]);
   });
+  it('is its own user’s where the chat that started it brought it something back', () => {
+    const [mine, reply] = [message('user', 'Which color?'), message('assistant', 'I ask it.')];
+    const answers = message('assistant', 'Blue.');
+    const by = [{ chatId: id(1), name: 'Chat 1' }];
+    // What that one came to, and what its agent wrote back.
+    const came = message('user', 'It has finished.', {
+      senders: [{ ...by[0], result: 'complete' }],
+      goesOnWith: mine.id,
+    });
+    const back = message('user', 'Blue.', { senders: by, askedFor: true, goesOnWith: mine.id });
+    for (const brought of [came, back]) {
+      const work = started(2, 1, { messages: [asked(1), reply, mine, reply, brought, answers] });
+      expect(worksForStarter(work)).toBe(false);
+      expect(worksForAgent(work)).toBe(false);
+      expect(goesOnFor(work, answers.id)).toEqual({ goesOnWith: mine.id });
+    }
+    expect(endedChats(came, id(1))).toEqual(came.senders);
+    expect(endedChats(back, id(1))).toEqual([]);
+    // That one reads on all that came of what it had asked.
+    const both = started(2, 1, { messages: [asked(1), message('assistant', 'Two.'), back, answers] });
+    expect(resultText(both)).toContain('has finished. Its reply:\n\nTwo.\n\nBlue.');
+    // Where it had asked that for its starter, it goes on for that one.
+    const first = asked(1);
+    const on = { ...came, answerTo: id(1), goesOnWith: first.id };
+    const work = started(2, 1, { messages: [first, reply, on, answers] });
+    expect(worksForStarter(work)).toBe(true);
+    expect(goesOnFor(work, answers.id)).toEqual({
+      answerTo: id(1),
+      goesOnWith: first.id,
+      askedThrough: [id(1)],
+    });
+  });
   it('is at work while a reply of it runs, but for a compaction run while it was idle', () => {
     const running = message('assistant', '', { status: 'running' });
     expect(atWork(started(2, 1, { messages: [asked(1), running] }))).toBe(true);
@@ -153,6 +192,162 @@ describe('whom a started chat’s reply works for', () => {
     );
     const compacting = { ...running, compact: true, idleCompact: true as const };
     expect(atWork(started(2, 1, { messages: [asked(1), compacting] }))).toBe(false);
+  });
+});
+
+describe('whose news it is what an agent asked a chat it did not start', () => {
+  const from = { senders: [{ chatId: id(3), name: 'Chat 3' }] };
+  it('is that agent’s where it needs the answer, and the user’s where they had it written', () => {
+    const mine = [message('user', 'Move it'), message('assistant', 'Moved.')];
+    expect(worksForAgent(chat(1, { messages: mine }))).toBe(false);
+    const asks = message('user', 'Did it fail there too?', { ...from, answerTo: id(3) });
+    const answers = message('assistant', '', { status: 'running' });
+    const work = [...mine, asks, answers];
+    expect(worksForAgent(chat(1, { messages: work }))).toBe(true);
+    // It is no chat that one started, and the reply before stays the user's.
+    expect(worksForStarter(chat(1, { messages: work }))).toBe(false);
+    expect([1, 3].map((reply) => answersAgent(work, reply))).toEqual([false, true]);
+    // Going on after a limit answers the same message, the user's next one does not.
+    const limit = message('user', 'Continue where you left off.', { sentBy: 'limit' });
+    expect(worksForAgent(chat(1, { messages: [...work, limit] }))).toBe(true);
+    expect(worksForAgent(chat(1, { messages: [...work, message('user', 'And?')] }))).toBe(false);
+    const wished = message('user', 'The computer restarted, go on.', from);
+    expect(worksForAgent(chat(1, { messages: [...mine, wished] }))).toBe(false);
+    // One a chat started may be asked by another as well.
+    expect(worksForAgent(started(2, 1, { messages: [asked(1), ...mine] }))).toBe(false);
+    expect(worksForAgent(started(2, 1, { messages: [asked(1)] }))).toBe(true);
+    expect(worksForAgent(started(2, 1, { messages: [asked(1), asks] }))).toBe(true);
+  });
+  it('is told reply by reply, since an agent may ask the moment the one before it ended', () => {
+    const theirs = [message('user', 'Move it'), message('assistant', 'Moved.')];
+    const asks = message('user', 'Did it fail there too?', { ...from, answerTo: id(3) });
+    const limit = message('user', 'Continue where you left off.', { sentBy: 'limit' });
+    const quiet = [asks, message('assistant', 'Half'), limit, message('assistant', 'Yes.')];
+    const own = chat(1, { messages: [...theirs, ...quiet] });
+    const runs = own.messages.map((m) => m.runId);
+    expect([runs[1], runs[3], runs[5]].map((run) => worksForAgent(own, run))).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect(worksForAgent(own)).toBe(true);
+    // A run the chat does not hold yet is judged as its latest reply.
+    expect(worksForAgent(own, crypto.randomUUID())).toBe(true);
+    // Its user is told of it as far as their own reply, whoever asks how often after that.
+    const asked = [...own.messages, asks, message('assistant', 'No.')];
+    const goesOn = [...own.messages, message('user', 'And now?')];
+    expect([own.messages, asked, theirs, goesOn, quiet].map(toldEnd)).toEqual([2, 2, 2, 7, 0]);
+    expect([own.messages, asked, theirs, quiet].map(toldReply)).toEqual([
+      theirs[1],
+      theirs[1],
+      theirs[1],
+      undefined,
+    ]);
+    // Nor is a compaction Agent Studio ran by itself a reply of theirs.
+    const compacted = [
+      ...theirs,
+      message('user', '/compact', { idleCompact: true }),
+      message('assistant', '', { idleCompact: true }),
+    ];
+    expect(toldReply(compacted)).toBe(theirs[1]);
+  });
+  it('is the user’s where a chat goes on with what it had asked another for', () => {
+    const came = message('user', 'Yes, twice.', {
+      senders: [{ chatId: id(3), name: 'Chat 3' }],
+      askedFor: true,
+    });
+    const reply = message('assistant', '', { status: 'error' });
+    const mine = [message('user', 'Move it'), message('assistant', 'I asked.'), came];
+    expect(worksForAgent(chat(1, { messages: mine }))).toBe(false);
+    // Its words show, rather than a line that the other one ended.
+    expect(endedChats(came)).toEqual([]);
+    const goesOnWith = came.id;
+    expect(goesOnFor(chat(1, { messages: [...mine, reply] }), reply.id)).toEqual({ goesOnWith });
+    const saved = conversationSchema.parse(chat(1, { messages: mine }));
+    expect(saved.messages[2].askedFor).toBe(true);
+  });
+});
+
+describe('for whom an agent needs what it asks of another', () => {
+  const asks = (by: number, more: Partial<Message>) =>
+    message('user', 'Did it fail there too?', {
+      senders: [{ chatId: id(by), name: `Chat ${by}` }],
+      answerTo: id(by),
+      ...more,
+    });
+  const [theirs, reply] = [message('user', 'Move it'), message('assistant', 'Moved.')];
+  it('came through the chats that the message it answers names, whatever became of those', () => {
+    const by = (asked: Message, ...more: Message[]) => {
+      const answers = message('assistant', 'Yes.');
+      const own = chat(1, { messages: [theirs, reply, asked, ...more, answers] });
+      return through(own, answers.id);
+    };
+    const chats = [id(3), id(4)];
+    // Whether the agent there needs it or the user reads it here.
+    for (const more of [{ answerTo: id(3) }, { answerTo: undefined }]) {
+      const first = asks(3, { ...more, askedThrough: chats });
+      expect(by(first)).toEqual(chats);
+      expect(by(first, message('user', 'Go on.', { sentBy: 'limit' }))).toEqual(chats);
+      const reports = message('user', 'The build ended.', { fromWork: { kind: 'work' } });
+      expect(by(first, reply, reports)).toEqual(chats);
+      const again = message('user', 'Continue.', { answerTo: id(3), goesOnWith: first.id });
+      expect(by(first, reply, again)).toEqual(chats);
+    }
+    // What a chat goes on with names those above it alone.
+    const goesOn = message('user', 'Blue.', { goesOnWith: theirs.id, askedThrough: [] });
+    expect(by(asks(3, {}), reply, goesOn)).toEqual([]);
+    expect(by(message('user', 'And now?'))).toEqual([]);
+    // Versions that did not say so name who wrote it.
+    expect(by(asks(3, {}))).toEqual([id(3)]);
+    expect(by(message('user', 'Hi', { fromChat: { chatId: id(5), name: 'It' } }))).toEqual([id(5)]);
+    const ended = [{ chatId: id(6), name: 'It', result: 'complete' as const }];
+    expect(by(message('user', 'It has finished.', { senders: ended }))).toEqual([]);
+  });
+  it('goes with the request for a reply, whose computer may have it before the chat', () => {
+    const says = (messages: Message[], more: Partial<Conversation> = {}) =>
+      JSON.parse(JSON.stringify(answeredNext(chat(2, { messages, ...more })) ?? null));
+    const limit = message('user', 'Go on.', { sentBy: 'limit' });
+    const running = message('assistant', '', { status: 'running' });
+    expect(says([theirs, running])).toEqual({ id: theirs.id, role: 'user' });
+    const first = asks(3, { neededFor: theirs.id, askedThrough: [id(3)] });
+    const { blocks: _blocks, status: _status, createdAt: _at, ...marks } = first;
+    expect(says([theirs, reply, first, reply, limit, running])).toEqual(marks);
+    // What started its chat is told with it.
+    const review = asked(1);
+    const { id: own, role, senders } = review;
+    const starts = { startedBy: { chatId: id(1) } };
+    expect(says([review, running], starts)).toEqual({ id: own, role, senders, answerTo: id(1) });
+    expect(says([])).toBeNull();
+  });
+  it('is the same where a reply is tried again', () => {
+    const failed = message('assistant', '', { status: 'error' });
+    const first = asks(3, {});
+    const goesOn = message('user', 'It is blue.', { answerTo: id(3), goesOnWith: first.id });
+    const on = { answerTo: id(3), goesOnWith: first.id, askedThrough: [id(3)] };
+    const of = (messages: Message[], more: Partial<Conversation> = {}) =>
+      goesOnFor(chat(2, { messages: [...messages, failed], ...more }), failed.id);
+    expect(of([first])).toEqual(on);
+    expect(of([first, reply, goesOn])).toEqual(on);
+    expect(of([first, reply, theirs])).toEqual({ goesOnWith: theirs.id });
+    // Where that went on with several things at once, one of them may have come another way than the one it names.
+    const both = message('user', 'Two ended.', { goesOnWith: theirs.id, askedThrough: [id(8)] });
+    expect(of([theirs, reply, both])).toEqual({ goesOnWith: theirs.id, askedThrough: [id(8)] });
+    expect(of([])).toEqual({});
+    const starts = { startedBy: { chatId: id(1) } };
+    const review = asked(1);
+    const by = { goesOnWith: review.id, askedThrough: [id(1)] };
+    expect(of([review], starts)).toEqual({ ...by, answerTo: id(1) });
+    const apart = { startedBy: { chatId: id(1), apart: true as const } };
+    expect(of([review], apart)).toEqual(by);
+    // So it is known whose it was, also where its user reads the answer.
+    for (const more of [{ senders: review.senders }, { sentBy: 'workflow' as const }]) {
+      const wished = message('user', 'Report.', { ...more, askedThrough: [id(8), id(9)] });
+      const again = message('user', 'Continue.', goesOnFor(chat(2, { messages: [wished, failed] }), failed.id));
+      const answers = message('assistant', 'Done.');
+      const own = chat(2, { messages: [wished, failed, again, answers] });
+      expect(through(own, answers.id)).toEqual([id(8), id(9)]);
+      expect(worksForAgent(own)).toBe(false);
+    }
   });
 });
 
@@ -212,6 +407,12 @@ describe('what its starter’s agent reads', () => {
     ]);
     expect(more).toBe(
       `${text}\n\nThe user then wrote there:\n\nAnd the tests?\n\nIts reply:\n\nThey pass.`,
+    );
+    // With what a Retry sends it goes on with what the agent asked: nobody wrote anything new.
+    const first = asked(1);
+    const again = message('user', 'Review it.', { goesOnWith: first.id });
+    expect(told([first, stopped, again, message('assistant', 'Both.')])).toContain(
+      'Its reply:\n\nOne bug.\n\nBoth.',
     );
   });
   it('says when a usage limit lets it go on, and how to go on now', () => {

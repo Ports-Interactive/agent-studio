@@ -96,6 +96,7 @@ impl Stop {
         reply.insert("status".into(), "cancelled".into());
         reply.insert("error".into(), INTERRUPTED.into());
         reply.remove("backgroundWait");
+        reply.remove("awaits");
         reply.remove("resting");
         if waits_for_its_user(reply, asked) {
             reply.insert(MARK.into(), self.mark(false));
@@ -342,7 +343,7 @@ mod tests {
 
     fn reply(fields: Value) -> Map<String, Value> {
         let mut reply = json!({"id": "r", "role": "assistant", "status": "running", "runId": "run",
-            "blocks": [], "backgroundWait": 1, "resting": {"revision": 1}});
+            "blocks": [], "backgroundWait": 1, "awaits": ["c"], "resting": {"revision": 1}});
         for (name, value) in fields.as_object().unwrap() {
             reply[name] = value.clone();
         }
@@ -360,7 +361,9 @@ mod tests {
         stop.ends(&mut cut, Some(&json!({"role": "user"})));
         assert_eq!(cut["status"], "cancelled");
         assert_eq!(cut["error"], INTERRUPTED);
-        assert!(!cut.contains_key("backgroundWait") && !cut.contains_key("resting"));
+        for waited in ["backgroundWait", "awaits", "resting"] {
+            assert!(!cut.contains_key(waited), "{waited}");
+        }
         let last = Value::Object(cut);
         assert_eq!(
             of(&last),

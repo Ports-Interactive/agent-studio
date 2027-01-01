@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Conversation } from './domain';
+import type { Conversation, Message } from './domain';
+import type { StartedBy } from './started-by';
+import { goesOnFor } from './started-chats';
 import { newDefinition, newNode, summarize, type WorkflowSummary } from './workflow-model';
 import { testHost } from './workflow-test-host';
 import { TriggerWatch, eventRunId } from './workflow-triggers';
@@ -85,6 +87,90 @@ describe('trigger watch', () => {
     hidden.messages.at(-1)!.status = 'error';
     const failed = watch.observe(t.host, [summary], [], new Set([hidden.id]));
     expect(failed).toEqual([]);
+  });
+
+  it('takes what a chat does for an agent only where asked to, and never what its own runs had done', () => {
+    const t = testHost();
+    const watch = new TriggerWatch();
+    const [theirs, every] = [false, true].map((workflowChats) =>
+      watched('chat', { events: ['completed'], workflowChats }),
+    );
+    /** A chat that was asked something so last. */
+    const asked = (title: string, more: Partial<Message> = {}, startedBy?: StartedBy) => {
+      const one = chat(t, title);
+      if (startedBy) one.startedBy = startedBy;
+      one.messages.push({
+        id: crypto.randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: 'a',
+        blocks: [],
+        ...more,
+      });
+      return one;
+    };
+    // What the agent of a chat writes to another, and through whose agents that had come to it.
+    const wrote = (by: string, ...above: string[]) => ({
+      senders: [{ chatId: by, name: 'It' }],
+      askedThrough: [by, ...above],
+    });
+    const needs = (by: string, ...above: string[]) => ({ ...wrote(by, ...above), answerTo: by });
+    // Its reply failed on the way, and its user had it go on.
+    const triedAgain = (one: Conversation) => {
+      const failed = reply(one, 'error');
+      const own = { ...one.messages[0], id: crypto.randomUUID(), sentBy: undefined };
+      one.messages.push({ ...own, askedThrough: undefined, ...goesOnFor(one, failed.id) });
+      return one;
+    };
+    const [agent, asker] = [asked('Its agent'), asked('Asks')];
+    const its = asked('Asked by its agent', needs(agent.id));
+    const gone = crypto.randomUUID();
+    const chats = [
+      agent,
+      its,
+      asked('Notes'),
+      asked('Started by its agent', wrote(agent.id), { chatId: agent.id }),
+      asked('Started apart', wrote(agent.id), { chatId: agent.id, apart: true }),
+      asked('Written to by its agent', wrote(agent.id)),
+      asked('Written to by a step', { sentBy: 'workflow', askedThrough: [every.id] }),
+      triedAgain(asked('Tried again', { sentBy: 'workflow', askedThrough: [every.id] })),
+      triedAgain(asked('Both tried again', { goesOnWith: gone, askedThrough: [every.id] })),
+      asked('In turn', needs(its.id, agent.id)),
+      asked('Through one that was deleted', needs(gone, agent.id)),
+      // What another user of the same chat has it do is none of the run's.
+      asked('For its user', needs(its.id)),
+      asked('Asked', needs(asker.id)),
+      asked('Started', wrote(asker.id), { chatId: asker.id }),
+    ];
+    // A run of the workflow that takes them all had its agent work in the first chat.
+    const run = {
+      ...summarize({
+        id: crypto.randomUUID(),
+        kind: 'run',
+        revision: 1,
+        updatedAt: 'a',
+        body: { mode: 'static', title: 'Report', status: 'running', definition: { id: every.id } },
+      }),
+      conversations: [agent.id],
+    };
+    const looks = () => watch.observe(t.host, [theirs, every], [run], new Set([agent.id]));
+    for (const one of chats) reply(one, 'running');
+    expect(looks()).toEqual([]);
+    for (const one of chats) one.messages.at(-1)!.status = 'complete';
+    const fires = looks();
+    const by = (definition: { id: string }) =>
+      fires
+        .filter((fire) => fire.definitionId === definition.id)
+        .map((fire) => (fire.payload as { title: string }).title);
+    expect(by(theirs)).toEqual([
+      'Notes',
+      'Started apart',
+      'Written to by its agent',
+      'Written to by a step',
+      'Tried again',
+      'Both tried again',
+    ]);
+    expect(by(every)).toEqual(['Notes', 'For its user', 'Asked', 'Started']);
   });
 
   it('fires when a run ends, a computer changes state and an account has room again', () => {

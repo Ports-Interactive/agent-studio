@@ -215,8 +215,10 @@ describe('static workflow runs', () => {
     expect(t.started[1].text).toBe('Review: v1');
     t.answer(review, 'Too short.');
     await driver.tick();
-    // The fix goes to the draft's chat, and the review continues its own chat.
-    expect(t.sent).toEqual([{ conversationId: draft, text: 'Fix: Too short.' }]);
+    // The fix goes to the draft's chat, by a step that names its workflow, and the review continues
+    // its own chat.
+    const its = driver.run.definition!.id;
+    expect(t.sent).toEqual([{ conversationId: draft, text: 'Fix: Too short.', workflow: its }]);
     t.answer(draft, 'v2');
     await driver.tick();
     expect(t.sent[1]).toEqual({ conversationId: review, text: 'Review: v2' });

@@ -14,9 +14,7 @@ use crate::{
     history,
     kit::{El, el, icon},
     look::{HasLook, arranged::Group},
-    model::{
-        HasModel, Message, Place, Row, Status, Workspace, background::RunKind, limits, started,
-    },
+    model::{HasModel, Message, Place, Row, Status, Workspace, background::RunKind, limits},
     reservations::{self, MarkKind},
     usage, work, workflows,
 };
@@ -281,9 +279,10 @@ fn voice<'a>(
     failed.or(unseen.first()).copied().unwrap_or(row)
 }
 
-/// Whether its last reply failed. The app's own compaction of an idle chat is no reply of its user's, failed or not.
+/// Whether its last reply failed that its user hears of. The app's own compaction of an idle chat is none of those,
+/// failed or not, nor what it answered another chat's agent.
 fn has_failed(chat: &Row) -> bool {
-    let last = chat.latest_reply();
+    let last = chat.told_reply();
     last.is_some_and(|last| last.status == Status::Error)
 }
 
@@ -325,7 +324,7 @@ pub fn news(id: &SharedString, cx: &mut App) -> Option<State> {
     let watch = watch(cx);
     let (watch, workspace) = (watch.read(cx), cx.model().workspace.read(cx));
     let runs = runs.iter().filter_map(|run| workspace.row(run));
-    let new = runs.filter(|run| watch.has_news(&run.id) && !started::works_for_starter(run, None));
+    let new = runs.filter(|run| watch.has_news(&run.id) && !run.is_told_by_starter());
     let failed = new.map(has_failed).reduce(|one, other| one || other)?;
     Some(if failed { State::Failed } else { State::Done })
 }
@@ -357,7 +356,7 @@ fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
     let is_news = |run: &SharedString| {
         let row = workspace.row(run);
         let row = row.filter(|_| what == For::Unread || watch.read(cx).is_unread(run));
-        row.is_some_and(|row| !started::works_for_starter(row, None))
+        row.is_some_and(|row| !row.is_told_by_starter())
     };
     let voice = voice(row, &runs, &board.compared, is_news, workspace, now).clone();
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
@@ -434,7 +433,7 @@ fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
         return light.in_short(limited(&voice, now));
     }
     // One that failed needs its reader, whatever of its chat still runs.
-    let failed = voice.latest_reply();
+    let failed = voice.told_reply();
     let failed = failed.filter(|_| unread && has_failed(&voice));
     if let Some(failed) = failed.filter(|_| reply.is_none()) {
         let light = lit(State::Failed, "Failed".into());
@@ -511,11 +510,9 @@ fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
             "Acting on its monitor".into(),
         );
     }
-    // Its agent goes on by itself as the chats it started end.
+    // Its agent goes on by itself as the chats it started, or asked for something, end.
     if is_kept {
-        let of_it = |row: &&Row| started::starter(row).is_some_and(|by| runs.contains(by));
-        let awaited = workspace.all().started().filter(of_it);
-        let awaited: Vec<&Row> = awaited.filter(|row| watch::reports(row, cx)).collect();
+        let awaited = watch::awaited(&runs, cx);
         let why = match awaited[..] {
             [] => None,
             [one] => Some(format!("Waits for {}", one.title)),

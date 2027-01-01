@@ -5,10 +5,29 @@
 //! holds each chat_wait until the chats it names have ended, keeps which chats their starters'
 //! agents have yet to hear from, and wakes a starter whose own reply ended with what they brought.
 //! Change both together.
+//!
+//! An agent may write to a chat of the user's that it did not start as well, which starts it where it
+//! rests (rest.rs), and reads and lists any of them (listed.rs). An answer it needs comes back to it as
+//! that of a chat it started does (follow.rs).
+mod coming;
+mod follow;
+mod listed;
+mod requests;
+pub(crate) mod rest;
+mod room;
+
+#[cfg(test)]
+mod any_chat_tests;
+#[cfg(test)]
+mod once_tests;
+#[cfg(test)]
+mod request_tests;
+
 use crate::{
     cut_off,
     providers::workflow_calls::Call,
     relay_sync::json::{list, message_text, text, time},
+    reservations::Answer,
     sends::{limits, places::Place},
     workflows::{
         chat,
@@ -21,12 +40,18 @@ use crate::{
     },
     App,
 };
+use coming::Coming;
+pub use coming::{begins, by_itself};
+pub use follow::{asked, look};
+use follow::{lock, settle_waits, Heard, Look, Looked, Purpose, Unheard, Wait};
+use requests::Request;
+pub(crate) use requests::{through, without_words, works_for, Asker};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    sync::{atomic::AtomicU64, Arc, Mutex},
+    time::Instant,
 };
 
 /// The tools an agent starts other chats with.
@@ -38,27 +63,33 @@ pub const TOOLS: [&str; 6] = [
     "chat_accounts",
     "chat_message",
 ];
-/// How long a starter whose wake came to nothing waits before it is woken again.
-const WAKE_AGAIN: Duration = Duration::from_secs(5);
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A chat_wait call, held until the chats it waits for have ended.
-struct Wait {
-    call: Call,
-    chats: Vec<String>,
-}
-
-/// What the app follows of the chats agents started, for its life.
+/// What the app follows of the chats agents had do something, for its life.
 #[derive(Default)]
 pub struct StartedChats {
-    /// The chats a starter has yet to hear from, at work or ended, with the run of the reply.
-    unheard: Mutex<HashMap<String, String>>,
+    /// What agents have yet to hear of what they asked of other chats, at work on that or done with it.
+    unheard: Mutex<Unheard>,
+    /// The runs of the replies that they heard of. Nobody tells these again, whatever their chat does after that.
+    told: Mutex<HashSet<String>>,
     waits: Mutex<Vec<Wait>>,
-    /// When a starter whose wake came to nothing may be woken again.
+    /// How often a reply said anew for whom it waits.
+    awaits: AtomicU64,
+    /// When a chat whose wake came to nothing may be woken again.
     again: Mutex<HashMap<String, Instant>>,
+    /// Held to see what is to be heard and to note or take that: whoever tells a thing took it as it stood.
+    one: Mutex<()>,
+    /// Each chat as it was looked at last: a reply that is not among those it had then is news, wherever it stands.
+    looked: Mutex<HashMap<String, Looked>>,
+    /// The ids of the chats that were ever found here: one that is no more was deleted, and any other may have yet to
+    /// come from another computer.
+    were_here: Mutex<HashSet<String>>,
+    /// The messages for which agents needed something, as looks found them in their chats: one that is there no
+    /// more was taken back.
+    there: Mutex<HashSet<Request>>,
+    /// What replies answer whose chats have yet to get that, by their runs (coming.rs).
+    coming: Mutex<HashMap<String, Coming>>,
+    /// When accounts were asked last what they have left (room.rs).
+    asked_for_use: room::Asked,
 }
 
 pub fn answers(tool: &str) -> bool {
@@ -67,10 +98,10 @@ pub fn answers(tool: &str) -> bool {
 
 impl StartedChats {
     /// The chats their starters have yet to hear from, with the run of the reply, for the window.
-    pub fn unheard(&self) -> std::collections::BTreeMap<String, String> {
-        lock(&self.unheard)
-            .iter()
-            .map(|(chat, run)| (chat.clone(), run.clone()))
+    pub fn unheard(&self) -> BTreeMap<String, String> {
+        let unheard = lock(&self.unheard);
+        let its = unheard.iter().filter(|(_, owed)| owed.started);
+        its.map(|(request, owed)| (request.chat.clone(), owed.run.clone()))
             .collect()
     }
 }
@@ -95,41 +126,51 @@ pub(crate) fn from_starter(message: &Value, starter: &str) -> bool {
         .any(|sender| text(sender, "chatId") == Some(starter))
 }
 
-/// Whether a reply of a started chat works for the chat that started it: it answers a message that
-/// chat's agent wrote, going on after a usage limit or a stop included (`worksForStarter`).
-fn works_for_starter(messages: &[Value], starter: &str, reply: Option<&str>) -> bool {
+/// On a message an agent of another chat wrote here while this chat was at rest, because it needs this
+/// chat's answer: that chat (`answerTo` in src/lib/domain.ts). The answer goes back to it and is nobody
+/// else's news.
+pub const ANSWER_TO: &str = "answerTo";
+/// On a message with which a chat goes on that had asked another one for something: that one's agent wrote it
+/// back (`askedFor` in src/lib/domain.ts).
+pub const ASKED_FOR: &str = "askedFor";
+/// On a message an agent of another chat wrote: the message of its own chat that it was answering as it did
+/// (`neededFor` in src/lib/domain.ts), by which stands for good for whom that agent needs this.
+pub const NEEDED_FOR: &str = "neededFor";
+/// On a message with which a chat goes on once what its agent had others do came back: the message of this chat
+/// that it had others do that for, be it its user's or another chat's agent's (`goesOnWith` in
+/// src/lib/domain.ts).
+pub const GOES_ON_WITH: &str = "goesOnWith";
+/// On a message that no user wrote by themselves: the chats through whose agents it came, and the workflow whose
+/// step wrote it (`askedThrough` in src/lib/domain.ts, `requests::through`).
+pub const ASKED_THROUGH: &str = "askedThrough";
+
+/// Whether a message has its chat go on, or compacts it, by the app alone.
+fn goes_on(message: &Value) -> bool {
+    text(message, "sentBy") == Some("limit")
+        || message[cut_off::MESSAGE].is_object()
+        || message["idleCompact"] == true
+}
+
+/// Whether somebody asks a chat for something by this message.
+pub(crate) fn asks(message: &Value) -> bool {
+    text(message, "role") == Some("user") && !goes_on(message)
+}
+
+/// Whether a message is a reply of its chat's agent: a compaction that the app runs while the chat is idle answers
+/// nobody.
+pub(crate) fn is_reply(message: &Value) -> bool {
+    chat::assistant(message) && message["idleCompact"] != true
+}
+
+/// The message a reply of a chat answers, or its next one where none is named (`askedBefore`).
+fn asked_before<'a>(messages: &'a [Value], reply: Option<&str>) -> Option<&'a Value> {
     let at = match reply {
         Some(reply) => messages
             .iter()
-            .rposition(|message| text(message, "id") == Some(reply)),
-        None => Some(messages.len()),
+            .rposition(|message| text(message, "id") == Some(reply))?,
+        None => messages.len(),
     };
-    let Some(at) = at else {
-        return false;
-    };
-    for message in messages[..at].iter().rev() {
-        if text(message, "role") != Some("user")
-            || text(message, "sentBy") == Some("limit")
-            || message[cut_off::MESSAGE].is_object()
-            || message["idleCompact"] == true
-        {
-            continue;
-        }
-        return from_starter(message, starter);
-    }
-    false
-}
-
-/// The run of a started chat's reply at work for its starter, if one is (`runForStarter`).
-fn run_for_starter(chat: &Value) -> Option<String> {
-    let starter = starter_of(chat).filter(|_| !apart(chat))?;
-    let messages = list(chat, "messages");
-    let reply = messages
-        .iter()
-        .rev()
-        .find(|message| chat::running(message))?;
-    let run = text(reply, "runId").filter(|run| !run.is_empty())?;
-    works_for_starter(messages, starter, text(reply, "id")).then(|| run.to_owned())
+    messages[..at].iter().rev().find(|message| asks(message))
 }
 
 /// How a chat stands: at work, asking the user something, or its latest reply's end (`standing`).
@@ -153,10 +194,7 @@ fn standing(messages: &[Value]) -> &'static str {
     if cut_off::waits(messages) {
         return "cancelled";
     }
-    let last = messages
-        .iter()
-        .rev()
-        .find(|message| chat::assistant(message) && message["idleCompact"] != true);
+    let last = messages.iter().rev().find(|message| is_reply(message));
     let Some(last) = last else {
         return "idle";
     };
@@ -177,65 +215,64 @@ fn at_work(messages: &[Value]) -> bool {
     matches!(standing(messages), "working" | "asking")
 }
 
+/// How a chat stands, as the lists agents read say it.
+pub(crate) fn stands(messages: &[Value]) -> &'static str {
+    match standing(messages) {
+        "working" => "working",
+        "asking" => "waits for the user’s answer",
+        "idle" => "not started",
+        "complete" => "finished",
+        "error" => "failed",
+        "cancelled" if cut_off::waits(messages) => "cut off by a stop, waits to go on",
+        "cancelled" => "stopped",
+        _ => "stopped at a usage limit",
+    }
+}
+
 /// The words of a message, as its reader sees them.
 fn words(message: &Value) -> String {
     js::trim(&message_text(message)).to_owned()
 }
 
-/// All a started chat wrote since its starter's agent last wrote to it (`written`).
-fn written(chat: &Value) -> String {
-    let messages = list(chat, "messages");
-    let starter = starter_of(chat);
-    let asked = messages.iter().rposition(|message| {
-        text(message, "role") == Some("user")
-            && starter.is_some_and(|starter| from_starter(message, starter))
-    });
-    let last = messages
-        .iter()
-        .rposition(|message| chat::assistant(message) && message["idleCompact"] != true);
-    let from = match (asked, last) {
-        (Some(asked), _) => asked + 1,
-        (None, Some(last)) => last,
-        (None, None) => messages.len(),
-    };
-    let mut parts = Vec::new();
-    let mut theirs = String::new();
-    for message in &messages[from.min(messages.len())..] {
-        let said = words(message);
-        if text(message, "role") == Some("user") {
-            let user = message.get("sentBy").is_none()
-                && message.get(cut_off::MESSAGE).is_none()
-                && message.get("senders").is_none()
-                && message.get("fromChat").is_none()
-                && message.get("fromWork").is_none();
-            theirs = if user { said } else { String::new() };
-        } else if chat::assistant(message) && message["compact"] != true && !said.is_empty() {
-            if theirs.is_empty() {
-                parts.push(said);
-            } else {
-                parts.push(format!("The user then wrote there:\n\n{theirs}"));
-                parts.push(format!("Its reply:\n\n{said}"));
-            }
-            theirs.clear();
-        }
-    }
-    parts.join("\n\n")
+/// What a chat is to the agent that reads of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Whose {
+    /// That agent started it.
+    Started,
+    /// It wrote there, and this is what came of that.
+    Asked,
+    /// Any other of the user's.
+    Other,
 }
 
-/// What became of a started chat, as the agent that started it reads it (`resultText`). `account`
-/// names the account a usage limit stopped it on.
-fn result_text(chat: &Value, account: Option<&str>) -> String {
-    let name = format!(
-        "The chat \"{}\" (id {}), which you started,",
-        text(chat, "title").unwrap_or_default(),
-        text(chat, "id").unwrap_or_default()
-    );
-    let messages = list(chat, "messages");
-    let reply = messages
-        .iter()
-        .rev()
-        .find(|message| chat::assistant(message) && message["idleCompact"] != true);
-    let said = written(chat);
+/// What its agent reads of a request that the chat's user took back.
+fn taken_back(chat: &Value) -> String {
+    let title = text(chat, "title").unwrap_or_default();
+    let id = text(chat, "id").unwrap_or_default();
+    format!("The user took the chat \"{title}\" (id {id}) back to before your message, so nothing there answers it.")
+}
+
+/// What became of a chat, as an agent reads it (`resultText`): how it stands by these messages, all of it or
+/// what it did with a request, and what it `said` there. `account` names the account a usage limit stopped it
+/// on, and one that ended its reply but goes on `further` with that once others answered has not finished.
+fn result_text(
+    chat: &Value,
+    account: Option<&str>,
+    whose: Whose,
+    messages: &[Value],
+    said: &str,
+    further: bool,
+) -> String {
+    let title = text(chat, "title").unwrap_or_default();
+    let id = text(chat, "id").unwrap_or_default();
+    let started = whose == Whose::Started;
+    let of = match whose {
+        Whose::Started => ", which you started,",
+        Whose::Asked => ", which you wrote to,",
+        Whose::Other => "",
+    };
+    let name = format!("The chat \"{title}\" (id {id}){of}");
+    let reply = messages.iter().rev().find(|message| is_reply(message));
     let wrote = if said.is_empty() {
         " It wrote nothing before.".to_owned()
     } else {
@@ -248,8 +285,20 @@ fn result_text(chat: &Value, account: Option<&str>) -> String {
     };
     let cut_off = messages.last().and_then(cut_off::of);
     let saved = cut_off.is_some_and(|mark| mark["saved"] == true);
+    // One it did not start goes on for its user alone, who may have an agent tell it so.
+    let waits = match started {
+        true => "waits to go on",
+        false => "waits for the user to have it go on",
+    };
+    let then = |when: &str| match started {
+        true => format!(" {when} it a message with chat_message to have it go on."),
+        false => String::new(),
+    };
     match standing(messages) {
         "working" => format!("{name} is still working.{so_far}"),
+        "complete" | "error" | "limited" if further => {
+            format!("{name} goes on once other chats answered what its agent asked them.{so_far}")
+        }
         "asking" => {
             format!("{name} waits for the user to answer a question it asked them.{so_far}")
         }
@@ -257,10 +306,12 @@ fn result_text(chat: &Value, account: Option<&str>) -> String {
         "complete" if said.is_empty() => format!("{name} has finished without writing an answer."),
         "complete" => format!("{name} has finished. Its reply:\n\n{said}"),
         "cancelled" if saved => format!(
-            "{name} saved where it stood for a restart of the computer, and waits to go on. Once that has restarted, send it a message with chat_message to have it go on.{wrote}"
+            "{name} saved where it stood for a restart of the computer, and {waits}.{}{wrote}",
+            then("Once that has restarted, send")
         ),
         "cancelled" if cut_off::waits(messages) => format!(
-            "{name} was cut off as the computer or Agent Studio stopped, and waits to go on. Send it a message with chat_message to have it go on.{wrote}"
+            "{name} was cut off as the computer or Agent Studio stopped, and {waits}.{}{wrote}",
+            then("Send")
         ),
         "cancelled" => format!("{name} was stopped.{wrote}"),
         "error" => {
@@ -276,19 +327,24 @@ fn result_text(chat: &Value, account: Option<&str>) -> String {
             let until = reply.and_then(|reply| limit_until(reply, provider));
             let plan = reply.and_then(|reply| reply.get("autoContinue"));
             let goes_on = plan.is_some_and(|plan| plan["off"] != true && plan["held"] != true);
-            let mut said = format!("{name} stopped at a usage limit");
+            let mut stopped = format!("{name} stopped at a usage limit");
             if let Some(account) = account {
-                said.push_str(&format!(" of its account {account}"));
+                stopped.push_str(&format!(" of its account {account}"));
             }
             if let Some(until) = until {
-                said.push_str(&format!(", which resets at {}", js::iso(until)));
+                stopped.push_str(&format!(", which resets at {}", js::iso(until)));
             }
-            said.push('.');
+            stopped.push('.');
             if goes_on {
-                said.push_str(" It goes on by itself then, and its reply comes back to you.");
+                stopped.push_str(match whose {
+                    Whose::Other => " It goes on by itself then.",
+                    _ => " It goes on by itself then, and its reply comes back to you.",
+                });
             }
-            said.push_str(" To go on now, send it a message with chat_message, naming another account with room.");
-            said + &wrote
+            if started {
+                stopped.push_str(" To go on now, send it a message with chat_message, naming another account with room.");
+            }
+            stopped + &wrote
         }
     }
 }
@@ -317,30 +373,15 @@ fn starter_instructions(title: &str, id: &str) -> String {
     format!("Another chat's agent started this chat (chat \"{title}\", id {id}) and wrote its first message. Your final answer goes back to that agent, which reads nothing else of this chat, so put the whole result in it. The user can read this chat too, and may write in it.")
 }
 
-/// Who a message that wakes a starter is from: the chats that ended, and how each did
-/// (`endedSenders`).
-fn ended_senders(chats: &[Arc<Value>]) -> Value {
-    chats
-        .iter()
-        .map(|chat| {
-            let result = match standing(list(chat, "messages")) {
-                kind @ ("error" | "limited" | "cancelled") => kind,
-                _ => "complete",
-            };
-            json!({"chatId": chat["id"], "name": chat["title"], "result": result})
-        })
-        .collect()
-}
-
 // ---- What the app reads of chats ------------------------------------------------------------------
 
-/// The chats an agent started, the oldest first, each read whole.
+/// The chats an agent started, the oldest first.
 fn started_by_chat(studio: &Studio, starter: &str) -> Vec<Arc<Value>> {
     let mut started: Vec<Arc<Value>> = studio
         .chats()
         .iter()
         .filter(|head| head.started_by.as_ref().and_then(|by| text(by, "chatId")) == Some(starter))
-        .filter_map(|head| studio.whole(&head.id))
+        .filter_map(|head| studio.light(&head.id))
         .collect();
     started.sort_by(|a, b| {
         let at = |chat: &Value| text(chat, "createdAt").unwrap_or_default().to_owned();
@@ -367,7 +408,8 @@ pub(crate) fn cut_off_with(app: &App, starter: &str, since: f64) -> Vec<Arc<Valu
             !apart(chat)
                 && chat["archived"] != true
                 && cut.is_some_and(|cut| time(text(cut, "at")) >= since)
-                && works_for_starter(messages, starter, None)
+                && asked_before(messages, None).and_then(|asked| works_for(chat, asked))
+                    == Some(starter)
         })
         .collect();
     cut.sort_by(|a, b| {
@@ -395,67 +437,61 @@ fn title_named(wanted: &str) -> &str {
     title.trim_end_matches(['"', '\'', '”', '’'])
 }
 
-/// The places of the chats an agent names, among those of these ids and titles: by its id, the start
-/// of it, or its title.
-pub(crate) fn matching(chats: &[(String, String)], wanted: &str) -> Vec<usize> {
+/// The id an agent names a chat by, or the start of one, alone or as Agent Studio names a chat: the chat "Title"
+/// (id 1a2b3c4d).
+fn id_named(wanted: &str) -> String {
     static ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    // As Agent Studio names chats: the chat "Title" (id 1a2b3c4d).
-    let id = ID
-        .get_or_init(|| {
-            regex::Regex::new(r"(?i)\(id ([0-9a-f-]+)\)").expect("the pattern is valid")
-        })
-        .captures(wanted)
-        .map_or(wanted.to_owned(), |found| found[1].to_owned());
-    let id = js::trim(&id).to_lowercase();
-    let title = title_named(wanted);
+    let pattern = || regex::Regex::new(r"(?i)\(id ([0-9a-f-]+)\)").expect("the pattern is valid");
+    let named = ID.get_or_init(pattern).captures(wanted);
+    let id = named.map_or(wanted.to_owned(), |found| found[1].to_owned());
+    js::trim(&id).to_lowercase()
+}
+/// Whether a chat's id is that one, or starts with as much of it as tells it from others.
+fn has_id(chat: &str, id: &str) -> bool {
+    chat == id || (js::length(id) >= 4 && chat.starts_with(id))
+}
+
+/// The places of the chats an agent names, among those of these ids and titles: the one with that id, or else each
+/// whose id starts so or that is called so.
+pub(crate) fn matching(chats: &[(String, String)], wanted: &str) -> Vec<usize> {
+    let (id, title) = (id_named(wanted), title_named(wanted));
     let places = |fits: &dyn Fn(&str, &str) -> bool| -> Vec<usize> {
         let chats = chats.iter().enumerate();
         let found = chats.filter(|(_, (id, title))| fits(id, title));
         found.map(|(at, _)| at).collect()
     };
-    let by = [
-        places(&|known, _| known == id),
-        places(&|known, _| js::length(&id) >= 4 && known.starts_with(&id)),
-        places(&|_, known| same(known, title)),
-    ];
-    let found = by.into_iter().find(|found| !found.is_empty());
-    found.unwrap_or_default()
+    let exact = places(&|known, _| known == id);
+    if !exact.is_empty() {
+        return exact;
+    }
+    places(&|known, called| has_id(known, &id) || same(called, title))
 }
 
-/// The chat an agent names among those it started.
-fn named(studio: &Studio, starter: &str, wanted: &str) -> Result<Arc<Value>, String> {
-    let chats = started_by_chat(studio, starter);
-    let ids: Vec<(String, String)> = chats
-        .iter()
-        .map(|chat| {
-            let field = |name| text(chat, name).unwrap_or_default().to_owned();
-            (field("id"), field("title"))
-        })
-        .collect();
-    match matching(&ids, wanted).as_slice() {
-        [one] => Ok(chats[*one].clone()),
-        [] if chats.is_empty() => {
-            Err("This chat started no other chat. chat_start starts one.".into())
-        }
-        [] => {
-            let listed: Vec<String> = ids
-                .iter()
-                .map(|(id, title)| format!("\"{title}\" ({id})"))
-                .collect();
-            Err(format!(
-                "No chat you started is called \"{wanted}\". You started {}.",
-                listed.join(", ")
-            ))
-        }
-        several => {
-            let several: Vec<&str> = several.iter().map(|at| ids[*at].0.as_str()).collect();
-            Err(format!(
-                "Several chats you started are called \"{}\": {}. Name one by its id.",
-                title_named(wanted),
-                several.join(", ")
-            ))
-        }
+/// The chat an agent names that it is to stop: one that it started, and no other.
+fn stoppable(
+    app: &App,
+    studio: &Studio,
+    starter: &str,
+    wanted: &str,
+) -> Result<Arc<Listed>, String> {
+    let found = listed::find(app, studio, starter, wanted, &|_| false)?;
+    if found.is_started_by(starter) {
+        return Ok(found);
     }
+    let started = started_by_chat(studio, starter);
+    let started = started.iter().map(|chat| {
+        let field = |name| text(chat, name).unwrap_or_default();
+        format!("\"{}\" ({})", field("title"), field("id"))
+    });
+    let started: Vec<String> = started.collect();
+    let yours = match started.is_empty() {
+        true => "This chat started no other chat.".into(),
+        false => format!("You started {}.", started.join(", ")),
+    };
+    Err(format!(
+        "You did not start \"{}\", so only the user stops it. {yours}",
+        found.title
+    ))
 }
 
 fn account_name(studio: &Studio, connection: Option<&str>) -> Option<String> {
@@ -467,9 +503,15 @@ fn account_name(studio: &Studio, connection: Option<&str>) -> Option<String> {
     Some(found.name)
 }
 
-/// What became of a started chat, as its starter's agent reads it (`reportOf`).
-fn report_of(studio: &Studio, chat: &Value) -> String {
-    let messages = list(chat, "messages");
+/// What became of a chat, as an agent reads it (`reportOf`), from what of it tells that (`result_text`).
+fn report_of(
+    studio: &Studio,
+    chat: &Value,
+    whose: Whose,
+    messages: &[Value],
+    said: &str,
+    further: bool,
+) -> String {
     let last = messages
         .iter()
         .rev()
@@ -477,11 +519,17 @@ fn report_of(studio: &Studio, chat: &Value) -> String {
     let connection = last
         .and_then(|last| text(&last["settings"], "connectionId"))
         .or(text(&chat["settings"], "connectionId"));
-    result_text(chat, account_name(studio, connection).as_deref())
+    let account = account_name(studio, connection);
+    result_text(chat, account.as_deref(), whose, messages, said, further)
 }
-fn reports_of(studio: &Studio, chats: &[Arc<Value>]) -> String {
-    let reports: Vec<String> = chats.iter().map(|chat| report_of(studio, chat)).collect();
-    reports.join("\n\n---\n\n")
+/// How a chat stands, as the agent of the chat `hearer` reads it that has nothing to hear of there.
+fn state_of(studio: &Studio, chat: &Value, hearer: &str, further: bool) -> String {
+    let whose = match starter_of(chat) == Some(hearer) {
+        true => Whose::Started,
+        false => Whose::Other,
+    };
+    let said = requests::last_written(chat, hearer);
+    report_of(studio, chat, whose, list(chat, "messages"), &said, further)
 }
 
 fn agent_name(provider: &str) -> &'static str {
@@ -600,6 +648,8 @@ struct WaitInput {
 struct ReadInput {
     chat: Option<String>,
     count: Option<u64>,
+    list: Option<listed::List>,
+    search: Option<String>,
 }
 #[derive(Deserialize)]
 struct StopInput {
@@ -613,56 +663,75 @@ struct MessageInput {
     account: Option<String>,
     model: Option<String>,
     reasoning: Option<String>,
+    answer_goes: Option<Answer>,
+    answers: Option<u64>,
 }
 
-/// What a call answered at once says, and the ended chats it told the agent about.
+/// What a call answered at once says, and what of ended chats it tells the agent, which nothing else tells it
+/// any more (`StartedChats::takes`).
 struct Answered {
     text: String,
-    heard: Vec<String>,
+    heard: Heard,
 }
+impl From<String> for Answered {
+    fn from(text: String) -> Self {
+        let heard = Heard::default();
+        Self { text, heard }
+    }
+}
+
+/// What an agent reads whose own chat gives way to a newer copy of it just now.
+const UNREAD: &str = "This chat could not be read just now. Call this again.";
 
 /// Answers a call of the agent of a chat this computer runs, on the thread the call came to.
 pub fn answer(app: &App, call: Call) {
     let chats = app.state::<StartedChats>();
-    let before = lock(&chats.unheard).clone();
     let studio = supervisor::host(app);
     let answered = (|| -> Result<Option<Answered>, String> {
-        let starter = studio
-            .whole(&call.conversation_id)
-            .ok_or("This chat is no longer saved here.")?;
+        let starter = studio.light(&call.conversation_id).ok_or_else(|| {
+            match studio.saves(&call.conversation_id) {
+                Some(true) => UNREAD,
+                _ if chats.is_coming(&call.conversation_id) => {
+                    "This chat has yet to come to this computer from the one it was written on. Call this again in a moment."
+                }
+                _ => "This chat is no longer saved here.",
+            }
+        })?;
         match call.tool.as_str() {
             "chat_wait" => {
                 let input: WaitInput = taken("chat_wait", &call.input, &[])?;
-                let waited = waited(&studio, &chats, &starter, input)?;
-                let mut waits = lock(&chats.waits);
-                if !waits.iter().any(|wait| wait.call.id == call.id) {
-                    waits.push(Wait {
-                        call: call.clone(),
-                        chats: waited,
-                    });
-                }
+                let named = input.chats.as_ref().is_some_and(|chats| !chats.is_empty());
+                let by = chats.asker(&starter, &call.run_id);
+                let _one = lock(&chats.one);
+                let look = Look::followed(app, &studio, &chats);
+                let waited = waited(&look, &by, input)?;
+                chats.holds(app, |waits| {
+                    // One a window takes up again after a reload is held already.
+                    if !waits.iter().any(|wait| wait.call.id == call.id) {
+                        waits.push(Wait {
+                            call: call.clone(),
+                            chats: waited,
+                            left: Vec::new(),
+                            named,
+                        });
+                    }
+                });
                 Ok(None)
             }
             "chat_start" => start(app, &studio, &call, &starter).map(Some),
-            "chat_read" => read(&studio, &call, &starter).map(Some),
+            "chat_read" => read(app, &studio, &call, &starter).map(Some),
             "chat_stop" => {
                 let input: StopInput = taken("chat_stop", &call.input, &[])?;
-                let found = named(
-                    &studio,
-                    text(&starter, "id").unwrap_or_default(),
-                    &input.chat,
-                )?;
-                let title = text(&found, "title").unwrap_or_default().to_owned();
+                let head = stoppable(app, &studio, &call.conversation_id, &input.chat)?;
+                let found = listed::read(studio.light(&head.id), &head)?;
+                let title = &head.title;
                 if !at_work(list(&found, "messages")) {
-                    return Ok(Some(Answered {
-                        text: format!("\"{title}\" is not replying now."),
-                        heard: Vec::new(),
-                    }));
+                    return Ok(Some(format!("\"{title}\" is not replying now.").into()));
                 }
-                studio.stop_chat(text(&found, "id").unwrap_or_default())?;
+                studio.stop_chat(&head.id)?;
                 Ok(Some(Answered {
                     text: format!("Stopped \"{title}\"."),
-                    heard: vec![text(&found, "id").unwrap_or_default().into()],
+                    heard: chats.stops(&head.id, &call.conversation_id),
                 }))
             }
             "chat_accounts" => accounts(app, &studio, &call, &starter).map(Some),
@@ -673,10 +742,10 @@ pub fn answer(app: &App, call: Call) {
     let (text, heard, error) = match answered {
         Ok(None) => return settle_waits(app),
         Ok(Some(answered)) => (answered.text, answered.heard, false),
-        Err(error) => (error, Vec::new(), true),
+        Err(error) => (error, Heard::default(), true),
     };
-    if tell(app, &call, text, error) {
-        hear(&chats, &heard, &before);
+    if !tell(app, &call, text, error) {
+        chats.gives_back(heard);
     }
 }
 
@@ -691,59 +760,38 @@ fn tell(app: &App, call: &Call, text: String, error: bool) -> bool {
         .is_ok()
 }
 
-/// The agent that started these chats has heard what their replies brought, but for those that
-/// began after what it was told, when `before` held which it had yet to hear.
-fn hear(chats: &StartedChats, heard: &[String], before: &HashMap<String, String>) {
-    let mut unheard = lock(&chats.unheard);
-    for id in heard {
-        if unheard
-            .get(id)
-            .is_some_and(|run| before.get(id) == Some(run))
-        {
-            unheard.remove(id);
-        }
-    }
-}
-
-/// The chats a chat_wait waits for: those it names, else every one still at work and every one
-/// whose reply the agent has not heard (`waitedChats`).
-fn waited(
-    studio: &Studio,
-    chats: &StartedChats,
-    starter: &Value,
-    input: WaitInput,
-) -> Result<Vec<String>, String> {
-    let starter_id = text(starter, "id").unwrap_or_default();
+/// The chats a chat_wait of the agent `by` waits for, each with its title: those it names, else each that has
+/// something to bring for what that agent does now (`waitedChats`).
+fn waited(look: &Look, by: &Asker, input: WaitInput) -> Result<Vec<(String, String)>, String> {
     if let Some(named_chats) = input.chats.filter(|chats| !chats.is_empty()) {
-        let mut ids = Vec::new();
+        // Those it asked for something, which it need not have started.
+        let asked = asked(look.app).remove(&by.chat).unwrap_or_default();
+        let mut found: Vec<(String, String)> = Vec::new();
         for wanted in named_chats {
-            let found = named(studio, starter_id, &wanted)?;
-            let id = text(&found, "id").unwrap_or_default().to_owned();
-            if !ids.contains(&id) {
-                ids.push(id);
+            let is_asked = |id: &str| asked.contains(id);
+            let head = listed::find(look.app, look.studio, &by.chat, &wanted, &is_asked)?;
+            let one = (head.id.clone(), head.title.clone());
+            if !found.contains(&one) {
+                found.push(one);
             }
         }
-        return Ok(ids);
+        return Ok(found);
     }
-    let started = started_by_chat(studio, starter_id);
-    let unheard = lock(&chats.unheard);
-    let waited: Vec<String> = started
-        .iter()
-        .filter(|chat| {
-            let id = text(chat, "id").unwrap_or_default();
-            at_work(list(chat, "messages")) || unheard.contains_key(id)
-        })
-        .map(|chat| text(chat, "id").unwrap_or_default().to_owned())
-        .collect();
-    if waited.is_empty() {
-        return Err(if started.is_empty() {
-            "This chat started no other chat. chat_start starts one.".into()
-        } else {
-            "No chat you started works now, and you have heard from each. chat_read reads one again."
-                .into()
-        });
+    if look.purpose(by) == Purpose::Unknown {
+        return Err(UNREAD.into());
     }
-    Ok(waited)
+    let waited = look.all_for(by);
+    if !waited.is_empty() {
+        return Ok(waited);
+    }
+    Err(if look.has_others_do_more(&by.chat) {
+        "What other chats still do for you is for something else than you work on in this reply, and comes back to you as a message after it. To read how one stands, name it: chat_read, or chat_wait with chats."
+    } else if started_by_chat(look.studio, &by.chat).is_empty() {
+        "This chat started no other chat, and waits for no answer of one. chat_start starts one."
+    } else {
+        "No chat you started works now, and you have heard from each. chat_read reads one again."
+    }
+    .into())
 }
 
 /// The account an agent names, among those a chat at a place can use.
@@ -788,8 +836,9 @@ fn find_account(
     })
 }
 
-/// Says why an account cannot take a reply now, if anything keeps it.
+/// Says why an account cannot take a reply now, if anything keeps it: what it has left is asked first (room.rs).
 fn refuse(
+    app: &App,
     studio: &Studio,
     settings: &Value,
     place: Option<&Place>,
@@ -801,13 +850,47 @@ fn refuse(
     let provider = text(settings, "provider").unwrap_or("claude");
     let model = text(settings, "model").unwrap_or_default();
     let connection = text(settings, "connectionId").filter(|id| !id.is_empty());
-    let reading = studio.usage(connection, provider);
-    let until = reading.and_then(|reading| reading.exhausted_until(provider, model, studio.now()));
-    if let Some(until) = until {
+    if let Some(connection) = connection {
+        room::asks(app, studio, connection, provider);
+    }
+    if let Some(until) = full_until(studio, connection, provider, model) {
         let name = account_name(studio, connection).unwrap_or_else(|| "it would use".into());
         return Err(format!("The account {name} is at its usage limit until {}. Name another: chat_accounts lists them with their usage.", js::iso(until)));
     }
     Ok(())
+}
+
+/// Until when an account is at its limit for a model, as far as that was read.
+fn full_until(
+    studio: &Studio,
+    connection: Option<&str>,
+    provider: &str,
+    model: &str,
+) -> Option<i64> {
+    let reading = studio.usage(connection, provider)?;
+    reading.exhausted_until(provider, model, studio.now())
+}
+
+/// The account that a chat starts on for which its agent names none, as Settings has new chats choose it. What it has
+/// left is asked, and where that is nothing another one is chosen, while there is any.
+fn chosen_account(
+    app: &App,
+    studio: &Studio,
+    (provider, model): (&str, &str),
+    place: &Place,
+    starter: Option<&str>,
+) -> Option<String> {
+    let mut asked = HashSet::new();
+    loop {
+        let chosen = studio.new_account(provider, place, model, starter)?;
+        if !asked.insert(chosen.clone()) {
+            return Some(chosen);
+        }
+        room::asks(app, studio, &chosen, provider);
+        if full_until(studio, Some(&chosen), provider, model).is_none() {
+            return Some(chosen);
+        }
+    }
 }
 
 /// The model and reasoning an agent asks for, over what the chat has or would start with.
@@ -909,15 +992,15 @@ fn start(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<Ans
     let input: StartInput = taken("chat_start", &call.input, &["title", "message"])?;
     let id = call.id.clone();
     // The call was answered to a window that went before it could say so.
-    if let Some(already) = studio.whole(&id) {
+    if let Some(already) = studio.light(&id) {
         let title = text(&already, "title").unwrap_or_default();
-        return Ok(Answered {
-            text: format!("The chat \"{title}\" (id {id}) started."),
-            heard: Vec::new(),
-        });
+        return Ok(Answered::from(format!(
+            "The chat \"{title}\" (id {id}) started."
+        )));
     }
     let own = settings_of(starter, &call.run_id);
-    if own["planMode"] == true {
+    let chats = app.state::<StartedChats>();
+    if chats.plans(starter, &call.run_id) {
         return Err("This chat is in Plan mode, which changes nothing yet: start chats once its plan is approved.".into());
     }
     let here = studio.here();
@@ -1013,9 +1096,10 @@ fn start(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<Ans
             studio, account, &provider, &location, &computer,
         )?),
         None => {
-            let model = given(input.model.as_ref()).map_or(base.0.clone(), str::to_owned);
+            let model = given(input.model.as_ref()).unwrap_or(&base.0);
             let starter_account = text(&own, "connectionId").filter(|_| provider == own_provider);
-            studio.new_account(&provider, &location, &model, starter_account)
+            let of = (provider.as_str(), model);
+            chosen_account(app, studio, of, &location, starter_account)
         }
     };
     let (model, reasoning) = choose(
@@ -1039,13 +1123,15 @@ fn start(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<Ans
     if let Some(connection) = &connection {
         settings["connectionId"] = connection.as_str().into();
     }
-    refuse(studio, &settings, Some(&location), &computer)?;
+    refuse(app, studio, &settings, Some(&location), &computer)?;
     let mut started_by = json!({"chatId": starter_id, "runId": call.run_id});
     if separate {
         started_by["apart"] = true.into();
     }
     let worktree = starter.get("worktree").filter(|_| shared).cloned();
-    studio.start_for_agent(
+    let one = lock(&chats.one);
+    let by = chats.asker(starter, &call.run_id);
+    let (message, run) = studio.start_for_agent(
         &id,
         &input.title,
         location.clone(),
@@ -1053,8 +1139,16 @@ fn start(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<Ans
         settings.clone(),
         &input.message,
         started_by,
-        (starter_id, starter_title),
+        rest::marks_of(&chats, starter, &by),
     )?;
+    if !separate {
+        let request = Request {
+            chat: id.clone(),
+            message,
+        };
+        chats.owe(studio, request, by, true, run);
+    }
+    drop(one);
     let (offered, _) = models(studio, app, &provider, connection.as_deref());
     let account = account_name(studio, connection.as_deref());
     let mut said = format!(
@@ -1083,24 +1177,13 @@ fn start(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<Ans
     } else {
         "It shows under this chat. Its reply comes back to you as a message once both it and your reply have ended; to go on with it in this reply, call chat_wait once nothing else is left to do."
     };
-    Ok(Answered {
-        text: format!("{said} {after}"),
-        heard: Vec::new(),
-    })
+    Ok(Answered::from(format!("{said} {after}")))
 }
 
 /// A chat in one line, as the list of an agent's chats gives it.
 fn line(studio: &Studio, chat: &Value) -> String {
     let messages = list(chat, "messages");
-    let state = match standing(messages) {
-        "working" => "working",
-        "asking" => "waits for the user’s answer",
-        "idle" => "not started",
-        "complete" => "finished",
-        "error" => "failed",
-        "cancelled" => "stopped",
-        _ => "stopped at a usage limit",
-    };
+    let state = stands(messages);
     let reply = messages
         .iter()
         .rev()
@@ -1132,37 +1215,39 @@ fn line(studio: &Studio, chat: &Value) -> String {
     )
 }
 
-fn read(studio: &Studio, call: &Call, starter: &Value) -> Result<Answered, String> {
+fn read(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<Answered, String> {
     let input: ReadInput = taken("chat_read", &call.input, &[])?;
     let starter_id = text(starter, "id").unwrap_or_default();
     let Some(wanted) = given(input.chat.as_ref()) else {
+        if input.list.is_some() || given(input.search.as_ref()).is_some() {
+            return Ok(Answered::from(listed::text_of(
+                app, studio, starter_id, &input,
+            )));
+        }
         let chats = started_by_chat(studio, starter_id);
         let text = if chats.is_empty() {
-            "This chat started no other chat. chat_start starts one.".into()
+            "This chat started no other chat. chat_start starts one, and list or search finds any other of the user's.".into()
         } else {
             let lines: Vec<String> = chats.iter().map(|chat| line(studio, chat)).collect();
             format!("The chats you started:\n{}", lines.join("\n"))
         };
-        return Ok(Answered {
-            text,
-            heard: Vec::new(),
-        });
+        return Ok(Answered::from(text));
     };
-    let found = named(studio, starter_id, wanted)?;
+    let found = listed::find(app, studio, starter_id, wanted, &|_| false)?;
+    // What it reads of what it had yet to hear needs no telling again.
+    let chats = app.state::<StartedChats>();
+    let by = chats.asker(starter, &call.run_id);
+    let one = lock(&chats.one);
+    let look = Look::followed(app, studio, &chats);
+    let found = listed::read(look.light(&found.id), &found)?;
     let messages = list(&found, "messages");
-    // What it read of one that ended needs no telling again.
-    let heard = if at_work(messages) {
-        Vec::new()
-    } else {
-        vec![text(&found, "id").unwrap_or_default().to_owned()]
-    };
     let Some(count) = input.count else {
-        return Ok(Answered {
-            text: report_of(studio, &found),
-            heard,
-        });
+        let (text, heard) = look.reads(&found, &by);
+        return Ok(Answered { text, heard });
     };
     let shown = &messages[messages.len().saturating_sub(count as usize)..];
+    let heard = look.answered_by(&found, shown, &by);
+    drop(one);
     let shown: Vec<String> = shown
         .iter()
         .map(|message| {
@@ -1299,10 +1384,7 @@ fn accounts(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<
         ("models", Some(js::Answer::Fields(offered))),
         ("computers", Some(js::Answer::list(computers))),
     ]);
-    Ok(Answered {
-        text: answer.pretty(),
-        heard: Vec::new(),
-    })
+    Ok(Answered::from(answer.pretty()))
 }
 
 fn message(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<Answered, String> {
@@ -1312,13 +1394,31 @@ fn message(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<A
         .ok_or("Write the message.")?
         .to_owned();
     let starter_id = text(starter, "id").unwrap_or_default();
-    if started_by_chat(studio, starter_id).is_empty() {
-        return Err(format!("The chat \"{}\" is not replying now, so it cannot read messages. Only a chat you started with chat_start takes one while idle.", input.chat));
+    // Whatever the chat does, its name stands for the same one. The agent of a workflow's reads what it is
+    // written while it replies, and what it had asked for after that too.
+    let broker = rest::broker(app);
+    let reads = |id: &str| {
+        broker.as_ref().is_some_and(|broker| {
+            let asked = |number| broker.question(number, id, starter_id).is_some();
+            broker.replies(id) || input.answers.is_some_and(asked)
+        })
+    };
+    let head = listed::find(app, studio, starter_id, &input.chat, &reads)?;
+    // Before the chat is read, which has it then where this app began it.
+    let runs = broker.as_ref().and_then(|broker| broker.run_of(&head.id));
+    let found = listed::read(studio.light(&head.id), &head)?;
+    let title = head.title.clone();
+    if runs.is_some() || input.answers.is_some() || starter_of(&found) != Some(starter_id) {
+        let to = (&*found, runs);
+        let sent = rest::send(app, studio, call, starter, to, &said, &input);
+        return sent.map(Answered::from);
     }
-    let found = named(studio, starter_id, &input.chat)?;
-    let title = text(&found, "title").unwrap_or_default().to_owned();
     if at_work(list(&found, "messages")) {
         return Err(format!("\"{title}\" is replying on another computer, where it reads a message only once its reply has ended: wait for it with chat_wait, or stop it with chat_stop."));
+    }
+    // A note starts none of its own either.
+    if input.answer_goes == Some(Answer::Nowhere) {
+        return Err(rest::not_sent(&title, input.answer_goes));
     }
     let settings = found["settings"].clone();
     let provider = text(&settings, "provider").unwrap_or("claude").to_owned();
@@ -1361,24 +1461,22 @@ fn message(app: &App, studio: &Studio, call: &Call, starter: &Value) -> Result<A
     }
     next["model"] = model.into();
     next["reasoning"] = reasoning.into();
-    refuse(studio, &next, place.as_ref(), &computer)?;
-    let id = text(&found, "id").unwrap_or_default().to_owned();
-    let sender =
-        json!([{"chatId": starter_id, "name": text(starter, "title").unwrap_or_default()}]);
-    studio.send_as(&id, &said, sender, Some(next))?;
+    refuse(app, studio, &next, place.as_ref(), &computer)?;
+    // One that stands apart is its user's, whose agent hears its answer only as it asks for that.
+    let mine = !apart(&found) || input.answer_goes == Some(Answer::Here);
+    rest::send_on(app, studio, call, (starter, &found), &said, (next, mine))?;
     let moved = (connection != current)
         .then(|| account_name(studio, connection.as_deref()))
         .flatten();
     let on = moved.map_or(String::new(), |name| format!(", on the account {name}"));
-    let then = if apart(&found) || never_woken(app, starter_id) {
+    let then = if !mine || never_woken(app, starter_id) {
         "Read its reply with chat_wait."
     } else {
         "Its reply comes back to you as its first does."
     };
-    Ok(Answered {
-        text: format!("Sent: \"{title}\" works on it now{on}. {then}"),
-        heard: Vec::new(),
-    })
+    Ok(Answered::from(format!(
+        "Sent: \"{title}\" works on it now{on}. {then}"
+    )))
 }
 
 // ---- Following them ---------------------------------------------------------------------------------
@@ -1434,240 +1532,6 @@ fn saved_starter(app: &App, chat: &str) -> Option<String> {
     starter
 }
 
-/// The started chats that work for their starters, which no Chat trigger takes for the user's: those
-/// whose latest message is their starter's, at work or ended, as the window's `startedChats` tells
-/// them (`worksForStarter`). A chat that ended its work for a workflow's agent would otherwise start
-/// that workflow again with its end, run after run.
-pub fn at_work_for_starters(app: &App) -> HashSet<String> {
-    let studio = supervisor::host(app);
-    studio
-        .chats()
-        .iter()
-        .filter(|head| head.started_by.is_some())
-        .filter(|head| {
-            studio.light(&head.id).is_some_and(|chat| {
-                starter_of(&chat)
-                    .filter(|_| !apart(&chat))
-                    .is_some_and(|starter| {
-                        works_for_starter(list(&chat, "messages"), starter, None)
-                    })
-            })
-        })
-        .map(|head| head.id.clone())
-        .collect()
-}
-
-/// Whether an idle starter is told of a chat by itself: one at work for it, or one that ended unheard
-/// (`reports`). Nobody is woken over a chat the user stopped.
-fn reports(chats: &StartedChats, chat: &Value) -> bool {
-    let messages = list(chat, "messages");
-    let now = standing(messages);
-    if now == "working" || now == "asking" {
-        let starter = starter_of(chat).unwrap_or_default();
-        return works_for_starter(messages, starter, None);
-    }
-    let id = text(chat, "id").unwrap_or_default();
-    lock(&chats.unheard).contains_key(id) && matches!(now, "complete" | "error" | "limited")
-}
-
-/// One look at the chats agents started: what each starter has yet to hear, the waits that may be
-/// answered, and the starters to wake. Answers the chats that have not finished though their own
-/// reply ended, which the heartbeat names.
-pub fn look(app: &App) {
-    let Some(chats) = app.try_state::<StartedChats>() else {
-        return;
-    };
-    let studio = supervisor::host(app);
-    let here = studio.here().environment;
-    let heads = studio.chats();
-    let started: Vec<Arc<Value>> = heads
-        .iter()
-        .filter(|head| head.started_by.is_some())
-        .filter_map(|head| studio.light(&head.id))
-        .collect();
-    let by_id: HashMap<&str, &Arc<Listed>> =
-        heads.iter().map(|head| (head.id.as_str(), head)).collect();
-    // A chat deleted since is heard of no more.
-    if let Some(saved) = studio.saved_ids() {
-        lock(&chats.unheard).retain(|id, _| saved.contains(id));
-    }
-    // The replies at work for chats this computer runs, whichever computer runs the replies.
-    for chat in &started {
-        let Some(starter) = starter_of(chat).and_then(|id| by_id.get(id)) else {
-            continue;
-        };
-        if studio.chat_host(starter).as_deref() != Some(&here) {
-            continue;
-        }
-        if let Some(run) = run_for_starter(chat) {
-            let id = text(chat, "id").unwrap_or_default().to_owned();
-            lock(&chats.unheard).insert(id, run);
-        }
-    }
-    settle_waits(app);
-    let mut awaiting = std::collections::BTreeSet::new();
-    let mut ended: BTreeMap<String, Vec<Arc<Value>>> = BTreeMap::new();
-    for chat in &started {
-        let Some(starter) = starter_of(chat).filter(|_| !apart(chat)) else {
-            continue;
-        };
-        if !reports(&chats, chat) {
-            continue;
-        }
-        let Some(head) = by_id.get(starter) else {
-            continue;
-        };
-        if !may_wake(app, &studio, head) {
-            continue;
-        }
-        awaiting.insert(starter.to_owned());
-        let id = text(chat, "id").unwrap_or_default();
-        if at_work(list(chat, "messages")) || !lock(&chats.unheard).contains_key(id) {
-            continue;
-        }
-        // Its starter reads all it did, as it stands now.
-        let whole = studio.whole(id);
-        if let Some(whole) = whole.filter(|chat| !at_work(list(chat, "messages"))) {
-            ended.entry(starter.to_owned()).or_default().push(whole);
-        }
-    }
-    crate::devices::awaiting(app, awaiting.into_iter().collect());
-    for (starter, chats_ended) in ended {
-        wake(&chats, &studio, &starter, &chats_ended);
-    }
-}
-
-/// Whether a chat whose reply ended goes on by itself once a chat its agent started has ended
-/// (`mayWake`): one this computer runs, in use, whose last reply completed and whose account can
-/// answer now. A chat of a workflow's run is the workflow's to send on, and one the user stopped,
-/// put away or rewound waits for them.
-fn may_wake(app: &App, studio: &Studio, head: &Listed) -> bool {
-    if head.archived || head.status != "complete" || never_woken(app, &head.id) {
-        return false;
-    }
-    if studio.chat_host(head).as_deref() != Some(&studio.here().environment) {
-        return false;
-    }
-    let Some(chat) = studio.light(&head.id) else {
-        return false;
-    };
-    // One a stop cut off waits for its user, who has it go on with what it had saved.
-    if chat.get("rewind").is_some_and(|rewind| !rewind.is_null())
-        || cut_off::waits(list(&chat, "messages"))
-    {
-        return false;
-    }
-    let settings = &chat["settings"];
-    let place: Option<Place> = chat
-        .get("location")
-        .and_then(|place| serde_json::from_value(place.clone()).ok());
-    if !studio.readiness(settings, place.as_ref()).ready() {
-        return false;
-    }
-    let provider = text(settings, "provider").unwrap_or("claude");
-    let connection = text(settings, "connectionId").filter(|id| !id.is_empty());
-    let reading = studio.usage(connection, provider);
-    let model = text(settings, "model").unwrap_or_default();
-    reading
-        .and_then(|reading| reading.exhausted_until(provider, model, studio.now()))
-        .is_none()
-}
-
-/// Wakes a starter whose own reply ended and whose agent has not heard what chats it started
-/// brought: it goes on with their replies as its next message. What the user queued goes first.
-fn wake(chats: &StartedChats, studio: &Studio, starter: &str, ended: &[Arc<Value>]) {
-    if lock(&chats.again)
-        .get(starter)
-        .is_some_and(|at| *at > Instant::now())
-    {
-        return;
-    }
-    if studio.queued(starter) {
-        return;
-    }
-    let owed: HashMap<String, String> = {
-        let unheard = lock(&chats.unheard);
-        ended
-            .iter()
-            .filter_map(|chat| {
-                let id = text(chat, "id")?;
-                Some((id.to_owned(), unheard.get(id)?.clone()))
-            })
-            .collect()
-    };
-    let ids: Vec<String> = owed.keys().cloned().collect();
-    let before = lock(&chats.unheard).clone();
-    hear(chats, &ids, &before);
-    let said = reports_of(studio, ended);
-    let senders = ended_senders(ended);
-    if studio.send_as(starter, &said, senders, None).is_err() {
-        // Another reply of it began first: it is woken again later, its news kept.
-        lock(&chats.again).insert(starter.to_owned(), Instant::now() + WAKE_AGAIN);
-        let mut unheard = lock(&chats.unheard);
-        for (id, run) in owed {
-            unheard.entry(id).or_insert(run);
-        }
-    }
-}
-
-/// Answers the waits none of whose chats replies any more, with what each of them brought.
-fn settle_waits(app: &App) {
-    let Some(chats) = app.try_state::<StartedChats>() else {
-        return;
-    };
-    let studio = supervisor::host(app);
-    // Only the waits held before the replies' calls are read may be let go: one asked for since
-    // may be missing from what was read, and is looked at by the next settle.
-    let before: HashSet<String> = lock(&chats.waits)
-        .iter()
-        .map(|wait| wait.call.id.clone())
-        .collect();
-    if let Some(asked) = crate::workflows::calls::asked(app) {
-        lock(&chats.waits)
-            .retain(|wait| asked.contains(&wait.call.id) || !before.contains(&wait.call.id));
-    }
-    let waits: Vec<(String, Vec<String>)> = lock(&chats.waits)
-        .iter()
-        .map(|wait| (wait.call.id.clone(), wait.chats.clone()))
-        .collect();
-    for (id, waited) in waits {
-        let works = |chat: Arc<Value>| at_work(list(&chat, "messages"));
-        let mut followed = waited.iter().filter_map(|chat| studio.light(chat));
-        if followed.any(works) {
-            continue;
-        }
-        let read: Vec<Arc<Value>> = waited
-            .iter()
-            .filter_map(|chat| studio.whole(chat))
-            .collect();
-        if read.iter().cloned().any(works) {
-            continue;
-        }
-        let wait = {
-            let mut held = lock(&chats.waits);
-            let at = held.iter().position(|wait| wait.call.id == id);
-            at.map(|at| held.remove(at))
-        };
-        let Some(wait) = wait else {
-            continue;
-        };
-        let before = lock(&chats.unheard).clone();
-        let said = reports_of(&studio, &read);
-        let said = if said.is_empty() {
-            "Those chats were deleted.".into()
-        } else {
-            said
-        };
-        if tell(app, &wait.call, said, false) {
-            let ids: Vec<String> = read
-                .iter()
-                .filter_map(|chat| text(chat, "id").map(str::to_owned))
-                .collect();
-            hear(&chats, &ids, &before);
-        }
-    }
-}
-
 /// A chat started for another, as a window adds one (`startForAgent`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn new_chat(
@@ -1703,7 +1567,7 @@ mod tests {
     use super::*;
     use crate::sends::{
         after_stop,
-        tests::{answered, chat, cut, said, saved_now, Theater, ACCOUNT, CHAT, OTHER},
+        tests::{answered, chat, cut, room, said, saved_now, Theater, ACCOUNT, CHAT, OTHER},
     };
 
     #[test]
@@ -1752,7 +1616,7 @@ mod tests {
         let (app, call) = (theater.app.clone(), call("chat_start", asked));
         let answered = crate::panics::spawn_blocking_tokio(move || {
             let studio = supervisor::host(&app);
-            let starter = studio.whole(CHAT).unwrap();
+            let starter = studio.light(CHAT).unwrap();
             start(&app, &studio, &call, &starter).map(|answered| answered.text)
         });
         let answered = answered.await.unwrap().unwrap();
@@ -1817,7 +1681,19 @@ mod tests {
         sends.accounts.seen(ACCOUNT, true, "ready");
         let chats = app.state::<StartedChats>();
         for id in [OTHER, third] {
-            lock(&chats.unheard).insert(id.into(), uuid::Uuid::new_v4().to_string());
+            let messages = theater.messages(id);
+            let request = Request {
+                chat: id.into(),
+                message: text(&messages[0], "id").unwrap().into(),
+            };
+            let owed = follow::Owed {
+                by: Asker::named(CHAT, ""),
+                started: true,
+                title: String::new(),
+                run: text(&messages[1], "runId").unwrap().into(),
+                here: true,
+            };
+            chats.note(request, owed);
         }
         crate::workflows::window_started(&app);
         let looks = || async {
@@ -1833,14 +1709,18 @@ mod tests {
         let went = after_stop::go_on(&app, serde_json::from_value(asked).unwrap()).await;
         assert_eq!(went, []);
         // The one that had saved goes on with it, as part of its work.
-        let goes = [theater.next().await, theater.next().await];
+        let mut goes = [theater.next().await, theater.next().await];
+        goes.sort_by_key(|own| own.request.conversation_id.clone());
         let ids = goes
             .each_ref()
             .map(|own| own.request.conversation_id.clone().unwrap());
-        assert_eq!(ids, [third, CHAT]);
-        let [drawing, starter] = goes;
+        assert_eq!(ids, [CHAT, third]);
+        let [starter, drawing] = goes;
         starter.completes();
         theater.ends(CHAT, "complete").await;
+        // What its account has left was read just now.
+        let usage = app.state::<crate::usage::UsageState>();
+        usage.read_as(ACCOUNT, "", room(3.0));
         looks().await;
         let woken = theater.next().await;
         assert_eq!(woken.request.conversation_id.as_deref(), Some(CHAT));
@@ -1861,7 +1741,7 @@ mod tests {
             let own = json!({"id": "c", "title": "Art", "startedBy": {"chatId": "s"},
                 "messages": [asked, reply]});
             assert_eq!(standing(list(&own, "messages")), "cancelled");
-            result_text(&own, None)
+            reads(&own, "s")
         };
         let cut = told(cut("2020-12-28T23:46:00.000Z"));
         assert!(
@@ -1891,12 +1771,45 @@ mod tests {
         message
     }
 
+    /// What the agent of the chat `hearer` reads of a chat where it has nothing to hear of.
+    fn reads(chat: &Value, hearer: &str) -> String {
+        let whose = match starter_of(chat) == Some(hearer) {
+            true => Whose::Started,
+            false => Whose::Other,
+        };
+        let said = requests::last_written(chat, hearer);
+        result_text(chat, None, whose, list(chat, "messages"), &said, false)
+    }
+    /// What the agent that wrote this message to a chat hears of that.
+    fn hears(chat: &Value, message: &str, further: bool) -> String {
+        let Some(parts) = requests::exchanges(chat, message) else {
+            return taken_back(chat);
+        };
+        let (last, said) = (parts.last().unwrap(), requests::written(&parts));
+        result_text(chat, None, Whose::Asked, last, &said, further)
+    }
+
+    /// What a chat's reply at work does for an agent: the message that asked it, that agent's chat, and its run.
+    fn for_whom(chat: &Value) -> Option<(String, String, &str)> {
+        let (request, run) = requests::at_work(chat)?;
+        assert_eq!(request.chat, "c");
+        let asked = requests::message_in(chat, &request.message)?;
+        let (by, _) = requests::asker_by(chat, asked)?;
+        Some((request.message, by.chat, run))
+    }
+    /// The run of a chat's reply at work for its starter.
+    fn run_for_starter(chat: &Value) -> Option<&str> {
+        let (_, by, run) = for_whom(chat)?;
+        assert_eq!(by, "s");
+        Some(run)
+    }
+
     #[test]
     fn a_reply_works_for_its_starter_while_it_answers_that_chat_s_agent() {
         let asked = message("user", json!({"senders": [{"chatId": "s", "name": "S"}]}));
         let reply = message("assistant", json!({"status": "running", "runId": "r"}));
         let chat = json!({"id": "c", "startedBy": {"chatId": "s"}, "messages": [asked, reply]});
-        assert_eq!(run_for_starter(&chat).as_deref(), Some("r"));
+        assert_eq!(run_for_starter(&chat), Some("r"));
         let user = message("user", json!({}));
         let theirs =
             json!({"id": "c", "startedBy": {"chatId": "s"}, "messages": [asked, user, reply]});
@@ -1908,7 +1821,7 @@ mod tests {
         // Versions 1.5.10 to 2.0.1 saved a result with the starter's own words.
         let mut saved = chat.clone();
         saved["messages"][0]["senders"][0]["result"] = "complete".into();
-        assert_eq!(run_for_starter(&saved).as_deref(), Some("r"));
+        assert_eq!(run_for_starter(&saved), Some("r"));
         // What a chat it started brought it is not the starter's.
         let mut brought = saved;
         brought["messages"][0]["senders"][0]["chatId"] = "other".into();
@@ -1921,11 +1834,15 @@ mod tests {
             ("5eed985a-1", "Fix the login"),
             ("5eed985a-2", "Review"),
             ("8c4d2c9c-3", "review "),
+            ("0a", "5eed985a-2"),
+            ("0b", "8c4d"),
         ];
         let chats = chats.map(|(id, title)| (id.to_owned(), title.to_owned()));
         for (wanted, places) in [
+            // An id is that of one chat, also where another is called so, and the start of one may be a title.
             ("5eed985a-2", vec![1]),
-            (" 8C4D ", vec![2]),
+            ("the chat \"5eed985a-2\"", vec![3]),
+            (" 8C4D ", vec![2, 4]),
             // Too short for the start of an id.
             ("8c4", vec![]),
             ("5eed985a", vec![0, 1]),
@@ -1940,6 +1857,95 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_an_agent_asked_for_is_that_agent_s_alone() {
+        let user = message("user", json!({}));
+        let asked = message(
+            "user",
+            json!({"senders": [{"chatId": "a", "name": "A"}], ANSWER_TO: "a"}),
+        );
+        let reply = message("assistant", json!({"status": "running", "runId": "r"}));
+        let mut chat = json!({"id": "c", "messages": [user, asked, reply]});
+        let id = asked["id"].as_str().unwrap().to_owned();
+        assert_eq!(for_whom(&chat), Some((id.clone(), "a".into(), "r")));
+        for other in ["x", ""] {
+            assert_eq!(requests::request(&chat, other), None);
+        }
+        // One the user has started for another chat too.
+        chat["startedBy"] = json!({"chatId": "s"});
+        assert_eq!(for_whom(&chat), Some((id, "a".into(), "r")));
+        // A compaction the app runs while it is idle answers nobody.
+        chat["messages"][2]["idleCompact"] = true.into();
+        assert_eq!(for_whom(&chat), None);
+        assert_eq!(requests::request(&chat, "r"), None);
+        chat["messages"][2]["idleCompact"] = false.into();
+        // What the user told an agent to say is theirs.
+        chat["messages"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove(ANSWER_TO);
+        assert_eq!(for_whom(&chat), None);
+    }
+
+    #[test]
+    fn an_agent_hears_of_a_chat_it_wrote_to_what_answered_it() {
+        let said = |id: &str, words: &str| json!({"id": id, "role": "assistant", "status": "complete", "blocks": [{"type": "markdown", "text": words}]});
+        let user = json!({"id": "u", "role": "user", "blocks": [{"type": "markdown", "text": "And now?"}]});
+        let mut asked = message(
+            "user",
+            json!({"senders": [{"chatId": "a", "name": "A"}], ANSWER_TO: "a"}),
+        );
+        asked["id"] = "m".into();
+        let limit = message("user", json!({"sentBy": "limit"}));
+        let mut stopped = said("1", "Half of it.");
+        stopped["status"] = "error".into();
+        let running = message("assistant", json!({"status": "running", "runId": "r"}));
+        let mut running = running;
+        running["blocks"] = json!([]);
+        let chat = json!({"id": "c", "title": "Art", "messages": [
+            user, said("0", "Before."), asked, stopped, limit, said("2", "All of it."), user, running,
+        ]});
+        let whole = "The chat \"Art\" (id c), which you wrote to, has finished. Its reply:\n\nHalf of it.\n\nAll of it.";
+        assert_eq!(hears(&chat, "m", false), whole);
+        // Whoever only reads it is told how it stands now, and so is the one that has heard its answer.
+        for reader in ["a", "b"] {
+            assert_eq!(
+                reads(&chat, reader),
+                "The chat \"Art\" (id c) is still working."
+            );
+        }
+        let mut idle = chat.clone();
+        idle["messages"].as_array_mut().unwrap().truncate(2);
+        assert_eq!(
+            reads(&idle, "b"),
+            "The chat \"Art\" (id c) has finished. Its reply:\n\nBefore."
+        );
+        // One that waits for others has not finished, and what it went on with for the same is part of it.
+        let mut goes_on = chat.clone();
+        let mut brought = message(
+            "user",
+            json!({"senders": [{"chatId": "d", "name": "D", "result": "complete"}], ANSWER_TO: "a", GOES_ON_WITH: "m"}),
+        );
+        brought["id"] = "n".into();
+        let messages = goes_on["messages"].as_array_mut().unwrap();
+        messages.truncate(6);
+        let told = hears(&goes_on, "m", true);
+        assert_eq!(told, "The chat \"Art\" (id c), which you wrote to, goes on once other chats answered what its agent asked them. What it wrote so far:\n\nHalf of it.\n\nAll of it.");
+        let messages = goes_on["messages"].as_array_mut().unwrap();
+        messages.extend([brought, said("3", "And the rest.")]);
+        let told = hears(&goes_on, "m", false);
+        assert_eq!(told, format!("{whole}\n\nAnd the rest."));
+        // Its user went back to before the message.
+        let told = hears(&idle, "m", false);
+        assert!(told.contains("back to before your message"), "{told}");
+        idle["messages"][1] = cut("2020-12-28T23:46:00.000Z");
+        let told = reads(&idle, "b");
+        assert!(
+            told.contains("waits for the user to have it go on. It wrote nothing before."),
+            "{told}"
+        );
+    }
+
+    #[test]
     fn a_starter_reads_all_its_chat_wrote_for_it() {
         let asked = message("user", json!({"senders": [{"chatId": "s", "name": "S"}]}));
         let first = json!({"id": "1", "role": "assistant", "status": "complete", "blocks": [{"type": "markdown", "text": "Done."}]});
@@ -1947,8 +1953,8 @@ mod tests {
         let second = json!({"id": "3", "role": "assistant", "status": "complete", "blocks": [{"type": "markdown", "text": "Both done."}]});
         let mut chat = json!({"id": "c", "title": "Art", "startedBy": {"chatId": "s"}, "messages": [asked, first, user, second]});
         let whole = "The chat \"Art\" (id c), which you started, has finished. Its reply:\n\nDone.\n\nThe user then wrote there:\n\nAlso this\n\nIts reply:\n\nBoth done.";
-        assert_eq!(result_text(&chat, None), whole);
+        assert_eq!(reads(&chat, "s"), whole);
         chat["messages"][0]["senders"][0]["result"] = "complete".into();
-        assert_eq!(result_text(&chat, None), whole);
+        assert_eq!(reads(&chat, "s"), whole);
     }
 }

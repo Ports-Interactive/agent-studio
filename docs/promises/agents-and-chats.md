@@ -55,10 +55,21 @@ owner asked for it. **1.x**, **2.0** and **the phone** say where a line holds; w
   told that it comes from another agent and not from you.
 - You see it: the work of the chat that reads it has the message with its words and its sender, and the work of the one that wrote it has it too.
   **1.x and 2.0** show it on its way in the sidebar, and on its reader's row until it is read.
-- One whose reader ended before reading it goes back to its sender with that news.
-- **No agent wakes a chat at rest that it did not start.** Two things do: a workflow, whose orchestrator may write to any chat of yours and whose
-  Message step writes to the one it names, and Claude Code's own messages between its sessions, where the process of a chat that rests still runs.
-  What that begins shows as a reply of its chat, with a line that says what began it.
-- By its chat tools an agent reads the words of the chats it started and of no other. By the workflow tools it also reads what the steps of any run
-  gave, and a workflow it makes can read any chat of yours. Of the others it can learn their names, what they run on this computer, how long their
-  work took and on what. An orchestrator can read all of them.
+- One whose reader ended before reading it goes back to its sender with that news. In **2.0** one that something is needed for has that chat go on.
+- **1.x: no agent wakes a chat at rest that it did not start.** **2.0: an agent can have any chat of yours go on,** also one in History, a snoozed one
+  and one that another computer runs, but none of a workflow's. It does so only where something is needed there: what you told it to write, or an
+  answer or work it needs itself. A note that needs nothing is not sent, and nothing waits there for later.
+- What you had it write there counts as your own words: its end alerts you, and the answer stays there for you.
+- **What an agent needs itself comes back to it alone, once, or it hears why nothing comes,** also of a chat that was at work as it asked. You get no
+  alert, the chat that answered keeps its mark and its place in the count, and the one that asked has not finished until then.
+- The chat goes on with its own model, account and folder, and is back in Chats. At its limit, signed out or offline it does not start, and the agent
+  hears why, and until when.
+- What is yours there comes first: a message you queued, and whatever you did there while the agent wrote. What you typed stays in its box. An agent
+  that needs something itself leaves alone what waits there for you, as a chat that failed or was cut off.
+- Two more things wake a chat at rest: a workflow, whose orchestrator may write to any chat of yours and whose Message step writes to the one it
+  names, and Claude Code's own messages between its sessions, where the process of a chat that rests still runs. What that begins shows as a reply of
+  its chat, with a line that says what began it.
+- **2.0:** an agent can list your chats, search them by name and folder, and read what each came to. It stops only those it started. **1.x:** by its
+  chat tools it reads the words of the chats it started and of no other. By the workflow tools it also reads what the steps of any run gave, and a
+  workflow it makes can read any chat of yours. Of the others it can learn their names, what they run on this computer, how long their work took and
+  on what. An orchestrator can read all of them.

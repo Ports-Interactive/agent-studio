@@ -82,6 +82,20 @@ describe('since when it stands so', () => {
     expect(standsSince(chat([]))).toBeUndefined();
   });
 
+  it('is when the reply ended that its user hears of, whatever it answered an agent since', () => {
+    const user = { role: 'user', status: 'complete', createdAt: at(1) };
+    const asked = { ...user, createdAt: at(20), answerTo: 'its-chat' };
+    const answer = reply({ createdAt: at(21), durationMs: 1000 });
+    const own = [user, reply({ durationMs: 120_000 }), asked, answer];
+    expect(standsSince(chat(own))).toBe(minute(at(12)));
+    // Of one that nobody noted the end of, the chat's last change tells nothing any more.
+    expect(standsSince(chat([user, reply(), asked, answer]))).toBeUndefined();
+    // One that a stop cut off waits since then, and one that only agents asked stands as they left it.
+    const cut = reply({ createdAt: at(21), status: 'cancelled', cutOff: { at: at(22), by: 'app' } });
+    expect(standsSince(chat([...own.slice(0, 3), cut]))).toBe(minute(at(22)));
+    expect(standsSince(chat([asked, answer]))).toBe(minute(at(21)) + 1000);
+  });
+
   it('is when a stop cut it off, or when it had asked something by then', () => {
     const cutOff = { at: at(20), by: 'computer' };
     const cut = (more = {}) => reply({ status: 'cancelled', durationMs: 5, cutOff, ...more });

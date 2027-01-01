@@ -5,7 +5,12 @@ import { mentionSchema, skillReferenceSchema, type Mention } from './mentions.ts
 import { compactionsSchema, type Compaction } from './compaction.ts';
 import { accountUsageSchema, type AccountUsage } from './spend.ts';
 import { emptyFleet, fleetSchema, type Fleet } from './fleet.ts';
-import { toolActivitySchema, type ToolActivity } from './activity.ts';
+import {
+  awaitsSchema,
+  toolActivitySchema,
+  type Awaits,
+  type ToolActivity,
+} from './activity.ts';
 import { imageSchema, storedImageSchema, type ChatImage, type StoredImage } from './images.ts';
 import { planSchema, type Plan } from './plans.ts';
 import { proposedPlansSchema, proposedPlanHistory, type ProposedPlan } from './proposed-plans.ts';
@@ -340,6 +345,8 @@ export const messageSchema = z
     // A running Claude reply whose turn ended while background work it waits for continues:
     // the number of that idle stretch, in which the next message takes the reply over.
     backgroundWait: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    // The chats a running reply waits for in chat_wait, for the computers that run those to know.
+    awaits: awaitsSchema.optional(),
     // Which of its comments the agent sent the user as messages while the reply went on, and when.
     interim: interimSchema.optional(),
     // The running reply's agent rests between two checks, as one in Persistent mode does.
@@ -377,6 +384,17 @@ export const messageSchema = z
     // chat's agent started, with what came of them (src/lib/started-chats.ts). Agent Studio sent it
     // as it sends the user's, so it is replayed as theirs.
     senders: sendersSchema.optional(),
+    // The chat among those whose agent needs this chat's answer: it wrote here while this chat was
+    // at rest, though it did not start it, and the answer goes back to it and is nobody else's news.
+    answerTo: z.string().uuid().optional(),
+    // The message of that agent's own chat which it was answering as it wrote this, and so for whom it needs it.
+    neededFor: z.string().uuid().optional(),
+    // The message of this chat with whose request it goes on by this one, for whoever had asked that.
+    goesOnWith: z.string().uuid().optional(),
+    // Its agent wrote back what this chat's agent had asked it for, which goes on with that.
+    askedFor: z.literal(true).optional(),
+    // The chats through whose agents it came, whoever it is for, and the workflow whose step it is.
+    askedThrough: z.array(z.string().uuid()).optional(),
   })
   .refine(
     (message) =>
@@ -561,6 +579,7 @@ export type RunEvent = TokenUsage & {
     | 'workflow'
     | 'nativeworkflow'
     | 'backgroundwait'
+    | 'awaits'
     | 'takeover'
     | 'usagelimit'
     | 'timespent'
@@ -574,6 +593,7 @@ export type RunEvent = TokenUsage & {
   interim?: string;
   // The idle stretch a Claude reply waits in for background work, or null once a turn started.
   wait?: number | null;
+  awaits?: Awaits;
   text?: string;
   truncated?: boolean;
   tool?: ToolActivity;
@@ -639,6 +659,10 @@ export type RunRequest = {
   review?: ReviewRequest;
   // The sub-agent its last message is about, whom its agent is to pass that on to.
   about?: About;
+  // The message this reply answers, without its words: the computer that runs it may have it before the chat.
+  answers?: Partial<Message>;
+  // The chat whose agent alone hears what comes of it.
+  worksFor?: string;
   // The mission this conversation orchestrates, which gives it the mission
   // tools; part of the parked process's identity.
   mission?: { runId: string; role: 'orchestrator' };
@@ -846,6 +870,7 @@ export function restoreWorkspace(
         m.status = 'cancelled';
         m.error = interruptedReplyError;
         delete m.backgroundWait;
+        delete m.awaits;
         delete m.resting;
         changed?.add(c.id);
       }

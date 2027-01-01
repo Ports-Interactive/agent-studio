@@ -290,7 +290,7 @@ pub(super) fn takes_on(state: &mut State, chat: &str, run: &str) -> Vec<String> 
     before
 }
 
-fn replies(state: &State, chat: &str) -> bool {
+pub(super) fn replies(state: &State, chat: &str) -> bool {
     state.runs.values().any(|run| run.conversation == chat)
 }
 

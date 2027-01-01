@@ -200,7 +200,9 @@ impl Flows {
         };
         if shown(&state) != shown(&self.state) {
             let before = &self.state;
-            let waited = state.unheard != before.unheard || state.missions != before.missions;
+            let waited = state.unheard != before.unheard
+                || state.asked != before.asked
+                || state.missions != before.missions;
             self.error = state.error.clone();
             self.state = state;
             self.sort_out(cx);
@@ -469,6 +471,10 @@ impl Flows {
 
     pub fn unheard(&self) -> &HashMap<SharedString, SharedString> {
         &self.state.unheard
+    }
+
+    pub fn asked(&self) -> &HashMap<SharedString, Vec<SharedString>> {
+        &self.state.asked
     }
 
     pub fn listed(&self) -> &[Listed] {

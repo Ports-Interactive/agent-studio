@@ -311,7 +311,7 @@ pub fn look(app: &App) {
     supervise(app, &flows, &host, &backend);
     super::calls::check_waits(app);
     fire_schedules(&flows, &host, &backend);
-    fire_triggers(app, &flows, &host, &backend);
+    fire_triggers(&flows, &host, &backend);
     fire_watches(app, &flows, &host, &backend);
     fire_queue(app, &flows, &backend);
     flows.looked.store(true, Ordering::SeqCst);
@@ -811,6 +811,21 @@ pub fn workflow_chats(flows: &Workflows) -> HashSet<String> {
     chats
 }
 
+/// Whether the app knows every workflow there is, or will: its store is listed, and is no stand-in for that of
+/// the relay it pairs with.
+pub fn is_settled(flows: &Workflows) -> bool {
+    let inner = flows.shared();
+    inner.listed && !inner.stand_in
+}
+
+#[cfg(test)]
+impl Workflows {
+    /// Has a run of this computer's own the chat, for a test.
+    pub(crate) fn owns_for_a_test(&self, chat: &str) {
+        self.shared().own.insert(chat.into());
+    }
+}
+
 /// Whether a chat orchestrates a dynamic workflow this computer drives (`missionOf`).
 pub fn orchestrates(flows: &Workflows, chat: &str) -> bool {
     let drivers = lock(&flows.drivers);
@@ -1142,7 +1157,7 @@ fn fire_schedules(flows: &Workflows, host: &Studio, backend: &Backend) {
 }
 
 /// Starts the runs that chat, workflow, computer and usage triggers call for.
-fn fire_triggers(app: &App, flows: &Workflows, host: &Studio, backend: &Backend) {
+fn fire_triggers(flows: &Workflows, host: &Studio, backend: &Backend) {
     let (watched, runs): (Vec<Summary>, Vec<Summary>) = {
         let inner = flows.shared();
         let all = inner.summaries.values();
@@ -1157,16 +1172,7 @@ fn fire_triggers(app: &App, flows: &Workflows, host: &Studio, backend: &Backend)
             all.filter(|summary| summary.is_run()).cloned().collect(),
         )
     };
-    let mut hidden = workflow_chats(flows);
-    let chat_triggers = watched.iter().any(|summary| {
-        summary
-            .triggers
-            .iter()
-            .any(|trigger| trigger.kind == TriggerKind::Chat)
-    });
-    if chat_triggers {
-        hidden.extend(crate::started_chats::at_work_for_starters(app));
-    }
+    let hidden = workflow_chats(flows);
     let watched: Vec<&Summary> = watched.iter().collect();
     let runs: Vec<&Summary> = runs.iter().collect();
     let observed = lock(&flows.watch).observe(host, &watched, &runs, &hidden);
@@ -1879,6 +1885,7 @@ pub fn state(app: &App) -> Value {
         "own": inner.own,
         "looked": flows.looked.load(Ordering::SeqCst),
         "unheard": unheard,
+        "asked": crate::started_chats::asked(app),
     })
 }
 

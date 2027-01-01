@@ -5,7 +5,10 @@ use super::{
     chat::Chat,
     model::{Definition, EventInput, Run, Shell},
 };
-use crate::sends::{limits::Reading, places::Place};
+use crate::{
+    relay_sync::json::text,
+    sends::{limits::Reading, places::Place},
+};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -156,11 +159,31 @@ pub struct Listed {
     pub started_by: Option<Value>,
     /// The worktree its computer made for it, or for the chat it was copied from or started by, by its id.
     pub worktree: Option<String>,
+    /// How it stands, as the lists agents read say it (`started_chats::stands`).
+    pub stands: &'static str,
+    /// The chat whose agent hears what comes of what it was asked last, where that is not for its user
+    /// (`started_chats::works_for`).
+    pub works_for: Option<String>,
+    /// The runs of all its replies, also of those its user took back, where some of them may answer other chats'
+    /// agents: one started it, or asked it something.
+    pub runs: Vec<String>,
+    /// A workflow wrote its first message.
+    pub by_workflow: bool,
+}
+
+impl Listed {
+    /// Whether the agent of that chat started this one.
+    pub fn is_started_by(&self, chat: &str) -> bool {
+        let by = self.started_by.as_ref();
+        by.and_then(|by| text(by, "chatId")) == Some(chat)
+    }
 }
 
 /// A chat's latest reply, as the accounts' activity counts it.
 #[derive(Clone, Debug, Default)]
 pub struct LastReply {
+    /// The run it was, or is: empty in a reply of an early version.
+    pub run: String,
     pub connection: Option<String>,
     pub running: bool,
     pub created_at: String,
@@ -179,8 +202,9 @@ pub trait Host: Send + Sync {
     fn chats(&self) -> Vec<Arc<Listed>>;
     /// Creates the chat and sends its first message, returning the reply's message id.
     fn start_chat(&self, chat: NewChat) -> Result<String, String>;
-    /// Sends an idle chat its next message, returning the reply's message id.
-    fn send(&self, chat: &str, text: &str) -> Result<String, String>;
+    /// Sends an idle chat its next message, returning the reply's message id. A Message step's names its
+    /// `workflow`, which what comes of it never sets off again (`triggers::did_itself`).
+    fn send(&self, chat: &str, text: &str, workflow: Option<&str>) -> Result<String, String>;
     fn steer(&self, chat: &str, text: &str) -> Result<(), String>;
     fn stop_chat(&self, chat: &str) -> Result<(), String>;
     /// Ends a chat's parked CLI process; its next message resumes its session. `closed`: its run is

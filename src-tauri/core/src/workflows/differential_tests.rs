@@ -439,8 +439,10 @@ impl Host for Page {
         let sent = self.write("startChat", &[spec])?;
         Ok(text(&sent, "replyId").unwrap_or_default().into())
     }
-    fn send(&self, chat: &str, message: &str) -> Result<String, String> {
-        let sent = self.write("sendToChat", &[chat.into(), message.into()])?;
+    fn send(&self, chat: &str, message: &str, workflow: Option<&str>) -> Result<String, String> {
+        let mut sent = vec![chat.into(), message.into()];
+        sent.extend(workflow.map(Value::from));
+        let sent = self.write("sendToChat", &sent)?;
         Ok(text(&sent, "replyId").unwrap_or_default().into())
     }
     fn steer(&self, chat: &str, message: &str) -> Result<(), String> {

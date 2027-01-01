@@ -31,6 +31,7 @@ use crate::{
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -38,6 +39,8 @@ use std::{
 
 /// How long a reading of another computer's account stands before it is read again.
 const READ_AGAIN: Duration = Duration::from_secs(60);
+/// How long the computer that runs an account, or its CLI, is waited for to say something of it.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -384,17 +387,17 @@ impl Studio {
         records.asks(run)
     }
 
-    /// A saved chat, read whole as it is saved.
-    pub fn whole(&self, id: &str) -> Option<Arc<Value>> {
-        self.chats.chat(&self.root, id)
-    }
-    /// A saved chat without the work of its replies: what is followed with each look, or held for long.
+    /// A saved chat without the work of its replies: what it says, who wrote it and how it stands.
     pub fn light(&self, id: &str) -> Option<Arc<Value>> {
         self.chats.light(&self.root, id)
     }
-    /// The ids of the saved chats, or none before their list could be read.
-    pub fn saved_ids(&self) -> Option<std::collections::HashSet<String>> {
-        self.chats.ids(&self.root)
+    /// Whether a chat of this id is saved, or none before their list could be read.
+    pub fn saves(&self, id: &str) -> Option<bool> {
+        self.chats.saves(&self.root, id)
+    }
+    /// The saved chats missing among these, which cannot be read just now, with their titles (`Chats::unread`).
+    pub fn unread(&self, heads: &[Arc<Listed>]) -> Vec<(String, String)> {
+        self.chats.unread(&self.root, heads)
     }
     /// Everything the workspace holds but its chats.
     pub fn rest_of(&self) -> Arc<Map<String, Value>> {
@@ -445,7 +448,7 @@ impl Studio {
                 let id = uuid::Uuid::new_v4().to_string();
                 let asked = crate::devices::routed::routed(app, &host, "models", args, &id);
                 self.block(async {
-                    tokio::time::timeout(Duration::from_secs(15), asked)
+                    tokio::time::timeout(ANSWERED_WITHIN, asked)
                         .await
                         .ok()?
                         .ok()
@@ -501,11 +504,23 @@ impl Studio {
             .or(chosen)
             .or_else(|| here.first().cloned())
     }
+    /// Whether an account's usage was read within this time.
+    pub fn knows_usage(&self, connection: &str, provider: &str, within: Duration) -> bool {
+        let reading = self.usage(Some(connection), provider);
+        reading.is_some_and(|reading| age_of(&reading) < within.as_secs())
+    }
+    /// Reads an account's usage again, until that is answered. Where it does not come in time, or fails, what was
+    /// read before stays.
+    pub fn reads_usage(&self, connection: &str, provider: &str) {
+        let read = crate::panics::caught(self.usage_read(Some(connection), provider));
+        self.block(async {
+            let _ = tokio::time::timeout(ANSWERED_WITHIN, read).await;
+        });
+    }
     /// Reads again the usage of these accounts where it is not recent, waiting a little for the
     /// answers.
     pub fn fresh_usage(&self, connections: &[String]) {
         let fleet = self.fleet();
-        let now = crate::usage::now();
         let due: Vec<(String, String)> = connections
             .iter()
             .filter_map(|connection| {
@@ -516,8 +531,7 @@ impl Studio {
                     .find(|known| text(known, "id") == Some(account))
                     .and_then(|known| text(known, "provider"))?;
                 let reading = self.usage(Some(connection), provider);
-                let recent =
-                    reading.is_some_and(|reading| now.saturating_sub(reading.checked_at) < 180);
+                let recent = reading.is_some_and(|reading| is_recent(&reading));
                 (!recent).then(|| (connection.clone(), provider.to_owned()))
             })
             .collect();
@@ -528,15 +542,14 @@ impl Studio {
         while began.elapsed() < Duration::from_secs(20)
             && due.iter().any(|(connection, provider)| {
                 self.usage(Some(connection), provider)
-                    .is_none_or(|reading| {
-                        crate::usage::now().saturating_sub(reading.checked_at) >= 180
-                    })
+                    .is_none_or(|reading| !is_recent(&reading))
             })
         {
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    /// Starts a chat for an agent of another, and its first reply (`startForAgent`).
+    /// Starts a chat for an agent of another, whose first message has these `marks`, and its first reply
+    /// (`startForAgent`). Answers as `send_marked` does.
     #[allow(clippy::too_many_arguments)]
     pub fn start_for_agent(
         &self,
@@ -547,8 +560,8 @@ impl Studio {
         settings: Value,
         message: &str,
         started_by: Value,
-        (starter, name): (&str, &str),
-    ) -> Result<(), String> {
+        marks: Value,
+    ) -> Result<(String, String), String> {
         let now = js::iso(self.now());
         let fleet = self.fleet();
         let settings = self.starting_size(settings, true);
@@ -557,48 +570,29 @@ impl Studio {
             crate::started_chats::new_chat(id, title, place, worktree, settings, started_by, &now);
         let text = serde_json::to_string(&chat).map_err(|_| "Cannot write the chat")?;
         self.block(crate::chats::add_own(&self.app, id, text))?;
-        let senders = json!([{"chatId": starter, "name": name}]);
-        self.send_as(id, message, senders, None)
+        self.send_marked(id, message, marks, None, Box::new(|_, _| true))
     }
-    /// Sends an idle chat a message of another chat's agent, or of the chats a starter is woken
-    /// with, in `settings` where given (`send`).
-    pub fn send_as(
+    /// Sends a chat a message that another chat's agent wrote, with the fields that say whose it is and who
+    /// hears the answer (started_chats/requests.rs), where the chat is `still` as it was read. `settings` are
+    /// those the chat has from then on, where it is given any. Answers the ids of the message and of the run of
+    /// the reply that begins.
+    pub fn send_marked(
         &self,
         chat: &str,
         message: &str,
-        senders: Value,
+        marks: Value,
         settings: Option<Value>,
-    ) -> Result<(), String> {
-        if let Some(settings) = settings {
-            let changed = crate::chats::change_own(
-                &self.app,
-                Some(chat),
-                crate::chats::By::App,
-                move |saved, index| {
-                    let mut whole: Value =
-                        serde_json::from_str(saved).map_err(|_| "Unreadable chat")?;
-                    crate::sends::queue::choose(&mut whole, settings, index);
-                    let text = serde_json::to_string(&whole).map_err(|_| "Unreadable chat")?;
-                    Ok((
-                        Edited {
-                            text: Some(text),
-                            index: None,
-                        },
-                        (),
-                    ))
-                },
-            );
-            self.block(changed)?;
-        }
+        still: crate::sends::Still,
+    ) -> Result<(String, String), String> {
         let mut written = crate::sends::letter::user_message(message, &js::iso(self.now()));
-        written.insert("senders".into(), senders);
-        self.block(crate::sends::by_app(
-            &self.app,
-            chat,
-            Value::Object(written),
-            None,
-        ))
-        .map(|_| ())
+        if let Value::Object(marks) = marks {
+            written.extend(marks);
+        }
+        let message = Value::Object(written);
+        let id = text(&message, "id").unwrap_or_default().to_owned();
+        let sent = crate::sends::by_app_while(&self.app, chat, message, (None, settings), still);
+        let reply = self.block(sent)?;
+        Ok((id, text(&reply, "runId").unwrap_or_default().to_owned()))
     }
     /// Settings with the auto-compaction size new chats of their agent start with: in place of any
     /// they had where `replace`, else only where they name none (`withStartingSize`).
@@ -651,38 +645,48 @@ impl Studio {
 
     /// Reads an account's usage now: here, or on the computer that runs it.
     fn read_usage(&self, connection: Option<&str>, provider: &str) {
+        let read = self.usage_read(connection, provider);
+        crate::runtime::spawn(async move {
+            let _ = crate::panics::caught(read).await;
+        });
+    }
+    fn usage_read(
+        &self,
+        connection: Option<&str>,
+        provider: &str,
+    ) -> impl Future<Output = Result<(), String>> + Send + 'static {
         let app = self.app.clone();
         let (connection, provider) = (connection.map(str::to_owned), provider.to_owned());
-        match self.remote_account(connection.as_deref()) {
-            None => {
-                crate::runtime::spawn(async move {
-                    let read =
-                        crate::requests::usage(app, &provider, "", true, connection.as_deref());
-                    let _ = crate::panics::caught(read).await;
-                });
-            }
-            Some(host) => {
-                let Some(connection) = connection else {
-                    return;
-                };
-                lock(&self.readings)
-                    .entry(connection.clone())
-                    .or_insert((Instant::now(), None))
-                    .0 = Instant::now();
-                crate::runtime::spawn(async move {
-                    let args = json!({"provider": provider, "model": "", "connectionId": connection, "force": true});
-                    let id = uuid::Uuid::new_v4().to_string();
-                    let asked = crate::devices::routed::routed(&app, &host, "usage", args, &id);
-                    let Ok(reading) = crate::panics::caught(asked).await else {
-                        return;
-                    };
-                    let reading = reading_of(&reading);
-                    let studio = super::supervisor::host(&app);
-                    lock(&studio.readings).insert(connection, (Instant::now(), reading));
-                });
-            }
+        let host = self.remote_account(connection.as_deref());
+        if let (Some(_), Some(connection)) = (&host, &connection) {
+            lock(&self.readings)
+                .entry(connection.clone())
+                .or_insert((Instant::now(), None))
+                .0 = Instant::now();
+        }
+        async move {
+            let Some((host, connection)) = host.zip(connection.clone()) else {
+                let read = crate::requests::usage(app, &provider, "", true, connection.as_deref());
+                return read.await.map(|_| ());
+            };
+            let args = json!({"provider": provider, "model": "", "connectionId": connection, "force": true});
+            let id = uuid::Uuid::new_v4().to_string();
+            let asked = crate::devices::routed::routed(&app, &host, "usage", args, &id).await?;
+            let reading = reading_of(&asked);
+            let studio = super::supervisor::host(&app);
+            lock(&studio.readings).insert(connection, (Instant::now(), reading));
+            Ok(())
         }
     }
+}
+
+/// Whether a reading of an account's usage is recent enough to go by.
+fn is_recent(reading: &Reading) -> bool {
+    age_of(reading) < 180
+}
+/// How long ago an account's usage was read, in seconds.
+fn age_of(reading: &Reading) -> u64 {
+    crate::usage::now().saturating_sub(reading.checked_at)
 }
 
 /// A reading as another computer answers it.
@@ -884,8 +888,11 @@ impl Host for Studio {
         let message = message(&chat.text, &now);
         self.block(crate::sends::by_app(&self.app, &chat.id, message, mission))
     }
-    fn send(&self, chat: &str, text: &str) -> Result<String, String> {
-        let message = message(text, &js::iso(self.now()));
+    fn send(&self, chat: &str, text: &str, workflow: Option<&str>) -> Result<String, String> {
+        let mut message = message(text, &js::iso(self.now()));
+        if let Some(workflow) = workflow {
+            message[crate::started_chats::ASKED_THROUGH] = json!([workflow]);
+        }
         self.block(crate::sends::by_app(&self.app, chat, message, None))
     }
     fn steer(&self, chat: &str, message: &str) -> Result<(), String> {

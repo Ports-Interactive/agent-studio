@@ -11,6 +11,7 @@ use super::{reply, undone};
 use crate::{
     cut_off,
     sends::queue::{choice, choice_time},
+    started_chats::{ANSWER_TO, ASKED_FOR, ASKED_THROUGH, GOES_ON_WITH, NEEDED_FOR},
 };
 use serde_json::Value;
 use std::borrow::Cow;
@@ -124,6 +125,7 @@ fn with_its_end<'a>(own: &'a Value, cut: &'a Value) -> Cow<'a, Value> {
     }
     let mut ended = object(own);
     ended.remove("backgroundWait");
+    ended.remove("awaits");
     ended.remove("resting");
     put(&mut ended, "status", cut.get("status").cloned());
     put(&mut ended, "error", cut.get("error").cloned());
@@ -187,6 +189,7 @@ fn settled(conversation: Value) -> Value {
         for index in stale {
             if let Value::Object(message) = &mut items[index] {
                 message.remove("backgroundWait");
+                message.remove("awaits");
                 message.remove("resting");
                 message.insert("status".into(), "cancelled".into());
                 message.insert("error".into(), INTERRUPTED.into());
@@ -349,12 +352,11 @@ fn merged_step(a: &Value, b: &Value, left_later: bool, selected: Value) -> Value
             reply::interim(get(a, "interim"), get(b, "interim")),
         );
     }
-    if status(&selected) == Some("running") && reply::holds(a, b, "resting") {
-        put(
-            &mut merged,
-            "resting",
-            reply::at_least(get(a, "resting"), get(b, "resting")).cloned(),
-        );
+    for key in ["resting", "awaits"] {
+        if status(&selected) == Some("running") && reply::holds(a, b, key) {
+            let later = reply::at_least(get(a, key), get(b, key)).cloned();
+            put(&mut merged, key, later);
+        }
     }
     put(
         &mut merged,
@@ -615,6 +617,7 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
                 && !keeps("tookOver")
                 && list(previous, "interim").is_empty()
                 && !keeps("resting")
+                && !keeps("awaits")
                 && get_in(get(previous, "usage"), "revision").is_none())
         {
             continue;
@@ -809,12 +812,11 @@ fn retained(message: &Value, previous: &Value) -> Value {
             reply::interim(get(a, "interim"), get(b, "interim")),
         );
     }
-    if status(a) == Some("running") && truthy(b.get("resting")) {
-        put(
-            &mut merged,
-            "resting",
-            reply::at_least(get(a, "resting"), get(b, "resting")).cloned(),
-        );
+    for key in ["resting", "awaits"] {
+        if status(a) == Some("running") && truthy(b.get(key)) {
+            let later = reply::at_least(get(a, key), get(b, key)).cloned();
+            put(&mut merged, key, later);
+        }
     }
     Value::Object(merged)
 }
@@ -868,6 +870,7 @@ pub fn conflict_copy(conversation: &Value) -> Value {
                 item.insert("status".into(), "cancelled".into());
                 item.insert("error".into(), COPIED.into());
                 item.remove("backgroundWait");
+                item.remove("awaits");
                 item.remove("resting");
             }
             Value::Object(item)
@@ -1007,30 +1010,59 @@ fn same_persistence<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
     })
 }
 
-/// `sameStops` in src/lib/cut-off.ts: copies of one chat, each with what any of them says of the stop a
-/// message goes on after (`cut_off::MESSAGE`), which never changes, and which a version that knows
-/// nothing of it leaves out of what it saves.
-fn same_stops<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
-    let mut known: HashMap<String, Value> = HashMap::new();
+/// What a message says of itself that never changes, and that a version which knows nothing of it leaves
+/// out of what it saves (`marks` in src/lib/cut-off.ts): the stop it goes on after, the chat whose
+/// agent needs its answer and for which message of its own, which message it goes on with, that its own
+/// agent had asked for it, or through whose agents it came.
+const MARKS: [&str; 6] = [
+    cut_off::MESSAGE,
+    ANSWER_TO,
+    ASKED_FOR,
+    NEEDED_FOR,
+    GOES_ON_WITH,
+    ASKED_THROUGH,
+];
+
+/// `sameMarks` in src/lib/cut-off.ts: copies of one chat, each with those marks of its messages that any
+/// of them has.
+fn same_marks<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
+    let marks = |message: &Value| -> Vec<(&str, Value)> {
+        let marks = MARKS.into_iter();
+        marks
+            .filter_map(|name| Some((name, get(message, name)?.clone())))
+            .collect()
+    };
+    // Of each message the copy that says most of it.
+    let mut known: HashMap<String, Vec<(&str, Value)>> = HashMap::new();
     for copy in copies.iter().flatten() {
         let removed = list_in(copy.get("rewind"), "removed");
         for message in messages(copy).iter().chain(removed) {
-            if let (Some(key), Some(stop)) = (id(message), get(message, cut_off::MESSAGE)) {
-                known.entry(key.to_owned()).or_insert_with(|| stop.clone());
+            let marks = marks(message);
+            let Some(key) = id(message).filter(|_| !marks.is_empty()) else {
+                continue;
+            };
+            let most = known.entry(key.to_owned()).or_default();
+            if marks.len() > most.len() {
+                *most = marks;
             }
         }
     }
     if known.is_empty() {
         return copies;
     }
-    let lacked = |message: &Value| {
-        let stop = id(message).and_then(|key| known.get(key));
-        stop.filter(|_| get(message, cut_off::MESSAGE).is_none())
+    let lacked = |message: &Value| -> Vec<(&str, Value)> {
+        let told = id(message).and_then(|key| known.get(key));
+        let told = told.into_iter().flatten();
+        told.filter(|(name, _)| get(message, name).is_none())
             .cloned()
+            .collect()
     };
     let fill = |message: &mut Value| {
-        if let (Some(stop), Some(fields)) = (lacked(message), message.as_object_mut()) {
-            fields.insert(cut_off::MESSAGE.into(), stop);
+        let lacked = lacked(message);
+        if let Some(fields) = message.as_object_mut() {
+            for (name, mark) in lacked {
+                fields.insert(name.into(), mark);
+            }
         }
     };
     copies.map(|copy| {
@@ -1038,7 +1070,7 @@ fn same_stops<'a>(copies: [Copy<'a>; 3]) -> [Copy<'a>; 3] {
         let mut all = messages(&copy)
             .iter()
             .chain(list_in(copy.get("rewind"), "removed"));
-        if all.all(|message| lacked(message).is_none()) {
+        if all.all(|message| lacked(message).is_empty()) {
             return Some(copy);
         }
         let mut filled = copy.into_owned();
@@ -1136,7 +1168,7 @@ pub fn merge(
             l.get(key).map(|&at| Cow::Borrowed(local[at])),
             r.get(key).map(|&at| Cow::Borrowed(remote[at])),
         ];
-        let copies = same_stops(same_persistence(same_origin(copies)));
+        let copies = same_marks(same_persistence(same_origin(copies)));
         let [before, left, right] = same_choice(copies, !options.newer_here);
         let (before, left, right) = (before.as_deref(), left.as_deref(), right.as_deref());
         if let (Some(left_copy), Some(received_here)) = (left, options.received) {

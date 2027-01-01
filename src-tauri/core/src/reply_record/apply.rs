@@ -241,7 +241,7 @@ pub fn asked(event: &Value) -> Applied {
         "timespent" => Applied::Clock,
         "nativeworkflow" | "plan" | "proposedplan" | "visualization" | "artifact"
         | "publishedartifact" | "sentfiles" | "screen" | "filechanges" | "steering"
-        | "compaction" | "usagelimit" | "goal" => Applied::AtOnce,
+        | "compaction" | "usagelimit" | "goal" | "awaits" => Applied::AtOnce,
         _ => Applied::Streamed,
     }
 }
@@ -283,6 +283,10 @@ pub fn apply(message: &mut Map<String, Value>, places: &mut Places, event: &Valu
                     }
                 }
             }
+        }
+        "awaits" => {
+            let awaits = field("awaits", "awaits").filter(|_| assistant);
+            later(message, awaits.as_ref(), "awaits", AtOnce)
         }
         // The reply that sent it takes its place in the conversation when it arrives, and the
         // others are what a window shows of its own.
@@ -809,7 +813,7 @@ fn later(
 
 /// The reply's end recorded in its message, as the window recorded it when its reply answered: its
 /// status, the error it failed with, how long it ran, which its account's reading tells where it
-/// took one, and nothing left of a wait for background work or of a rest.
+/// took one, and nothing left of what it waited for or of a rest.
 pub fn end(message: &mut Map<String, Value>, end: &Result<String, String>, elapsed_ms: u64) {
     match end {
         Ok(status) => {
@@ -825,5 +829,6 @@ pub fn end(message: &mut Map<String, Value>, end: &Result<String, String>, elaps
         .unwrap_or_else(|| elapsed_ms.min(MAX_SAFE).into());
     message.insert("durationMs".into(), duration);
     message.remove("backgroundWait");
+    message.remove("awaits");
     message.remove("resting");
 }

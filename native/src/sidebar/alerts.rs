@@ -36,6 +36,9 @@ pub enum Kind {
 pub struct Notice {
     pub kind: Kind,
     pub conversation_id: SharedString,
+    /// The reply it tells of.
+    #[serde(skip)]
+    pub run: SharedString,
     /// Tells it from the others of its reply, so that none shows twice.
     pub tag: String,
     pub title: String,
@@ -118,11 +121,19 @@ impl Tracker {
     ) -> (Vec<Notice>, Option<Millis>) {
         let mut notices = Vec::new();
         let mut again: Option<Millis> = None;
-        for chat in chats {
+        // What a chat answers another chat's agent comes after the last reply its user hears of, which may have
+        // ended since the last look.
+        let replies = chats.flat_map(|chat| {
+            let latest = chat.latest_reply();
+            let is_other = |reply: &&Message| latest.is_none_or(|latest| latest.id != reply.id);
+            let before = chat.told_reply().filter(is_other);
+            let before = before.map(|reply| (chat, reply, None));
+            before
+                .into_iter()
+                .chain(latest.map(|reply| (chat, reply, Some(chat.said()))))
+        });
+        for (chat, reply, said) in replies {
             let Some(held) = monitored(&chat.id) else {
-                continue;
-            };
-            let Some(reply) = chat.latest_reply() else {
                 continue;
             };
             let Some(run) = &reply.run_id else { continue };
@@ -146,9 +157,10 @@ impl Tracker {
             let raise = |kind: Kind, key: &str| Notice {
                 kind,
                 conversation_id: chat.id.clone(),
+                run: run.clone(),
                 tag: format!("{run}:{key}"),
                 title: title(chat, kind),
-                body: body(chat, reply, kind, key),
+                body: body(said, reply, kind, key),
             };
             if news && finishes {
                 let kind = match reply.status {
@@ -158,7 +170,7 @@ impl Tracker {
                 };
                 notices.push(raise(kind, "terminal"));
             } else if runs_now {
-                let provisional = chat.said().asks || asks(run);
+                let provisional = said.is_some_and(|said| said.asks) || asks(run);
                 let provisional =
                     provisional && reply.questions.is_empty() && reply.elicitations.is_empty();
                 for key in waits_for(reply, provisional) {
@@ -221,8 +233,9 @@ fn title(chat: &Row, kind: Kind) -> String {
 
 /// What an alert says: the start of the answer, the text a stopped reply had reached, the error, the
 /// question that waits, or what the agent told its user while the reply goes on. A reply that ended
-/// without an answer had told it all (`chatNotification`).
-fn body(chat: &Row, reply: &Message, kind: Kind, key: &str) -> String {
+/// without an answer had told it all (`chatNotification`). `said` is what the reply said beside its answer,
+/// which a chat keeps of its latest one.
+fn body(said: Option<&Said>, reply: &Message, kind: Kind, key: &str) -> String {
     let read = |text: &str| markdown_text(text, BODY * 2);
     let labelled = |label: &str, text: String| {
         if text.is_empty() {
@@ -231,7 +244,8 @@ fn body(chat: &Row, reply: &Message, kind: Kind, key: &str) -> String {
             format!("{label}: {text}")
         }
     };
-    let said: &Said = chat.said();
+    let none = Said::default();
+    let said = said.unwrap_or(&none);
     let answer = Some(reply.text()).filter(|answer| !answer.is_empty());
     let or = |other: &Option<SharedString>| other.as_ref().map(|text| text.to_string());
     let text = match kind {
@@ -401,6 +415,47 @@ mod tests {
     }
 
     #[test]
+    fn an_end_is_told_though_another_chat_s_agent_asked_at_once() {
+        let mut alerts = Alerts::new();
+        let mut talk = chat("a", "running", TIME);
+        assert!(alerts.look(&[&talk]).is_empty());
+        says(
+            &mut talk,
+            json!({ "type": "markdown", "text": "It is moved." }),
+        );
+        reply(&mut talk)["status"] = "complete".into();
+        let mut answer = reply(&mut talk).clone();
+        for (field, value) in [
+            ("id", "answer"),
+            ("runId", "run-answer"),
+            ("status", "running"),
+        ] {
+            answer[field] = value.into();
+        }
+        answer["blocks"] = json!([]);
+        let asked = json!({ "id": "asked", "role": "user", "answerTo": "asker",
+            "senders": [{ "chatId": "asker", "name": "Asker" }] });
+        let messages = talk["messages"].as_array_mut().unwrap();
+        messages.extend([asked, answer]);
+        let told = alerts.look(&[&talk]);
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (told[0].kind, told[0].tag.as_str(), told[0].body.as_str()),
+            (Kind::Complete, "run-a:terminal", "It is moved.")
+        );
+        let row = Row::read(serde_json::from_value(talk.clone()).unwrap());
+        assert!(!crate::model::started::works_for_agent(&row, &told[0].run));
+        // What it asks its user meanwhile is told as well, and its end is that agent's news.
+        reply(&mut talk)["questions"] = json!([question_of("q1", "Which one?")]);
+        assert_eq!(alerts.kinds(&[&talk]), [Kind::Attention]);
+        reply(&mut talk)["status"] = "complete".into();
+        let told = alerts.look(&[&talk]);
+        assert_eq!(told[0].run, "run-answer");
+        let row = Row::read(serde_json::from_value(talk).unwrap());
+        assert!(crate::model::started::works_for_agent(&row, &told[0].run));
+    }
+
+    #[test]
     fn a_question_waits_a_moment_for_its_words() {
         let mut alerts = Alerts::new();
         alerts.look(&[]);
@@ -553,7 +608,12 @@ mod tests {
                 "cancelled" => Kind::Cancelled,
                 _ => Kind::Complete,
             };
-            body(&row, row.latest_reply().unwrap(), kind, "terminal")
+            body(
+                Some(row.said()),
+                row.latest_reply().unwrap(),
+                kind,
+                "terminal",
+            )
         };
         let none = json!({});
         let plan = json!({ "proposedPlans": [{ "id": "p", "revision": 1, "complete": true,

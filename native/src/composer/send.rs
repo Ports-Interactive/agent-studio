@@ -19,7 +19,7 @@ use crate::{
     model::{
         About, Chat, ChatSettings, HasModel, Letter, Location, Mention, Message, Place, Provider,
         Reading, Row, Scratch, Sent, SkillReference, Status, names, naming, new_id, replies::Sends,
-        settings::Worktree, settings::list_of, user_message,
+        settings::Worktree, settings::list_of, started, user_message,
     },
     sidebar,
     workflows::{self, Begun},
@@ -697,8 +697,22 @@ fn goes_again(
         _ => String::new(),
     };
     let goal = commands::goal(&asked).and_then(Result::ok);
+    // It goes on for whoever had asked for what the attempt was at work on.
+    let row = workspace.read(cx).row(chat);
+    let on = last.as_ref().zip(row);
+    let on = on.and_then(|(last, row)| started::goes_on_for(row, &last.id));
+    let message = again.map(|text| {
+        let mut message = Post::of(text).message();
+        if let Some((with, by)) = &on {
+            message["goesOnWith"] = json!(with);
+            if let Some(by) = by {
+                message["answerTo"] = json!(by);
+            }
+        }
+        message
+    });
     let letter = Letter {
-        message: again.map(|text| Post::of(text).message()),
+        message,
         review: goal.is_none().then(|| commands::review(&asked)).flatten(),
         goal,
         compact,

@@ -89,6 +89,10 @@ pub async fn usage(
     force: bool,
     connection: Option<&str>,
 ) -> Result<usage::UsageSnapshot, String> {
+    #[cfg(test)]
+    if let Some(stage) = app.try_state::<sends::tests::Stage>() {
+        return stage.read(&app, connection);
+    }
     let state = app.state::<usage::UsageState>();
     let profile = profiles::resolve(&app, provider, connection)?;
     profiles::scope(
@@ -114,6 +118,10 @@ pub async fn models(
     provider: &str,
     connection: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<models::ModelInfo>>, String> {
+    #[cfg(test)]
+    if app.try_state::<sends::tests::Stage>().is_some() {
+        return Err("No CLI answers here: its replies are played.".into());
+    }
     let profile = profiles::resolve(app, provider, connection)?;
     // Claude names its aliases from a query in the same neutral folder as usage readings.
     let runtime = app

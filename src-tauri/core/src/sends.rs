@@ -137,7 +137,7 @@ enum Unsent {
 
 /// Whether what the app decided from a chat holds for the chat as it ends now, and the workspace
 /// beside it.
-type Still = Box<dyn FnOnce(&Standing, &Map<String, Value>) -> bool + Send>;
+pub(crate) type Still = Box<dyn FnOnce(&Standing, &Map<String, Value>) -> bool + Send>;
 
 /// What a send of the app's own depends on, checked again as the chat is saved.
 struct Own {
@@ -176,7 +176,10 @@ pub async fn send(app: &App, interface: u64, ask: Ask) -> Result<Answer, String>
     // An account another computer runs answers there, which the sync brings here (remote.rs).
     let host = remote_host(app, &ask.conversation_id).await?;
     let delivered = match host {
-        Some(host) => remote::deliver(app, &ask.conversation_id, letter, host).await,
+        Some(host) => {
+            let still: Still = Box::new(|_, _| true);
+            remote::deliver(app, &ask.conversation_id, letter, host, still).await
+        }
         None => deliver(app, &ask.conversation_id, letter, Err(by)).await,
     };
     match delivered {
@@ -200,6 +203,21 @@ pub async fn by_app(
     message: Value,
     mission: Option<Value>,
 ) -> Result<String, String> {
+    let own = (mission, None);
+    let reply = by_app_while(app, chat, message, own, Box::new(|_, _| true)).await?;
+    Ok(reply["id"].as_str().unwrap_or_default().to_owned())
+}
+
+/// The same, where the chat is `still` as whoever sends this read it: it is asked again as the chat is
+/// saved, since its user or another agent may have written there meanwhile. `settings` are those the chat has
+/// from then on, where it is given any. Answers the reply, running.
+pub(crate) async fn by_app_while(
+    app: &App,
+    chat: &str,
+    message: Value,
+    (mission, settings): (Option<Value>, Option<Value>),
+    still: Still,
+) -> Result<Value, String> {
     // Its workflow's tools go with every message of an orchestrator's or an assistant's chat.
     let role = app.state::<Sends>().watch.role(chat);
     let letter = Letter {
@@ -209,23 +227,27 @@ pub async fn by_app(
         at: now_iso(),
         mission: mission.or(role.mission),
         assistant: role.assistant,
+        becomes: settings,
         ..Letter::default()
     };
-    let host = remote_host(app, chat).await?;
+    let host = match &letter.becomes {
+        Some(settings) => host_of(app, settings)?,
+        None => remote_host(app, chat).await?,
+    };
     let delivered = match host {
-        Some(host) => remote::deliver(app, chat, letter, host).await,
+        Some(host) => remote::deliver(app, chat, letter, host, still).await,
         None => {
             let own = Own {
                 queued: None,
-                still: Box::new(|_, _| true),
+                still,
             };
             deliver(app, chat, letter, Ok(own)).await
         }
     };
     match delivered {
-        Ok(made) => Ok(made.reply["id"].as_str().unwrap_or_default().to_owned()),
+        Ok(made) => Ok(made.reply),
         Err(Unsent::Busy) => Err("Its reply is still running.".into()),
-        Err(Unsent::Changed) => Err(NOT_SAVED.into()),
+        Err(Unsent::Changed) => Err("It went on meanwhile.".into()),
         Err(Unsent::Failed(error)) => Err(error),
     }
 }
@@ -235,7 +257,11 @@ async fn remote_host(app: &App, chat: &str) -> Result<Option<String>, String> {
     let saved = crate::saved_conversation(app, chat)
         .await
         .ok_or(NOT_SAVED)?;
-    let Some(connection) = saved.settings["connectionId"]
+    host_of(app, &saved.settings)
+}
+/// The computer that runs the account of these settings, where that is another than this one.
+fn host_of(app: &App, settings: &Value) -> Result<Option<String>, String> {
+    let Some(connection) = settings["connectionId"]
         .as_str()
         .filter(|id| !id.is_empty())
     else {
@@ -320,6 +346,7 @@ async fn deliver(
             None => None,
         };
         let text = answered.as_deref().unwrap_or(text);
+        let text = &*letter::becoming(text, &letter, index)?;
         let made = compose(&handle, text, index, &letter)?;
         let edited = Edited {
             text: Some(letter::joined(
@@ -594,18 +621,22 @@ async fn prepared(
     Ok((request, profile))
 }
 
-/// Such a request with what its agent hears of the stop that cut off the chat's last reply, which the
-/// device that made it cannot tell (`letter::stopped_for`).
-async fn told_of_a_stop(app: &App, mut request: RunRequest) -> RunRequest {
+/// Such a request with what its agent hears beside the words it answers, of a stop that cut off the chat's last
+/// reply, which the device that made it cannot tell, and of who wrote them (`letter::beside_for`).
+async fn told_beside(app: &App, mut request: RunRequest) -> RunRequest {
     let (Ok(root), Some(chat)) = (app.path().app_local_data_dir(), &request.conversation_id) else {
         return request;
     };
     let (chat, run) = (chat.clone(), request.run_id.clone());
-    let stopped = crate::panics::spawn_blocking(move || {
+    let beside = crate::panics::spawn_blocking(move || {
         let chat = crate::chat_files::WORKSPACE.find(&root, &chat).ok()??;
-        letter::stopped_for(&chat, &run)
+        letter::beside_for(&chat, &run)
     });
-    request.stopped = stopped.await.ok().flatten();
+    let beside = beside.await.ok().flatten().unwrap_or_default();
+    request.stopped = beside.stopped;
+    // Whoever asked for the reply knows who wrote the message, of which the chat may have yet to come here, or
+    // may have lost it through an older relay.
+    request.author = request.author.or(beside.author);
     request
 }
 
@@ -636,7 +667,7 @@ pub async fn for_device(
 ) -> Result<String, String> {
     let runs = app.state::<Runs>();
     let (request, profile) = prepared(&app, request, connection.as_deref()).await?;
-    let request = told_of_a_stop(&app, request).await;
+    let request = told_beside(&app, request).await;
     let cancel = CancellationToken::new();
     let chat = request.conversation_id.clone();
     runs.begin_unfollowed(
@@ -667,6 +698,7 @@ pub async fn for_device(
     if let Some(sends) = app.try_state::<Sends>() {
         sends.watch.asked(&request);
     }
+    crate::started_chats::begins(&app, &request);
     let result = run(
         app.clone(),
         profile,
@@ -704,7 +736,7 @@ pub async fn requested(
 ) -> Result<String, String> {
     let runs = app.state::<Runs>();
     let (request, profile) = prepared(&app, request, connection.as_deref()).await?;
-    let request = told_of_a_stop(&app, request).await;
+    let request = told_beside(&app, request).await;
     let cancel = CancellationToken::new();
     let chat = request.conversation_id.as_deref();
     runs.begin(

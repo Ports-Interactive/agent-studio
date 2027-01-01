@@ -243,6 +243,61 @@ it('keeps known long-running tasks eligible and only inspects the current reply'
   expect(observe({ conversations: [c] })).toHaveLength(0);
 });
 
+describe('a chat that another chat’s agent asks something', () => {
+  const asker = crypto.randomUUID();
+  const asks = (c: Conversation) =>
+    c.messages.push(
+      {
+        id: crypto.randomUUID(),
+        role: 'user',
+        status: 'complete',
+        createdAt: new Date(time).toISOString(),
+        senders: [{ chatId: asker, name: 'Its agent' }],
+        answerTo: asker,
+        blocks: [],
+      } as unknown as Message,
+      { ...chat().messages[0] },
+    );
+  it('is told of as far as its user waited for it, though that came at once', () => {
+    const observe = createDesktopNotificationTracker(() => time);
+    const c = chat();
+    observe({ conversations: [c] });
+    const own = c.messages[0];
+    own.status = 'complete';
+    asks(c);
+    const told = observe({ conversations: [c] });
+    expect(told.map(({ kind, tag }) => [kind, tag])).toEqual([
+      ['complete', `${own.runId}:terminal`],
+    ]);
+    // What it answers that agent is no news to them, whatever becomes of it.
+    c.messages.at(-1)!.status = 'error';
+    expect(observe({ conversations: [c] })).toEqual([]);
+    asks(c);
+    expect(observe({ conversations: [c] })).toEqual([]);
+    // But what it asks them meanwhile is.
+    c.messages.at(-1)!.questions = [
+      {
+        id: crypto.randomUUID(),
+        revision: 1,
+        status: 'pending',
+        questions: [
+          { id: 'q', header: '', question: 'Which part?', multiSelect: false, options: [] },
+        ],
+      },
+    ] as Message['questions'];
+    expect(observe({ conversations: [c] }).map(({ kind }) => kind)).toEqual(['attention']);
+  });
+  it('is told of where it answers the chat that started it as little', () => {
+    const observe = createDesktopNotificationTracker(() => time);
+    const c = chat();
+    c.startedBy = { chatId: asker };
+    asks(c);
+    delete c.messages.at(-2)!.answerTo;
+    observe({ conversations: [c] });
+    c.messages.at(-1)!.status = 'complete';
+    expect(observe({ conversations: [c] })).toEqual([]);
+  });
+});
 describe('a chat its monitors keep at work', () => {
   const started = () => {
     const monitors = new Set<string>();

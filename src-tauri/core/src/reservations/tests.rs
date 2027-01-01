@@ -701,17 +701,22 @@ async fn a_message_ends_a_wait_and_says_where_the_computer_stands() {
     assert!(broker.deliver("ui").is_none());
 }
 
-/// A message for a chat that is not replying goes to the window, which sends it to one the asking
-/// chat started (`workflow_calls::Session::for_idle_chat`).
+/// The app finds the chat a message goes to and asks whether that replies here (started_chats/rest.rs), and
+/// leaves a job's name to the broker, which says that jobs read none (`workflow_calls::Session::for_a_chat`).
 #[tokio::test]
-async fn only_a_replying_chat_reads_messages_here() {
+async fn whether_a_chat_replies_here_goes_by_its_id_and_a_job_is_told_by_its_name() {
     let broker = broker_with(vec![], None);
-    assert!(!broker.reads("ui"));
-    broker.run_started("run-ui", "ui");
-    assert!(broker.reads("ui") && broker.reads(" \"ui\" "));
-    assert!(!broker.reads("nobody"));
+    let job = "workflow:run-1:job-1";
+    for (run, chat) in [("run-ui", "ui"), ("run-job", job)] {
+        assert!(!broker.replies(chat));
+        broker.run_started(run, chat);
+        assert!(broker.replies(chat));
+    }
+    assert!(!broker.replies("UI") && !broker.replies("nobody"));
+    assert!(broker.names_a_job(job));
+    assert!(!broker.names_a_job("ui") && !broker.names_a_job("nobody"));
     broker.run_ended("run-ui");
-    assert!(!broker.reads("ui"));
+    assert!(!broker.replies("ui"));
 }
 
 /// Messages chats send each other show in the window until their readers read them, so the
@@ -888,13 +893,38 @@ fn cli_running(command: &str) -> tokio::process::Child {
     use std::os::windows::process::CommandExt;
     let mut cli = std::process::Command::new("cmd.exe");
     cli.raw_arg(format!("/C cmd /C \"{command}\""))
-        .stdout(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .creation_flags(0x08000000);
     tokio::process::Command::from(cli).spawn().unwrap()
 }
 
-/// Background work a chat started that pings for two seconds, then starts another ping.
-const BACKGROUND: &str = "ping -n 3 127.0.0.1 >NUL & ping -n 2 127.0.0.2 >NUL";
+/// Background work a chat started, which says that it runs, and starts a ping once it `goes_on`.
+#[cfg(windows)]
+const BACKGROUND: &str = "echo ready & set /p go= & ping -n 2 127.0.0.2 >NUL";
+#[cfg(windows)]
+async fn is_ready(cli: &mut tokio::process::Child) {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut said = BufReader::new(cli.stdout.take().unwrap()).lines();
+    assert!(said.next_line().await.unwrap().is_some());
+}
+#[cfg(windows)]
+async fn goes_on(cli: &mut tokio::process::Child) {
+    use tokio::io::AsyncWriteExt;
+    let input = cli.stdin.as_mut().unwrap();
+    input.write_all(b"go\r\n").await.unwrap();
+}
+
+/// Waits until that is so, however late a full computer gets to it.
+async fn until(what: &str, is_so: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if is_so() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("never: {what}");
+}
 
 #[cfg(windows)]
 async fn ends_within(child: &mut tokio::process::Child, time: Duration) -> bool {
@@ -962,10 +992,11 @@ async fn what_a_chat_s_cli_starts_runs_while_another_measures() {
     let mut replying = cli_running(BACKGROUND);
     broker.jobs.adopt("ui", &replying, None);
     broker.run_started("run-ui", "ui");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    is_ready(&mut replying).await;
     broker.run_started("run-bench", "bench");
     broker.reserve("run-bench", "bench", "Benchmark", None);
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    goes_on(&mut replying).await;
     let mut started = cli_running("ping -n 2 127.0.0.1 >NUL");
     broker.jobs.adopt("srv", &started, None);
     assert!(ends_within(&mut replying, IN_TIME).await);
@@ -5196,8 +5227,7 @@ async fn a_message_one_chats_session_sends_another_shows_until_its_reader_takes_
     assert!(!broker.status("bench", None).contains("is not read yet"));
     // It stays in the window while the sidebar shows it arrive, then goes.
     assert_eq!(broker.snapshot().messages.len(), 1);
-    tokio::time::sleep(READ_SHOWN * 3).await;
-    assert!(broker.snapshot().messages.is_empty());
+    until("it goes", || broker.snapshot().messages.is_empty()).await;
     // Its sender's report of it coming late adds nothing.
     broker.native_sent("bench", "m1", &[pipe("ui")]);
     assert!(broker.snapshot().messages.is_empty());
@@ -5224,9 +5254,9 @@ async fn a_message_read_before_its_sending_was_seen_still_travels_from_its_sende
     );
     broker.native_sent("bench", "m2", &[pipe("ui")]);
     assert_eq!(broker.snapshot().messages.len(), 1);
-    tokio::time::sleep(READ_SHOWN * 3).await;
+    let told = || published.lock().unwrap().last() == Some(&vec![]);
+    until("the window hears that it goes", told).await;
     assert!(broker.snapshot().messages.is_empty());
-    assert_eq!(published.lock().unwrap().last(), Some(&vec![]));
     // One from a session that is no chat here shows nothing travel, and reads by its name.
     let records = shown(&broker, "run-ui", "ui");
     broker.native_read(
@@ -5276,16 +5306,14 @@ async fn messages_read_together_all_show_and_all_leave() {
         .map(|r| r.id.clone())
         .collect();
     assert_eq!(ids.len(), 3, "{ids:?}");
-    tokio::time::sleep(READ_SHOWN * 3).await;
-    assert!(broker.snapshot().messages.is_empty());
+    until("all go", || broker.snapshot().messages.is_empty()).await;
     // Read together without lines of their own, as a CLI of another version may, they show too.
     let mut unseen = received("m4", Some("bench"), None, "Four.");
     unseen.texts.push("Five.".into());
     broker.native_read("ui", &unseen);
     assert_eq!(said(&records)[3..], ["Four.", "Five."]);
     assert_eq!(broker.snapshot().messages.len(), 1);
-    tokio::time::sleep(READ_SHOWN * 3).await;
-    assert!(broker.snapshot().messages.is_empty());
+    until("both go", || broker.snapshot().messages.is_empty()).await;
 }
 
 /// A CLI takes a session's messages in the order they came: one it passed over, as it passes over
@@ -5307,14 +5335,14 @@ async fn a_message_passed_over_leaves_with_the_next_one_read() {
     broker.native_sent("bench", "m3", &[pipe("ui")]);
     broker.native_sent("bench", "m4", &[pipe("ui")]);
     broker.native_read("ui", &received("m3", Some("bench"), None, "Three."));
-    tokio::time::sleep(READ_SHOWN * 3).await;
-    let senders: Vec<String> = broker
-        .snapshot()
-        .messages
-        .into_iter()
-        .map(|m| m.from)
-        .collect();
-    assert_eq!(senders, ["art", "bench"]);
+    let senders = || {
+        let messages = broker.snapshot().messages.into_iter();
+        messages.map(|m| m.from).collect::<Vec<_>>()
+    };
+    until("only those that wait stay", || {
+        senders() == ["art", "bench"]
+    })
+    .await;
 }
 
 /// Whatever becomes of a message, it does not wait in the row of a chat with no reply to read it.
@@ -5325,8 +5353,7 @@ async fn a_message_nobody_is_left_to_read_leaves_the_window() {
     // An idle chat's CLI takes a message at once, unless it turned it away.
     broker.native_sent("bench", "m1", &[pipe("ui")]);
     assert_eq!(broker.snapshot().messages.len(), 1);
-    tokio::time::sleep(UNREAD_KEPT * 2).await;
-    assert!(broker.snapshot().messages.is_empty());
+    until("it goes", || broker.snapshot().messages.is_empty()).await;
     // A reply reads it whenever its agent comes to it, however long that takes.
     broker.run_started("run-ui", "ui");
     broker.native_sent("bench", "m2", &[pipe("ui")]);
@@ -5465,7 +5492,7 @@ async fn the_status_names_the_chats_replying_now() {
     broker.run_started("run-art", "art");
     let status = broker.status("bench", None);
     assert!(
-        status.contains("\nOther chats replying now, which chat_message reaches: another chat (id art), the chat \"Fix inventory UI\" (id ui)."),
+        status.contains("\nOther chats replying now, which read a chat_message as they work: another chat (id art), the chat \"Fix inventory UI\" (id ui)."),
         "{status}"
     );
 }

@@ -180,7 +180,11 @@ export function environment(home, more) {
   };
 }
 
-export async function until(what, check, timeout = 20_000) {
+/**
+ * What `check` answers once it answers something. The time it has is for what hangs alone: of 150 starts on a
+ * computer that built for other chats most took half a second, and one 16.
+ */
+export async function until(what, check, timeout = 120_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
     const value = await check();
@@ -207,6 +211,13 @@ export function stage(home, more = {}) {
     desktop,
     /** Starts the app, or has another launch of it ask the running one to show. */
     start: async () => {
+      // It waits for another app of its name to end, whose window it can't see from this desktop (instance.rs).
+      if (!onMac && !started.some(running))
+        assert(
+          !(await desktop.held(`${identifier}-sim`)),
+          `Another build named ${identifier} runs, as one of another chat may. Build and check yours with ` +
+            'NATIVE_QA=<one word>, which gives it a name of its own.',
+        );
       const app = await desktop.start(program, home);
       started.push(app);
       return app;

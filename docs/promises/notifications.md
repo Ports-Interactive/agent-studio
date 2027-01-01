@@ -27,6 +27,8 @@ owner asked for it. **1.x**, **2.0** and **the phone** say where a line holds; w
 - **1.x** tells the user of such an end too where nobody goes on with it: the chat that started it is in History or gone, or its last reply failed or
   was stopped.
 - The chat that started it has not finished while one it started still works for it.
+- **2.0:** so it is where an agent asked another chat for something. The answer tells that agent alone, and its chat has not finished before it came.
+  What the user had an agent write in a chat alerts them there as if they had written it.
 - A comparison alerts once its last run has ended, and a workflow's single chats never: its run alerts for what it asks and how it ended.
 - Moving a chat to History, quitting, updating and turning the computer off are the user's own doing and finish nothing, though they end its Monitors.
 - Another device goes by what the computer that runs the chat says. If that has said nothing for five minutes, the phone is told only of what nobody

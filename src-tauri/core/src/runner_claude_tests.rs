@@ -2989,7 +2989,7 @@ async fn another_chats_message_ends_a_wait_for_a_workflow_run() {
         connection_id: None,
         mission: None,
         emit: Arc::new(move |call| tx.send(call.tool.clone()).unwrap()),
-        reads: None,
+        is_job: None,
     };
     let (reply, _events) = read_by(&broker, first, process, Some(workflow));
     assert_eq!(asked.recv().await.as_deref(), Some("workflow_status"));

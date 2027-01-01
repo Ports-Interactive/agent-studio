@@ -40,6 +40,7 @@ type Chat = {
     status: string;
     questions?: { status: string }[];
     cutOff?: { at: string; by: string };
+    answerTo?: string;
   }[];
 };
 const chat = (n: number, ...statuses: string[]): Chat => ({
@@ -182,5 +183,18 @@ describe('comparisons', () => {
     expect(rows(12, 99)).toEqual([id(11), id(99)]);
     // A chat whose reply failed needs its reader whatever still runs.
     expect(rows(98)).toEqual([]);
+    // What it answers another chat's agent since tells them nothing of that.
+    const [theirs, others] = [chat(97, 'complete'), chat(96, 'error')];
+    for (const [one, status] of [
+      [theirs, 'error'],
+      [others, 'complete'],
+    ] as const)
+      one.messages.push(
+        { role: 'user', status: 'complete', answerTo: id(11) },
+        { role: 'assistant', status },
+      );
+    expect([
+      ...monitoredRows([theirs, others], undefined, new Set([theirs.id, others.id])),
+    ]).toEqual([theirs.id]);
   });
 });

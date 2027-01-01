@@ -26,7 +26,7 @@ export function testHost(options: { environmentId?: string } = {}) {
   // Accounts that need sign-in: never the least used, and a chat on one cannot send.
   const signedOut = new Set<string>();
   const started: ChatSpec[] = [];
-  const sent: { conversationId: string; text: string }[] = [];
+  const sent: { conversationId: string; text: string; workflow?: string }[] = [];
   const steered: { conversationId: string; text: string }[] = [];
   const released: string[] = [];
   // Chats released because their run ended, with what their work held.
@@ -107,8 +107,8 @@ export function testHost(options: { environmentId?: string } = {}) {
       conversations.set(spec.id, conversation);
       return { replyId: reply(conversation, spec.text) };
     },
-    async sendToChat(id, text) {
-      sent.push({ conversationId: id, text });
+    async sendToChat(id, text, workflow) {
+      sent.push({ conversationId: id, text, ...(workflow ? { workflow } : {}) });
       return { replyId: reply(conversations.get(id)!, text) };
     },
     async steerChat(id, text) {

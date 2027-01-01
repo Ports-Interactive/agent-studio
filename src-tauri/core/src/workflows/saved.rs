@@ -11,30 +11,23 @@ use super::{
     host::Listed,
 };
 use crate::{
-    chat_files::{Entry, Found, WORKSPACE},
+    chat_files::{Entry, Found, Stamp, WORKSPACE},
     light, light_chats,
     relay_sync::json::text,
-    sends::places::Place,
+    sends::{letter, places::Place},
+    started_chats,
 };
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{json, value::RawValue, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// How long a chat read whole is kept after it was last asked for.
 const KEPT: Duration = Duration::from_secs(10 * 60);
-
-/// What tells a workspace file from the one that replaces it: its size and when it was written.
-type Stamp = (u64, SystemTime);
-
-fn stamp(root: &Path) -> Option<Stamp> {
-    let file = std::fs::metadata(root.join("workspace.json")).ok()?;
-    Some((file.len(), file.modified().ok()?))
-}
 
 #[derive(Default)]
 struct Index {
@@ -45,6 +38,8 @@ struct Index {
     rest: Arc<Map<String, Value>>,
     /// What the lists show of each chat, by its file.
     heads: HashMap<String, Arc<Listed>>,
+    /// The same as it was read last, by the chat's id: it may not be readable just now.
+    known: HashMap<String, Arc<Listed>>,
     /// Chats read without the work of their replies, by id, with the file they came from.
     light: HashMap<String, (String, Arc<Value>)>,
     /// Chats read whole, by id: the file they came from, and when they were last asked for.
@@ -68,7 +63,7 @@ impl Chats {
     /// The list as saved now.
     fn index<'a>(&'a self, root: &Path) -> MutexGuard<'a, Index> {
         let mut index = self.lock();
-        let now = stamp(root);
+        let now = WORKSPACE.stamp(root);
         if now.is_none() || index.stamp != now {
             if let Ok(Found::Listed(listed)) = WORKSPACE.read(root) {
                 index.chats = listed.chats;
@@ -79,11 +74,26 @@ impl Chats {
         index
     }
 
-    /// The ids of the saved chats, or none before the list could be read.
-    pub fn ids(&self, root: &Path) -> Option<HashSet<String>> {
+    /// Whether a chat of this id is saved, or none before the list could be read.
+    pub fn saves(&self, root: &Path, id: &str) -> Option<bool> {
         let index = self.index(root);
-        let ids = index.chats.iter().map(|entry| entry.id.clone());
-        index.stamp.is_some().then(|| ids.collect())
+        let is_saved = || index.chats.iter().any(|entry| entry.id == id);
+        index.stamp.is_some().then(is_saved)
+    }
+
+    /// The saved chats that are not among these heads, since they cannot be read just now: each with what it was
+    /// called when it last could, or an empty title.
+    pub fn unread(&self, root: &Path, heads: &[Arc<Listed>]) -> Vec<(String, String)> {
+        let read: HashSet<&str> = heads.iter().map(|head| head.id.as_str()).collect();
+        let index = self.index(root);
+        let entries = index.chats.iter();
+        let unread = entries.filter(|entry| !read.contains(entry.id.as_str()));
+        let unread = unread.map(|entry| {
+            let known = index.known.get(&entry.id);
+            let title = known.map_or_else(String::new, |known| known.title.clone());
+            (entry.id.clone(), title)
+        });
+        unread.collect()
     }
 
     /// Everything the workspace holds but its chats: settings, preferences, the registry.
@@ -143,14 +153,36 @@ impl Chats {
         Some(body)
     }
 
-    /// What the lists show of every chat, in their order.
+    /// What the lists show of every chat, in their order. One that cannot be read just now is not among
+    /// them, as while another program holds its file.
     pub fn heads(&self, root: &Path) -> Vec<Arc<Listed>> {
+        self.heads_while(root, || {})
+    }
+    /// The same, telling `listed` each time the list was read and its chats are yet to be.
+    fn heads_while(&self, root: &Path, listed: impl Fn()) -> Vec<Arc<Listed>> {
         let _reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
-        let (entries, unread, first) = {
+        loop {
+            let (heads, stamp) = self.heads_now(root, &listed);
+            // A save took the place of a chat's file as that was read, where a newer list names it since.
+            if heads.iter().all(Option::is_some) || self.index(root).stamp == stamp {
+                return heads.into_iter().flatten().collect();
+            }
+        }
+    }
+
+    /// The same of each chat of the list as it was at that stamp, or none of one that could not be read.
+    fn heads_now(
+        &self,
+        root: &Path,
+        listed: impl Fn(),
+    ) -> (Vec<Option<Arc<Listed>>>, Option<Stamp>) {
+        let (entries, unread, first, stamp) = {
             let mut index = self.index(root);
             let entries = index.chats.clone();
             let files: HashSet<&str> = entries.iter().map(|entry| entry.file.as_str()).collect();
+            let ids: HashSet<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
             index.heads.retain(|file, _| files.contains(file.as_str()));
+            index.known.retain(|id, _| ids.contains(id.as_str()));
             index
                 .light
                 .retain(|_, (file, _)| files.contains(file.as_str()));
@@ -158,16 +190,20 @@ impl Chats {
                 .iter()
                 .filter(|entry| !index.heads.contains_key(&entry.file));
             let unread: Vec<Entry> = unread.cloned().collect();
-            (entries, unread, index.heads.is_empty())
+            (entries, unread, index.heads.is_empty(), index.stamp)
         };
+        listed();
         let read = light::each(&unread, |entry| {
             let head = read_head(root, entry, first)?;
             Some((entry.file.clone(), Arc::new(head)))
         });
         let mut index = self.lock();
-        index.heads.extend(read.into_iter().flatten());
+        for (file, head) in read.into_iter().flatten() {
+            index.known.insert(head.id.clone(), head.clone());
+            index.heads.insert(file, head);
+        }
         let heads = entries.iter().map(|entry| index.heads.get(&entry.file));
-        heads.flatten().cloned().collect()
+        (heads.map(|head| head.cloned()).collect(), stamp)
     }
 }
 
@@ -233,16 +269,26 @@ fn head(saved: &str) -> Option<Listed> {
         let role = light::field(&fields, "role")?;
         serde_json::from_str::<String>(role.get()).ok()
     };
-    let reply = messages
+    let at = messages
         .iter()
         .rposition(|message| role(message).as_deref() == Some("assistant"));
-    let last_is_reply = reply.is_some_and(|at| at + 1 == messages.len());
-    let reply: Option<Value> = reply.and_then(|at| serde_json::from_str(messages[at].get()).ok());
+    let last_is_reply = at.is_some_and(|at| at + 1 == messages.len());
+    let reply: Option<Value> = at.and_then(|at| serde_json::from_str(messages[at].get()).ok());
     let status = reply
         .as_ref()
         .filter(|_| last_is_reply)
         .map_or("idle", chat::status);
     let state = chat::state(reply.as_slice());
+    let (stands, works_for) = ending(&messages, read.started_by.as_ref());
+    // As a field of a message is written: the same word in what somebody wrote has its quotes escaped.
+    let is_for_agents =
+        read.started_by.is_some() || saved.contains(concat!("\"", "answerTo", "\""));
+    let runs = match is_for_agents {
+        true => runs_in(saved),
+        false => Vec::new(),
+    };
+    let first = messages.first().and_then(|first| letter::head(first));
+    let by_workflow = first.is_some_and(|first| text(&first, "sentBy") == Some("workflow"));
     let project = match (&read.location, &read.worktree) {
         (Some(_), Some(worktree)) => text(worktree, "folder").map(str::to_owned),
         (Some(place), None) => Some(place.path.clone()),
@@ -251,6 +297,7 @@ fn head(saved: &str) -> Option<Listed> {
     let last = reply.as_ref().map(|reply| {
         let settings = &reply["settings"];
         super::host::LastReply {
+            run: text(reply, "runId").unwrap_or_default().to_owned(),
             connection: text(settings, "connectionId")
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned),
@@ -272,7 +319,50 @@ fn head(saved: &str) -> Option<Listed> {
         state,
         last,
         started_by: read.started_by,
+        stands,
+        works_for,
+        runs,
+        by_workflow,
     })
+}
+
+/// The runs that a chat's text names: those of its replies, also of the ones its user took back, and at most a few
+/// others. Its messages are not taken apart for that, since a reply at work saves them every few seconds.
+fn runs_in(saved: &str) -> Vec<String> {
+    let named = saved.split(concat!("\"", "runId", "\"")).skip(1);
+    let runs = named.filter_map(|rest| {
+        let rest = rest.trim_start().strip_prefix(':')?;
+        let rest = rest.trim_start().strip_prefix('"')?;
+        Some(rest.split_once('"')?.0.to_owned())
+    });
+    runs.collect()
+}
+
+/// How a chat with these messages stands, as the lists agents read say it, and the chat whose agent hears
+/// what comes of what it was asked last (`Listed::works_for`). Read from its end, without the work of its
+/// replies.
+fn ending(messages: &[&RawValue], started_by: Option<&Value>) -> (&'static str, Option<String>) {
+    let chat = json!({ "startedBy": started_by });
+    let mut end = Vec::new();
+    let mut works_for = None;
+    let mut replied = false;
+    for message in messages.iter().rev() {
+        let Some(message) = letter::head(message) else {
+            continue;
+        };
+        let asked = started_chats::asks(&message);
+        if asked {
+            works_for = started_chats::works_for(&chat, &message).map(str::to_owned);
+        }
+        // What the app does by itself while a chat is at rest tells nothing of how that stands.
+        replied |= started_chats::is_reply(&message);
+        end.push(message);
+        if asked && replied {
+            break;
+        }
+    }
+    end.reverse();
+    (started_chats::stands(&end), works_for)
 }
 
 /// A chat as saved, with what its last reply asks while this computer runs it.
@@ -283,7 +373,7 @@ pub fn chat(body: Arc<Value>, live: Option<Vec<chat::Request>>) -> Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, value::to_raw_value};
+    use serde_json::value::to_raw_value;
 
     /// Saves these chats and no others.
     fn save(root: &Path, chats: &[Value]) {
@@ -367,5 +457,117 @@ mod tests {
         let idle = json!({"id": "d", "messages": [{"id": "u", "role": "user"}]}).to_string();
         let idle = super::head(&idle).unwrap();
         assert_eq!((idle.status.as_str(), idle.last.is_none()), ("idle", true));
+        assert_eq!(
+            (head.stands, idle.stands),
+            ("waits for the user’s answer", "not started")
+        );
+    }
+
+    #[test]
+    fn no_chat_is_left_out_that_is_saved_as_the_chats_are_read() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let saves = |n: usize| {
+            let chat = |id: &str| json!({"id": id, "title": n.to_string(), "messages": []});
+            save(root, &[chat("a"), chat("b")]);
+        };
+        saves(0);
+        // Twice another list takes the place of the one that was read, and the files that one named are gone.
+        let saved = std::cell::Cell::new(0);
+        let heads = Chats::default().heads_while(root, || {
+            if saved.get() < 2 {
+                saved.set(saved.get() + 1);
+                saves(saved.get());
+            }
+        });
+        let heads: Vec<_> = heads.iter().map(|head| (&*head.id, &*head.title)).collect();
+        assert_eq!(heads, [("a", "2"), ("b", "2")]);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_keeps_nobody_waiting() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let chat = |id: &str| json!({"id": id, "title": id, "messages": []});
+        save(root, &[chat("a"), chat("b")]);
+        let chats = Chats::default();
+        assert_eq!(chats.saves(root, "b"), Some(true));
+        // It was damaged since, and one of the chats it named is gone.
+        let entry = chats.index(root).chats[1].clone();
+        std::fs::remove_file(WORKSPACE.path(root, &entry)).unwrap();
+        std::fs::write(root.join("workspace.json"), r#"{"version":4,"#).unwrap();
+        let heads = chats.heads(root);
+        assert_eq!(heads.len(), 1);
+        assert_eq!(chats.unread(root, &heads), [("b".into(), String::new())]);
+        assert_eq!(heads[0].id, "a");
+    }
+
+    #[test]
+    fn a_chat_s_head_tells_how_it_stands_and_whose_answer_it_gave() {
+        let user = json!({"id": "u", "role": "user", "blocks": []});
+        let reply = |more: Value| {
+            let mut reply =
+                json!({"id": "r", "role": "assistant", "status": "complete", "blocks": []});
+            let more = more.as_object().unwrap().clone();
+            reply.as_object_mut().unwrap().extend(more);
+            reply
+        };
+        let of = |messages: &[&Value]| {
+            let head = head(&json!({"id": "c", "messages": messages}).to_string()).unwrap();
+            (head.stands, head.works_for)
+        };
+        let mut asked = user.clone();
+        asked["answerTo"] = "a".into();
+        let done = reply(json!({}));
+        assert_eq!(of(&[]), ("not started", None));
+        assert_eq!(of(&[&user, &done]), ("finished", None));
+        assert_eq!(
+            of(&[&user, &done, &asked, &done]),
+            ("finished", Some("a".into()))
+        );
+        assert_eq!(of(&[&asked, &done, &user, &done]), ("finished", None));
+        // What the app does by itself tells of neither.
+        let own = json!({"id": "i", "role": "user", "idleCompact": true, "blocks": []});
+        let compacts = reply(json!({"idleCompact": true}));
+        let failed = reply(json!({"status": "error", "error": "Overloaded"}));
+        assert_eq!(
+            of(&[&asked, &failed, &own, &compacts]),
+            ("failed", Some("a".into()))
+        );
+        let limit = json!({"id": "l", "role": "user", "sentBy": "limit", "blocks": []});
+        let runs = reply(json!({"status": "running"}));
+        assert_eq!(
+            of(&[&asked, &failed, &limit, &runs]),
+            ("working", Some("a".into()))
+        );
+        let cut = reply(
+            json!({"status": "cancelled", "cutOff": {"at": "2026-12-28T23:46:00.000Z", "by": "app"}}),
+        );
+        assert_eq!(of(&[&user, &cut]).0, "cut off by a stop, waits to go on");
+    }
+
+    #[test]
+    fn a_chat_that_answers_agents_names_the_runs_of_all_its_replies() {
+        let reply = |run: &str, words: &str| {
+            json!({"id": run, "role": "assistant", "status": "complete", "runId": run,
+                "blocks": [{"type": "markdown", "text": words}]})
+        };
+        let asked = json!({"id": "u", "role": "user", "answerTo": "a", "blocks": []});
+        let user = json!({"id": "u", "role": "user", "blocks": []});
+        let of = |asked: &Value| {
+            // One that a reply speaks of is none of its own.
+            let messages = [
+                asked.clone(),
+                reply("one", "It says \"runId\":\"none\"."),
+                reply("two", ""),
+            ];
+            let back = json!({"removed": [reply("back", "")]});
+            let chat = json!({"id": "c", "messages": messages, "rewind": back});
+            let mut runs = head(&chat.to_string()).unwrap().runs;
+            runs.sort();
+            runs
+        };
+        assert_eq!(of(&asked), ["back", "one", "two"]);
+        assert!(of(&user).is_empty(), "nobody but its user hears of it");
     }
 }

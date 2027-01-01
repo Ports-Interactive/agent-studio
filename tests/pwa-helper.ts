@@ -51,5 +51,8 @@ export async function signInPwa(page: Page, token: string) {
   await expect(page.getByRole('tab', { name: /^History/ })).toHaveCount(0);
   await page.getByLabel('Workspace key', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Sign in to your workspace' })).toHaveCount(0);
+  // On a full computer that takes WebKit longer than what else a page does.
+  await expect(page.getByRole('heading', { name: 'Sign in to your workspace' })).toHaveCount(0, {
+    timeout: 30_000,
+  });
 }

@@ -10,7 +10,7 @@ import {
 } from './domain.ts';
 import { z } from 'zod';
 import { emptyFleet } from './fleet.ts';
-import { mergeActivityBlocks } from './activity.ts';
+import { latestAwaits, mergeActivityBlocks } from './activity.ts';
 import { mergeVisualizations } from './visualizations.ts';
 import { mergeArtifactRecords } from './artifact-records.ts';
 import { mergeMessageFiles } from './sent-files.ts';
@@ -28,7 +28,7 @@ import { latestUsageLimit, mergeAutoContinue } from './usage-limits.ts';
 import { latestMemoryUse } from './memory-use.ts';
 import { latestTimeSpent } from './time-spent.ts';
 import { latestResting, mergeInterim, samePersistence } from './persistent-mode.ts';
-import { mergeCutOff, sameStops, type CutOff } from './cut-off.ts';
+import { mergeCutOff, sameMarks, type CutOff } from './cut-off.ts';
 import { mergeClaudeInstructions } from './claude-instructions.ts';
 import { mergeCodexInstructions } from './codex-instructions.ts';
 import { latestGoal } from './codex-goals.ts';
@@ -277,6 +277,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         !previous.tookOver &&
         !previous.interim?.length &&
         !previous.resting &&
+        !previous.awaits &&
         previous.usage?.revision == null)
     )
       return own;
@@ -347,6 +348,9 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
       ...(message.status === 'running' && previous.resting
         ? { resting: latestResting(message.resting, previous.resting) }
         : {}),
+      ...(message.status === 'running' && previous.awaits
+        ? { awaits: latestAwaits(message.awaits, previous.awaits) }
+        : {}),
     };
     // A message that gained nothing stays the object it is, so the copies made after this one
     // go on sharing it: its bytes are written already, and comparing it costs nothing.
@@ -394,7 +398,7 @@ function withItsEnd(own: Message, cut: Message): Message {
       ? { ...own, blocks: mergeActivityBlocks(cut.blocks, own.blocks) }
       : own;
   if (cut.status === 'complete' || !recordedMore(own, cut)) return cut;
-  const { backgroundWait: _wait, resting: _rest, ...rest } = own;
+  const { backgroundWait: _wait, awaits: _awaits, resting: _rest, ...rest } = own;
   return { ...rest, status: cut.status, error: cut.error, cutOff: cut.cutOff };
 }
 /**
@@ -448,7 +452,7 @@ function settledReplies(conversation: Conversation): Conversation {
   let messages: Message[] | undefined;
   conversation.messages.forEach((message, index) => {
     if (message.status !== 'running' || !followedPast(conversation.messages, index)) return;
-    const { backgroundWait: _wait, resting: _rest, ...ended } = message;
+    const { backgroundWait: _wait, awaits: _awaits, resting: _rest, ...ended } = message;
     (messages ??= [...conversation.messages])[index] = {
       ...ended,
       status: 'cancelled',
@@ -600,6 +604,9 @@ function sameRun(
       ...(selected.status === 'running' && (a.resting || b.resting)
         ? { resting: latestResting(a.resting, b.resting) }
         : {}),
+      ...(selected.status === 'running' && (a.awaits || b.awaits)
+        ? { awaits: latestAwaits(a.awaits, b.awaits) }
+        : {}),
       plan: (a.plan?.revision ?? -1) >= (b.plan?.revision ?? -1) ? a.plan : b.plan,
       ...(a.visualizations || b.visualizations
         ? { visualizations: mergeVisualizations(a.visualizations, b.visualizations) }
@@ -716,6 +723,7 @@ function conflictCopy(conversation: Conversation): Conversation {
       copy.status = 'cancelled';
       copy.error = copiedReplyError;
       delete copy.backgroundWait;
+      delete copy.awaits;
       delete copy.resting;
       return copy;
     }),
@@ -813,7 +821,7 @@ export function mergeShared(
         right = r.get(id);
       if (chats === true)
         [before, left, right] = sameChoice(
-          sameStops(
+          sameMarks(
             samePersistence(
               sameOrigin([before, left, right] as unknown as (Conversation | undefined)[]),
             ),

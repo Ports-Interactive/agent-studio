@@ -40,6 +40,9 @@ impl Chat {
     pub fn asking(self, live: Option<Vec<Request>>) -> Self {
         Self { live, ..self }
     }
+    pub fn body(&self) -> &Value {
+        &self.body
+    }
     pub fn id(&self) -> &str {
         text(&self.body, "id").unwrap_or_default()
     }

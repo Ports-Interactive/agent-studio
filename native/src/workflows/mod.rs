@@ -210,6 +210,11 @@ pub fn unheard(cx: &App) -> &HashMap<SharedString, SharedString> {
     cx.model().flows.read(cx).unheard()
 }
 
+/// The chats whose agents wait for the answer of others they did not start, each with those.
+pub fn asked(cx: &App) -> &HashMap<SharedString, Vec<SharedString>> {
+    cx.model().flows.read(cx).asked()
+}
+
 /// The run whose agent the chat `chat` is, as the sidebar lists it.
 pub fn run_of(chat: &str, cx: &App) -> Option<Listed> {
     let flows = cx.model().flows.read(cx);

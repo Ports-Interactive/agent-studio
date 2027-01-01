@@ -35,6 +35,8 @@ export function hiddenDesktop(env) {
     /** Starts a program and tells its process id. */
     start: (program, folder, args = []) =>
       ask('start', { program, folder, arguments: args.map((arg) => `"${arg}"`).join(' ') }),
+    /** Whether a program holds the mutex of this name. */
+    held: (mutex) => ask('held', { mutex }),
     /** The top-level windows of a process. */
     windows: (process) => ask('windows', { process }),
     /** Every window inside one. */

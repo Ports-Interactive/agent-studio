@@ -308,6 +308,7 @@ fn retain_other(events: &mut Vec<Value>, event: &Value) {
         let newer = |key: &str| revision(get(event, key), -1.0) > revision(get(held, key), -1.0);
         let takes = match of {
             "nativeworkflow" => newer("nativeWorkflows"),
+            "awaits" => newer("awaits"),
             "plan" => newer("plan"),
             "workflow" => newer("workflow"),
             "progress" => revision(Some(event), -1.0) > revision(Some(held), -1.0),

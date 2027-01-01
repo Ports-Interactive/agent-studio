@@ -158,7 +158,9 @@ pub(crate) fn template(request: &RunRequest) -> RunRequest {
     template.native_session = None;
     template.compact = false;
     template.about = None;
+    template.answers = None;
     template.stopped = None;
+    template.author = None;
     template.take_over = None;
     template.last_reply = None;
     template.rewound = false;
@@ -311,6 +313,7 @@ fn begin(
         .open_unfollowed(&run_id, conversation.to_string(), begun.clone());
     let mut request = template.clone();
     request.run_id = run_id.clone();
+    request.answers = Some(crate::started_chats::by_itself(&begun));
     let account = crate::sends::Account::of(&request, connection_id.clone());
     let (app, profile) = (app.clone(), profile.clone());
     let chat = conversation.to_string();

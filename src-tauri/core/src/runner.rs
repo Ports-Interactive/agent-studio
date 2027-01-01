@@ -771,6 +771,10 @@ async fn run_reply(
         output.time(|ledger| ledger.begin(run_started));
     }
     let undo_request = request.clone();
+    // The chat gets both later than this begins.
+    if adopted.is_some() || request.take_over.is_some() {
+        crate::started_chats::begins(&app, &request);
+    }
     if let (Some(broker), Some(conversation)) = (&reservations, request.conversation_id.as_deref())
     {
         broker.run_started(&request.run_id, conversation);

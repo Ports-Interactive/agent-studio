@@ -34,6 +34,11 @@ export function forkConversation(source: Conversation, messageId?: string): Conv
     delete message.autoContinue;
     // Nor does it wait to go on from where a stop cut its source off.
     delete message.cutOff;
+    // What other chats' agents had asked its source for they hear from that one.
+    delete message.answerTo;
+    delete message.neededFor;
+    delete message.goesOnWith;
+    delete message.askedThrough;
     // The prompt cache a reply left is its source's, whose CLI holds it: the fork's first reply
     // starts a CLI of its own, so nothing compacts the fork before then (src/lib/idle-compact.ts).
     if (message.usage?.cache) {

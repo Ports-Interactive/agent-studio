@@ -197,12 +197,7 @@ export type WorkflowOptions = {
    * The chats agents started whose starters have yet to hear from them, as the app that follows
    * them tells, where it runs the workflows itself.
    */
-  unheard?: (chats: Record<string, string>) => void;
-  /**
-   * The chats at work for the chat whose agent started them, whose replies no Chat trigger takes
-   * for ones of yours, as it leaves the chats of workflows out unless told otherwise.
-   */
-  startedChats?: () => Iterable<string>;
+  unheard?: (chats: Record<string, string>, asked: Record<string, string[]>) => void;
   /**
    * The chats a workflow started, known by their first message, which it sent: the workflows'
    * until the store has listed its runs (`settled`).
@@ -476,7 +471,7 @@ export class WorkflowClient {
     this.appRuns = { driving: state.driving, running: state.running, missions: state.missions };
     const own = [...new Set([...state.own, ...this.mine])];
     if (own.join() !== this.ownChats.join()) this.ownChats = own;
-    this.options.unheard?.(state.unheard);
+    this.options.unheard?.(state.unheard, state.asked);
     if (state.mode !== 'loading' && (state.revision !== this.revision || !this.listed))
       void this.refresh();
   }
@@ -1361,9 +1356,7 @@ export class WorkflowClient {
         host,
         watched,
         summaries.filter((s) => s.kind === 'run'),
-        watched.some((s) => s.triggers.some((trigger) => trigger.kind === 'chat'))
-          ? new Set([...this.chats, ...(this.options.startedChats?.() ?? [])])
-          : this.chats,
+        this.chats,
       ),
     ];
     for (const fire of fires) {

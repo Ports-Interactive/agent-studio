@@ -24,7 +24,7 @@ import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts'
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
 import { signedInDevices } from './devices.ts';
 import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
-import { worksForStarter } from '../src/lib/started-chats.ts';
+import { toldEnd, worksForAgent } from '../src/lib/started-chats.ts';
 import { MonitorReports } from '../src/lib/monitored-chats.ts';
 import { answerSchema } from '../src/lib/questions.ts';
 import { elicitationInputSchema } from '../src/lib/elicitations.ts';
@@ -38,7 +38,7 @@ import { executionHost } from '../src/lib/fleet.ts';
 import { screenRequestSchema } from '../src/lib/screens.ts';
 import { repositoryRequestSchema } from '../src/lib/chat-worktrees.ts';
 import { samePersistence } from '../src/lib/persistent-mode.ts';
-import { cutOffSchema, sameStops } from '../src/lib/cut-off.ts';
+import { cutOffSchema, sameMarks } from '../src/lib/cut-off.ts';
 import { chatSettingsSchema } from '../src/lib/domain.ts';
 import { relayDrafts, sentDraftSchema } from './drafts.ts';
 import {
@@ -669,12 +669,12 @@ export function createRelay({
       conversationTitle: (id) => state.workspace.conversations.find((c) => c.id === id)?.title,
       conversationExists: (id) => state.workspace.conversations.some((c) => c.id === id),
       // The runs of a comparison end quietly but the last, which announces them all, and so does
-      // a chat that did its work for the chat whose agent started it.
-      quiet: (id) => {
+      // a chat that did its work for another chat's agent, which started it or asked it for something.
+      quiet: (id, run) => {
         const chat = state.workspace.conversations.find((c) => c.id === id);
         return (
           workflows.workflowChats().has(id) ||
-          (!!chat && worksForStarter(chat)) ||
+          (!!chat && worksForAgent(chat, run)) ||
           quietRun(
             id,
             state.workspace.conversations,
@@ -690,10 +690,9 @@ export function createRelay({
         if (!chat) return true;
         // A run the chat does not hold yet ended before its computer's checkpoint arrived.
         const reply = chat.messages.findLastIndex((m) => m.runId === runId);
-        return (
-          reply >= 0 &&
-          chat.messages.slice(reply + 1).some((m) => m.role === 'assistant' && !m.idleCompact)
-        );
+        // What it answers another chat's agent meanwhile leaves that reply its user's last.
+        const later = chat.messages.slice(reply + 1, toldEnd(chat.messages));
+        return reply >= 0 && later.some((m) => m.role === 'assistant' && !m.idleCompact);
       },
     });
     const saved = savedState(directory, now);
@@ -723,7 +722,8 @@ export function createRelay({
      * worktrees or of chats agents start erase where a chat works or which chat started it, which
      * never change, or one that does not know of Codex's Persistent mode erase whether the chat, or
      * a reply of it, is in it, or one that knows of no stops which message a chat went on after one
-     * with. When a chat's settings were chosen stays as long as they do.
+     * with, or of no such messages which chat's agent wrote one that needs an answer. When a chat's
+     * settings were chosen stays as long as they do.
      */
     const restored = (conversations: z.infer<typeof chatSchema>[]) => {
       const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
@@ -735,7 +735,7 @@ export function createRelay({
         const queue = state.workspace.queuedMessages ?? [];
         const waiting = queue.filter((m) => m.conversationId === conversation.id);
         const [, known] = sameChoice(
-          sameStops(samePersistence(sameOrigin([own, conversation]))),
+          sameMarks(samePersistence(sameOrigin([own, conversation]))),
           true,
           waiting.map((m) => m.chosenAt),
         );

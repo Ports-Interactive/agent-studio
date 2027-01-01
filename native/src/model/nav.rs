@@ -456,9 +456,46 @@ impl Nav {
         }
     }
 
+    /// Leaves the page that shows for where its reader was before it, in whichever tab that is. Its own tab is what it was
+    /// before it showed there, and goes where it was nothing. One that was kept open stays, but for whoever `closes` it.
+    pub fn leave(&mut self, closes: bool, cx: &mut Context<Self>) {
+        let (page, own) = (self.place.clone(), self.tab);
+        let last = self.way.iter().next_back().cloned();
+        let last = last.unwrap_or_else(|| self.stop_at(self.back.clone()));
+        let is_open = |tab: &Tab| tab.id != own && tab.place == last.place;
+        let is_open = self.tabs.iter().any(is_open);
+        let stays = !closes && self.shown().is_some_and(|tab| tab.kept);
+        // Its own tab shows that again, unless another has it or it is to stay.
+        let here = (!is_open && !stays).then_some(Row::Same);
+        self.returns_to(&last, here, cx);
+        let left = self
+            .tabs
+            .iter()
+            .position(|tab| tab.id == own && tab.place == page);
+        let Some(at) = left.filter(|_| !stays) else {
+            return;
+        };
+        let chat = self.tabs[at].behind();
+        let is_free = |chat: &Stop| self.tabs.iter().all(|tab| tab.place != chat.place);
+        match chat.filter(is_free) {
+            Some(chat) => {
+                self.tabs[at].way.goes_back(&chat);
+                self.tabs[at].takes(&chat);
+            }
+            None => {
+                self.tabs.remove(at);
+            }
+        }
+        cx.notify();
+    }
+
     /// Closes a tab. The chat whose room its page took shows again, else the one beside it where it did,
-    /// and Now once none is open.
+    /// and Now once none is open. Settings leads to where its reader was, as it does however it is left.
     pub fn close_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+        let leads = self.place == Place::Settings && self.way.iter().next_back().is_some();
+        if self.tab == id && leads {
+            return self.leave(true, cx);
+        }
         let Some(at) = self.tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
@@ -1070,6 +1107,62 @@ mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
     use std::collections::HashSet;
+
+    /// Settings leads to where its reader was before it, and Back goes on from there as if nobody had been in it.
+    #[gpui_kit::test]
+    fn settings_is_left_for_where_its_reader_was(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        let agent = Place::Agent {
+            chat: "a".into(),
+            id: "maps".into(),
+        };
+        for closes in [false, true] {
+            for from in [chat("b"), agent.clone(), Place::Now, Place::NewChat] {
+                shown.goes(from.clone());
+                let way = |nav: &Nav| -> Vec<Place> {
+                    let stops = nav.way(Some(Row::Same));
+                    stops.map(|own| own.place.clone()).collect()
+                };
+                let before = shown.does(|nav, _| way(nav));
+                shown.goes(Place::Settings);
+                shown.goes_to(Place::Settings, "look");
+                shown.does(|nav, cx| nav.leave(closes, cx));
+                assert_eq!(shown.tabs(), (vec![from], 0));
+                assert_eq!(shown.does(|nav, _| way(nav)), before);
+            }
+        }
+    }
+
+    /// Where that is open in another tab, the one Settings was in has what it took its room from.
+    #[gpui_kit::test]
+    fn settings_gives_its_room_back_however_it_is_left(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        shown.keeps(chat("a"));
+        shown.goes(chat("b"));
+        for closes in [false, true] {
+            shown.goes(chat("a"));
+            shown.goes(Place::Settings);
+            assert_eq!(shown.tabs(), (vec![chat("a"), Place::Settings], 1));
+            match closes {
+                true => shown.closes(Place::Settings),
+                false => shown.does(|nav, cx| nav.leave(false, cx)),
+            }
+            assert_eq!(shown.tabs(), (vec![chat("a"), chat("b")], 0));
+        }
+        // In a tab of its own it took none.
+        shown.goes_apart(Place::Settings);
+        shown.does(|nav, cx| nav.leave(false, cx));
+        assert_eq!(shown.tabs(), (vec![chat("a"), chat("b")], 0));
+        // One that is kept open stays, but for whoever closes it.
+        shown.goes_apart(Place::Settings);
+        shown.keeps(Place::Settings);
+        shown.does(|nav, cx| nav.leave(false, cx));
+        let open = vec![chat("a"), Place::Settings, chat("b")];
+        assert_eq!(shown.tabs(), (open, 0));
+        shown.goes(Place::Settings);
+        shown.closes(Place::Settings);
+        assert_eq!(shown.tabs(), (vec![chat("a"), chat("b")], 0));
+    }
 
     fn chat(id: &str) -> Place {
         Place::Chat(id.to_owned().into())

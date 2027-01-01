@@ -5,6 +5,7 @@
 //! beside it.
 use super::{go, open, workspace};
 use crate::{
+    customize,
     model::{HasModel, Place},
     testing::{place, settle},
     usage::many_files,
@@ -15,7 +16,7 @@ use gpui_kit::{
 };
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     time::Duration,
@@ -24,6 +25,11 @@ use std::{
 /// How often the window may be drawn for one frame: once more for what its layout told, and once for
 /// what that did.
 const PASSES: usize = 2;
+
+thread_local! {
+    /// The part whose letters and marks come one after another on purpose, if any is there.
+    static COMES: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
 
 /// The window as it was drawn once.
 struct Drawn {
@@ -43,7 +49,10 @@ impl Drawn {
             .map(|(name, place)| (name.clone(), *place))
             .collect();
         let shown = parts.iter().find(|(name, _)| name.starts_with("shown "));
-        let left = shown.map_or(0., |(_, place)| place.left().as_f32()) * window.scale_factor();
+        let scale = window.scale_factor();
+        let left = shown.map_or(0., |(_, place)| place.left().as_f32()) * scale;
+        let comes = COMES.get().and_then(|name| parts.get(name));
+        let comes = |x: f32, y: f32| comes.is_some_and(|own| own.contains(&point(px(x), px(y))));
         let scene = window.rendered_scene();
         let letters = scene.subpixel_sprites.iter();
         let letters = letters.map(|it| (it.bounds, &it.tile, it.content_mask));
@@ -51,7 +60,8 @@ impl Drawn {
         let signs = signs.map(|it| (it.bounds, &it.tile, it.content_mask));
         let mut marks = BTreeMap::new();
         for (bounds, tile, mask) in letters.chain(signs) {
-            if bounds.origin.x.as_f32() >= left {
+            let at = bounds.center().map(|own| own.as_f32() / scale);
+            if bounds.origin.x.as_f32() >= left && !comes(at.x, at.y) {
                 let mark = format!("{:?} at {:?} in {:?}", tile.tile_id, bounds, mask.bounds);
                 *marks.entry(mark).or_default() += 1;
             }
@@ -61,7 +71,8 @@ impl Drawn {
             // An account is asked again as its page shows, which says so.
             let news = ["Updating…", "Checking…"];
             let is_news = news.contains(&&*text) || text.starts_with("Checked ");
-            if !is_news && bounds.origin.x.as_f32() * window.scale_factor() >= left {
+            let at = bounds.center().map(|own| own.as_f32());
+            if !is_news && bounds.origin.x.as_f32() * scale >= left && !comes(at.x, at.y) {
                 *marks.entry(format!("{text:?} at {bounds:?}")).or_default() += 1;
             }
         }
@@ -322,6 +333,44 @@ fn a_place_shows_as_it_stays_from_its_first_frame(cx: &mut TestAppContext) {
         .chain([&Place::NewChat, &chats[0], &long, &chats[1]])
     {
         tour.goes(place);
+    }
+    tour.ends();
+}
+
+/// A part of the window that is customized takes the room of a chat, and what one can choose of it that of the side panel
+/// beside it: both stand from the first frame on, and so does the chat once its reader is back.
+#[gpui_kit::test]
+fn what_is_customized_shows_as_it_stays(cx: &mut TestAppContext) {
+    let full = workspace("full");
+    let chat = full["conversations"][0]["id"].as_str().unwrap().to_owned();
+    let chat = Place::Chat(chat.into());
+    let (_, cx) = open(full, chat.clone(), cx);
+    let mut tour = Tour::new(cx);
+    // At first its templates show. They are drawn one with each frame, so that nothing waits for all of them, and nothing
+    // but them comes so.
+    COMES.set(Some("customize/body"));
+    tour.does("templates", |cx| {
+        cx.update(|_, cx| crate::frame::customize("row", cx));
+    });
+    COMES.set(None);
+    let customizes = |part: &'static str, tour: &mut Tour| {
+        tour.does(part, |cx| {
+            cx.update(|window, cx| customize::opens_at(part, "", window, cx));
+        });
+    };
+    tour.goes(&chat);
+    for part in ["row", "composer", "do", "window"] {
+        customizes(part, &mut tour);
+        tour.goes(&chat);
+    }
+    // From one part to the next, and to another page of Settings.
+    for part in ["row", "do", "header"] {
+        customizes(part, &mut tour);
+    }
+    for page in ["agents", "look", "accounts"] {
+        tour.does(page, |cx| {
+            cx.update(|_, cx| crate::frame::go_setting(page, cx));
+        });
     }
     tour.ends();
 }

@@ -66,7 +66,8 @@ there: keep their names and meaning, and add what others need. An area draws not
 | `viewers` | `FileViewer`, `ZoomableImage`, `TableView`, `DocumentView`, `ModelView`, `VideoView`, `AudioView`, `CompareView`, `SentFilesView`, `VisualizationView` |
 | `stops` | nothing of 1.x: the card of a chat a stop cut off, that of a command which waits for PowerShell, and the restart before which every chat saves (docs/promises/desktop.md) |
 | `now` | nothing of 1.x: what needs the user, works, waits and ended, answered in place, and what was read until it is put away |
-| `connections`, `settings` | `FleetManager` and its dialogs, `SettingsPage` and its cards: the pages of `Place::Settings` |
+| `connections`, `settings` | `FleetManager` and its dialogs, `SettingsPage` and its cards: the pages of `Place::Settings`, and their list, which the sidebar has in the place of the chats meanwhile |
+| `customize` | `AppearanceSettings`: the page Look and behavior, whose parts are in that list and whose choices stand where the side panel does |
 | `usage` | `UsagePanel`, `QuotaBars`, `CostReport`, `TimeReport`, `limit-use.ts`, `pace.ts`; its `page` is `Place::Usage`: limits, costs, time, this computer and, 2.0's own, what its agents are told |
 | `workflows` | `WorkflowView` and everything under it |
 | `reservations`, `resources`, `worktrees`, `comparisons`, `context`, `history`, `administration` | `ReservationsDialog`, `ResourcesDialog`, `ChatStart`, `ComparisonView`, `ModelContext`, `RewindDialog`, `ImportChats`, `WorkspaceAdministration`, … |

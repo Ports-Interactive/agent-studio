@@ -55,6 +55,7 @@ in it: what they liked, what they turned down, and what they never want again.
 - A provider's feature goes into the control its own app uses: "since on chatgpt app it works like a reasoning level I think makes sense to keep as a
   reasoning level rather than creating a button just for this". A worry, such as its cost, becomes a safeguard inside that control.
 - What is set once is not in the sidebar: "I generally will customize once and forget it."
+- A tool of the app stands in the app. Of Customize over the whole window, entered by a button: "it feels like a complete different app".
 - What finishes stands at the end, and a choice is not yet an answer: "I may click by mistake or change my mind before submitting."
 - One place to search, not a field on each list. One place for what belongs together.
 - An agent proposes "before making any actual changes".

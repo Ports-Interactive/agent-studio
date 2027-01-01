@@ -354,7 +354,7 @@ fn a_page_comes_back_as_it_was_left(cx: &mut TestAppContext) {
             _ => goes(is(to), cx),
         }
     }
-    let is_look = |cx: &mut VisualTestContext| place("look-keep", cx).is_some();
+    let is_look = |cx: &mut VisualTestContext| place("customize/head", cx).is_some();
     for (chat, look) in [("second", false), ("fourth", true)] {
         goes(is(chat), cx);
         assert_eq!(leads(cx).as_deref(), Some("Settings"));
@@ -388,16 +388,16 @@ fn the_button_at_the_side_of_a_mouse_goes_back(cx: &mut TestAppContext) {
     keys("alt-left", cx);
     assert_eq!(shown(cx), is("second"));
     keys("escape", cx);
-    // Customize shows in the place of the page, and is what was gone to last.
+    // Customize is a page of Settings, and what was gone to last.
     for goes_back in ["the mouse", "the key"] {
         cx.update(|_, cx| frame::customize("", cx));
         settle(cx);
         match goes_back {
             "the key" => key_back(cx),
-            _ => presses(SIDE, "customize/done", cx),
+            _ => presses(SIDE, "customize/stage", cx),
         }
-        let is_open = cx.update(|_, cx| cx.model().frame.read(cx).edit.is_some());
-        assert!(!is_open, "{goes_back}");
+        let customized = cx.update(|_, cx| frame::customized(cx));
+        assert_eq!(customized, None, "{goes_back}");
         assert_eq!(shown(cx), is("second"), "{goes_back}");
     }
     // So it is for whoever finds it with Ctrl K there.
@@ -408,8 +408,7 @@ fn the_button_at_the_side_of_a_mouse_goes_back(cx: &mut TestAppContext) {
     settle(cx);
     assert!(reads(cx).iter().any(|line| line.contains("Go back Second")));
     keys("enter", cx);
-    let is_open = cx.update(|_, cx| cx.model().frame.read(cx).edit.is_some());
-    assert!(!is_open);
+    assert_eq!(cx.update(|_, cx| frame::customized(cx)), None);
     assert_eq!(shown(cx), is("second"));
     presses(SIDE, "message", cx);
     assert_eq!(shown(cx), is("first"));

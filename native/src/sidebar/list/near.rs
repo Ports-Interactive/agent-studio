@@ -261,8 +261,8 @@ impl Element for Lines {
         window: &mut Window,
         cx: &mut App,
     ) -> Drawn {
-        // What is kept of it goes with it: where the list was not there, as beneath Customize, none of its rows was
-        // in sight.
+        // What is kept of it goes with it: where the list was not there, as while that of Settings is, none of its rows
+        // was in sight.
         let was_there = id.is_some_and(|id| {
             window.with_element_state(id, |known: Option<()>, _| (known.is_some(), ()))
         });

@@ -46,7 +46,7 @@ pub use edited::{TakesText, drop_text, told_disabled};
 pub use fade::faded;
 pub(crate) use field::colors as editor_colors;
 pub use field::{field, hanging, typing};
-pub use field_menu::opens as field_menu;
+pub use field_menu::{ends_with as field_menu_ends_with, opens as field_menu};
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, FontWeight, Global, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Pixels, SharedString, Styled, Text, Window, px,

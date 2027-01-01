@@ -8,7 +8,7 @@ const uid = (p = 'n') => p + ++made;
 
 const S = {
   page: 'chat', chat: 'tide', list: 'chats', deep: true, w: 1294, h: 860, visible: true,
-  menu: null, dialogs: [], palette: null, edit: null, drag: null, toast: null, alerts: [], focus: '', peek: null, peekLook: false,
+  menu: null, dialogs: [], palette: null, drag: null, toast: null, alerts: [], focus: '', peek: null, peekLook: false,
   panels: {}, scope: 'reply', folded: {}, shown: {}, find: null, sheet: false, drawer: false, naming: false,
   tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0',
   usage: 'limits', period: '7 days', costBy: 'Accounts', costOf: 'cost', costOnly: '', setting: 'accounts', flow: 'ship', screen: 'road', node: '', run: '',
@@ -27,11 +27,11 @@ function draw() {
   if (queued || !mount) return;
   queued = true;
   // With the next picture of the screen, or shortly after where the browser holds those back.
-  const go = () => { if (!queued) return; queued = false; cfg = own; render(html`<${S.edit ? Desk : App} />`, mount); };
+  const go = () => { if (!queued) return; queued = false; cfg = own; render(html`<${App} />`, mount); };
   requestAnimationFrame(go); setTimeout(go, 100);
 }
 /** Draws at once, for what has to be measured before the next picture. */
-function drawNow() { queued = false; cfg = own; render(html`<${S.edit ? Desk : App} />`, mount); }
+function drawNow() { queued = false; cfg = own; render(html`<${App} />`, mount); }
 const set = (more) => { Object.assign(S, more); draw(); };
 const looked = () => { store.put('look', differs(own)); draw(); document.dispatchEvent(new Event('look')); };
 /** A change of the look or the behavior, which Undo takes back. */

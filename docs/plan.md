@@ -192,8 +192,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 ### Windows, looks and the rest
 
 - 2.0's Find covers the chat alone, where 1.x's browser also found in Settings, Connections, Costs, workflows, screens, files and sub-agents.
-- With 2.0's sidebar hidden, its Chats button opens a list 52 pixels wide, without names. In a window under 640 pixels the pages of Settings past Look
-  and behavior are out of the mouse's reach.
+- In a window of 2.0 as narrow as a phone, which its zoom can make, the chat list gives each row 31 pixels and draws it 44 high, so the one that shows
+  lies over the next (`.as[data-phone] .row` in `app.css`; `Sizes` in `native/src/sidebar/lines.rs` knows no such window).
 - **In 2.0 one new chat is open at a time** (`Place::NewChat` has no id). So the Chat tab of a workflow that has no chat yet closes the tab of a message
   that waits unsent, even one that is kept open, though the message stays among the new chats. Left with nothing written in it and followed by another
   new chat, that Chat tab takes its workflow off the way back. Each new chat in a tab of its own would mend both.
@@ -267,6 +267,9 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   computer. The field had the keyboard. A page kept busy for half a second, and the call that gives the page the keyboard held back for up to 300 ms,
   lost none. The check says since then what the page heard.
 - `scripts/native-window-smoke.mjs` stops at a menu that assistive technology is not told of, on a full computer.
+- **A start of 2.0 whose window does not come for 20 seconds and more:** three times on a full computer, in the checks of real windows, where it takes
+  0.6 to 3 otherwise (1 January 2027). The dump has the window's thread in `GetICMProfileW` (`color_profile.rs` of the GPUI fork), for which Windows
+  waited to load the library that reads color profiles. Asked for beside that thread, the window would come without it.
 - Unit tests that start programs, and those that read the whole source, as `performance-guards.test.ts` (1 s alone, 5 to 8 s beside builds), run past
   their five seconds on a full computer: `--testTimeout=60000` tells that from a fault.
 
@@ -302,6 +305,8 @@ Rare, mostly older than the change whose review found them, and here so that the
   artifact away; on Windows Escape does not close a page of claude.ai that fills the window once the keyboard is in it, since WebView2 does not say
   what a page had no use for.
 - **The sidebar of 2.0:** within the 180 ms in which rows slide a press may miss its row; a line whose chat goes during a drag is blank.
+- **Customize in 2.0:** in a window 280 pixels wide, which three times the size makes of the smallest, its head has no room for the name of the part. In
+  one as low as that, 213 pixels, an update that is ready or a restart on its way takes the room of the list of Settings.
 - **The chat of 2.0:** text shown as it grows can be chosen from the line before for a frame or two; under 200 pixels of width a time leaves its
   step's heading; whoever goes to another chat before their message shows is followed there slowly; a grouped label with a part in red can wrap with
   room to spare.
@@ -408,8 +413,8 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   first but once; what is open in another tab is left out, and a tab that stays leads nowhere; where no tabs are seen, as in a window as narrow as a
   phone, it goes by all of the window, and there it has the key and the mouse alone; pages of Usage and of Settings are no steps of their own; each
   message that is not sent yet is one, and is left out while another tab shows a new chat, of which one is open at a time; a memory that was open
-  already as one came to its chat stays open as one goes back from there; in Customize it closes that; the button of a page in the sidebar leads to
-  the chat one came from, and not to the page before; a chat that goes to History on another device stays on the way.
+  already as one came to its chat stays open as one goes back from there; the button of a page in the sidebar leads to the chat one came from, and
+  not to the page before; a chat that goes to History on another device stays on the way.
 - **Scrolling:** what changes elsewhere may show a quarter of a second later while something moves; a screen reader hears of it every two seconds.
 - **Find:** F3 with the bar closed opens it on the last words, and Escape closes it only while the keyboard is in it.
 - **Commands that only read:** a question to Git counts as a read; a read its agent described keeps a row of its own; what a read printed shows only

@@ -155,6 +155,11 @@ impl Light {
         }
     }
 
+    /// Whether it tells how much of a wait is left, which turns with the time alone.
+    pub fn tells_time(&self) -> bool {
+        matches!(self.state, Some(State::Waits(Some(_))))
+    }
+
     /// The steps that stand around it.
     pub fn ring(&self) -> Option<Progress> {
         self.plan.filter(|_| self.rings)

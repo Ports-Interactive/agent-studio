@@ -4,13 +4,17 @@ mod accounts;
 mod cards;
 mod trees;
 
-use super::{Played, page};
+use super::{List, Played, page};
 use crate::{
     format, frame,
+    kit::el,
     model::{HasModel, Model, staged::Staged},
     testing::{choose, choose_all, click, keys, place, reads, settle, stage_page, told_now},
 };
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, TestAppContext,
+    VisualTestContext, Window,
+};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
@@ -56,6 +60,27 @@ fn computer() -> Value {
     })
 }
 
+/// The page with the list beside it, as the window has the two.
+struct Both(Entity<List>, AnyView);
+
+impl Render for Both {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let list = el("div")
+            .style("width:284px;height:100%")
+            .put(self.0.clone());
+        let page = el("div.view").put(self.1.clone());
+        el("div")
+            .style("display:flex;width:100%;height:100%")
+            .child(list)
+            .child(page)
+    }
+}
+
+fn both(window: &mut Window, cx: &mut App) -> AnyView {
+    let (list, page) = (cx.new(|cx| List::new(window, cx)), page(window, cx));
+    cx.new(|_| Both(list, page)).into()
+}
+
 /// Opens the page `id` of Settings over `workspace`.
 fn open<'a>(
     id: &'static str,
@@ -69,7 +94,7 @@ fn open<'a>(
         frame::go_setting(id, cx);
         Behind { app, window }
     });
-    (behind, stage_page(cx, page))
+    (behind, stage_page(cx, both))
 }
 
 /// Goes to another page of it.

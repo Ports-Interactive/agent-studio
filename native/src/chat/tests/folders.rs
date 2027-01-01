@@ -75,9 +75,9 @@ fn a_new_chat_works_in_the_project_that_is_pressed(cx: &mut TestAppContext) {
     assert_eq!(shown.next().1, "");
 }
 
-/// Alt with a digit is a key of the page: beneath Customize it chooses nothing.
+/// Alt with a digit is a key of the page: while another is there it chooses nothing.
 #[gpui_kit::test]
-fn a_new_chat_beneath_customize_keeps_its_project(cx: &mut TestAppContext) {
+fn a_new_chat_behind_settings_keeps_its_project(cx: &mut TestAppContext) {
     let mut shown = open(pictured(), Place::NewChat, cx);
     shown.app.answers("list_folders", |asked| {
         Ok(json!({ "path": asked["path"], "entries": [] }))

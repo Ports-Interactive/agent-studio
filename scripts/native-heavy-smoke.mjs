@@ -175,7 +175,7 @@ try {
   await until('It went on', () => noted().kept, 30_000);
   await window.find('Button', /Memory kept free for you.*Nothing/);
   await picture('settings');
-  await window.click('TabItem', /^Chats/);
+  await window.list('Chats');
   await ended(kept);
   pass(
     'nothing heavy starts while less memory is free than Settings keeps, and it goes on as that is less',

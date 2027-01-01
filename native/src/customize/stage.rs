@@ -4,13 +4,11 @@
 use super::{
     bench::{Bench, Moves, Play},
     camera::{Camera, View, WHOLE, bounds_of, place_in},
-    parts::Named,
     samples::{self, HIGH, Lies, Moment, Sample, WIDE, Worn},
     shots::{Goes, still},
     templates,
 };
 use crate::{
-    frame::Fit,
     kit::{Child, El, Seen, el, follows, ib_of, icon, scaled, soft, tabs},
     look::{self, HasLook, arranged::Lines},
     ui,
@@ -70,9 +68,9 @@ fn on_floor(at: Point<Pixels>, floor: Bounds<Pixels>) -> Point<f32> {
 }
 
 impl Bench {
-    /// The name of the part, with what has it be as it was and what keeps it as a template.
-    pub(super) fn title(&self, part: &'static Named, cx: &mut Context<Self>) -> El {
-        let (id, own) = (part.id, look::chosen(cx));
+    /// What has the part `id` be as it was, and what keeps it as a template where it is none yet.
+    pub(super) fn of_part(&self, id: &'static str, cx: &mut Context<Self>) -> Vec<El> {
+        let own = look::chosen(cx);
         let first = templates::is_first(&own, id);
         let back = ib_of("rotate-ccw", 14., "As it was")
             .key("customize/restore")
@@ -92,17 +90,11 @@ impl Bench {
                 .title("Keep it as a template")
                 .press(move |_, _, cx| templates::keep(id, cx))
         });
-        let views = (!matches!(id, "window" | "do")).then(|| self.views(cx));
-        el("div.d-title")
-            .child(el("h2").child(part.name))
-            .child(back)
-            .children(keeps)
-            .child(el("span.gap"))
-            .children(views)
+        [back].into_iter().chain(keeps).collect()
     }
 
     /// The part in the window it belongs to, or by itself.
-    fn views(&self, cx: &mut Context<Self>) -> El {
+    pub(super) fn views(&self, cx: &mut Context<Self>) -> El {
         let bench = cx.weak_entity();
         let views = [(false, "app-window", "Window"), (true, "scan", "Focused")];
         let views = views.map(|(alone, glyph, name)| {
@@ -117,7 +109,7 @@ impl Bench {
                     let _ = bench.update(cx, |bench, cx| {
                         bench.left.alone = alone;
                         bench.keeps_time(cx);
-                        bench.keep(cx);
+                        bench.left.keep(cx);
                         cx.notify();
                     });
                 })
@@ -238,7 +230,7 @@ impl Bench {
                 )
             })
         };
-        let is_short = Fit::of(window).short();
+        let is_short = self.is_short;
         let wheel = move |event: &ScrollEvent, _: &mut Window, cx: &mut App| {
             // Where one goes down from it to its choices the wheel does that, and zooms with Ctrl alone.
             if is_short && !event.modifiers.control {

@@ -1,6 +1,6 @@
 //! What tells of the tabs out of sight, over the end of the strip they are at: how many those are, and
 //! the light of one that asks for its reader. A press lists them by their names.
-use super::{close, listed, open, shows};
+use super::{close_tab, listed, open, shows};
 use crate::{
     kit::{Child, El, Press, close_menu, el, ib, icon, many, menu, middle, open_menu},
     model::{HasModel, Tab},
@@ -112,7 +112,7 @@ fn line(tab: &Tab, on: bool, cx: &mut App) -> Child {
             .says(closes)
             .class("tl-x")
             .key(("close-line", id))
-            .press(move |_, _, cx| close(id, cx)),
+            .press(move |_, _, cx| close_tab(id, cx)),
     );
-    middle(whole, move |_, cx| close(id, cx)).into()
+    middle(whole, move |_, cx| close_tab(id, cx)).into()
 }

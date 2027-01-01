@@ -1,7 +1,7 @@
 //! The field that finds everything: chats, places, settings and what can be done, by the words of it.
 //! The arrows go through what is found and Enter opens it, in a tab of its own with Ctrl.
 use crate::{
-    comparisons, composer,
+    comparisons, composer, customize,
     frame::{self, keys},
     history,
     kit::{self, Child, El, el, icon, print, scrolled_by, typed},
@@ -70,8 +70,6 @@ struct Found {
     mark: Mark,
     /// Listed only once something is looked for.
     deep: bool,
-    /// It changes the look, which Customize goes on showing, or goes back out of that.
-    of_look: bool,
     run: Run,
 }
 
@@ -91,7 +89,6 @@ impl Found {
             keys: SharedString::default(),
             mark: Mark::Icon(icon),
             deep: false,
-            of_look: false,
             run: Rc::new(run),
         }
     }
@@ -108,11 +105,6 @@ impl Found {
 
     fn deep(mut self) -> Self {
         self.deep = true;
-        self
-    }
-
-    fn of_look(mut self) -> Self {
-        self.of_look = true;
         self
     }
 
@@ -176,37 +168,48 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
     ),
 ];
 
-/// Single settings, by the page they are on.
-const SINGLE: [(&str, &str); 23] = [
-    ("Builds and tests at once", "computer"),
-    ("Memory kept free for you", "computer"),
-    ("Compact idle chats", "agents"),
-    ("Compact Claude chats at", "agents"),
-    ("Instructions for every chat", "agents"),
-    ("Start on the least used account", "agents"),
-    ("Add an account", "accounts"),
-    ("Sign in", "accounts"),
-    ("WSL", "accounts"),
-    ("Theme", "look"),
-    ("Letters and their size", "look"),
-    ("Shortcuts", "look"),
-    ("Chime", "alerts"),
-    ("Tray", "computer"),
-    ("Worktrees folder", "computer"),
-    ("Reuse worktrees", "computer"),
-    ("Clean up worktrees", "computer"),
-    ("CLI updates", "computer"),
-    ("Import chats", "data"),
-    ("Export", "data"),
-    ("Workspaces", "data"),
-    ("App updates", "about"),
-    ("Changelog", "about"),
+/// A single setting by its name, the page it is on, and where that is on the page of Look and behavior: the part of the
+/// window and the tab of what one can choose of that.
+type Single = (
+    &'static str,
+    &'static str,
+    Option<(&'static str, &'static str)>,
+);
+
+const SINGLE: [Single; 23] = [
+    ("Builds and tests at once", "computer", None),
+    ("Memory kept free for you", "computer", None),
+    ("Compact idle chats", "agents", None),
+    ("Compact Claude chats at", "agents", None),
+    ("Instructions for every chat", "agents", None),
+    ("Start on the least used account", "agents", None),
+    ("Add an account", "accounts", None),
+    ("Sign in", "accounts", None),
+    ("WSL", "accounts", None),
+    ("Theme", "look", Some(("window", "colors"))),
+    (
+        "Letters and their size",
+        "look",
+        Some(("window", "letters")),
+    ),
+    ("Shortcuts", "look", Some(("do", "keys"))),
+    ("Chime", "alerts", None),
+    ("Tray", "computer", None),
+    ("Worktrees folder", "computer", None),
+    ("Reuse worktrees", "computer", None),
+    ("Clean up worktrees", "computer", None),
+    ("CLI updates", "computer", None),
+    ("Import chats", "data", None),
+    ("Export", "data", None),
+    ("Workspaces", "data", None),
+    ("App updates", "about", None),
+    ("Changelog", "about", None),
 ];
 
 /// Those this computer has: a Mac does not say how much memory is free, so none is kept there.
-pub fn single() -> impl Iterator<Item = (&'static str, &'static str)> {
+pub fn single() -> impl Iterator<Item = Single> {
     let lacks = |name: &str| cfg!(target_os = "macos") && name == "Memory kept free for you";
-    SINGLE.into_iter().filter(move |(name, _)| !lacks(name))
+    SINGLE.into_iter().filter(move |own| !lacks(own.0))
 }
 
 fn chats(cx: &mut App) -> Vec<Found> {
@@ -305,7 +308,7 @@ fn everything(window: &Window, cx: &mut App) -> Vec<Found> {
             frame::go_back(window, cx);
         });
         let back = back.note(last).keys(keys::Does::Back, cx);
-        all.push(back.deep().of_look());
+        all.push(back.deep());
     }
     all.push(usage("Usage: limits", "chart-column", "limits"));
     all.push(usage("Usage: costs", "chart-column", "costs"));
@@ -335,12 +338,13 @@ fn everything(window: &Window, cx: &mut App) -> Vec<Found> {
             })
         });
     }
-    for (name, page) in single() {
+    for (name, page, within) in single() {
         let Some((_, on, icon, _)) = SETTINGS.iter().find(|own| own.0 == page) else {
             continue;
         };
-        let own = Found::new("Settings", name, icon, move |_, _, cx| {
-            frame::go_setting(page, cx)
+        let own = Found::new("Settings", name, icon, move |_, window, cx| match within {
+            Some((part, tab)) => customize::opens_at(part, tab, window, cx),
+            None => frame::go_setting(page, cx),
         });
         all.push(own.note(*on).deep());
     }
@@ -348,12 +352,22 @@ fn everything(window: &Window, cx: &mut App) -> Vec<Found> {
         Found::new("Do", name, icon, move |_, window, cx| act(window, cx))
     };
     let window = does("Customize the window", "paintbrush", |_, cx| {
-        frame::customize("", cx)
+        frame::go_setting("look", cx)
     });
-    let acts = does("Customize what it does", "mouse-pointer-2", |_, cx| {
+    let acts = does("Customize its behavior", "mouse-pointer-2", |_, cx| {
         frame::customize("do", cx);
     });
-    all.extend([window.of_look(), acts.of_look()]);
+    all.extend([window, acts]);
+    for part in customize::named_as("") {
+        // What the window does is above.
+        if part.id != "do" {
+            let name = format!("Customize: {}", part.name);
+            let own = Found::new("Looks", name, part.icon, move |_, _, cx| {
+                frame::customize(part.id, cx)
+            });
+            all.push(own.deep());
+        }
+    }
     all.push(does("Plan first", "list-checks", |_, cx| {
         composer::toggle_plan(cx);
     }));
@@ -401,14 +415,14 @@ fn everything(window: &Window, cx: &mut App) -> Vec<Found> {
         let on = cx.own().top.tabs;
         look::set("top.tabs", !on, cx);
     });
-    all.push(tabs.of_look());
+    all.push(tabs);
     for own in &LOOKS {
         let wears = own.own;
         let name = format!("Look: {}", own.name);
         let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| {
             look::wear(&wears(), cx)
         });
-        all.push(own.deep().of_look());
+        all.push(own.deep());
     }
     for own in look::mine(cx).iter() {
         let wears = own.look.clone();
@@ -416,7 +430,7 @@ fn everything(window: &Window, cx: &mut App) -> Vec<Found> {
         let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| {
             look::wear(&wears, cx)
         });
-        all.push(own.deep().of_look());
+        all.push(own.deep());
     }
     all
 }
@@ -491,16 +505,10 @@ impl Palette {
         let Some(own) = self.found.get(at).map(|at| &self.all[*at]) else {
             return;
         };
-        let (run, of_look) = (own.run.clone(), own.of_look);
+        let run = own.run.clone();
         shut(cx);
         // Once the field is gone and gave the keyboard back.
-        window.defer(cx, move |window, cx| {
-            // Anything else shows on the page, or over it.
-            if !of_look && cx.model().frame.read(cx).edit.is_some() {
-                crate::customize::close(cx);
-            }
-            run(apart, window, cx);
-        });
+        window.defer(cx, move |window, cx| run(apart, window, cx));
     }
 
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> El {

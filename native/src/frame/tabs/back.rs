@@ -4,7 +4,7 @@
 //! leads out of what was opened in the place that shows before it leaves that.
 use super::{Shows, begun, called, listed, shows, writes_in};
 use crate::{
-    comparisons, customize,
+    comparisons,
     frame::{Fit, keys, keys::Does, rooms, tabbed},
     kit::{
         Child, El, Press, apart, close_menu, el, ib, item, menu_at, open_menu, out_of_sight,
@@ -70,11 +70,6 @@ fn goes(to: &Stop, window: &Window, cx: &mut App) {
 
 /// Goes back by one step. Answers whether there was any.
 pub fn go_back(window: &Window, cx: &mut App) -> bool {
-    // Customize shows in the place of the page, and is what was gone to last.
-    if cx.model().frame.read(cx).edit.is_some() {
-        customize::close(cx);
-        return true;
-    }
     if let Some(own) = within(window, cx) {
         (own.leaves)(cx);
         return true;
@@ -88,9 +83,6 @@ pub fn go_back(window: &Window, cx: &mut App) -> bool {
 
 /// What that is called which Back leads to, if there is anything.
 pub fn leads_back(window: &Window, cx: &App) -> Option<SharedString> {
-    if cx.model().frame.read(cx).edit.is_some() {
-        return Some(called(cx.model().nav.read(cx).place(), cx));
-    }
     let own = within(window, cx).map(|own| own.says);
     own.or_else(|| way(window, cx).next().map(|last| name_of(last, cx)))
 }

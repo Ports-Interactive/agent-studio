@@ -335,11 +335,13 @@ try {
   await until('The end of the app', () => !running(app));
   pass('without the tray, closing the window ends the app');
 
-  // The next start brings the snoozed chat back, and History has it atop the others still.
+  // The next start opens where it ended. It brings the snoozed chat back, and History has it atop the others still.
   const next = windowOf(desktop, await start());
-  await next.find('Button', `${first.title}, Standalone, snoozed until now`);
+  await next.find('Button', /^Settings, back,/);
   assert.deepEqual(await tabs(next), [beside[0].title, 'Settings', beside[1].title]);
   await back('Look at the page', next);
+  await next.list('Chats');
+  await next.find('Button', `${first.title}, Standalone, snoozed until now`);
   await next.click('TabItem', /^History/);
   await stands(next);
   await next.picture(join(qa, 'pictures', 'snoozed-before.png'));

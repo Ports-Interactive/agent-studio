@@ -56,6 +56,11 @@ is a fault, unless the owner asked for it. **1.x**, **2.0** and **the phone** sa
 
 - **How it looks and what it does are two things.** Choosing a look never changes what the window does, nor your keys. One that is pasted as text
   changes of these what the text names, and nothing else.
+- **Customize is in Settings, under Look and behavior,** and the window around it stays yours: the parts stand in the place of your chats, the one
+  you work on where a chat does, its choices where the side panel does. Nothing has to be ended. Escape and the arrow beside Settings lead to where you
+  were, as you left it.
+- "Customize this" on a part of the window leads straight to it, and Ctrl K and the search of Settings find it by its name. Otherwise you come back to
+  the part, the tab and the place you left, and after a restart to the part and the tab.
 - Customize shows each part of the window over made-up chats, in the window it belongs to or alone, and your own window has what you choose at once.
   Nothing in that sample can be pressed. It is seen larger and smaller with the wheel, moved by a drag, and Center brings the part back.
 - Each part has templates. One shows on the sample while the pointer or the keyboard is on it, and is yours with a press. What you made of a part can

@@ -3,7 +3,7 @@
 //! its chat and what can be done with it alone.
 use super::{agent_menu, open_agent_menu, open_chat, open_find};
 use crate::{
-    comparisons, composer,
+    comparisons, composer, customize,
     frame::{self, At, Fit, keys, window_keys},
     history,
     kit::{El, Press, el, folder_icon, ib, icon, item, menu, menu_here, typed},
@@ -541,13 +541,7 @@ fn piece(name: &str, row: &Row, window: &mut Window, cx: &mut App) -> Option<El>
             .pressed(on)
             .press(|_, window, cx| frame::toggle_panel(window, cx))
         }
-        "customize" => {
-            let on = cx.model().frame.read(cx).edit.is_some();
-            ib("paintbrush", "Customize")
-                .key("customize")
-                .class_if(on, "is-on")
-                .press(|_, _, cx| frame::customize("", cx))
-        }
+        "customize" => customize::brush(cx),
         _ => return None,
     })
 }

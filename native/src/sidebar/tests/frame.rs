@@ -240,6 +240,18 @@ fn the_computers_meters_stand_among_the_buttons_or_above_them(cx: &mut TestAppCo
     let [meters, usage, settings] = lie("row", cx);
     assert_eq!((meters.top(), settings.top()), (usage.top(), usage.top()));
     assert!(settings.right() <= place("sidebar", cx).unwrap().right());
+    // Where the buttons leave it no room, what waits gives way, and lies over none of them.
+    let many = ["meters", "usage", "accounts", "time", "gap", "customize"];
+    set("foot", json!([&many[..], &["settings"]].concat()), cx);
+    for wide in [220, 236, 300] {
+        set("side.width", wide.into(), cx);
+        let [meters, usage, _] = lie("compact", cx);
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        let mut own = texts.filter(|(_, at)| meters.contains(&at.center()));
+        let over = own.find(|(_, at)| at.right() > usage.left());
+        assert!(over.is_none(), "{over:?} over {usage:?} at {wide}");
+    }
+    assert!(stands("1 waits", cx));
     // They lead to all that is known of the computer.
     click("resources-meters", cx);
     assert_eq!(place_of(cx), Place::Usage);

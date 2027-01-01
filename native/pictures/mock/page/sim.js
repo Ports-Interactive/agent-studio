@@ -238,7 +238,7 @@ function direct(dt) {
 let lastDrawn = 0;
 setInterval(() => {
   if (!mount || !S.visible || document.hidden) return;
-  if (S.pace) for (let i = 0; i < S.pace; i++) beatOf(0.1);
+  if (S.pace) for (let i = 0; i < S.pace; i++) { beatOf(0.1); beatSample(0.1); }
   const open = S.page === 'chat' && chatOf()?.run, now = performance.now();
   // What is being written is drawn at once, everything else once a second.
   if (stir || (open && !open.still && now - lastDrawn > 240) || S.wires.length || now - lastDrawn > 950) { stir = Math.max(0, stir - 1); lastDrawn = now; draw(); }

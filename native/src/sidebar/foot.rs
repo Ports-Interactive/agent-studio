@@ -2,9 +2,10 @@
 //! pieces there are.
 use super::shutdown::shutdown;
 use crate::{
-    customize, frame,
+    customize,
+    frame::{self, Fit},
     kit::{El, el, ib, icon},
-    look::HasLook,
+    look::{HasLook, arranged::Meters},
     model::{HasModel, Place},
     resources,
     settings::own_window,
@@ -12,11 +13,13 @@ use crate::{
 };
 use gpui_kit::{App, Context, SharedString, Window};
 
-/// The bar at the foot, under the computer's meters where they show in full.
+/// The bar at the foot, under the computer's meters where they show in full. In a low window those stand in it as small as
+/// they can be, or the list above would have no room.
 pub fn foot(window: &mut Window, cx: &mut App) -> El {
     let own = cx.own();
+    let is_low = Fit::of(window).low();
     let (above, among): (Vec<&String>, Vec<&String>) =
-        (own.foot.iter()).partition(|piece| customize::is_above(piece, &own));
+        (own.foot.iter()).partition(|piece| !is_low && customize::is_above(piece, &own));
     let mut drawn = |pieces: Vec<&String>| -> Vec<El> {
         let pieces = pieces.into_iter();
         pieces.filter_map(|piece| draw(piece, window, cx)).collect()
@@ -44,11 +47,24 @@ fn page(key: &'static str, icon: &str, name: &'static str, of: Place, cx: &App) 
         .press(move |_, window, cx| toggle(of.clone(), window, cx))
 }
 
+/// The button of Settings, whose list takes the place of this one's chats and gives it back.
+pub(super) fn settings(cx: &App) -> El {
+    let on = *cx.model().nav.read(cx).place() == Place::Settings;
+    ib("settings", "Settings")
+        .key("settings")
+        .class_if(on, "is-on")
+        .pressed(on)
+        .press(|_, _, cx| frame::toggle_settings(cx))
+}
+
 fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
-    let _ = window;
+    let is_low = Fit::of(window).low();
     Some(match piece {
         "gap" => el("span.gap"),
-        "meters" => resources::meters(cx.own().meters, cx)?,
+        "meters" => {
+            let how = cx.own().meters;
+            resources::meters(if is_low { Meters::Compact } else { how }, cx)?
+        }
         "gauge" => ib("gauge", "Builds and reservations")
             .key("gauge")
             .press(|_, _, cx| frame::go_usage("computer", cx)),
@@ -61,17 +77,11 @@ fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
                 .class_if(on, "is-on")
                 .press(|_, _, cx| frame::go_setting("accounts", cx))
         }
-        "settings" => page("settings", "settings", "Settings", Place::Settings, cx),
+        "settings" => settings(cx),
         "time" => ib("clock", "Time and cost")
             .key("time")
             .press(|_, _, cx| frame::go_usage("time", cx)),
-        "customize" => {
-            let on = cx.model().frame.read(cx).edit.is_some();
-            ib("paintbrush", "Customize")
-                .key("customize")
-                .class_if(on, "is-on")
-                .press(|_, _, cx| frame::customize("", cx))
-        }
+        "customize" => customize::brush(cx),
         "power" => power(cx)?,
         _ => return None,
     })

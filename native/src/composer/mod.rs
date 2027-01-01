@@ -169,14 +169,18 @@ pub fn new_chat_in_tab(start: Start, cx: &mut App) {
     new_chat(Start { how, ..start }, cx);
 }
 
+/// Whether the message box of the chat the window shows has the keyboard.
+pub fn has_keyboard(window: &Window, cx: &mut App) -> bool {
+    let shown = view::shown(cx).composer.clone();
+    let composer = shown.and_then(|(_, composer)| composer.upgrade());
+    composer.is_some_and(|own| own.read(cx).field.focus_handle(cx).is_focused(window))
+}
+
 /// The key that has the next message plan first was pressed. It is that only in the message box, or where
 /// nothing has the keyboard: elsewhere Shift+Tab goes back, as in any window.
 pub fn plan_key(window: &mut Window, cx: &mut App) -> bool {
-    let shown = view::shown(cx).composer.clone();
-    let composer = shown.and_then(|(_, composer)| composer.upgrade());
-    let own = composer.map(|composer| composer.read(cx).field.focus_handle(cx));
-    let now = window.focused(cx);
-    now.is_none_or(|now| Some(now) == own) && toggle_plan(cx)
+    let is_own = window.focused(cx).is_none() || has_keyboard(window, cx);
+    is_own && toggle_plan(cx)
 }
 
 /// Has the next message plan first, or no longer. Answers whether the window shows a chat.

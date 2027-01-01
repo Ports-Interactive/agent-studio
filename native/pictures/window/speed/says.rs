@@ -28,6 +28,22 @@ pub fn sub_agents(at: usize) -> Vec<Value> {
     } })]
 }
 
+/// The one call of a reply that runs tests, which are `over` or not.
+pub fn runs_tests(over: bool) -> Vec<Value> {
+    let mut tool = json!({
+        "id": "tests", "revision": 1, "category": "tool", "status": "running", "name": "Bash",
+        "operation": "command", "commandRun": true, "command": "cargo test", "detail": "Run the tests",
+        "facts": [], "sources": [], "agents": [], "startMs": 50,
+    });
+    if over {
+        tool["revision"] = 2.into();
+        tool["status"] = "complete".into();
+        tool["elapsedMs"] = 6000.into();
+        tool["output"] = json!({ "lines": 403, "bytes": 14_000, "exitCode": 0 });
+    }
+    vec![json!({ "kind": "tool", "tool": tool })]
+}
+
 /// What a reply that works says in its report `at`: each call begins with one and ends two later.
 pub fn calls(at: usize) -> Vec<Value> {
     let call = |number: usize, status: &str| {

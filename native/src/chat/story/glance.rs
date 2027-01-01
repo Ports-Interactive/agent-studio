@@ -1,7 +1,7 @@
 //! A look inside the step a running reply is at, in a frame that keeps its height: the lines it writes,
 //! reads or gets back, the pictures it sees, how its tests went, the pages it found, and who helps it.
 use super::{
-    came::{against, helper_now, returned},
+    came::{self, against, each, helper_now, returned},
     found,
     items::Sort,
     saw,
@@ -13,7 +13,12 @@ use crate::{
     text::links,
     ui::{Code, Lines as _, ModelMark},
     viewers,
-    work::{lane::Lane, looks, plan::Step, printing},
+    work::{
+        lane::Lane,
+        looks,
+        plan::Step,
+        printing::{self, Watches},
+    },
 };
 use gpui_kit::{App, Window};
 use std::rc::Rc;
@@ -36,8 +41,8 @@ pub fn glance(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -
         Sort::Web => pages(tool),
         Sort::Agents => helpers(lane, tool, cx),
         Sort::Test | Sort::Build | Sort::Run => match &told.score {
-            Some(score) => Some(squares(score.passed, score.failed)),
-            None if told.runs() => Some(going(lane, told, window, cx)),
+            Some(own) => Some(squares(each(&own.counted, TESTS))),
+            None if told.runs() => going(lane, told, window, cx),
             None => printed(&returned(lane, tool, cx)?.streams()),
         },
         Sort::Other => None,
@@ -159,34 +164,47 @@ fn printed(streams: &[Rc<Code>]) -> Option<El> {
     (!rows.is_empty()).then(|| el("pre.look-out").children(rows))
 }
 
-/// A command that runs: the end of what it has printed, or how far it has come against the last time,
-/// where it ran before. That tells more of a build and of tests.
-fn going(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
+/// A command that runs: its tests as they come in, the end of what it has printed, or how far it has come
+/// against the last time, where it ran before. That tells more of a build and of tests nobody can count.
+fn going(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> Option<El> {
     let against = against(lane, told, cx);
-    let lines = (told.sort == Sort::Run || against.is_none()).then(|| {
+    let what = Watches {
+        lines: told.sort == Sort::Run || against.is_none(),
+        tests: came::counts(told),
+    };
+    let lines = (what.lines || what.tests).then(|| {
         let id = lane.key(format_args!("glance/{}", told.tool.id));
-        printing::watched(lane, &told.tool, true, id, window, cx).something()
+        printing::watched(lane, &told.tool, what, true, id, window, cx).something()
     });
-    let lines = lines.flatten().and_then(|code| printed(&[code]));
-    match (lines, against) {
+    let tested = printing::tested(lane, &told.tool, cx);
+    if let Some(own) = tested.filter(|own| what.tests && own.count() > 0) {
+        let mut tests = each(&own, TESTS);
+        // One more for the test it is at, where nobody says how many there are.
+        if own.all.is_none() && tests.len() < TESTS {
+            tests.push(None);
+        }
+        return Some(squares(tests).class("going"));
+    }
+    let lines = lines.flatten().filter(|_| what.lines);
+    Some(match (lines.and_then(|code| printed(&[code])), against) {
         (Some(lines), _) => lines,
         (None, Some((share, last))) => el("div.look-build")
-            .child(meter(share, Tone::Plain))
+            .child(meter(share, Tone::Goes))
             .child(el("small").child(format!("{last} last time"))),
         (None, None) => el("pre.look-out").child(el("span").child("…")),
-    }
+    })
 }
 
-/// A square for each test, or for so many of them.
-fn squares(passed: usize, failed: usize) -> El {
-    let shown = (passed + failed).min(TESTS);
-    let bad = failed.min(3).min(shown);
-    let every = shown.checked_div(bad).unwrap_or(0);
-    let squares = (0..shown).map(|at| match every > 0 && at % every == 5.min(every - 1) {
-        true => el("i.bad"),
-        false => el("i.ok"),
+/// A square for each of `tests`, of which the first one to come is the one it is at.
+fn squares(tests: Vec<Option<bool>>) -> El {
+    let mut to_come = false;
+    let kinds = tests.into_iter().map(|went| match went {
+        None if std::mem::replace(&mut to_come, true) => 0,
+        None => 3,
+        Some(true) => 1,
+        Some(false) => 2,
     });
-    el("div.look-tests").children(squares.collect::<Vec<_>>())
+    el("div.look-tests").boxes(&["i", "i.ok", "i.bad", "i.now"], kinds.collect())
 }
 
 /// Those a call started, and what each does now.

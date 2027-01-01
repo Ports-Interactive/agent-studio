@@ -166,6 +166,7 @@ export const PLACES = {
   several: `${kind('several')};for(const own of ["Below the chart","On the map"])pickIn(chatOf().ask,0,own);draw()`,
   prints: prints.onPage(false),
   printed: prints.onPage(true),
+  testing: prints.testsOnPage(),
 };
 
 const KINDS = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.webp': 'image/webp' };

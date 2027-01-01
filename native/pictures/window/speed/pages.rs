@@ -304,7 +304,7 @@ impl Pages {
             }
             "customize-hover" => {
                 for _ in 0..3 {
-                    for own in ["studio", "paper"] {
+                    for own in ["studio", "light"] {
                         let at = self
                             .stage
                             .middle(&format!("template/window/{own}"), cx)

@@ -90,7 +90,7 @@
   button > :global(svg),
   button > :global(.spinner) {
     flex-shrink: 0;
-    color: var(--accent-strong);
+    color: var(--c-work);
   }
   button > :global(.open-mark) {
     color: var(--text-faint);

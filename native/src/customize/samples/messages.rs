@@ -5,8 +5,10 @@ use super::{
     world::{BELOW, Model},
 };
 use crate::{
+    chat::story::{score_line, squares},
     kit::{El, el, icon, nums, time},
     look::arranged::{Folds, Live, Marks, Mine, Thoughts, Work},
+    work::tested::Counted,
 };
 
 /// A part of a line of code: what it is, by the class of its color, and its text.
@@ -321,7 +323,7 @@ pub(super) const OPEN: &[Turn] = &[
                 "The hours line up. Two agents look at the harbours without wind and at the narrow page while I \
                  test.",
             ),
-            Did::Tested(48, &[13, 26], Some(16)),
+            Did::Tested(48, &[12, 36], Some(16)),
             Did::Thought("Two tests still expect the old height.", 4),
         ],
         says: "",
@@ -468,14 +470,6 @@ fn step(what: Vec<El>, meta: Vec<El>) -> El {
         .child(el("span.st-meta").children(meta))
 }
 
-fn squares(all: usize, failed: &[usize], done: bool) -> impl Iterator<Item = El> {
-    (0..all).map(move |at| match (done, failed.contains(&at)) {
-        (false, _) => el("i"),
-        (true, false) => el("i.ok"),
-        (true, true) => el("i.bad"),
-    })
-}
-
 impl Of<'_> {
     fn thought(&self, text: &'static str, seconds: u32) -> Option<El> {
         match self.own.chat.thoughts {
@@ -562,19 +556,17 @@ impl Of<'_> {
                 let what = vec![el("b").child("Run the tests"), el("code").child("npm test")];
                 let done = seconds.is_some();
                 let head = step(what, vec![took(seconds.unwrap_or(6))]);
-                let passed = if done { count - failed.len() } else { 0 };
-                let score = el("p.score")
-                    .child(el("b.add").child(format!("{passed} passed")))
-                    .children(
-                        (!failed.is_empty())
-                            .then(|| el("b.del").child(format!("{} failed", failed.len()))),
-                    )
-                    .children((!done).then(|| el("span").child(format!("of {count}"))));
-                let squares = squares(*count, failed, done);
+                let ran = if done { *count } else { count * 3 / 5 };
+                let tests = Counted {
+                    passed: ran - failed.len(),
+                    bad: failed.to_vec(),
+                    all: Some(*count),
+                };
+                let of = (!done).then(|| el("span").child(format!("of {count}")));
                 let says = el("div")
                     .child(head)
-                    .child(el("div.sq").own("--q", "11px").children(squares))
-                    .child(score);
+                    .child(squares(&tests).class_if(!done, "going"))
+                    .child(score_line(&tests).class_if(!done, "going").children(of));
                 entry("flask-conical", if done { "" } else { "going" }, says)
             }
             Did::Started => {

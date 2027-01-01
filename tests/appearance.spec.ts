@@ -83,7 +83,7 @@ test('a theme shows at once, and a color changed in it makes a theme of your own
 }) => {
   await start(page);
   await openSettings(page);
-  await expect(theme(page, 'Graphite')).toBeChecked();
+  await expect(theme(page, 'Leaf Dark')).toBeChecked();
   await theme(page, 'Nord').click();
   await expect(theme(page, 'Nord')).toBeChecked();
   await expect.poll(() => background(page)).toBe('rgb(46, 52, 64)');
@@ -163,12 +163,15 @@ test('a theme shows at once, and a color changed in it makes a theme of your own
     await expect(theme(page, 'Nord')).toBeFocused();
   }
   await expect.poll(() => saved(page)).toEqual({ version: 2, themes: { dark: 'nord' } });
-  // The app's own look saves nothing.
-  await theme(page, 'Graphite').click();
+  // The app's own look saves nothing, and one of theme.css's writes nothing over it.
+  await theme(page, 'Leaf Dark').click();
   await expect.poll(() => saved(page)).toBeNull();
-  expect(await page.locator('html').evaluate((html) => html.style.getPropertyValue('--bg'))).toBe(
-    '',
-  );
+  const written = () =>
+    page.locator('html').evaluate((html) => html.style.getPropertyValue('--accent'));
+  expect(await written()).toBe('#7cdd93');
+  await theme(page, 'Graphite').click();
+  await expect.poll(() => saved(page)).toEqual({ version: 2, themes: { dark: 'graphite' } });
+  expect(await written()).toBe('');
 });
 
 test('fonts and sizes reach the text they are for, and Reset gives them back @webkit', async ({
@@ -606,8 +609,11 @@ test('the window opens in its theme before the app has loaded @webkit', async ({
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f8f1e3');
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
   release();
-  // The app takes over from it: what that script wrote on the page is gone.
-  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  // The app takes over from it: what that script wrote on the page is gone. Over the development server
+  // its 600 modules come through the route above, which took a full computer 5.8 seconds.
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   expect(
     await page.evaluate(() => document.documentElement.style.getPropertyValue('background-color')),
   ).toBe('');
@@ -857,18 +863,23 @@ test('what another tab saves comes in beside what was just changed here', async 
 });
 
 // It is open in another tab still, or comes from a computer that has yet to be updated.
-test('a page of a release that knows no Leaf takes nothing of it away', async ({ page }) => {
+test('a page of an earlier release takes neither its first theme nor mint names away', async ({
+  page,
+}) => {
   await start(page);
   await openSettings(page);
-  await theme(page, 'Leaf Dark').click();
+  await theme(page, 'Graphite').click();
   const rows = page.getByRole('group', { name: 'Chats in the list', exact: true });
   await rows.getByRole('combobox', { name: 'Template', exact: true }).click();
-  await page.getByRole('option', { name: 'Leaf', exact: true }).click();
+  await page.getByRole('option', { name: 'Mint', exact: true }).click();
   const kept = (key: string) =>
     page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), key);
   await expect
     .poll(() => kept('agent-studio.appearance-newer'))
-    .toMatchObject({ rows: { work: ['full', 'sweep'], colors: { name: 'mint', sweep: 'aqua' } } });
+    .toMatchObject({
+      appearance: { themes: { dark: 'graphite' } },
+      rows: { work: ['full', 'sweep'], colors: { name: 'mint', sweep: 'aqua' } },
+    });
   // What 2.0.5 saves of both as its user changes the corners and how strong the light beside a row is.
   const saves = (texts: Record<string, object>) =>
     page.evaluate((texts) => {
@@ -882,17 +893,17 @@ test('a page of a release that knows no Leaf takes nothing of it away', async ({
   const strength = rows.getByRole('slider', { name: 'Strength', exact: true });
   await expect(strength).toHaveAttribute('aria-valuetext', '80');
   const root = page.locator('html');
-  const isLeaf = async () => {
-    await expect(theme(page, 'Leaf Dark')).toBeChecked();
+  const isMint = async () => {
+    await expect(theme(page, 'Graphite')).toBeChecked();
     await expect(root).toHaveAttribute('data-row-work', 'full sweep');
     await expect(root).toHaveCSS('--row-works', '#acfdd1');
     await expect(root).toHaveCSS('--row-core', '#77e8dc');
     await expect(root).toHaveCSS('--radius-scale', '2');
   };
-  await isLeaf();
+  await isMint();
   await page.reload();
   await openSettings(page);
-  await isLeaf();
+  await isMint();
   // What is chosen there of the very thing is the last word on it.
   await saves({
     'agent-studio.appearance': { themes: { dark: 'nord' }, corners: 2 },
@@ -907,9 +918,9 @@ test('themes and colors work from the keyboard', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('radio', { name: 'Dark', exact: true }).focus();
   await page.keyboard.press('Tab');
-  await expect(theme(page, 'Graphite')).toBeFocused();
-  await page.keyboard.press('ArrowRight');
   await expect(theme(page, 'Leaf Dark')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(theme(page, 'Graphite')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(theme(page, 'Black')).toBeFocused();
   await expect(theme(page, 'Black')).toBeChecked();
@@ -917,7 +928,7 @@ test('themes and colors work from the keyboard', async ({ page }) => {
   await page.keyboard.press('End');
   await expect(theme(page, 'Solarized Dark')).toBeChecked();
   await page.keyboard.press('ArrowRight');
-  await expect(theme(page, 'Graphite')).toBeChecked();
+  await expect(theme(page, 'Leaf Dark')).toBeChecked();
 
   await well(page, 'Accent').focus();
   await page.keyboard.press('Enter');
@@ -929,7 +940,7 @@ test('themes and colors work from the keyboard', async ({ page }) => {
   await page.keyboard.press('Shift+ArrowLeft');
   await expect(area).toHaveAttribute('aria-valuetext', /^Saturation 90%/);
   await page.keyboard.press('PageDown');
-  await expect(area).toHaveAttribute('aria-valuetext', /brightness 81%$/);
+  await expect(area).toHaveAttribute('aria-valuetext', /brightness 77%$/);
   // A gray has no hue of its own, and the picker stays at the one it had.
   const hue = picker.getByRole('slider', { name: 'Hue', exact: true });
   const at = await hue.inputValue();
@@ -1057,7 +1068,7 @@ test('contrast, chat width and corners change the layout, and Reset gives it bac
   await contrast.focus();
   await page.keyboard.press('End');
   await expect(contrast).toHaveAttribute('aria-valuetext', '+100%');
-  await expect(theme(page, 'Graphite copy')).toBeChecked();
+  await expect(theme(page, 'Leaf Dark copy')).toBeChecked();
   expect(await token(page, '--text-muted')).not.toBe(muted);
   await row.click();
   expect({ width: await width(), corner: await corner() }).toEqual(usual);
@@ -1177,7 +1188,7 @@ test.describe('the Viewer on a phone', () => {
       expect(box.y + box.height).toBeLessThanOrEqual(844);
       await page.screenshot({ path: testInfo.outputPath('phone-color.png') });
       await picker.getByRole('button', { name: 'Violet', exact: true }).click();
-      await expect(theme(page, 'Graphite copy')).toBeChecked();
+      await expect(theme(page, 'Leaf Dark copy')).toBeChecked();
       await page.reload();
       await expect(page.locator('.page-scroll, #chat-area').first()).toBeVisible();
       expect(

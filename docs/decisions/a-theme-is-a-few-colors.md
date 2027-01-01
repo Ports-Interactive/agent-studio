@@ -4,7 +4,8 @@ Holds since 7 December 2026, in 1.x, on the phone and in 2.0.
 
 **What was decided.** The owner asked to "add full support for interface customization, be it theme (and colors), font, font size, etc". How it is
 built was an agent's choice. The stylesheet holds two looks whole, Graphite and Paper. A theme names an accent, a background and a text color, and up
-to nineteen more if it wants, seventeen of them in 1.x. Everything else is worked out from these, in the proportions the two looks have.
+to nineteen more if it wants, seventeen of them in 1.x. Everything else is worked out from these, in the proportions the two looks have. What 2.0 and
+the phone begin with since 2.0.6, [Leaf](green-look-and-wing.md), is such a theme, so changing what the app begins with changes no stylesheet.
 
 **Why.**
 

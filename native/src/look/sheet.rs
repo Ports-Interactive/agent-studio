@@ -1,4 +1,4 @@
-//! The app's own look, read from 1.x's stylesheet (`src/lib/theme.css`), so that both versions draw
+//! The stylesheet every look stands on, which is the page's (`src/lib/theme.css`), so that both draw
 //! from one set of values: its design tokens, dark and light, with what a theme or the user's sizes
 //! write over them (`themes.rs`, `appearance.rs`), and the arithmetic CSS does with them.
 use super::colors::Rgb;

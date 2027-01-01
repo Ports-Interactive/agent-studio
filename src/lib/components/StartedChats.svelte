@@ -110,7 +110,7 @@
     font-weight: 400;
   }
   .working {
-    color: var(--accent-text);
+    color: var(--c-work);
     font-variant-numeric: tabular-nums;
   }
   .asking,

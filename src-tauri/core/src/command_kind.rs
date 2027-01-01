@@ -156,7 +156,7 @@ fn parted(line: &str) -> Option<(&str, &str)> {
 }
 
 /// The statements of a shell line.
-fn statements(line: &str) -> Vec<&str> {
+pub fn statements(line: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut rest = line;
     while let Some((statement, after)) = parted(rest) {
@@ -169,7 +169,7 @@ fn statements(line: &str) -> Vec<&str> {
 }
 
 /// The words of a statement, each quoted one whole and without its quotes.
-fn words(statement: &str) -> Vec<&str> {
+pub fn words(statement: &str) -> Vec<&str> {
     let mut words = Vec::new();
     let mut rest = statement.trim_start();
     while let Some(first) = rest.chars().next() {
@@ -193,7 +193,7 @@ fn words(statement: &str) -> Vec<&str> {
 }
 
 /// A program by its name alone, without its folder and what Windows ends one with.
-fn executable(word: &str) -> String {
+pub fn executable(word: &str) -> String {
     let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let name = name.to_lowercase();
     for end in [".exe", ".cmd", ".bat", ".ps1"] {

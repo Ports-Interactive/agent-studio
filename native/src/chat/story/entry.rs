@@ -424,7 +424,7 @@ fn group(
         let steps = calls
             .iter()
             .filter_map(|at| Step::of(lane, message, *at, cx));
-        let failed = |tool: &Tool| Some(came::score(lane, message, tool, cx)?.failed);
+        let failed = |tool: &Tool| Some(came::score(lane, message, tool, cx)?.counted.failed());
         let folder = lane.folder(cx);
         let sum = summed(message, calls, folder.as_deref(), failed);
         (steps.collect::<Vec<_>>(), sum)
@@ -519,7 +519,7 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
     let failed = told
         .score
         .as_ref()
-        .map(|score| score.failed)
+        .map(|score| score.counted.failed())
         .filter(|failed| *failed > 0);
     let verb = match (told.sort, &helps) {
         (Sort::Agents, Some((verb, _))) => (*verb).into(),

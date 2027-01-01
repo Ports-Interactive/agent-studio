@@ -22,6 +22,7 @@ mod stops;
 mod stretch;
 pub mod tree;
 
+pub use came::{score_line, squares};
 pub use code::path;
 pub use fold::{Reads, fold_above, fold_done, shows_all, stays_as_read};
 pub use people::{addressed, begins_with, mine, others, told_from, writer};

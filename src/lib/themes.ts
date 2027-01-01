@@ -145,8 +145,10 @@ export function readThemeText(text: string): Omit<Theme, 'id'> | undefined {
   };
 }
 
-/** The looks theme.css holds whole, which write nothing over it. */
-export const defaultTheme: Record<ThemeMode, string> = { dark: 'graphite', light: 'paper' };
+/** What the app begins with. */
+export const defaultTheme: Record<ThemeMode, string> = { dark: 'leaf-dark', light: 'leaf-light' };
+/** The looks theme.css holds whole, which write nothing over it. Releases before 2.0.6 began with them. */
+export const sheetTheme: Record<ThemeMode, string> = { dark: 'graphite', light: 'paper' };
 
 const preset = (
   id: string,
@@ -158,14 +160,14 @@ const preset = (
 
 /** The built-in themes: Agent Studio's own, then well-known editor palettes by their authors. */
 export const presets: Theme[] = [
-  preset('graphite', 'Graphite', 'dark', ['#111113', '#ececee', '#c4e88c'], {
-    sidebar: '#0c0c0e',
-  }),
-  // Graphite in the green of work: the thinking in a reply's time is green too, and its commands are blue.
+  // The ground of Graphite under a clear green, with a blue and that green for what a reply's time went to.
   preset('leaf-dark', 'Leaf Dark', 'dark', ['#111113', '#ececee', '#7cdd93'], {
     sidebar: '#0c0c0e',
-    model: '#7cdd93',
-    commands: '#5296ee',
+    model: '#5296ee',
+    commands: '#7cdd93',
+  }),
+  preset('graphite', 'Graphite', 'dark', ['#111113', '#ececee', '#c4e88c'], {
+    sidebar: '#0c0c0e',
   }),
   preset('black', 'Black', 'dark', ['#000000', '#ededf0', '#c4e88c'], {
     sidebar: '#000000',
@@ -316,12 +318,12 @@ export const presets: Theme[] = [
     type: '#c99a0b',
     comment: '#728c95',
   }),
-  preset('paper', 'Paper', 'light', ['#ffffff', '#18181b', '#bde37c'], { sidebar: '#f6f6f7' }),
   preset('leaf-light', 'Leaf Light', 'light', ['#ffffff', '#18181b', '#1d8749'], {
     sidebar: '#f6f6f7',
-    model: '#1d8749',
-    commands: '#2a75d8',
+    model: '#2a75d8',
+    commands: '#1f8a4b',
   }),
+  preset('paper', 'Paper', 'light', ['#ffffff', '#18181b', '#bde37c'], { sidebar: '#f6f6f7' }),
   preset('sepia', 'Sepia', 'light', ['#f8f1e3', '#3b2f22', '#a85f2a'], {
     sidebar: '#efe6d3',
     code: '#f1e8d6',
@@ -892,7 +894,7 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
 /** A theme's look, with theme.css's own for the two themes it holds whole. */
 export function lookOf(theme: Theme): ThemeLook {
   const look = themeLook(theme);
-  return theme.id === defaultTheme[theme.mode] ? { ...look, tokens: {} } : look;
+  return theme.id === sheetTheme[theme.mode] ? { ...look, tokens: {} } : look;
 }
 
 // What follows the background, and what follows the text, when those change.

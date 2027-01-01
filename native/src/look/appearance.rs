@@ -356,7 +356,7 @@ mod tests {
                 "lineSpacing":0.2,"zoom":1.25,"subchats":"never","ligatures":false,"later":true}"#,
         ));
         assert_eq!(read.dark, "nord");
-        assert_eq!(read.light, "paper");
+        assert_eq!(read.light, "leaf-light");
         assert_eq!(read.sizes.chat, 28.0);
         assert_eq!(read.sizes.code, 12.5);
         assert_eq!(read.line_spacing, 1.2);
@@ -374,7 +374,7 @@ mod tests {
         // A light theme chosen for Dark, or one that is gone, gives its place back.
         for gone in ["paper", "gone"] {
             let text = format!(r#"{{"themes":{{"dark":"{gone}"}}}}"#);
-            assert_eq!(Appearance::read(Some(&text)).dark, "graphite");
+            assert_eq!(Appearance::read(Some(&text)).dark, "leaf-dark");
         }
     }
 }

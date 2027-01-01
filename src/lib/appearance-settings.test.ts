@@ -23,7 +23,7 @@ import {
   type AppearanceSettings,
 } from './appearance-settings';
 import { firstWays, rowTemplates, waysThere } from './row-ways';
-import { presetTheme } from './themes';
+import { defaultTheme, lookOf, presetTheme, sheetTheme } from './themes';
 
 const css = readFileSync('src/lib/theme.css', 'utf8');
 const template = (name: string) => rowTemplates.find((own) => own.name === name)!.ways;
@@ -55,7 +55,9 @@ describe('saved appearance', () => {
     expect(readAppearance(null)).toEqual(defaultAppearance);
     expect(settingTokens(defaultAppearance)).toEqual({});
     for (const mode of ['dark', 'light'] as const)
-      expect(appearanceLook(defaultAppearance, mode)).toMatchObject({ base: mode, tokens: {} });
+      expect(appearanceLook(defaultAppearance, mode)).toEqual(
+        lookOf(presetTheme(defaultTheme[mode])!),
+      );
   });
 
   it('saves only what differs and reads it back whole', () => {
@@ -218,15 +220,13 @@ describe('saved appearance', () => {
   });
 
   // Such a page may still be open in another tab, or come from a computer that has yet to be updated.
-  it('loses nothing to a page of a release that knows no Leaf', () => {
-    const leaf = template('Leaf');
+  // It begins with the two themes theme.css holds, so it says nothing of them as it saves.
+  it('loses nothing to a page of a release that begins with other themes and knows no mint', () => {
+    const mint = template('Mint');
     const colors = { ...presetTheme('nord')!.colors, model: '#112233', commands: '#445566' };
     const mine = { ...presetTheme('nord')!, id: 'mine', name: 'Mine', colors };
     const { model: _, commands: _commands, ...known } = colors;
-    const settings = withRows(
-      changed({ themes: { dark: 'leaf-dark', light: 'leaf-light' }, own: [mine] }),
-      leaf,
-    );
+    const settings = withRows(changed({ themes: sheetTheme, own: [mine] }), mint);
     const kept = newerText(settings)!;
     expect(again(settings)).toEqual(settings);
     // What it makes of both texts as it saves something of its own, as 2.0.5 did.
@@ -241,11 +241,8 @@ describe('saved appearance', () => {
     // Whatever was changed there stays, beside what comes back.
     const more = saved({ corners: 2 }, { ...rowsThere, power: 75 });
     expect(more).toMatchObject({ corners: 2, themes: settings.themes, own: [mine] });
-    expect(more.rows).toEqual({ ...leaf, power: 75 });
-    expect(saved({ themes: { dark: 'nord' } }).themes).toEqual({
-      dark: 'nord',
-      light: 'leaf-light',
-    });
+    expect(more.rows).toEqual({ ...mint, power: 75 });
+    expect(saved({ themes: { dark: 'nord' } }).themes).toEqual({ dark: 'nord', light: 'paper' });
     const accent = { ...known, accent: '#ff8800' };
     expect(saved({ own: [{ ...mine, colors: accent }] }).own).toEqual([
       { ...mine, colors: { ...colors, accent: '#ff8800' } },
@@ -269,11 +266,35 @@ describe('saved appearance', () => {
     expect(quiet.ownRows).toEqual({});
   });
 
+  // It leaves out its own first themes, also where its user chose one of them in the place of another.
+  it('has the theme such a page begins with where that took the place of the one chosen here', () => {
+    const themes = (there: object | null, chosen: object) =>
+      readAppearance(
+        there && JSON.stringify({ version: 1, corners: 0.4, ...there }),
+        null,
+        newerText(changed({ themes: { ...defaultTheme, ...chosen } })) ?? null,
+      ).themes;
+    const nord = { dark: 'nord', light: 'paper' };
+    expect(themes({}, nord)).toEqual(sheetTheme);
+    expect(themes({ themes: { dark: 'nord' } }, nord)).toEqual(nord);
+    expect(themes({ themes: { light: 'sepia' } }, nord)).toEqual({
+      dark: 'graphite',
+      light: 'sepia',
+    });
+    expect(themes({}, { dark: 'nord' })).toEqual({ dark: 'graphite', light: defaultTheme.light });
+    // With nothing else to say it leaves no text at all.
+    expect(themes(null, nord)).toEqual(sheetTheme);
+    expect(themes(null, sheetTheme)).toEqual(sheetTheme);
+    // Where none was chosen the app's own look is a new one.
+    expect(themes({}, {})).toEqual(defaultTheme);
+    expect(themes(null, {})).toEqual(defaultTheme);
+  });
+
   // It makes something else of them, and leaves out what is the same as what shows.
   it("keeps the rows of one's own that such a page does not know", () => {
     const colors = { ...firstWays.colors, asks: 'mint' as const };
     const made = withRows(defaultAppearance, { ...firstWays, colors });
-    for (const shown of [firstWays, template('Quiet'), template('Leaf')]) {
+    for (const shown of [firstWays, template('Quiet'), template('Mint')]) {
       const settings = withRows(made, shown);
       expect(settings.ownRows).toEqual({ ways: made.rows, colors });
       const saved = (rows: AppearanceSettings) =>
@@ -294,18 +315,18 @@ describe('saved appearance', () => {
 
   // The storage can be full, or the page closed, between any two of its texts.
   it('loses nothing where a save of its own ends halfway', () => {
-    const leaf = withRows(
-      changed({ themes: { dark: 'leaf-dark', light: 'paper' } }),
-      template('Leaf'),
+    const mint = withRows(
+      changed({ themes: { dark: 'graphite', light: 'leaf-light' } }),
+      template('Mint'),
     );
     // An older page saved last, and then this one something of its own.
     const [text, rows, newer] = [
       JSON.stringify({ version: 1, corners: 0 }),
       JSON.stringify({ version: 1, work: ['sweep'], colors: { work: 'green', done: 'blue' } }),
-      newerText(leaf)!,
+      newerText(mint)!,
     ];
     const before = readAppearance(text, rows, newer);
-    expect(before).toEqual({ ...leaf, corners: 0 });
+    expect(before).toEqual({ ...mint, corners: 0 });
     const colors = { ...before.rows.colors, work: 'pink' as const };
     const after = withRows({ ...before, corners: 2 }, { ...before.rows, colors });
     expect(readAppearance(appearanceText(after)!, rows, newer)).toEqual({ ...before, corners: 2 });
@@ -314,7 +335,7 @@ describe('saved appearance', () => {
       after,
     );
     // What this one takes back is not brought back by what was kept for older ones.
-    const back = { ...before, themes: { dark: 'graphite', light: 'paper' } };
+    const back = { ...before, themes: defaultTheme };
     expect(readAppearance(appearanceText(back)!, rows, newer)).toEqual(back);
   });
 
@@ -328,19 +349,14 @@ describe('saved appearance', () => {
     expect(saved({ colors: { work: 'lime' } }).colors).toEqual({ ...colors, work: 'lime' });
   });
 
-  it('keeps nothing twice where every release knows all of it', () => {
+  it('keeps nothing twice where nothing would be lost to an older release', () => {
     expect(newerText(defaultAppearance)).toBeUndefined();
-    const nord = withRows(changed({ themes: { dark: 'nord', light: 'paper' }, corners: 2 }), {
-      ...firstWays,
-      power: 90,
-    });
-    expect(newerText(copyTheme(nord, 'dark', 'mine'))).toBeUndefined();
-    expect(newerText(changed({ themes: { dark: 'leaf-dark', light: 'paper' } }))).toBeDefined();
-    expect(
-      newerText(
-        copyTheme(changed({ themes: { dark: 'leaf-dark', light: 'paper' } }), 'dark', 'mine'),
-      ),
-    ).toBeDefined();
+    const settings = withRows(changed({ corners: 2 }), { ...firstWays, power: 90 });
+    expect(newerText(settings)).toBeUndefined();
+    const themes = (own: object) => newerText(changed({ themes: { ...defaultTheme, ...own } }));
+    expect(themes({ dark: 'nord' })).toBeDefined();
+    expect(themes({ light: 'paper' })).toBeDefined();
+    expect(newerText(copyTheme(defaultAppearance, 'dark', 'mine'))).toBeDefined();
   });
 
   it("shows the app's own look for each value it cannot read, and keeps the others", () => {
@@ -396,7 +412,7 @@ describe('saved appearance', () => {
     );
     expect(settings.own).toEqual([mine]);
     // A dark theme never shows as the light one.
-    expect(settings.themes).toEqual({ dark: 'mine', light: 'paper' });
+    expect(settings.themes).toEqual({ dark: 'mine', light: defaultTheme.light });
   });
 });
 
@@ -420,9 +436,9 @@ describe("the user's own themes", () => {
     settings = copyTheme(settings, 'dark', 'b');
     settings = copyTheme(settings, 'dark', 'c');
     expect(settings.own.map(({ name }) => name)).toEqual([
-      'Graphite copy',
-      'Graphite copy 2',
-      'Graphite copy 3',
+      'Leaf Dark copy',
+      'Leaf Dark copy 2',
+      'Leaf Dark copy 3',
     ]);
     settings = editTheme(settings, 'dark', { name: 'Winter 2026' }, 'unused');
     settings = copyTheme(settings, 'dark', 'd');
@@ -445,7 +461,7 @@ describe("the user's own themes", () => {
   });
 
   it('gives its place back to the theme it began as when it is removed', () => {
-    const nord = changed({ themes: { dark: 'nord', light: 'paper' } });
+    const nord = changed({ themes: { ...defaultTheme, dark: 'nord' } });
     const copied = copyTheme(nord, 'dark', 'a');
     expect(removeTheme(copied, 'a')).toEqual(nord);
     // One that began as none, or that shows nowhere, leaves the rest alone.

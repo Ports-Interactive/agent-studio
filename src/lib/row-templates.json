@@ -21,7 +21,7 @@
   "templates": [
     { "name": "Studio" },
     {
-      "name": "Leaf",
+      "name": "Mint",
       "colors": "Green and blue",
       "work": ["full", "sweep"],
       "mark": ["tag", "badge"],

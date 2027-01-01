@@ -192,6 +192,7 @@ const MORE = {
 /** The reply that is at work on a command. */
 const printing = replies.at(-1).id;
 MORE.prints = MORE.printed = prints.inWindow(world, printing);
+MORE.testing = MORE.testlook = prints.testsInWindow(world, printing);
 MORE.update = { answers: { ...world.answers, app_update_status: { ...world.answers.app_update_status, phase: 'ready', version: '2.1.1', notes: '- The tide of the week on one sheet.' } } };
 MORE.reads = { ...kinds([others.reads]), answers: { ...world.answers, read_tool_output: { $by: [[{ toolId: 'read-4' }, printed(found.join('\n'))], [{ toolId: 'read-9' }, printed(found.join('\n'))], [{}, printed(lines.join('\n'))]] } } };
 MORE.read = MORE.readall = MORE.readtime = MORE.reads;
@@ -319,6 +320,8 @@ const PLACES = {
   ...trees.PLACES(world),
   prints: [chat('tide')],
   printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],
+  testing: [chat('tide'), ['wait', 1500]],
+  testlook: [chat('tide'), ['wait', 1500]],
   history: [chat('tide'), ['click', 'list/history']],
   snoozed: [chat('tide'), ['click', 'list/history']],
   back: [chat('tide')],
@@ -507,7 +510,7 @@ const worn = look ? (looks[look] ?? JSON.parse(look)) : {};
 /** The page stands with steps that come as they happen, which is when what a command prints shows unopened. */
 const live = { ...worn, do: { ...worn.do, pace: 'live' } };
 const summed = { ...worn, chat: { ...worn.chat, work: 'steps' } };
-const wears = { prints: live, printed: live, sawlook: summed };
+const wears = { prints: live, printed: live, sawlook: summed, testlook: summed };
 /** The list alone, into its file or, for `-`, to whoever asked. */
 if (out === '--list') {
   writeFileSync(places === '-' ? process.stdout.fd : join(here, '../workspaces/places.json'), listed());

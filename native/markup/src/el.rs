@@ -4,6 +4,7 @@
 //! A value it says of itself (`own`, `style`) makes another element of it and of all in it, for which the sheet is asked
 //! anew. What changes with every frame goes through `adjust`.
 use crate::{
+    boxes::Boxes,
     computed::{Computed, Kind, White, within as length_within},
     css::{Declaration, Sheet, What},
     draw::{Drawing, Lies, Shown, drawing, sized},
@@ -451,6 +452,13 @@ impl El {
     /// Something the window draws by itself.
     pub fn put(self, element: impl IntoElement) -> Self {
         self.child(Child::Any(element.into_any_element()))
+    }
+
+    /// Has many small boxes with nothing in them in it: for each number of `each` one as the sign there in `kinds`
+    /// writes it, all of them as large as the first of those. They stand as items that wrap do, and are drawn as one
+    /// element, so those of a kind glide together.
+    pub fn boxes(self, kinds: &'static [&'static str], each: Vec<u8>) -> Self {
+        self.put(Boxes { kinds, each })
     }
 
     /// Changes what the sheet makes of it.
@@ -1330,7 +1338,7 @@ fn origin(computed: &Computed, bounds: Bounds<Pixels>) -> Point<Pixels> {
 /// Draws `draw` as large as `scale` has it, and as much of it as `opacity` does, as one picture. A `bare` box,
 /// which holds nothing, fades by itself: a picture of its own would have the window drawn in parts, and what
 /// moves near it drawn with all else.
-fn changed(
+pub(crate) fn changed(
     computed: &Computed,
     bounds: Bounds<Pixels>,
     bare: bool,

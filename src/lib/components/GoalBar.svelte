@@ -49,7 +49,7 @@
     font-weight: 500;
   }
   .goal-state.active {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .goal-objective {
     flex: 1;

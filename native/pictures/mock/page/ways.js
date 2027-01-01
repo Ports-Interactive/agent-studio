@@ -28,11 +28,15 @@ const WAY_FIRST = { work: ['grey', 'tint', 'sweep'], mark: ['tag', 'badge'], rea
 const mix_ = (a, share, b) => `color-mix(in srgb, ${a} ${+share.toFixed(2)}%, ${b})`;
 /** Several colors in one, each by the same share. */
 const blend = (list) => list.reduce((had, one, i) => (had ? mix_(one, 100 / (i + 1), had) : one), '');
+/** What a color comes to on a ground: where it would not read there, or on what lies on it, it is lighter or darker. */
+function readsOn(ground, ink) {
+  const [white, black] = ['#fff', '#000'].map((own) => THEME.parseColor(own)), best = (on) => Math.max(...[white, black].map((end) => Math.min(...on.map((own) => THEME.contrast(end, own)))));
+  const both = [ground, THEME.mix(ground, ink, 0.08)], grounds = best(both) >= 4.5 ? both : [ground], ratio = Math.min(4.5, 0.75 * best(grounds));
+  return (own) => THEME.toHex(THEME.readable(THEME.parseColor(THEME.toHex(own)), grounds, ratio));
+}
 function waysVars(w, base, shows) {
-  // In a theme that shows these, one that would not read on the list's ground or on the open chat's is lighter or darker.
-  const [ground, ink, faint, white, black] = [shows.sidebar, shows.text, shows.muted, '#fff', '#000'].map((own) => THEME.parseColor(own)), best = (on) => Math.max(...[white, black].map((end) => Math.min(...on.map((own) => THEME.contrast(end, own)))));
-  const both = [ground, THEME.mix(ground, ink, 0.08)], grounds = best(both) >= 4.5 ? both : [ground], ratio = Math.min(4.5, 0.75 * best(grounds)), reads = (own) => THEME.toHex(THEME.readable(THEME.parseColor(THEME.toHex(own)), grounds, ratio)), isDark = THEME.luminance(ground) < 0.179;
-  const of = w.colors, hue = (state) => reads(THEME.parseColor(HUES[base][of[state] || of[FOLLOWS[state]]])), works = hue('work'), names = hue('name'), read = hue('read'), light = hue('sweep'), T = 'var(--text)', S2 = 'var(--text-secondary)', M = 'var(--text-muted)', Q = 'var(--text-quiet)';
+  const [ground, page, ink, faint] = [shows.sidebar, shows.background, shows.text, shows.muted].map((own) => THEME.parseColor(own)), reads = readsOn(ground, ink), isDark = THEME.luminance(ground) < 0.179;
+  const of = w.colors, css = (state) => THEME.parseColor(HUES[base][of[state] || of[FOLLOWS[state]]]), hue = (state) => reads(css(state)), onPage = (state) => readsOn(page, ink)(css(state)), works = hue('work'), names = hue('name'), read = hue('read'), light = hue('sweep'), T = 'var(--text)', S2 = 'var(--text-secondary)', M = 'var(--text-muted)', Q = 'var(--text-quiet)';
   // For a name at work, one that waits, one under another chat, and the time.
   const inks = { grey: [Q, Q, Q, Q], soft: [S2, S2, M, M], white: [T, T, S2, M], tint: [mix_(names, 55, S2), S2, mix_(names, 40, M), mix_(names, 40, M)], full: [names, mix_(S2, 50, Q), names, Q] };
   const own = w.work.filter((way) => inks[way]); if (!own.length) own.push('soft');
@@ -41,7 +45,7 @@ function waysVars(w, base, shows) {
   // so it is where it goes in the color of what works over names that show none.
   const is = own.includes('tint') || own.includes('full') ? names : works, [band, core] = light !== is ? [light, light] : [own.includes('tint') ? mix_(light, 50, isDark ? '#ececee' : '#101014') : light, mix_(light, 45, isDark ? '#ffffff' : '#000000')];
   return {
-    '--c-work': works, '--c-wait': hue('wait'), '--c-rest': mix_(hue('wait'), 70, 'var(--bg-sidebar)'), '--c-done': hue('done'), '--c-read': read, '--c-dim': reads(THEME.mix(faint, THEME.parseColor(read), 0.66)), '--c-asks': hue('asks'), '--c-bad': hue('bad'),
+    '--row-work': works, '--row-done': hue('done'), '--c-work': onPage('work'), '--c-done': onPage('done'), '--c-wait': hue('wait'), '--c-rest': mix_(hue('wait'), 70, 'var(--bg-sidebar)'), '--c-read': read, '--c-dim': reads(THEME.mix(faint, THEME.parseColor(read), 0.66)), '--c-asks': hue('asks'), '--c-bad': hue('bad'),
     '--works': work, '--waits': wait, '--below': below, '--when': when, '--when-on': reads(faint), '--open': own.every((way) => way === 'grey') ? S2 : T,
     '--band': band, '--core': core,
   };

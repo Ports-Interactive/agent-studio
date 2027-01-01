@@ -190,7 +190,7 @@
 .as .work ul { display: grid; gap: 3px; margin: 6px 0 0 7px; padding-left: 16px; border-left: 1px solid var(--border); font-size: var(--fs-s); }
 .as .card { display: flex; align-items: center; gap: 9px; height: 35px; padding: 0 12px; border-radius: var(--r2); background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border); font: 400 var(--fs) / 1.4 var(--ui); }
 .as .card:hover { background: var(--surface-2); }
-.as .card .ic { color: var(--accent-text); } .as .card > .ic:first-child { margin: 0 1px; } .as .card > .pr-icon { display: grid; place-items: center; width: 18px; }
+.as .card .ic { color: var(--accent-text); } .as .card > .ic { color: var(--c-done); } .as .card.goes > .ic { color: var(--c-work); } .as .card.rests > .ic { color: var(--text-muted); } .as .card.bad > .ic { color: var(--danger); } .as .card > .ic:first-child { margin: 0 1px; } .as .card > .pr-icon { display: grid; place-items: center; width: 18px; }
 .as .card small { margin-left: auto; }
 .as .after { display: flex; align-items: center; min-height: 26px; margin-top: -3px; font: 400 var(--fs-s) / 1.4 var(--ui); color: var(--text-faint); }
 .as .after > button { display: flex; gap: 12px; padding: 3px 8px; margin-left: -8px; border-radius: var(--r1); }
@@ -203,17 +203,17 @@
 .as .live-in { display: grid; align-content: center; gap: 9px; padding: 12px 15px; }
 
 .as .step { display: flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap; }
-.as .step .ic { color: var(--accent-text); }
+.as .step .ic { color: var(--c-work); }
 .as .step code { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
-.as .step time { margin-left: auto; color: var(--accent-text); font-weight: 500; font-size: var(--fs-s); }
+.as .step time { margin-left: auto; color: var(--c-work); font-weight: 500; font-size: var(--fs-s); }
 .as .step .nums { color: var(--text-muted); font-size: var(--fs-s); }
 .as .plan { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; }
 .as .plan:hover { color: var(--text-secondary); }
 .as .plan > span:nth-child(2) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .plan .more { flex: 0 100 auto; margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .as .segs { display: flex; align-items: center; gap: 3px; flex: none; min-height: 4px; }
 .as .segs i { width: 20px; height: 4px; border-radius: var(--pill); background: var(--active); }
-.as .segs .done { height: 2px; background: var(--accent-strong); }
-.as .segs .now { background: var(--accent-strong); } .as .is-wait .segs :is(.done, .now) { background: var(--text-muted); }
+.as .segs .done { height: 2px; background: var(--c-work); }
+.as .segs .now { background: var(--c-work); } .as .is-wait .segs :is(.done, .now) { background: var(--text-muted); }
 .as .ask { display: grid; gap: 10px; padding: 13px 15px; border-radius: var(--r3); background: color-mix(in srgb, var(--warning) 4%, var(--surface-1)); box-shadow: inset 0 0 0 1px var(--warning-border); font: 400 var(--fs) / 1.5 var(--ui); color: var(--text); }
 .as .ask.bad { background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger-border); }
 .as .ask ol { display: grid; gap: 4px; counter-reset: n; }
@@ -267,6 +267,7 @@
 .as .meter { position: relative; display: block; flex: 1; height: 5px; border-radius: var(--pill); background: var(--meter-track); }
 .as .meter i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--text-muted); }
 .as .meter[data-tone='good'] i { background: var(--pace-good); }
+.as .meter[data-tone='goes'] i { background: var(--c-work); }
 .as .meter[data-tone='warn'] i { background: var(--pace-watch); }
 .as .meter[data-tone='bad'] i { background: var(--pace-danger); }
 /* A limit (1A of 2026-12-31): one bar, gray up to where what is used and what is expected by now agree, and what lies between the two in the color of the pace, solid where too much is used and clear where there is room. Beside it how far off that is, in words. A new reading shows at once and does not glide: one bar shows another account, or another limit, at the next choice, and a bar on its way there would tell of neither. A chat's context beside them has the same bar: nothing is expected of it, so it is gray, and all of it in its color once it warns. */
@@ -302,8 +303,8 @@
 .as .steps li { display: flex; align-items: center; gap: 10px; color: var(--text-muted); }
 .as .steps li.now { color: var(--text); font-weight: 500; }
 .as .steps i { width: 12px; height: 12px; margin: 0 3px; border-radius: var(--dot); box-shadow: inset 0 0 0 1.5px var(--text-faint); }
-.as .steps .done i { width: 8px; height: 8px; margin: 0 5px; background: var(--accent-strong); box-shadow: none; }
-.as .steps .now i { box-shadow: inset 0 0 0 3.5px var(--accent-strong); }
+.as .steps .done i { width: 8px; height: 8px; margin: 0 5px; background: var(--c-done); box-shadow: none; }
+.as .steps .now i { box-shadow: inset 0 0 0 3.5px var(--c-work); }
 .as .line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 3px 8px; margin: 0 -8px; width: calc(100% + 16px); border-radius: var(--r2); }
 .as button.line:hover { background: var(--hover); }
 .as .line time, .as .line > .nums { color: var(--text-muted); font-size: var(--fs-s); }

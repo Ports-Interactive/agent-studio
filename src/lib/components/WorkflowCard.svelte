@@ -153,7 +153,7 @@
       var(--shadow-md);
   }
   .workflow-card.status-running {
-    border-color: var(--accent-border);
+    border-color: color-mix(in srgb, var(--c-work) 45%, transparent);
   }
   .workflow-card.status-attention {
     border-color: var(--warning-border);
@@ -219,7 +219,7 @@
   }
   .status-running > header .card-status,
   li.status-running .row-mark {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .status-attention > header .card-status,
   li.status-attention .row-mark {
@@ -227,7 +227,7 @@
   }
   .status-done > header .card-status,
   li.status-done .row-mark {
-    color: var(--success);
+    color: var(--c-done);
   }
   /* Skipped: settled without running, in the muted color. */
   .status-skipped > header .card-status,

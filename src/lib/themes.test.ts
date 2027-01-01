@@ -9,6 +9,7 @@ import {
   ownThemeSchema,
   presets,
   presetTheme,
+  sheetTheme,
   readThemeText,
   themeLook,
   themeText,
@@ -67,7 +68,7 @@ describe('built-in themes', () => {
 
   it('leave the two looks theme.css holds whole to it', () => {
     for (const mode of ['dark', 'light'] as const)
-      expect(lookOf(presetTheme(defaultTheme[mode])!).tokens).toEqual({});
+      expect(lookOf(presetTheme(sheetTheme[mode])!).tokens).toEqual({});
     expect(Object.keys(lookOf(presetTheme('nord')!).tokens).length).toBeGreaterThan(40);
   });
 
@@ -215,7 +216,7 @@ describe('a theme’s tokens', () => {
       ['dark', 0.02],
       ['light', 0.045],
     ] as const) {
-      const { tokens } = themeLook(presetTheme(defaultTheme[mode])!);
+      const { tokens } = themeLook(presetTheme(sheetTheme[mode])!);
       const ground = rgb(sheet[mode]['--bg']);
       for (const [name, value] of Object.entries(tokens)) {
         expect(sheet[mode][name], `${name} is a token of theme.css`).toBeTruthy();

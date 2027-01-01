@@ -499,7 +499,7 @@
     white-space: nowrap;
   }
   .screen-tools :global(.screen-jobs-running) {
-    color: var(--accent-strong);
+    color: var(--c-work);
   }
   .setup-hint {
     margin-bottom: 0;

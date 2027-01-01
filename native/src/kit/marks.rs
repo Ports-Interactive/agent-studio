@@ -50,6 +50,8 @@ pub enum Tone {
     Warn,
     Bad,
     Plain,
+    /// Of something that goes on.
+    Goes,
 }
 
 impl Tone {
@@ -60,6 +62,7 @@ impl Tone {
             Self::Warn => "warn",
             Self::Bad => "bad",
             Self::Plain => "plain",
+            Self::Goes => "goes",
         }
     }
 }

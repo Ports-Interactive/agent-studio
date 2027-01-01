@@ -7,6 +7,7 @@
 //! rule is of, `computed.rs` works out what an element comes to, `page.rs` keeps that for each way an
 //! element can stand, and `el.rs` lays it out and draws it, with `inline.rs` for what stands in lines
 //! of text and `paint.rs` for its box. GPUI's layout is a browser's in the fork (`use_browser_layout`).
+mod boxes;
 mod computed;
 mod css;
 mod draw;

@@ -5,11 +5,11 @@
 // that prints as it prints it. Then the app starts again on that chat as 2.0.0 left the ones of 1.x it
 // refused, and the next message goes on in its session. The command that one runs only reads a file, which
 // the window and the time of the reply tell as a read, and the task it ends was made before, so that its
-// reply has the whole plan.
+// reply has the whole plan. Last it runs tests, which the window counts as they end, without a press.
 //
 //   node scripts/native-reply-smoke.mjs [--built] [--keep]
 //
-// It runs three real Claude replies (Haiku: two shell commands, a word or two) with the CLI's own
+// It runs four real Claude replies (Haiku: three shell commands, a word or two) with the CLI's own
 // login, which CLAUDE_CONFIG_DIR names where it is set, as app-sends-native-smoke.mjs does. All else
 // is the check's own.
 import assert from 'node:assert/strict';
@@ -261,6 +261,59 @@ try {
   await next.picture(join(qa, 'pictures', 'read.png'));
   pass(
     `its command only read a file: "${line.name}", and ${spent.reading} ms of the reply were reading`,
+  );
+
+  // Tests are counted as they end, in the color of work, and turn to that of what went well once all are over.
+  const TESTS = 14;
+  const suite = join(home, 'tide.test.mjs').replaceAll('\\', '/');
+  writeFileSync(
+    suite,
+    `import assert from 'node:assert/strict';
+import test from 'node:test';
+for (let hour = 0; hour < ${TESTS}; hour++)
+  test('hour ' + hour, async () => {
+    await new Promise((done) => setTimeout(done, 900));
+    assert(hour !== 5, 'it ebbs');
+  });
+`,
+  );
+  await next.press(await next.find('Edit', 'Message'));
+  await next.type(
+    `Run the shell command \`"${process.execPath.replaceAll('\\', '/')}" --test "${suite}"\` once in the foreground. ` +
+      'One of its tests fails, which is fine: run nothing else. Then answer with exactly the word Tramontana.',
+  );
+  await next.click('Button', 'Send');
+  const suiteRun = () => saved().messages[9]?.blocks.find(({ tool }) => tool?.commandRun)?.tool;
+  /** What the window tells of them: `7 passed`, and where that stands. */
+  const counted = async () =>
+    (await next.parts(/./, /^\d+ passed$/)).filter(({ width }) => width).at(-1);
+  /** The color of a square, whose last row stands right above that line. */
+  const square = async () => {
+    const { x, y, height } = await counted();
+    const [color] = await next.colors([[Math.round(x + 6), Math.round(y - height * 0.55)]]);
+    return color;
+  };
+  const came = [];
+  await until(
+    'Tests that come in',
+    async () => {
+      const count = Number.parseInt((await counted())?.name ?? '0', 10);
+      if (suiteRun()?.status === 'running' && count > (came.at(-1) ?? 0)) came.push(count);
+      return came.length >= 3;
+    },
+    90_000,
+  );
+  assert.equal(suiteRun()?.status, 'running', `they still run, at ${came} passed`);
+  const atWork = await square();
+  await next.picture(join(qa, 'pictures', 'testing.png'));
+  await until('The end of the tests', () => suiteRun() && suiteRun().status !== 'running', 60_000);
+  await until('All of them', async () => (await counted())?.name === `${TESTS - 1} passed`);
+  assert((await next.parts(/./, '1 failed')).some(({ width }) => width));
+  await next.picture(join(qa, 'pictures', 'tested.png'));
+  const over = await square();
+  assert.notEqual(atWork, over, 'they have another color once they are over');
+  pass(
+    `its tests came in one by one (${came} passed), #${atWork} while they ran and #${over} since`,
   );
 } finally {
   close();

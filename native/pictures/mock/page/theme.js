@@ -159,19 +159,21 @@ function inkOn(fill) {
     return contrast(ink, fill) >= 4.5 || contrast(white, fill) < 3.5 ? ink : white;
 }
 
-/** The looks theme.css holds whole, which write nothing over it. */
-const defaultTheme = { dark: 'graphite', light: 'paper' };
+/** What the app begins with. */
+const defaultTheme = { dark: 'leaf-dark', light: 'leaf-light' };
+/** The looks theme.css holds whole, which write nothing over it. Releases before 2.0.6 began with them. */
+const sheetTheme = { dark: 'graphite', light: 'paper' };
 const preset = (id, name, mode, [background, text, accent], others = {}) => ({ id, name, mode, colors: { accent, background, text, ...others } });
 /** The built-in themes: Agent Studio's own, then well-known editor palettes by their authors. */
 const presets = [
-    preset('graphite', 'Graphite', 'dark', ['#111113', '#ececee', '#c4e88c'], {
-        sidebar: '#0c0c0e',
-    }),
-    // Graphite in the green of work: the thinking in a reply's time is green too, and its commands are blue.
+    // The ground of Graphite under a clear green, with a blue and that green for what a reply's time went to.
     preset('leaf-dark', 'Leaf Dark', 'dark', ['#111113', '#ececee', '#7cdd93'], {
         sidebar: '#0c0c0e',
-        model: '#7cdd93',
-        commands: '#5296ee',
+        model: '#5296ee',
+        commands: '#7cdd93',
+    }),
+    preset('graphite', 'Graphite', 'dark', ['#111113', '#ececee', '#c4e88c'], {
+        sidebar: '#0c0c0e',
     }),
     preset('black', 'Black', 'dark', ['#000000', '#ededf0', '#c4e88c'], {
         sidebar: '#000000',
@@ -322,12 +324,12 @@ const presets = [
         type: '#c99a0b',
         comment: '#728c95',
     }),
-    preset('paper', 'Paper', 'light', ['#ffffff', '#18181b', '#bde37c'], { sidebar: '#f6f6f7' }),
     preset('leaf-light', 'Leaf Light', 'light', ['#ffffff', '#18181b', '#1d8749'], {
         sidebar: '#f6f6f7',
-        model: '#1d8749',
-        commands: '#2a75d8',
+        model: '#2a75d8',
+        commands: '#1f8a4b',
     }),
+    preset('paper', 'Paper', 'light', ['#ffffff', '#18181b', '#bde37c'], { sidebar: '#f6f6f7' }),
     preset('sepia', 'Sepia', 'light', ['#f8f1e3', '#3b2f22', '#a85f2a'], {
         sidebar: '#efe6d3',
         code: '#f1e8d6',
@@ -868,7 +870,7 @@ function themeLook(theme) {
 /** A theme's look, with theme.css's own for the two themes it holds whole. */
 function lookOf(theme) {
     const look = themeLook(theme);
-    return theme.id === defaultTheme[theme.mode] ? { ...look, tokens: {} } : look;
+    return theme.id === sheetTheme[theme.mode] ? { ...look, tokens: {} } : look;
 }
 
 const base = {

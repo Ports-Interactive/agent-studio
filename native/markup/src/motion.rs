@@ -142,6 +142,31 @@ pub fn shown(path: u64, target: &Rc<Computed>, window: &mut Window, cx: &mut App
     shows
 }
 
+/// The same of something that is not there now: it is what it comes to at once, and goes on from that as it comes.
+pub fn rests(path: u64, target: &Rc<Computed>, window: &mut Window, cx: &mut App) -> Now {
+    let now = cx.background_executor().now();
+    if !cx.reduce_motion() && !target.transitions.is_empty() {
+        let own = ElementId::NamedInteger("moving".into(), path);
+        window.with_global_id(own, |id, window| {
+            window.with_element_state(id, |_: Option<Way>, _| {
+                let way = Way {
+                    from: target.clone(),
+                    to: target.clone(),
+                    began: now,
+                    came: now,
+                };
+                ((), way)
+            });
+        });
+    }
+    Now {
+        computed: target.clone(),
+        pulse: None,
+        passes: None,
+        fades: None,
+    }
+}
+
 /// Whether two looks differ in anything a transition of the later one is of.
 fn differ(before: &Computed, after: &Computed) -> bool {
     after.transitions.iter().any(|transition| {
@@ -743,6 +768,12 @@ pub(crate) mod tests {
         @keyframes sweep { from { background-position-x: -1150px } 50%, to { background-position-x: -550px } }
         @keyframes grows { from { scale: 0.5; opacity: 0 } }
         .as .tall { height: var(--high) } .as[data-ways~='one'] .tall { height: calc(var(--high) * 2) }
+        .wall { display: flex; flex-wrap: wrap; gap: 3px 4px; max-width: 203px; padding: 6px 2px 5px }
+        .wall i { width: 11px; height: 10px; border-radius: 2px; background: #333333; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22) }
+        .wall .ok { background: #00ff00; transition: background-color 100ms linear }
+        .wall .bad { background: #ff0000; opacity: 0.85 }
+        .wall.going i { transition: background-color 0s }
+        .wall.going .ok { background: #0000ff }
         .lists b:first-child { width: 7px }
         .lists:has(> i:first-child) { height: 40px }
     ";

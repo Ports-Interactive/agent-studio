@@ -139,6 +139,10 @@ impl Light {
         matches!(self.state, Some(State::Waits(_)))
     }
 
+    pub fn is_at_work(&self) -> bool {
+        self.state == Some(State::Works)
+    }
+
     /// Whether it needs its user now.
     pub fn needs(&self) -> bool {
         use State::{Asks, CutOff, Failed, Hangs};

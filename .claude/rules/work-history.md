@@ -33,7 +33,7 @@ paths:
 - Never put them into the workspace, which is saved and synced whole. The synced record has their size alone.
 - Other devices ask that computer for one, by run and call, never by a path. Show it as inert text.
 - A result is whole though its CLI shortened it: the rest is copied from the CLI's own file as the call ends, and only from the CLI's own folders.
-- **A running command shows what it prints** as its reader opens it (2.0). It costs the agent no token and the command no time: never put anything between a command and its CLI, and read nothing for a call nobody has open.
+- **A running command shows what it prints** as its reader opens it (2.0). It costs the agent no token and the command no time: never put anything between a command and its CLI, and read nothing for a call nobody has open, but for a run of tests in sight, whose tests are counted as they end (`work/tested.rs`).
 - **What a call let its agent see its reader sees too** (2.0): the pictures of a look at a file stand small beneath its line, each with its room from the first frame. An opened call stands alone or in the list of several, whose sheet has rules of its own: hold what it shows to its size in both.
 
 **A command that only reads is a read,** and says what it read.

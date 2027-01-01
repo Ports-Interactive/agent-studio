@@ -1,16 +1,5 @@
 [
  {
-  "id": "graphite",
-  "name": "Graphite",
-  "mode": "dark",
-  "colors": {
-   "accent": "#c4e88c",
-   "background": "#111113",
-   "text": "#ececee",
-   "sidebar": "#0c0c0e"
-  }
- },
- {
   "id": "leaf-dark",
   "name": "Leaf Dark",
   "mode": "dark",
@@ -19,8 +8,19 @@
    "background": "#111113",
    "text": "#ececee",
    "sidebar": "#0c0c0e",
-   "model": "#7cdd93",
-   "commands": "#5296ee"
+   "model": "#5296ee",
+   "commands": "#7cdd93"
+  }
+ },
+ {
+  "id": "graphite",
+  "name": "Graphite",
+  "mode": "dark",
+  "colors": {
+   "accent": "#c4e88c",
+   "background": "#111113",
+   "text": "#ececee",
+   "sidebar": "#0c0c0e"
   }
  },
  {
@@ -269,17 +269,6 @@
   }
  },
  {
-  "id": "paper",
-  "name": "Paper",
-  "mode": "light",
-  "colors": {
-   "accent": "#bde37c",
-   "background": "#ffffff",
-   "text": "#18181b",
-   "sidebar": "#f6f6f7"
-  }
- },
- {
   "id": "leaf-light",
   "name": "Leaf Light",
   "mode": "light",
@@ -288,8 +277,19 @@
    "background": "#ffffff",
    "text": "#18181b",
    "sidebar": "#f6f6f7",
-   "model": "#1d8749",
-   "commands": "#2a75d8"
+   "model": "#2a75d8",
+   "commands": "#1f8a4b"
+  }
+ },
+ {
+  "id": "paper",
+  "name": "Paper",
+  "mode": "light",
+  "colors": {
+   "accent": "#bde37c",
+   "background": "#ffffff",
+   "text": "#18181b",
+   "sidebar": "#f6f6f7"
   }
  },
  {

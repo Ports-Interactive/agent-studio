@@ -1,7 +1,7 @@
 // What a page in a frame, a visual in a chat or a screen, takes from Settings → Appearance: the
 // theme's colours, the fonts and the corners, written into the page, and the size of its text, as
-// the scale of its whole frame, so that the sizes a page gives itself grow with it. The app's own
-// look writes nothing: the pages hold it themselves (visualizations.ts, screens.ts).
+// the scale of its whole frame, so that the sizes a page gives itself grow with it. The two looks
+// theme.css holds write nothing: the pages hold them themselves (visualizations.ts, screens.ts).
 import atkinson from '@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2?url';
 import geistMono from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url';
 import firaCode from '@fontsource-variable/fira-code/files/fira-code-latin-wght-normal.woff2?url';
@@ -16,10 +16,10 @@ import { fontStack } from './fonts';
 import { kitHead, kitVariables, usesKit, type KitLook, type OwnLook } from './kit';
 import { baseColors, type ThemeLook, type ThemeMode } from './themes';
 
-/** How a page in a frame shows: the app's own dark or light look, and what the user changed. */
+/** How a page in a frame shows: theme.css's dark or light look, and what is written over it. */
 export type FrameLook = {
   theme: ThemeMode;
-  /** The variables of a theme other than the app's own, in place of its. */
+  /** The variables of a theme other than the two of theme.css, in place of theirs. */
   colors?: string;
   /** Rules after the page's defaults and before its own. */
   rules?: string;
@@ -29,7 +29,7 @@ export type FrameLook = {
 /** A visual belongs to the chat's text, and a screen is a page of the interface. */
 export type FrameKind = 'visual' | 'screen';
 
-/** The variables a page finds, or nothing for the app's own look. */
+/** The variables a page finds, or nothing for a look theme.css holds. */
 export function frameColors({ base, tokens }: ThemeLook): string | undefined {
   if (!tokens['--bg']) return;
   const defaults: Record<string, string> = baseColors[base];

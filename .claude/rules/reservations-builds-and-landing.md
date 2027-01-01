@@ -50,5 +50,5 @@ paths:
 
 **How it shows.**
 
-- A chat that waits shows a card of what it waits for, why and on whose work, at the end of its live work and never above it. What it has under way shows the same way, in the accent, and moves while it lasts.
+- A chat that waits shows a card of what it waits for, why and on whose work, at the end of its live work and never above it. What it has under way shows the same way, in the color of work, and moves while it lasts.
 - One that did not wait shows after two seconds, so that a check that ends at once never flickers. Work left running after its chat stopped replying marks nothing, but for a build.

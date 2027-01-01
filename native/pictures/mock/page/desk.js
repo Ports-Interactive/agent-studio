@@ -48,7 +48,7 @@ const TEMPLATES_OF = {
   window: LOOKS.map((l) => ({ name: l.name, set: l.cfg })),
   row: [
     { name: 'Studio', set: {} },
-    { name: 'Leaf', set: way_('Green and blue', { work: ['full', 'sweep'], mark: ['tag', 'badge'], read: ['same'], light: ['strip'], sides: ['right'], reach: 35 }) },
+    { name: 'Mint', set: way_('Green and blue', { work: ['full', 'sweep'], mark: ['tag', 'badge'], read: ['same'], light: ['strip'], sides: ['right'], reach: 35 }) },
     { name: 'Quiet', set: way_('Blue and green', { read: ['check'] }) },
     { name: 'Lamps', set: way_('Teal and violet', { mark: ['badge'], light: ['halo'], power: 75, read: ['same'] }) },
     { name: 'Headlines', set: way_('Blue and white', { work: ['soft', 'white'], mark: ['says', 'tag'], read: ['time'] }) },

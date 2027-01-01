@@ -378,7 +378,7 @@
     font-size: var(--text-xs);
   }
   .run-status[data-status='running'] {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .run-status[data-status='error'] {
     color: var(--danger);

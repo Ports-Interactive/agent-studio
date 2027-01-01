@@ -484,8 +484,8 @@ fn the_light_over_names_in_full_color_goes_down_the_list_at_a_slant(cx: &mut Tes
     ];
     let (_, cx) = open(workspace(chats, json!({})), "quiet", cx);
     assert_eq!(rows(cx), ["first", "second", "quiet", "last"]);
-    let leaf = look::arranged::LOOKS.iter().find(|look| look.id == "leaf");
-    cx.update(|_, cx| look::wear(&(leaf.unwrap().own)(), cx));
+    let mint = look::arranged::LOOKS.iter().find(|look| look.id == "mint");
+    cx.update(|_, cx| look::wear(&(mint.unwrap().own)(), cx));
     settle(cx);
     // By then they have their new colors.
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -539,8 +539,8 @@ fn what_rests_stays_as_it_was_drawn_where_the_light_goes_by_places(cx: &mut Test
         }
     };
     assert_eq!(drawn_after(away("gone"), cx), [""; 0]);
-    let leaf = look::arranged::LOOKS.iter().find(|look| look.id == "leaf");
-    cx.update(|_, cx| look::wear(&(leaf.unwrap().own)(), cx));
+    let mint = look::arranged::LOOKS.iter().find(|look| look.id == "mint");
+    cx.update(|_, cx| look::wear(&(mint.unwrap().own)(), cx));
     settle(cx);
     assert_eq!(drawn_after(|_| {}, cx), [""; 0]);
     assert_eq!(drawn_after(away("above"), cx), ["chat:first", "chat:last"]);

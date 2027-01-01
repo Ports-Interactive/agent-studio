@@ -4,7 +4,7 @@ import { contrast, difference, parseColor } from './colors';
 import { bundledFamilies } from './fonts';
 import { frameBox, frameColors, framedFamilies, frameRules } from './frame-look';
 import { screenDocument } from './screens';
-import { presets, presetTheme, themeLook } from './themes';
+import { presets, presetTheme, sheetTheme, themeLook } from './themes';
 import { visualizationDocument } from './visualizations';
 
 const changed = (change: Partial<AppearanceSettings>): AppearanceSettings => ({
@@ -19,9 +19,9 @@ const own = (page: string) =>
   variables(/:root\{(color-scheme:.*?--viz-series-6:#[0-9a-f]{6})/.exec(page)![1]);
 
 describe('a page in a frame', () => {
-  it("holds the app's own look itself, the same in visuals and screens", () => {
+  it("holds theme.css's two looks itself, the same in visuals and screens", () => {
     for (const theme of ['dark', 'light'] as const) {
-      expect(frameColors(appearanceLook(defaultAppearance, theme))).toBeUndefined();
+      expect(frameColors(appearanceLook(changed({ themes: sheetTheme }), theme))).toBeUndefined();
       const visual = own(visualizationDocument('', { theme }));
       expect(visual['color-scheme']).toBe(theme);
       expect(own(screenDocument('', 't', { id: 'a', title: 'A' }, { theme }))).toEqual(visual);
@@ -31,12 +31,10 @@ describe('a page in a frame', () => {
     expect(frameBox(1, true)).toBe('');
   });
 
-  it("takes another theme's colors under the same names, where the app's own would be", () => {
+  it("takes another theme's colors under the same names, where theme.css's would be", () => {
     for (const theme of ['dark', 'light'] as const) {
       const mine = own(visualizationDocument('', { theme }));
-      const colors = variables(
-        frameColors(themeLook(presetTheme(theme === 'dark' ? 'graphite' : 'paper')!))!,
-      );
+      const colors = variables(frameColors(themeLook(presetTheme(sheetTheme[theme])!))!);
       expect(Object.keys(colors)).toEqual(Object.keys(mine));
       for (const [name, color] of Object.entries(colors))
         if (name.startsWith('--') && name !== '--primary-foreground')
@@ -48,9 +46,9 @@ describe('a page in a frame', () => {
   });
 
   it('reads on the background of every theme', () => {
-    for (const theme of presets.filter(({ id }) => id !== 'graphite' && id !== 'paper')) {
+    for (const theme of presets.filter(({ id, mode }) => id !== sheetTheme[mode])) {
       const look = appearanceLook(
-        changed({ themes: { dark: 'graphite', light: 'paper', [theme.mode]: theme.id } }),
+        changed({ themes: { ...sheetTheme, [theme.mode]: theme.id } }),
         theme.mode,
       );
       const colors = variables(frameColors(look)!);

@@ -1,45 +1,6 @@
 [
  {
   "theme": {
-   "id": "graphite",
-   "name": "Graphite",
-   "mode": "dark",
-   "colors": {
-    "accent": "#c4e88c",
-    "background": "#111113",
-    "text": "#ececee",
-    "sidebar": "#0c0c0e"
-   }
-  },
-  "base": "dark",
-  "tokens": {},
-  "shown": {
-   "accent": "#c4e88c",
-   "background": "#111113",
-   "text": "#ececee",
-   "sidebar": "#0c0c0e",
-   "surface": "#161618",
-   "border": "#232325",
-   "bubble": "#1c1c1e",
-   "secondary": "#b5b5b7",
-   "muted": "#8d8d8f",
-   "success": "#7ed6a2",
-   "warning": "#f2bd6b",
-   "danger": "#f4877d",
-   "info": "#8ebdf5",
-   "code": "#0c0c0e",
-   "keyword": "#d0a8f0",
-   "string": "#b9df86",
-   "number": "#f0b77e",
-   "title": "#8fc0f6",
-   "type": "#7fd3c3",
-   "comment": "#858587",
-   "model": "#3987e5",
-   "commands": "#199e70"
-  }
- },
- {
-  "theme": {
    "id": "leaf-dark",
    "name": "Leaf Dark",
    "mode": "dark",
@@ -48,8 +9,8 @@
     "background": "#111113",
     "text": "#ececee",
     "sidebar": "#0c0c0e",
-    "model": "#7cdd93",
-    "commands": "#5296ee"
+    "model": "#5296ee",
+    "commands": "#7cdd93"
    }
   },
   "base": "dark",
@@ -94,8 +55,8 @@
    "--meter-track": "rgb(236 236 238 / 0.08)",
    "--meter-unmeasured": "rgb(236 236 238 / 0.1)",
    "--quota-share-stripe": "rgb(14 14 16 / 0.6)",
-   "--time-model": "#7cdd93",
-   "--time-work": "#5296ee",
+   "--time-model": "#5296ee",
+   "--time-work": "#7cdd93",
    "--time-overhead": "#7d7d7f",
    "--time-unknown": "#4b4b4d",
    "--chart-rest": "#575759",
@@ -129,8 +90,47 @@
    "title": "#8fc0f6",
    "type": "#7fd3c3",
    "comment": "#858587",
-   "model": "#7cdd93",
-   "commands": "#5296ee"
+   "model": "#5296ee",
+   "commands": "#7cdd93"
+  }
+ },
+ {
+  "theme": {
+   "id": "graphite",
+   "name": "Graphite",
+   "mode": "dark",
+   "colors": {
+    "accent": "#c4e88c",
+    "background": "#111113",
+    "text": "#ececee",
+    "sidebar": "#0c0c0e"
+   }
+  },
+  "base": "dark",
+  "tokens": {},
+  "shown": {
+   "accent": "#c4e88c",
+   "background": "#111113",
+   "text": "#ececee",
+   "sidebar": "#0c0c0e",
+   "surface": "#161618",
+   "border": "#232325",
+   "bubble": "#1c1c1e",
+   "secondary": "#b5b5b7",
+   "muted": "#8d8d8f",
+   "success": "#7ed6a2",
+   "warning": "#f2bd6b",
+   "danger": "#f4877d",
+   "info": "#8ebdf5",
+   "code": "#0c0c0e",
+   "keyword": "#d0a8f0",
+   "string": "#b9df86",
+   "number": "#f0b77e",
+   "title": "#8fc0f6",
+   "type": "#7fd3c3",
+   "comment": "#858587",
+   "model": "#3987e5",
+   "commands": "#199e70"
   }
  },
  {
@@ -1650,45 +1650,6 @@
  },
  {
   "theme": {
-   "id": "paper",
-   "name": "Paper",
-   "mode": "light",
-   "colors": {
-    "accent": "#bde37c",
-    "background": "#ffffff",
-    "text": "#18181b",
-    "sidebar": "#f6f6f7"
-   }
-  },
-  "base": "light",
-  "tokens": {},
-  "shown": {
-   "accent": "#bde37c",
-   "background": "#ffffff",
-   "text": "#18181b",
-   "sidebar": "#f6f6f7",
-   "surface": "#ffffff",
-   "border": "#eaeaea",
-   "bubble": "#f4f4f4",
-   "secondary": "#3f3f42",
-   "muted": "#6b6b6d",
-   "success": "#00783d",
-   "warning": "#a35200",
-   "danger": "#c22d27",
-   "info": "#2764c9",
-   "code": "#f6f6f6",
-   "keyword": "#8a3fd1",
-   "string": "#377610",
-   "number": "#a84e00",
-   "title": "#1965ca",
-   "type": "#007470",
-   "comment": "#676769",
-   "model": "#2a78d6",
-   "commands": "#1baf7a"
-  }
- },
- {
-  "theme": {
    "id": "leaf-light",
    "name": "Leaf Light",
    "mode": "light",
@@ -1697,8 +1658,8 @@
     "background": "#ffffff",
     "text": "#18181b",
     "sidebar": "#f6f6f7",
-    "model": "#1d8749",
-    "commands": "#2a75d8"
+    "model": "#2a75d8",
+    "commands": "#1f8a4b"
    }
   },
   "base": "light",
@@ -1743,8 +1704,8 @@
    "--meter-track": "rgb(24 24 27 / 0.088)",
    "--meter-unmeasured": "rgb(24 24 27 / 0.132)",
    "--quota-share-stripe": "rgb(255 255 255 / 0.68)",
-   "--time-model": "#1d8749",
-   "--time-work": "#2a75d8",
+   "--time-model": "#2a75d8",
+   "--time-work": "#1f8a4b",
    "--time-overhead": "#8d8d8e",
    "--time-unknown": "#c9c9ca",
    "--chart-rest": "#c1c1c1",
@@ -1779,8 +1740,47 @@
    "title": "#1965ca",
    "type": "#007470",
    "comment": "#676769",
-   "model": "#1d8749",
-   "commands": "#2a75d8"
+   "model": "#2a75d8",
+   "commands": "#1f8a4b"
+  }
+ },
+ {
+  "theme": {
+   "id": "paper",
+   "name": "Paper",
+   "mode": "light",
+   "colors": {
+    "accent": "#bde37c",
+    "background": "#ffffff",
+    "text": "#18181b",
+    "sidebar": "#f6f6f7"
+   }
+  },
+  "base": "light",
+  "tokens": {},
+  "shown": {
+   "accent": "#bde37c",
+   "background": "#ffffff",
+   "text": "#18181b",
+   "sidebar": "#f6f6f7",
+   "surface": "#ffffff",
+   "border": "#eaeaea",
+   "bubble": "#f4f4f4",
+   "secondary": "#3f3f42",
+   "muted": "#6b6b6d",
+   "success": "#00783d",
+   "warning": "#a35200",
+   "danger": "#c22d27",
+   "info": "#2764c9",
+   "code": "#f6f6f6",
+   "keyword": "#8a3fd1",
+   "string": "#377610",
+   "number": "#a84e00",
+   "title": "#1965ca",
+   "type": "#007470",
+   "comment": "#676769",
+   "model": "#2a78d6",
+   "commands": "#1baf7a"
   }
  },
  {

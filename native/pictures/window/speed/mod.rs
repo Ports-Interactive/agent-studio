@@ -30,7 +30,7 @@ use agent_studio_native::{
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui_kit::{App, AppContext as _, AsyncApp, QuitMode, SharedString, Window, set_trace_enabled};
-use says::{calls, sub_agents, words};
+use says::{calls, runs_tests, sub_agents, words};
 use serde_json::{Value, json};
 use std::{cell::Cell, fs::OpenOptions, io::Write, path::PathBuf, rc::Rc, time::Instant};
 use watching::{Watching, gpu, holds, in_use, milliseconds, told};
@@ -70,6 +70,7 @@ const PARTS: &[&str] = &[
     "news",
     "text",
     "calls",
+    "tests",
     "sub-chats",
     "type",
     "point-sidebar",
@@ -316,6 +317,7 @@ impl Real {
             "flow-zoom" => one(self.flow_zoom(part, cx).await?),
             "text" => one(self.reply(part, words, cx).await?),
             "calls" => one(self.reply(part, calls, cx).await?),
+            "tests" => self.tests(part, cx).await,
             "sub-chats" => one(self.reply(part, sub_agents, cx).await?),
             "type" => one(self.types(part, cx).await?),
             "point-sidebar" => one(self.points(part, [130., 260.], [130., 1200.], cx).await?),
@@ -565,6 +567,47 @@ impl Real {
         self.staged.ends(&run, "complete");
         self.settles(cx).await;
         Ok(told)
+    }
+
+    /// A reply that runs as many tests as there are squares for at most, a few with each look at what they print. Then
+    /// its result, with which all of them go over into the color of what is done.
+    async fn tests(&self, part: &str, cx: &mut AsyncApp) -> Result<Vec<Value>> {
+        const ALL: usize = 400;
+        const ONE: &str = "test tide::reads_the_level ... ok\n";
+        const AT_ONCE: usize = 5 * ONE.len();
+        self.shows_end(&self.long, cx).await?;
+        let run = self.begins_reply(&self.long, cx).await?;
+        let begins = format!("running {ALL} tests\n");
+        let printed = begins.clone() + &ONE.repeat(ALL);
+        let result = format!("{printed}\ntest result: ok. {ALL} passed; 0 failed; 0 ignored\n");
+        self.staged.answers("read_live_output", move |asked| {
+            let from = asked["after"]["from"].as_u64().unwrap_or(0) as usize;
+            let to = match from {
+                0 => begins.len(),
+                from => (from + AT_ONCE).min(printed.len()),
+            };
+            Ok(json!({ "lines": &printed[from..to], "line": "", "from": to, "seen": to, "known": true,
+                "over": false }))
+        });
+        self.staged.answers("read_tool_output", move |_| {
+            let holds = |text: &str| json!({ "text": text, "bytes": text.len(), "complete": true });
+            Ok(
+                json!({ "truncated": false, "images": [], "imagesOmitted": 0,
+                "stdout": holds(&result), "stderr": holds("") }),
+            )
+        });
+        self.staged.says(&run, runs_tests(false));
+        self.settles(cx).await;
+        let watching = Watching::begin(&self.stage, true, cx)?;
+        self.stage.rest(6000, cx).await;
+        let comes_in = watching.end(part);
+        let watching = Watching::begin(&self.stage, true, cx)?;
+        self.staged.says(&run, runs_tests(true));
+        self.stage.rest(1000, cx).await;
+        let is_over = watching.end("tests, as they are over");
+        self.ends_reply(&self.long, run, cx).await?;
+        self.settles(cx).await;
+        Ok(vec![comes_in, is_over])
     }
 
     async fn types(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {

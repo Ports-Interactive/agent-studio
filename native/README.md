@@ -157,7 +157,7 @@ npx playwright test tests/native-escape.spec.ts   # what Escape does inside a pa
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
-node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new chat, what its command prints, and one 2.0.0 refused goes on
+node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new chat, what its command prints, one 2.0.0 refused goes on, and tests come in one by one
 node scripts/native-stops-smoke.mjs               # a real Claude (Haiku): chats an ended app and a (dry) restart cut off go on, and a PowerShell that stands still is told of
 node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works on while somebody clicks in its chat, which follows its end
 node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
@@ -203,8 +203,8 @@ every chat of a copy of an app's data and holds the slowest to a budget.
 Milliseconds come from `scripts/native-speed.mjs` (the shell in a real window over real chats, a
 part for each action, `--pages` for the pages over a fleet, `--profile` for where the thread was,
 `--heap` for who holds the memory; `wheel=<how a chat's id begins>` scrolls that chat, `wheel-busy`
-and `busy` have fourteen others reply meanwhile, `news` tells what each thing the window is drawn
-from has drawn as it changes, and `wheel-heard` scrolls while something listens as assistive
+and `busy` have fourteen others reply meanwhile, `tests` has a reply run 400 tests, `news` tells what each
+thing the window is drawn from has drawn as it changes, and `wheel-heard` scrolls while something listens as assistive
 technology does; its `work` is what the window's thread did for each frame, which a full computer
 leaves as it is) and
 `scripts/native-start.mjs` (the app from its process to its chats), and

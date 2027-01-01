@@ -252,9 +252,11 @@ where
 
     #[inline(always)]
     fn get_detailed_layout_info(&self, id: NodeId) -> &DetailedLayoutInfo {
+        // A node may have been a grid in the frame before and be another element's by now, which
+        // the tracks found then are nothing to.
         match self.found.get(key(id)) {
-            Some(found) => &found.info,
-            None => &DetailedLayoutInfo::None,
+            Some(found) if self.style(id).display == Display::Grid => &found.info,
+            _ => &DetailedLayoutInfo::None,
         }
     }
 }

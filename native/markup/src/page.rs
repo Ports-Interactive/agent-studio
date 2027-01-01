@@ -1254,6 +1254,40 @@ mod tests {
         assert_eq!(told.borrow().last(), Some(&(100., 193.)));
     }
 
+    /// Whether a box is a grid is told by what it is now: what stands freely in one that comes where a grid was
+    /// before does not go by that one's columns.
+    #[gpui_kit::test]
+    fn what_was_a_grid_is_none_to_what_comes_there(cx: &mut TestAppContext) {
+        let (is_grid, told) = (Rc::new(Cell::new(true)), Rc::new(RefCell::new(Vec::new())));
+        let (turns, own) = (is_grid.clone(), told.clone());
+        let cx = window(
+            move || {
+                let look = match turns.get() {
+                    true => "display: grid; grid-template-columns: 60px 40px",
+                    false => "display: block",
+                };
+                let own = own.clone();
+                let part = el("b")
+                    .style("position: absolute; left: 0; width: 50%; height: 9px; grid-area: 1 / 2")
+                    .lies(move |bounds, _, _| {
+                        let lies = (bounds.left().as_f32(), bounds.size.width.as_f32());
+                        own.borrow_mut().push(lies);
+                    });
+                el("div")
+                    .style(format!(
+                        "position: relative; width: 100px; height: 10px; {look}"
+                    ))
+                    .child(part)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        assert_eq!(told.borrow().last(), Some(&(60., 20.)));
+        is_grid.set(false);
+        passes(cx, 0);
+        assert_eq!(told.borrow().last(), Some(&(0., 50.)));
+    }
+
     /// What is kept as it was drawn goes by the room it is in as anything else does.
     #[gpui_kit::test]
     fn what_is_kept_is_drawn_again_as_its_room_changes(cx: &mut TestAppContext) {

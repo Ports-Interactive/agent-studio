@@ -15,7 +15,10 @@ use std::{
     time::Duration,
 };
 
-const SHEETS: [&str; 6] = ["app", "parts", "history", "made", "flows", "pixels"];
+/// Those of the page, in its order.
+const SHEETS: [&str; 8] = [
+    "app", "parts", "history", "made", "flows", "ways", "desk", "pixels",
+];
 
 struct Shown {
     root: Rc<Value>,

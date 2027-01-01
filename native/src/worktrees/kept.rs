@@ -4,18 +4,21 @@
 use super::repository::Repository;
 use crate::model::{HasModel, Location};
 use gpui_kit::{App, BorrowAppContext as _, Global};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 pub const KEPT: &str = "agent-studio.repositories";
 
 /// All of them, by their folders, read from the device once.
 #[derive(Default)]
-struct Kept(BTreeMap<String, Repository>);
+struct Kept(BTreeMap<String, Arc<Repository>>);
 
 impl Global for Kept {}
 
 /// Does `with` with all that is kept.
-fn all<R>(cx: &mut App, with: impl FnOnce(&mut BTreeMap<String, Repository>) -> R) -> R {
+fn all<R>(cx: &mut App, with: impl FnOnce(&mut BTreeMap<String, Arc<Repository>>) -> R) -> R {
     if !cx.has_global::<Kept>() {
         let kept = cx.model().device.read(cx).read(KEPT);
         cx.set_global(Kept(kept.unwrap_or_default()));
@@ -24,7 +27,7 @@ fn all<R>(cx: &mut App, with: impl FnOnce(&mut BTreeMap<String, Repository>) -> 
 }
 
 /// How the folder of this `key` was read last, before this start too.
-pub fn last(key: &str, cx: &mut App) -> Option<Repository> {
+pub fn last(key: &str, cx: &mut App) -> Option<Arc<Repository>> {
     all(cx, |kept| kept.get(key).cloned())
 }
 
@@ -51,19 +54,21 @@ pub fn keep(folder: &Location, read: &Repository, cx: &mut App) {
         return;
     }
     let rows = model.workspace.read(cx).rows();
-    let used: HashSet<String> = rows
-        .filter_map(|row| Some(row.location.as_ref()?.key()))
-        .collect();
-    let kept = all(cx, |kept| {
-        kept.retain(|key, _| used.contains(key));
-        kept.insert(key, read);
-        serde_json::to_string(kept).ok()
+    let used: Vec<Location> = rows.filter_map(|row| row.location.clone()).collect();
+    let mut kept = all(cx, |kept| {
+        kept.insert(key, Arc::new(read));
+        kept.clone()
     });
+    let makes = move || {
+        let used: HashSet<String> = used.iter().map(Location::key).collect();
+        kept.retain(|key, _| used.contains(key));
+        serde_json::to_string(&kept).ok()
+    };
     model
         .device
-        .update(cx, |device, cx| device.set(KEPT, kept, cx));
+        .update(cx, |device, cx| device.write_apart(KEPT, makes, cx));
 }
 
 fn last_is(key: &str, read: &Repository, cx: &mut App) -> bool {
-    all(cx, |kept| kept.get(key) == Some(read))
+    all(cx, |kept| kept.get(key).is_some_and(|own| **own == *read))
 }

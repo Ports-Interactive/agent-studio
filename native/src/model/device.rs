@@ -8,7 +8,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::Duration,
 };
 
@@ -17,12 +17,17 @@ fn retry_after(failures: u32) -> Duration {
     Duration::from_secs(1 << failures.saturating_sub(1).min(6)).min(Duration::from_secs(60))
 }
 
+/// What answers the text to keep.
+type Makes = Box<dyn FnOnce() -> Option<String> + Send>;
+
 pub struct Device {
     client: Client,
     kept: BTreeMap<String, String>,
     /// The names of what changed since the app was last asked.
     changed: BTreeSet<String>,
     sending: Option<Task<()>>,
+    /// The names whose text is being made, each with what makes the next one.
+    making: HashMap<&'static str, Option<Makes>>,
     /// Told once the app has kept every change.
     waiting: Vec<oneshot::Sender<()>>,
 }
@@ -34,6 +39,7 @@ impl Device {
             kept,
             changed: BTreeSet::new(),
             sending: None,
+            making: HashMap::new(),
             waiting: Vec::new(),
         })
     }
@@ -95,9 +101,7 @@ impl Device {
                         return Some(device.ask());
                     }
                     device.sending = None;
-                    for told in device.waiting.drain(..) {
-                        let _ = told.send(());
-                    }
+                    device.tells();
                     None
                 });
                 let Ok(Some(next)) = next else { return };
@@ -109,15 +113,58 @@ impl Device {
     /// Ends once the app has kept what changed until now.
     pub fn saved(&mut self) -> BoxFuture<'static, ()> {
         let (told, kept) = oneshot::channel();
-        if self.sending.is_some() {
-            self.waiting.push(told);
-        }
+        self.waiting.push(told);
+        self.tells();
         kept.map(drop).boxed()
+    }
+
+    /// Tells whoever waits for it that the app has kept everything.
+    fn tells(&mut self) {
+        if self.sending.is_none() && self.making.is_empty() {
+            for told in self.waiting.drain(..) {
+                let _ = told.send(());
+            }
+        }
     }
 
     pub fn write(&mut self, name: &str, value: &impl Serialize, cx: &mut Context<Self>) {
         let text = serde_json::to_string(value).ok();
         self.set(name, text, cx);
+    }
+
+    /// Keeps under `name` what `makes` answers, which it does apart from the window's thread: a text of hundreds of
+    /// kilobytes takes longer than a frame has. Of several asked for meanwhile the last counts.
+    pub fn write_apart(
+        &mut self,
+        name: &'static str,
+        makes: impl FnOnce() -> Option<String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let mut makes: Makes = Box::new(makes);
+        if let Some(next) = self.making.get_mut(name) {
+            *next = Some(makes);
+            return;
+        }
+        self.making.insert(name, None);
+        cx.spawn(async move |device, cx| {
+            loop {
+                let text = cx.background_spawn(async move { makes() }).await;
+                let next = device.update(cx, |device, cx| {
+                    device.set(name, text, cx);
+                    let next = device.making.get_mut(name).and_then(Option::take);
+                    if next.is_none() {
+                        device.making.remove(name);
+                        device.tells();
+                    }
+                    next
+                });
+                match next {
+                    Ok(Some(next)) => makes = next,
+                    _ => return,
+                }
+            }
+        })
+        .detach();
     }
 }
 
@@ -184,6 +231,28 @@ mod tests {
             cx.run_until_parked();
         }
         assert_eq!(waits.now_or_never(), Some(()));
+    }
+
+    /// What is made apart from the window's thread is waited for as well, and the last of several is kept.
+    #[gpui_kit::test]
+    fn an_app_that_ends_waits_for_what_is_being_made(cx: &mut TestAppContext) {
+        let staged = staged(cx);
+        let device = cx.update(|cx| cx.model().device.clone());
+        let mut waits = device.update(cx, |device, cx| {
+            for width in ["1", "2", "3"] {
+                device.write_apart("width", move || Some(width.into()), cx);
+            }
+            device.saved()
+        });
+        cx.run_until_parked();
+        assert_eq!((&mut waits).now_or_never(), None);
+        assert_eq!(asked(&staged), [json!({ "width": "1" })]);
+        for _ in 0..2 {
+            staged.release(CHANGE, Ok(Value::Null));
+            cx.run_until_parked();
+        }
+        assert_eq!(waits.now_or_never(), Some(()));
+        assert_eq!(asked(&staged)[1..], [json!({ "width": "3" })]);
     }
 
     #[gpui_kit::test]

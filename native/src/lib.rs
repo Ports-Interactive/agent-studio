@@ -27,6 +27,7 @@ pub mod history;
 pub mod identity;
 pub mod instance;
 pub mod kit;
+pub mod latest;
 pub mod look;
 pub mod menu_bar;
 pub mod model;

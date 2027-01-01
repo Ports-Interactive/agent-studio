@@ -49,6 +49,22 @@ function ico(entries) {
   return Buffer.concat([header, ...entries.map(({ png }) => png)]);
 }
 
+// An ICNS file without its pictures below 128 pixels. macOS 26 does not know the shape of those for its
+// own and sets them on a grey tile. Without them it draws each size from the larger ones, shaped as they are.
+function large(icns) {
+  const small = new Set(['is32', 's8mk', 'il32', 'l8mk', 'ic11', 'ic12']);
+  const kept = [];
+  for (let at = 8; at < icns.length; at += icns.readUInt32BE(at + 4))
+    if (!small.has(icns.toString('latin1', at, at + 4)))
+      kept.push(icns.subarray(at, at + icns.readUInt32BE(at + 4)));
+  const header = Buffer.from('icns\0\0\0\0', 'latin1');
+  header.writeUInt32BE(
+    kept.reduce((length, one) => length + one.length, header.length),
+    4,
+  );
+  return Buffer.concat([header, ...kept]);
+}
+
 writeFileSync('static/agent-studio.svg', icon());
 writeFileSync('static/favicon.svg', icon({ mark: 'small' }));
 
@@ -94,6 +110,7 @@ execFileSync(
   ['node_modules/@tauri-apps/cli/tauri.js', 'icon', master, '--ios-color', '#0c0c0e'],
   { stdio: 'inherit' },
 );
+writeFileSync('src-tauri/icons/icon.icns', large(readFileSync('src-tauri/icons/icon.icns')));
 writeFileSync('src-tauri/icons/icon.ico', windowsIcon);
 writeFileSync('src-tauri/icons/32x32.png', small32);
 console.log('Brand icons regenerated.');

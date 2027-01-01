@@ -334,7 +334,12 @@ impl Starts {
             return reading.clone();
         }
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
-        let question = self.known.entry(key.clone()).or_default().asks(());
+        let known = self.known.entry(key.clone()).or_default();
+        let before = known.seen();
+        let question = known.asks(());
+        if known.seen() != before {
+            cx.notify();
+        }
         let of = folder.clone();
         let reading = cx.spawn(async move |starts, cx| {
             let read = asked.await.ok();
@@ -356,16 +361,17 @@ impl Starts {
     ) -> Option<Arc<Repository>> {
         let key = folder.key();
         let known = self.known.get_mut(&key)?;
-        let same = known.shown().filter(|own| Some(&***own) == read.as_ref());
-        let read = same.cloned().or_else(|| read.map(Arc::new));
+        let (before, read) = (known.seen(), read.map(Arc::new));
         if !known.answers(question, read.clone()) {
             return None;
+        }
+        if known.seen() != before {
+            cx.notify();
         }
         self.readings.remove(&key);
         if let Some(read) = &read {
             kept::keep(folder, read, cx);
         }
-        cx.notify();
         read
     }
 

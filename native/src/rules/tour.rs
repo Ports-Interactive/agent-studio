@@ -1678,7 +1678,7 @@ fn opens() -> Tally {
         );
         if is_first {
             // What comes then is news, which moves nothing else.
-            stand.staged.goes_on("manage_pulls");
+            stand.staged.lets_go("manage_pulls");
             stand.rests();
             let last = last.clone();
             let called = format!("{} as its pull requests come", place.name);

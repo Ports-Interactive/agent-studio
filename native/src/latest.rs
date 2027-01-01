@@ -10,7 +10,7 @@ pub struct Question(u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reads {
     Done,
-    /// It is being read.
+    /// It is being read, or is to be.
     On,
     /// It could not be read, or was not asked for since something changed it.
     Failed,
@@ -34,6 +34,13 @@ pub struct Latest<T, K = ()> {
 impl<T, K> Default for Latest<T, K> {
     fn default() -> Self {
         Self::known(None)
+    }
+}
+
+impl<T: Clone, K> Latest<T, K> {
+    /// All that one sees of it, for whoever draws it only as that is another.
+    pub fn seen(&self) -> (Option<T>, Reads, bool) {
+        (self.shown.clone(), self.lists(), self.is_awaited())
     }
 }
 
@@ -115,7 +122,7 @@ impl<T, K> Latest<T, K> {
     pub fn reads(&self) -> Reads {
         match () {
             () if self.now().is_some() => Reads::Done,
-            () if self.asked.is_some() => Reads::On,
+            () if self.asked.is_some() || !self.was_asked() => Reads::On,
             () => Reads::Failed,
         }
     }

@@ -402,6 +402,23 @@ fn others(sample: &World) -> Vec<Place> {
     let (new, branches) = (["click", "new-chat"], ["click", "start/branch"]);
     let gemini = sample.with(|held| held["preferences"]["lastProvider"] = "gemini".into());
     vec![
+        // The folders with those that are hidden, and Customize with something to undo.
+        place(
+            "hidden",
+            sample,
+            None,
+            &[&["click", "place/browse"], &["click", "folders/hidden"]],
+        ),
+        place(
+            "taken",
+            sample,
+            None,
+            &[
+                &["customize", "row"],
+                &["click", "tab/Templates"],
+                &["click", "template/row/quiet"],
+            ],
+        ),
         // The model new chats begin with, where that is one of another agent's.
         place(
             "gemini",

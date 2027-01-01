@@ -68,7 +68,11 @@ impl Folders {
         let key = SharedString::from(folder.key());
         let known = self.0.entry(key.clone()).or_default();
         known.after = after;
+        let before = known.repository.seen();
         let question = known.repository.asks(());
+        if known.repository.seen() != before {
+            cx.notify();
+        }
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
         cx.spawn(async move |this, cx| {
             let read = asked.await.ok().map(Arc::new);
@@ -76,8 +80,11 @@ impl Folders {
                 let known = folders.0.get_mut(&key);
                 let Some(known) = known else { return };
                 // One that cannot be read shows as it was, and no branch where that is not known.
+                let before = known.repository.seen();
                 if known.repository.answers(question, read.clone()) {
-                    cx.notify();
+                    if known.repository.seen() != before {
+                        cx.notify();
+                    }
                     if let Some(read) = read {
                         kept::keep(&folder, &read, cx);
                     }
@@ -85,7 +92,6 @@ impl Folders {
             });
         })
         .detach();
-        cx.notify();
     }
 }
 

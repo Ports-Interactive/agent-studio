@@ -114,4 +114,6 @@ All of this is **2.0**, for the worktrees of the computer you sit at, in Setting
 
 - **2.0** shows the pull requests of a chat's branch and those its replies made, as GitHub's own `gh` tells them on the chat's computer. Its login
   stays there: the app sees no token of it.
-- Nothing is changed on GitHub but by your press, and a merge asks first. No WSL distribution is started only to look.
+- Nothing is changed on GitHub but by your press, and a merge asks first. The question waits for how the pull request stands at that moment, and says what
+  is another than it showed. Just that is merged: with another last commit, or into another branch by then, nothing is. No WSL distribution is started
+  only to look.

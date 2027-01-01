@@ -2,11 +2,13 @@
 use super::*;
 
 const URL: &str = "https://github.com/tide/pool/pull/214";
+/// The commit its branch is at.
+const HEAD: &str = "2e9f2bd0aa11bb22cc33dd44ee55ff6677889900";
 
 fn pull(more: Value) -> Value {
     let mut pull = json!({
         "url": URL, "number": 214, "title": "Show the wind", "body": "Under the **tide**.",
-        "state": "open", "draft": false, "branch": "wind", "into": "main", "added": 142,
+        "state": "open", "draft": false, "branch": "wind", "into": "main", "head": HEAD, "added": 142,
         "removed": 18, "files": 1, "createdAt": "2026-12-22T14:00:00.000Z", "conflicts": false,
         "checks": [{ "name": "Types", "standing": "passed", "began": "2026-12-22T14:00:00.000Z",
             "ended": "2026-12-22T14:00:14.000Z" }],
@@ -121,8 +123,94 @@ fn one_is_merged_as_its_reader_chooses(cx: &mut TestAppContext) {
     let merges = asked(&desk, "merge");
     assert_eq!(
         merges,
-        [json!({ "op": "merge", "url": URL, "how": "rebase", "delete": true })]
+        [
+            json!({ "op": "merge", "url": URL, "how": "rebase", "delete": true, "into": "main",
+            "head": HEAD })
+        ]
     );
+}
+
+/// What shows at once was read before this start, and nobody merges by that. The question waits for how the pull request
+/// stands now, names the branch it goes into and its last commit, and says what is another than it was.
+#[gpui_kit::test]
+fn one_is_merged_only_as_it_stands_now(cx: &mut TestAppContext) {
+    let kept = json!({ "first": { "branch": "wind", "pulls": [pull(json!({}))] } });
+    let device = json!({ "device": { "agent-studio.pull-requests": kept.to_string() } });
+    let chats = vec![chat("first", "First", json!([reply("one", json!({}))]))];
+    let now = std::sync::Arc::new(std::sync::Mutex::new(json!({})));
+    let more = now.clone();
+    let held = move |staged: &Staged| {
+        staged.answers("manage_pulls", move |asked| {
+            let pull = || pull(more.lock().unwrap().clone());
+            Ok(match asked["request"]["op"].as_str() {
+                Some("list") => json!({ "branch": "wind", "pulls": [pull()] }),
+                Some("files") => json!([]),
+                _ => Value::Null,
+            })
+        });
+        staged.holds("manage_pulls");
+    };
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let mut desk = open_with(workspace(chats, device), "first", held, nothing, cx);
+    let stands = |desk: &mut Desk<'_>, more: Value| {
+        *now.lock().unwrap() = more;
+        desk.staged.lets_go("manage_pulls");
+        settle(desk.cx);
+    };
+    desk.click("pull/214");
+    desk.click("pull/merge");
+    desk.is_seen("Merge #214 into main?");
+    desk.click("merge/yes");
+    assert!(
+        asked(&desk, "merge").is_empty(),
+        "nothing said how it stands"
+    );
+    // By now it goes into another branch, and a check of it failed.
+    let failed = json!([{ "name": "Rust", "standing": "failed" }]);
+    stands(&mut desk, json!({ "into": "next", "checks": failed }));
+    desk.is_seen("Merge #214 into next?");
+    desk.is_seen("It goes into next now.");
+    desk.is_seen("A check failed");
+    desk.click("merge/yes");
+    assert!(asked(&desk, "merge").is_empty(), "it cannot be merged so");
+    // The check passes with another commit, which is read as the question still stands there.
+    let another = "aa11bb22cc33dd44ee55ff66778899002e9f2bd0";
+    desk.staged.holds("manage_pulls");
+    desk.cx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(50));
+    settle(desk.cx);
+    stands(&mut desk, json!({ "into": "next", "head": another }));
+    desk.is_seen("aa11bb2");
+    desk.click("merge/yes");
+    let merges = asked(&desk, "merge");
+    assert_eq!(
+        merges,
+        [
+            json!({ "op": "merge", "url": URL, "how": "squash", "delete": true, "into": "next",
+            "head": another })
+        ]
+    );
+}
+
+/// Why it could not be read is told in the question, which asks again.
+#[gpui_kit::test]
+fn one_that_cannot_be_read_is_not_merged(cx: &mut TestAppContext) {
+    let mut desk = with(json!({ "branch": "wind", "pulls": [pull(json!({}))] }), cx);
+    desk.click("pull/214");
+    let says = "GitHub does not answer.";
+    desk.staged.answers("manage_pulls", move |_| {
+        Ok(json!({ "branch": "wind", "pulls": [], "trouble": says }))
+    });
+    desk.click("pull/merge");
+    desk.is_seen(says);
+    assert!(!desk.is_shown("merge/yes"));
+    desk.staged.answers("manage_pulls", |_| {
+        Ok(json!({ "branch": "wind", "pulls": [pull(json!({}))] }))
+    });
+    desk.click("merge/again");
+    desk.click("merge/yes");
+    assert_eq!(asked(&desk, "merge").len(), 1);
 }
 
 #[gpui_kit::test]
@@ -244,6 +332,19 @@ fn those_told_late_move_nothing_and_are_kept(cx: &mut TestAppContext) {
     settle(desk.cx);
     assert_eq!(at("Plan", &mut desk), Some(before));
     assert!(at("Show the wind", &mut desk).unwrap().top() > before.top());
+    // However often they are read until then, and whatever they say by it.
+    for standing in ["runs", "passed"] {
+        let checks = json!([{ "name": "Types", "standing": standing }]);
+        let listed = json!({ "branch": "wind", "pulls": [pull(json!({ "checks": checks }))] });
+        desk.staged.holds("manage_pulls");
+        desk.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(50));
+        settle(desk.cx);
+        desk.staged.release("manage_pulls", Ok(listed));
+        settle(desk.cx);
+        assert_eq!(at("Plan", &mut desk), Some(before), "{standing}");
+    }
     desk.goes(Place::Now);
     desk.goes_to("first");
     assert!(at("Show the wind", &mut desk).unwrap().top() < at("Plan", &mut desk).unwrap().top());

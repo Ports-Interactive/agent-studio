@@ -2,7 +2,7 @@
 //! with its checks, what it changes, its commits and what was written on it, and what can be done to it.
 use super::{
     Of, changes,
-    pulls::{Check, How, Pull, Pulls, Standing},
+    pulls::{Check, How, Pull, Pulls, Standing, Stands},
     say,
 };
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
         self, Child, El, Press, cancel, dialog, el, go, ib, icon, item, menu, nums, shut_dialog,
         switch, tabs, time,
     },
+    latest::Question,
     model::HasModel,
     text::markdown,
     work::changes::{ChangeKind, Changed},
@@ -391,10 +392,13 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
     vec![el("div.pr-view").children(all).into()]
 }
 
-/// Asks how it is merged, and whether its branch goes with it.
+/// Asks how it is merged, and whether its branch goes with it. What shows of it was read some time ago, and to merge it
+/// cannot be taken back: the question waits for how it stands now, says what is another than it was, and merges just that.
 struct Merge {
     chat: SharedString,
+    /// As it showed as this was asked.
     pull: Rc<Pull>,
+    asked: Option<Question>,
     how: How,
     delete: bool,
     first: FocusHandle,
@@ -404,15 +408,59 @@ const MERGE: &str = "merge";
 
 impl Merge {
     fn open(chat: &SharedString, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) {
-        let view = cx.new(|cx| Self {
-            chat: chat.clone(),
-            pull: pull.clone(),
-            how: How::Squash,
-            delete: true,
-            first: cx.focus_handle().tab_stop(true),
+        let pulls = Pulls::of(cx);
+        let view = cx.new(|cx| {
+            cx.observe(&pulls, |_, _, cx| cx.notify()).detach();
+            cx.on_release(|_, cx| Pulls::of(cx).update(cx, |pulls, _| pulls.asks_no_more()))
+                .detach();
+            let mut own = Self {
+                chat: chat.clone(),
+                pull: pull.clone(),
+                asked: None,
+                how: How::Squash,
+                delete: true,
+                first: cx.focus_handle().tab_stop(true),
+            };
+            own.reads(cx);
+            own
         });
         kit::open_dialog(MERGE, view, window, cx);
     }
+
+    fn reads(&mut self, cx: &mut Context<Self>) {
+        let (chat, url) = (self.chat.clone(), self.pull.url.clone());
+        let pulls = Pulls::of(cx);
+        self.asked = pulls.update(cx, |pulls, cx| pulls.asks_of(&chat, &url, cx));
+        cx.notify();
+    }
+
+    /// What is to be known of it before it is merged: what is another than it showed, and how it stands.
+    fn says(&self, stands: &Stands, now: Millis) -> String {
+        let pull = match stands {
+            Stands::Asked => return "Reading how it stands now…".into(),
+            Stands::Unknown(why) => return why.to_string(),
+            Stands::So(pull) => pull,
+        };
+        let mut says = Vec::new();
+        if pull.into != self.pull.into {
+            says.push(format!("It goes into {} now.", pull.into));
+        }
+        if !self.pull.head.is_empty() && pull.head != self.pull.head {
+            says.push("It has another last commit now.".into());
+        }
+        says.push(match pull.head.is_empty() {
+            true => "Update Agent Studio on the computer of this chat to merge it here.".into(),
+            false => pull.says(now),
+        });
+        says.join(" ")
+    }
+}
+
+/// Whether `pull` can be merged as it stands.
+fn can_merge(pull: &Pull) -> bool {
+    let checks = pull.checks();
+    let ready = pull.is_open() && !pull.draft && !pull.conflicts;
+    ready && !checks.failed && !checks.going && !pull.head.is_empty()
 }
 
 impl Render for Merge {
@@ -427,8 +475,22 @@ impl Render for Merge {
                 cx.notify();
             });
         });
+        let pulls = Pulls::of(cx).read(cx);
+        let stands = pulls.stands(&self.chat, &self.pull.url, self.asked);
+        let says = self.says(&stands, cx.now());
+        let pull = match &stands {
+            Stands::So(pull) => pull.clone(),
+            _ => self.pull.clone(),
+        };
+        let last = pull.commits.last().map(|own| own.title.clone());
+        let commit = el("p.pr-at")
+            .child(el("code").child(pull.head.chars().take(7).collect::<String>()))
+            .child(el("span").child(last.unwrap_or_default()));
+        let now = el("div.pr-now")
+            .child(commit)
+            .child(el("p.d-note").role("status").child(says));
         let own = cx.entity();
-        let branch = format!("Delete {} after", self.pull.branch);
+        let branch = format!("Delete {} after", pull.branch);
         let drops = switch(branch, None, self.delete, true, move |on, _, cx| {
             own.update(cx, |own, cx| {
                 own.delete = on;
@@ -436,30 +498,38 @@ impl Render for Merge {
             });
         });
         let close = |_: &mut Window, cx: &mut App| shut_dialog(MERGE, cx);
-        let (chat, pull) = (self.chat.clone(), self.pull.clone());
-        let (how, delete) = (self.how, self.delete);
-        let merges = el("button.go")
-            .key("merge/yes")
-            .focused_by(&self.first)
-            .child(icon("git-merge", 15.))
-            .child("Merge")
-            .press(move |_, _, cx| {
-                shut_dialog(MERGE, cx);
-                let pulls = Pulls::of(cx);
-                pulls.update(cx, |pulls, cx| pulls.merge(&chat, &pull, how, delete, cx));
-            });
-        dialog(
-            MERGE,
-            format!("Merge #{} into {}?", self.pull.number, self.pull.into),
-        )
-        .size("small")
-        .first(&self.first)
-        .on_close(close)
-        .child(el("p").child(self.pull.title.clone()))
-        .child(ways)
-        .child(drops)
-        .foot(cancel("Cancel", close))
-        .foot(merges)
-        .draw(window, cx)
+        let title = format!("Merge #{} into {}?", pull.number, pull.into);
+        let name = el("p").child(pull.title.clone());
+        let (chat, how, delete) = (self.chat.clone(), self.how, self.delete);
+        let can = matches!(&stands, Stands::So(pull) if can_merge(pull));
+        let act = match stands {
+            Stands::Unknown(_) => {
+                let own = cx.entity();
+                go("Try again")
+                    .key("merge/again")
+                    .press(move |_, _, cx| own.update(cx, |own, cx| own.reads(cx)))
+            }
+            _ => el("button.go")
+                .key("merge/yes")
+                .disabled(!can)
+                .child(icon("git-merge", 15.))
+                .child("Merge")
+                .press(move |_, _, cx| {
+                    shut_dialog(MERGE, cx);
+                    let pulls = Pulls::of(cx);
+                    pulls.update(cx, |pulls, cx| pulls.merge(&chat, &pull, how, delete, cx));
+                }),
+        };
+        dialog(MERGE, title)
+            .size("small")
+            .first(&self.first)
+            .on_close(close)
+            .child(name)
+            .child(now)
+            .child(ways)
+            .child(drops)
+            .foot(cancel("Cancel", close))
+            .foot(act.focused_by(&self.first))
+            .draw(window, cx)
     }
 }

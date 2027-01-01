@@ -420,14 +420,17 @@ fn all(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     all.extend(tiles(of, cx).map(Child::from));
     let tiles = all.len();
     let known = Pulls::of(cx).read(cx);
-    let late = known.came_late(&of.id);
     let pulls: Vec<Rc<super::Pull>> = known.of_chat(&of.id).to_vec();
-    let mut minis = (!pulls.is_empty()).then(|| {
-        let now = cx.now();
+    let (late, pulls): (Vec<_>, Vec<_>) = pulls
+        .into_iter()
+        .partition(|own| known.came_late(&of.id, &own.url));
+    let now = cx.now();
+    let minis = |pulls: &[Rc<super::Pull>]| {
         let minis = pulls.iter().take(PULLS).map(|own| pull::mini(of, own, now));
-        Child::from(el("div.pr-minis").children(minis.collect::<Vec<_>>()))
-    });
-    all.extend(minis.take_if(|_| !late));
+        let minis: Vec<_> = minis.collect();
+        (!minis.is_empty()).then(|| Child::from(el("div.pr-minis").children(minis)))
+    };
+    all.extend(minis(&pulls));
     all.extend(now_line(of, cx).map(Child::from));
     if let Some(plan) = last_plan(of, cx) {
         all.push(el("h4").child("Plan").into());
@@ -437,7 +440,7 @@ fn all(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     all.extend(crew::list(&of.side, &of.id, started, window, cx));
     all.extend(background(of, cx));
     all.extend(mails(of, cx));
-    all.extend(minis);
+    all.extend(minis(&late));
     if all.len() == tiles {
         all.push(el("p.none").child("Nothing runs here.").into());
     }

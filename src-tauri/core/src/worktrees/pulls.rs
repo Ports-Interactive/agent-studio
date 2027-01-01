@@ -13,8 +13,8 @@ const ANSWERS_IN: Duration = Duration::from_secs(90);
 const MISSING: &str = "GitHub’s gh is not installed on this computer.";
 const SIGNED_OUT: &str = "gh is not signed in on this computer.";
 /// What is read of a pull request. The files come with what changed in them (`changed`).
-const FIELDS: &str = "number,title,body,state,isDraft,url,headRefName,baseRefName,additions,deletions,\
-changedFiles,createdAt,mergedAt,closedAt,mergeable,reviewDecision,statusCheckRollup,commits,comments,reviews";
+const FIELDS: &str = "number,title,body,state,isDraft,url,headRefName,headRefOid,baseRefName,additions,\
+deletions,changedFiles,createdAt,mergedAt,closedAt,mergeable,reviewDecision,statusCheckRollup,commits,comments,reviews";
 
 /// What a window, or another device through the relay, asks about a chat's pull requests.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -46,6 +46,12 @@ pub enum Request {
         how: How,
         /// Its branch goes from GitHub with it. The folder's own stays, and so does what it holds.
         delete: bool,
+        /// The branch it goes into and its last commit, as whoever merges it read them. With another by now nothing is
+        /// merged. A window of before names neither.
+        #[serde(default)]
+        into: Option<String>,
+        #[serde(default)]
+        head: Option<String>,
     },
     Draft {
         url: String,
@@ -100,6 +106,8 @@ pub struct Pull {
     pub state: State,
     pub draft: bool,
     pub branch: String,
+    /// The last commit of its branch on GitHub.
+    pub head: String,
     pub into: String,
     pub added: u64,
     pub removed: u64,
@@ -438,6 +446,7 @@ fn pull(value: &Value) -> Pull {
         state,
         draft: value["isDraft"] == true,
         branch: string(value, "headRefName"),
+        head: string(value, "headRefOid"),
         into: string(value, "baseRefName"),
         added: count("additions"),
         removed: count("deletions"),
@@ -600,6 +609,38 @@ async fn change(place: &Place, url: &str, args: &[&str]) -> Result<Value, String
     Ok(Value::Null)
 }
 
+/// How `gh` is asked to merge one: it refuses where the last commit is another than `head`.
+fn merging(how: How, delete: bool, head: Option<&str>) -> Result<Vec<&str>, String> {
+    let how = match how {
+        How::Squash => "--squash",
+        How::Merge => "--merge",
+        How::Rebase => "--rebase",
+    };
+    let mut args = vec!["merge", how];
+    if delete {
+        args.push("--delete-branch");
+    }
+    if let Some(head) = head {
+        let is_commit = head.len() >= 40 && head.bytes().all(|own| own.is_ascii_hexdigit());
+        if !is_commit {
+            return Err("That is no commit.".into());
+        }
+        args.extend(["--match-head-commit", head]);
+    }
+    Ok(args)
+}
+
+/// Why one that is to go into `into` is not merged, where `gh` tells in `answer` that it goes elsewhere by now. Nothing it
+/// takes itself refuses that.
+fn goes_elsewhere(answer: &[u8], into: &str) -> Option<String> {
+    let read: Value = serde_json::from_slice(answer).unwrap_or_default();
+    let now = string(&read, "baseRefName");
+    (now != into).then(|| match now.as_str() {
+        "" => "GitHub did not say which branch it goes into. Nothing was merged.".into(),
+        now => format!("It goes into {now} now, not into {into}. Nothing was merged."),
+    })
+}
+
 /// Answers a window's request about the pull requests of a chat that runs in one of this computer's
 /// environments.
 pub async fn manage(
@@ -638,15 +679,21 @@ pub async fn manage(
             let answer = gh(&place, &args).await.map_err(Trouble::says)?;
             Ok(json!(files(&answer)))
         }
-        Request::Merge { url, how, delete } => {
-            let how = match how {
-                How::Squash => "--squash",
-                How::Merge => "--merge",
-                How::Rebase => "--rebase",
-            };
-            let mut args = vec!["merge", how];
-            if delete {
-                args.push("--delete-branch");
+        Request::Merge {
+            url,
+            how,
+            delete,
+            into,
+            head,
+        } => {
+            let args = merging(how, delete, head.as_deref())?;
+            if let Some(into) = &into {
+                parts(&url)?;
+                let asks = ["pr", "view", &url, "--json", "baseRefName"];
+                let answer = gh(&place, &asks).await.map_err(Trouble::says)?;
+                if let Some(why) = goes_elsewhere(&answer, into) {
+                    return Err(why);
+                }
             }
             change(&place, &url, &args).await
         }
@@ -730,11 +777,14 @@ mod tests {
         );
     }
 
+    const HEAD: &str = "2e9f2bd1aa11bb22cc33dd44ee55ff6677889900";
+
     fn sample() -> Value {
         json!({
             "number": 209, "title": "Open the page with a chart", "body": "The page opens with it.",
             "state": "OPEN", "isDraft": false, "url": "https://github.com/tide/pool/pull/209",
-            "headRefName": "tide-chart", "baseRefName": "main", "additions": 388, "deletions": 61,
+            "headRefName": "tide-chart", "headRefOid": HEAD, "baseRefName": "main", "additions": 388,
+            "deletions": 61,
             "changedFiles": 3, "createdAt": "2026-12-20T10:00:00Z", "mergedAt": null,
             "closedAt": null, "mergeable": "MERGEABLE",
             "commits": [{ "oid": "2e9f2bd1", "messageHeadline": "Draw the curve" }],
@@ -776,8 +826,8 @@ mod tests {
             (209, 388, 61, 3)
         );
         assert_eq!(
-            (read.branch.as_str(), read.into.as_str()),
-            ("tide-chart", "main")
+            (read.branch.as_str(), read.head.as_str(), read.into.as_str()),
+            ("tide-chart", HEAD, "main")
         );
         assert_eq!((read.state, read.ended_at.clone()), (State::Open, None));
         let checks: Vec<_> = read
@@ -810,6 +860,46 @@ mod tests {
         assert_eq!(merged.state, State::Merged);
         assert_eq!(merged.ended_at.as_deref(), Some("2026-12-22T10:00:00Z"));
         assert!(merged.conflicts);
+    }
+
+    /// What was read is what is merged, or nothing is.
+    #[test]
+    fn one_is_merged_at_the_commit_and_into_the_branch_that_were_read() {
+        let args = merging(How::Squash, true, Some(HEAD)).unwrap();
+        let all = [
+            "merge",
+            "--squash",
+            "--delete-branch",
+            "--match-head-commit",
+            HEAD,
+        ];
+        assert_eq!(args, all);
+        assert!(merging(How::Merge, false, Some("--admin")).is_err());
+        // A window of before tells neither.
+        let before = json!({ "op": "merge", "url": "https://github.com/tide/pool/pull/209",
+            "how": "rebase", "delete": false });
+        let Ok(Request::Merge {
+            into,
+            head,
+            how,
+            delete,
+            ..
+        }) = serde_json::from_value(before)
+        else {
+            panic!("it is understood");
+        };
+        assert_eq!((into, &head), (None, &None));
+        assert_eq!(
+            merging(how, delete, head.as_deref()).unwrap(),
+            ["merge", "--rebase"]
+        );
+        let now = br#"{"baseRefName":"next"}"#;
+        assert_eq!(goes_elsewhere(now, "next"), None);
+        assert_eq!(
+            goes_elsewhere(now, "main").as_deref(),
+            Some("It goes into next now, not into main. Nothing was merged.")
+        );
+        assert!(goes_elsewhere(b"", "main").is_some());
     }
 
     #[test]

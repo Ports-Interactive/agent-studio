@@ -1544,7 +1544,7 @@ fn goes(places: &[Place]) -> Tour {
 }
 
 /// At how many other states a control is looked for that is not there as somebody comes to press it.
-const ELSEWHERE: usize = 5;
+const ELSEWHERE: usize = 40;
 
 /// States with what can be pressed there, and what was not there with what it is called and why.
 type Led = Vec<(State, Vec<Control>)>;

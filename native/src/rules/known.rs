@@ -74,7 +74,17 @@ const fn known(
 const NOW: &str = "On Now a chat that ends, asks or gets another name takes its place among the others at once, and moves those below it. The owner is asked whether the page keeps still while somebody uses it, as the list of chats does.";
 const WORK: &str = "In Work what goes on stands above what is over, so a row goes down as its work ends and the others move up. The owner is asked whether it keeps still while somebody uses it.";
 
+const COUNT: &str = "The first result of a chat gives the tab Results its number, and the tab after that gives way by it: 13 pixels, when GitHub has told of a pull request for the first time. Room for a number that is not there would keep it in its place.";
+
 const FAULTS: &[Known] = &[
+    known(
+        Rule::Stays,
+        "a chat, for the first time",
+        "tab/Details",
+        "",
+        Most(13.2),
+        COUNT,
+    ),
     known(Rule::Stays, "now", "now/tile/#", "", Most(541.5), NOW),
     known(Rule::Stays, "now", "now", "", Most(196.8), NOW),
     known(

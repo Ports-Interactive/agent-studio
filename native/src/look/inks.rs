@@ -39,14 +39,18 @@ struct Said {
 static SAID: LazyLock<Said> = LazyLock::new(|| Said {
     order: color(FLOWS, "--fam-order"),
     computer: color(FLOWS, "--fam-computer"),
-    letters: f64::from(share(
-        FLOWS,
-        "color: var(--ink, color-mix(in srgb, var(--fam) ",
-    )) / 100.,
-    ground: f64::from(share(FLOWS, "background: color-mix(in srgb, var(--fam) ")) / 100.,
+    letters: of_value("color: var(--ink, color-mix(in srgb, var(--fam) "),
+    ground: of_value("background: color-mix(in srgb, var(--fam) "),
     kinds: KINDS.map(|name| color(HOLDS, name)),
     tile: share(HOLDS, "var(--c-share, "),
 });
+
+/// How much of its family a value has where its own rule writes `before`.
+fn of_value(before: &str) -> f64 {
+    const RULE: &str = ".as .w-val {";
+    let (_, rule) = FLOWS.split_once(RULE).expect("a value has a rule");
+    f64::from(share(rule.split('}').next().unwrap_or_default(), before)) / 100.
+}
 
 /// The color `sheet` gives `name` in the dark and in the light.
 fn color(sheet: &str, name: &str) -> [Rgb; 2] {
@@ -150,6 +154,24 @@ mod tests {
             let inks = inks(&values, look.base);
             let of = |name: &str| inks.iter().find(|own| own.0 == name).unwrap().1.clone();
             let at = usize::from(look.base == Mode::Light);
+            let families = [
+                ("--ink-agents", Rgb::parse(&values["--info"]).unwrap()),
+                ("--ink-you", Rgb::parse(&values["--warning"]).unwrap()),
+                ("--ink-order", SAID.order[at]),
+                ("--ink-computer", SAID.computer[at]),
+                (
+                    "--ink-start",
+                    Rgb::parse(&values["--accent-strong"]).unwrap(),
+                ),
+            ];
+            for (name, family) in families {
+                let ink = Rgb::parse(&of(name)).unwrap();
+                for page in ["--surface-1", "--surface-2"] {
+                    let ground = Rgb::parse(&values[page]).unwrap().mix(family, 0.17);
+                    let ratio = contrast(ink, ground);
+                    assert!(ratio >= 4.45, "{}: {name} on {page}, {ratio}", theme.name);
+                }
+            }
             let share: f64 = of("--c-share").trim_end_matches('%').parse().unwrap();
             for kind in SAID.kinds {
                 let kind = kind[at];

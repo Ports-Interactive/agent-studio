@@ -273,7 +273,6 @@ impl Composer {
                     .key(key("/remove"))
                     .title("Take out")
                     .says(format!("Take out {}", image.name))
-                    .may_cover("It stands at the corner of the picture it takes out")
                     .child("×")
                     .press(removes),
             )

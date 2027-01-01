@@ -267,7 +267,6 @@ fn published(
     let shown = web_view(&web).named(title).on(look.bg);
     let body = el("div.pv-in")
         .key("page/in")
-        .may_come_later("The computer's browser draws it, and says when it is there")
         .style("flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)")
         .put(room(shown, chat, at, stands, cx));
     el("div.pageview").child(bar).child(body)

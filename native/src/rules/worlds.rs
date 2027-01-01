@@ -400,15 +400,11 @@ fn others(sample: &World) -> Vec<Place> {
     let (forecast, logbook) = (Some(FORECAST), Some(LOGBOOK));
     let plugin = ["click", "plugin/review@acme/more"];
     let (new, branches) = (["click", "new-chat"], ["click", "start/branch"]);
+    let hidden = sample.with(|held| held["device"]["studio-folder-browser-hidden"] = "1".into());
     let gemini = sample.with(|held| held["preferences"]["lastProvider"] = "gemini".into());
     vec![
         // The folders with those that are hidden, and Customize with something to undo.
-        place(
-            "hidden",
-            sample,
-            None,
-            &[&["click", "place/browse"], &["click", "folders/hidden"]],
-        ),
+        place("hidden", &hidden, None, &[&["click", "place/browse"]]),
         place(
             "taken",
             sample,

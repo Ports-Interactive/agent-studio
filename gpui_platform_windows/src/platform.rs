@@ -314,16 +314,6 @@ impl WindowsPlatform {
         self.inner.window_from_hwnd(hwnd)
     }
 
-    #[inline]
-    fn post_message(&self, message: u32, wparam: WPARAM, lparam: LPARAM) {
-        self.raw_window_handles
-            .read()
-            .iter()
-            .for_each(|handle| unsafe {
-                PostMessageW(Some(handle.as_raw()), message, wparam, lparam).log_err();
-            });
-    }
-
     fn generate_creation_info(&self) -> Result<WindowCreationInfo> {
         let graphics = self
             .inner
@@ -1075,13 +1065,16 @@ impl Platform for WindowsPlatform {
 
     fn set_cursor_style(&self, style: CursorStyle) {
         let hcursor = load_cursor(style);
-        if self.inner.state.current_cursor.get().map(|c| c.0) != hcursor.map(|c| c.0) {
-            self.post_message(
-                WM_GPUI_CURSOR_STYLE_CHANGED,
-                WPARAM(self.inner.validation_number),
-                LPARAM(hcursor.map_or(0, |c| c.0 as isize)),
-            );
-            self.inner.state.current_cursor.set(hcursor);
+        if self.inner.state.current_cursor.get().map(|c| c.0) == hcursor.map(|c| c.0) {
+            return;
+        }
+        self.inner.state.current_cursor.set(hcursor);
+        // The windows are told at once. A frame that scrolls something else under the pointer does this, and would
+        // wait for the system's window manager to send them a message.
+        for handle in self.raw_window_handles.read().iter() {
+            if let Some(window) = window_from_hwnd(handle.as_raw()) {
+                window.set_cursor(hcursor);
+            }
         }
     }
 

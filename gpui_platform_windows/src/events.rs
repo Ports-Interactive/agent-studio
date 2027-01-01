@@ -23,8 +23,7 @@ use crate::graphics::GraphicsSession;
 use crate::*;
 use gpui::*;
 
-pub(crate) const WM_GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
-pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_GPUI_CURSOR_STYLE_CHANGED + 1;
+pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_USER + 1;
 pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD + 1;
 pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_GPUI_DOCK_MENU_ACTION + 1;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_GPUI_FORCE_UPDATE_WINDOW + 1;
@@ -175,9 +174,9 @@ impl WindowsWindowInner {
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
-            WM_GPUI_CURSOR_STYLE_CHANGED
-            | WM_GPUI_FORCE_UPDATE_WINDOW
-            | WM_GPUI_APPEARANCE_CHANGED => self.handle_gpui_events(handle, msg, wparam, lparam),
+            WM_GPUI_FORCE_UPDATE_WINDOW | WM_GPUI_APPEARANCE_CHANGED => {
+                self.handle_gpui_events(handle, msg, wparam, lparam)
+            }
             #[cfg(feature = "d3d11")]
             WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
@@ -1226,22 +1225,12 @@ impl WindowsWindowInner {
         None
     }
 
-    fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
-        let had_cursor = self.state.current_cursor.get().is_some();
-
-        self.state.current_cursor.set(if lparam.0 == 0 {
-            None
-        } else {
-            Some(HCURSOR(lparam.0 as _))
-        });
-
-        if had_cursor != self.state.current_cursor.get().is_some()
-            && !self.state.native_view_has_pointer()
-        {
-            unsafe { SetCursor(self.state.current_cursor.get()) };
+    /// Another shape shows as the pointer next moves, and at once where there was none or is none now.
+    pub(crate) fn set_cursor(&self, cursor: Option<HCURSOR>) {
+        let had_cursor = self.state.current_cursor.replace(cursor).is_some();
+        if had_cursor != cursor.is_some() && !self.state.native_view_has_pointer() {
+            unsafe { SetCursor(cursor) };
         }
-
-        Some(0)
     }
 
     fn handle_set_cursor(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
@@ -1386,13 +1375,12 @@ impl WindowsWindowInner {
         handle: HWND,
         message: u32,
         wparam: WPARAM,
-        lparam: LPARAM,
+        #[cfg_attr(not(feature = "d3d11"), expect(unused_variables))] lparam: LPARAM,
     ) -> Option<isize> {
         if wparam.0 != self.validation_number {
             return None;
         }
         match message {
-            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             WM_GPUI_APPEARANCE_CHANGED => self.handle_appearance_changed(handle),
             #[cfg(feature = "d3d11")]

@@ -37,6 +37,8 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 
 ## Waits for the owner's pick
 
+- **Whether 2.0 and the phone begin with Leaf** ([the green look](decisions/green-look-and-wing.md)). It is one to choose until they say so. Whoever
+  changed the colors of their rows keeps those, so a new beginning would not reach them there: the owner's own are lime and blue.
 - **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in `native/src/sidebar/actions.rs`),
   and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another folder's chat".
 - **Folders in 1.x still go by the latest chat.** 2.0 and the phone keep them in place since 26 December 2026. Bring it to `development`
@@ -193,6 +195,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - Somebody who had the font "System" in 1.x may get another one in 2.0 (`taken_over` keeps the word as if it were a family). A theme of one's own that
   is deleted in 2.0 gives way to Graphite or Paper, in 1.x to the one it began as. A color that would not be readable shows as another in 2.0 without
   a word.
+- In a theme of one's own whose text is a middle grey, whose page is white and whose list is almost black, the quieter words of the list cannot be read
+  (`secondary` and `muted` in both `themeLook`s are worked out for the page and the list at once).
 - `ScreenView.svelte` has a function that is never called where an `$effect` was meant, so the sidebar never hears of a screen's running jobs (1.x and
   the phone).
 

@@ -47,6 +47,7 @@ const TEMPLATES_OF = {
   window: LOOKS.map((l) => ({ name: l.name, set: l.cfg })),
   row: [
     { name: 'Studio', set: {} },
+    { name: 'Leaf', set: way_('Green and blue', { work: ['full', 'sweep'], mark: ['tag', 'badge'], read: ['same'], light: ['strip'], sides: ['right'], reach: 35 }) },
     { name: 'Quiet', set: way_('Blue and green', { read: ['check'] }) },
     { name: 'Lamps', set: way_('Teal and violet', { mark: ['badge'], light: ['halo'], power: 75, read: ['same'] }) },
     { name: 'Headlines', set: way_('Blue and white', { work: ['soft', 'white'], mark: ['says', 'tag'], read: ['time'] }) },
@@ -155,11 +156,11 @@ function Ways({ of }) {
 }
 /** The color of every state: several at once, or one by one. */
 function States() {
-  const w = own.row.way, base = modeOf(own), all = HUES[base], of = w.colors, put_ = (state, hue) => { change((c) => { c.row.way.colors[state] = state === 'read' && hue === c.row.way.colors.done ? '' : hue; }); };
+  const w = own.row.way, base = modeOf(own), all = HUES[base], of = w.colors, put_ = (state, hue) => { change((c) => { c.row.way.colors[state] = hue === c.row.way.colors[FOLLOWS[state]] ? '' : hue; }); }, idle = (state) => (state === 'name' && !w.work.includes('tint') && !w.work.includes('full')) || (state === 'sweep' && !w.work.includes('sweep'));
   const dots = (set) => { const c = colorsOf(set); return html`<span class="dots5">${['work', 'wait', 'done', 'asks', 'bad'].map((k) => html`<i key=${k} style=${`background:${all[c[k]]}`} />`)}</span>`; };
   const same = (set) => { const c = colorsOf(set); return Object.keys(c).every((k) => (c[k] || '') === (of[k] || '')); };
   return html`<div class="d-sets">${SETS.map(([name, set]) => html`<button type="button" key=${name} aria-pressed=${same(set)} onClick=${() => change((c) => { c.row.way.colors = colorsOf(set); })}>${dots(set)}<span>${name}</span></button>`)}</div>
-    <div class="hues">${Object.entries(STATES_OF).map(([k, name]) => html`<div role="group" aria-label=${name} key=${k}><span>${name}</span><p>${Object.entries(all).map(([hue, color]) => html`<button type="button" key=${hue} title=${hue[0].toUpperCase() + hue.slice(1)} aria-label=${`${name}: ${hue}`} aria-pressed=${(of[k] || of.done) === hue} onClick=${() => put_(k, hue)}><i style=${`background:${color}`} /></button>`)}</p></div>`)}</div>`;
+    <div class="hues">${Object.entries(STATES_OF).map(([k, name]) => html`<div class=${cx(idle(k) && 'is-off')} role="group" aria-label=${name} key=${k}><span>${name}</span><p>${Object.entries(all).map(([hue, color]) => html`<button type="button" key=${hue} title=${hue[0].toUpperCase() + hue.slice(1)} aria-label=${`${name}: ${hue}`} aria-pressed=${(of[k] || of[FOLLOWS[k]]) === hue} onClick=${() => put_(k, hue)}><i style=${`background:${color}`} /></button>`)}</p></div>`)}</div>`;
 }
 /** All a bar can have: what it has as that stands there, and before what stands at its end what it has not. */
 const allOf = (bar) => { const has = own[bar].filter((p) => PIECES[p]), more = Object.keys(PIECES).filter((p) => PIECES[p].in.includes(bar) && !has.includes(p)), at = has.indexOf('gap'); has.splice(at < 0 ? has.length : at, 0, ...more); return has; };

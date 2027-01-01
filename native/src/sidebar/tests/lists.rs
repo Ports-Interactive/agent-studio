@@ -482,6 +482,84 @@ fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
     is("chat:ends", None, &["Ends"], cx);
 }
 
+/// The light over names in full color has another color than those, and comes to each as much later as that stands
+/// further down the list, whatever stands between them.
+#[gpui_kit::test]
+fn the_light_over_names_in_full_color_goes_down_the_list_at_a_slant(cx: &mut TestAppContext) {
+    let chats = vec![
+        running("first", "First", "14:47", json!({})),
+        running("second", "Second", "14:45", json!({})),
+        chat("quiet", "Quiet", "14:40", json!({})),
+        running("last", "Last", "14:30", json!({})),
+    ];
+    let (_, cx) = open(workspace(chats, json!({})), "quiet", cx);
+    assert_eq!(rows(cx), ["first", "second", "quiet", "last"]);
+    let leaf = look::arranged::LOOKS.iter().find(|look| look.id == "leaf");
+    cx.update(|_, cx| look::wear(&(leaf.unwrap().own)(), cx));
+    settle(cx);
+    // By then they have their new colors.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    let lights = cx.update(|window, cx| window.letter_lights(cx));
+    assert_eq!(lights.len(), 3);
+    for (colors, _) in &lights {
+        let own: Vec<String> = colors.iter().map(|(color, _)| css(*color)).collect();
+        let due = [Hue::Mint, Hue::Aqua, Hue::Aqua, Hue::Mint].map(hue);
+        assert_eq!(own, due);
+    }
+    // 590 pixels in 2.94 of the 4.2 seconds a round takes, and 0.14 seconds from line to line. More than half the time
+    // all three are on their way.
+    let line = 590. / 2.94 * 0.14;
+    let (mut seen, mut slanted) = (Vec::new(), 0);
+    for _ in 0..8 {
+        settle(cx);
+        let lights = cx.update(|window, cx| window.letter_lights(cx));
+        let at: Vec<f32> = lights.iter().map(|own| own.0[1].1.as_f32()).collect();
+        let behind = [at[0] - at[1], at[0] - at[2]];
+        let due = [line, 3. * line];
+        let is = |(own, due): (&f32, &f32)| (own - due).abs() < 0.5;
+        slanted += usize::from(behind.iter().zip(&due).all(is));
+        seen.push(at);
+    }
+    assert!(slanted >= 3, "{seen:?}");
+}
+
+/// Only what works shows by its light where in the list it stands: no other line is drawn again for standing elsewhere.
+#[gpui_kit::test]
+fn what_rests_stays_as_it_was_drawn_where_the_light_goes_by_places(cx: &mut TestAppContext) {
+    let chats = vec![
+        chat("gone", "Gone", "14:50", json!({})),
+        chat("above", "Above", "14:49", json!({})),
+        chat("later", "Later", "14:48", json!({})),
+        running("first", "First", "14:47", json!({})),
+        chat("quiet", "Quiet", "14:40", json!({})),
+        running("last", "Last", "14:30", json!({})),
+        chat("open", "Open", "14:20", json!({})),
+    ];
+    let (_, cx) = open_unread(workspace(chats, json!({})), "open", cx);
+    let away = |id: &'static str| {
+        move |cx: &mut App| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |workspace, cx| {
+                let archive = |raw: &mut serde_json::Map<String, Value>| {
+                    raw.insert("archived".into(), true.into());
+                };
+                workspace.change_chat(id, archive, cx);
+            });
+        }
+    };
+    assert_eq!(drawn_after(away("gone"), cx), [""; 0]);
+    let leaf = look::arranged::LOOKS.iter().find(|look| look.id == "leaf");
+    cx.update(|_, cx| look::wear(&(leaf.unwrap().own)(), cx));
+    settle(cx);
+    assert_eq!(drawn_after(|_| {}, cx), [""; 0]);
+    assert_eq!(drawn_after(away("above"), cx), ["chat:first", "chat:last"]);
+    // Where nothing moves the light stands still, and so does what it goes over.
+    cx.update(|_, cx| look::set("motion", "off", cx));
+    settle(cx);
+    assert_eq!(drawn_after(away("later"), cx), [""; 0]);
+}
+
 /// Where the look has it so, a chat that ended, asks or failed says under its name what that is about, and its row
 /// alone is higher for it.
 #[gpui_kit::test]

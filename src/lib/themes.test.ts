@@ -107,7 +107,7 @@ describe('built-in themes', () => {
 });
 
 describe('a theme’s tokens', () => {
-  it('copy theme.css’s status, syntax and series colors', () => {
+  it('copy theme.css’s status, syntax, time and series colors', () => {
     for (const mode of ['dark', 'light'] as const)
       for (const [name, color] of Object.entries(baseColors[mode]))
         expect(sheet[mode][name], `${mode} ${name}`).toBe(color);
@@ -148,7 +148,12 @@ describe('a theme’s tokens', () => {
     expect(tokens['--quota-excess']).toBe('#ff5555');
     expect(tokens['--bubble-bg']).toBe('#7c4dff');
     expect(contrast(rgb(tokens['--bubble-text']), rgb('#7c4dff'))).toBeGreaterThanOrEqual(3.5);
+    // What a reply's time went to.
+    const spent = themeLook(theme({ model: '#7cdd93', commands: '#5296ee' })).tokens;
+    expect(spent['--time-model']).toBe('#7cdd93');
+    expect(spent['--time-work']).toBe('#5296ee');
     // What it does not name stays theme.css's or follows the main colors.
+    expect(tokens['--time-model']).toBeUndefined();
     expect(tokens['--success']).toBeUndefined();
     expect(themeLook(theme({})).tokens['--bubble-bg']).toBeUndefined();
   });

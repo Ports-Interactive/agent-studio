@@ -204,6 +204,8 @@ function Wires() {
     const host = el.current?.parentElement; if (!host) return;
     const y = (id) => { const c = chatOf(id), row = host.querySelector(`[data-chat="${id}"]`) || host.querySelector(`[data-group="${c?.pin ? 'pin' : 'p' + c?.p}"] > header`); if (!row) return null; const a = row.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1; return (a.top + Math.min(a.height, 34) / 2 - b.top) / k; };
     for (const node of el.current.children) { const w = S.wires.find((x) => x.id === node.dataset.id), a = w && y(w.from), b = w && y(w.to); if (a == null || b == null || Math.abs(a - b) < 4) { node.hidden = true; continue; } node.hidden = false; const h = Math.abs(a - b); node.style.cssText = `top:${Math.min(a, b)}px;height:${h}px;--h:${h}px;--t:${w.t.toFixed(2)}`; node.classList.toggle('up', b < a); }
+    // The light over names at work comes to each by the place of its line in the list.
+    host.querySelectorAll('.group > header, .row').forEach((line, place) => { if (line.matches('.is-work')) line.style.setProperty('--place', place); });
   });
   return html`<div class="wires" ref=${el} aria-hidden="true">${cfg.row.wire && S.wires.map((w) => html`<i class="wire" key=${w.id} data-id=${w.id}><b /></i>`)}</div>`;
 }

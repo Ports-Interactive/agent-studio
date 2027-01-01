@@ -17,6 +17,7 @@ export const copiedKeys = [
   'agent-studio.theme',
   'agent-studio.appearance',
   'agent-studio.rows',
+  'agent-studio.appearance-newer',
   'agent-studio.opening-looks',
   'agent-studio.sidebar-width',
   'agent-studio.artifact-panel-width',

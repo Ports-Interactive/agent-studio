@@ -20,6 +20,8 @@ pub const KEPT: &str = "agent-studio.look";
 /// And what releases before 2.0.5 know nothing of, and would leave out of that as they write it: the templates of its
 /// parts and how the rows of chats look.
 pub const BESIDE: &str = "agent-studio.look-beside";
+/// And what releases before 2.0.6 leave out of both (`newer`).
+pub const NEWER: &str = "agent-studio.look-newer";
 
 /// Choices written as words, as the design writes them.
 macro_rules! choices {
@@ -810,6 +812,43 @@ pub fn with_way(mut look: Value, way: &Value) -> Value {
     look
 }
 
+/// What a release before 2.0.6 would leave out of `look` and of the reader's own `themes` as it keeps them: the way of the
+/// rows, whole, and the colors of a reply's time by the id of their theme. None where it knows all of it.
+pub fn newer(look: &Value, themes: &[Value]) -> Option<Value> {
+    let mut own = json!({});
+    if let Some(way) = at(look, "row.way").filter(|way| ways::left_of(way) != **way) {
+        own = json!({ "way": way });
+    }
+    for theme in themes {
+        let Some(id) = theme["id"].as_str() else {
+            continue;
+        };
+        for name in ["model", "commands"] {
+            if let Some(color) = at(theme, "colors").and_then(|all| all.get(name)) {
+                own["themes"][id][name] = color.clone();
+            }
+        }
+    }
+    own.as_object()
+        .is_some_and(|own| !own.is_empty())
+        .then_some(own)
+}
+
+/// `look` with what an older release left out of the way of its rows, as `newer` has that.
+pub fn with_newer(mut look: Value, newer: &Value) -> Value {
+    if newer["way"].is_object() {
+        let now = at(&look, "row.way").cloned().unwrap_or_else(|| json!({}));
+        put(&mut look, "row.way", ways::brought_back(&newer["way"], now));
+    }
+    look
+}
+
+/// `theme` of the reader's own with the colors `newer` has of it, which an older release left out of it.
+pub fn theme_with_newer(theme: &Value, newer: &Value) -> Value {
+    let colors = &newer["themes"][theme["id"].as_str().unwrap_or_default()];
+    merged(&json!({ "colors": colors }), theme)
+}
+
 /// `look` as a release kept it that had no tab for memories, which the one for the context has been since:
 /// beside that of the changes, where its reader put the tabs in an order of their own.
 pub fn with_context(mut look: Value) -> Value {
@@ -831,7 +870,7 @@ pub struct Look {
     pub own: fn() -> Value,
 }
 
-pub const LOOKS: [Look; 8] = [
+pub const LOOKS: [Look; 9] = [
     Look {
         id: "studio",
         name: "Studio",
@@ -841,6 +880,19 @@ pub const LOOKS: [Look; 8] = [
         id: "paper",
         name: "Paper",
         own: || json!({"mode": "light"}),
+    },
+    Look {
+        id: "leaf",
+        name: "Leaf",
+        own: || {
+            json!({
+                "dark": {"theme": "leaf-dark"}, "light": {"theme": "leaf-light"},
+                "row": {"way": {
+                    "work": ["full", "sweep"],
+                    "colors": {"work": "green", "name": "mint", "sweep": "aqua", "done": "blue"},
+                }},
+            })
+        },
     },
     Look {
         id: "focus",

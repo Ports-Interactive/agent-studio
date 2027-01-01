@@ -2,18 +2,19 @@
   import { appearance } from '$lib/appearance.svelte';
   import type { RowStand } from '$lib/row-stand';
   import { rowLit } from '$lib/row-ways';
-  // The name of a row in the sidebar. While its chat works a light in the color of that goes over
-  // the letters, where the rows have it (src/lib/row-ways.ts), and those of one that is marked can
-  // be lit themselves.
+  // The name of a row in the sidebar. While its chat works a light goes over the letters, where the
+  // rows have it (src/lib/row-ways.ts), and those of one that is marked can be lit themselves.
   let { title, stand, marked = false }: { title: string; stand?: RowStand; marked?: boolean } =
     $props();
   const ways = $derived(appearance.settings.rows);
   const letters = $derived(marked ? rowLit(ways).letters : undefined);
   const swept = $derived(stand === 'works' && ways.work.includes('sweep'));
+  /** Over names in full color it is another color, and goes down the list at a slant (src/lib/name-places.ts). */
+  const full = $derived(ways.work.includes('full'));
 
   /** Every name's light is at the same place, whenever its chat began. */
   function together(event: AnimationEvent & { currentTarget: HTMLElement }) {
-    for (const light of event.currentTarget.getAnimations({ subtree: true })) light.startTime = 0;
+    for (const own of event.currentTarget.getAnimations({ subtree: true })) own.startTime = 0;
   }
 </script>
 
@@ -21,7 +22,7 @@
      behind it and so stays where the name is: transforms alone move. -->
 <span class="row-title"
   ><span class:lit={letters} style:background-image={letters}>{title}</span>{#if swept}<i
-      class="row-sweep"
+      class={['row-sweep', full && 'full']}
       data-title={title}
       aria-hidden="true"
       onanimationstart={together}
@@ -58,7 +59,17 @@
         rgb(0 0 0 / 0.8) 64%,
         transparent
       )
-      0 0 / 180px 100% no-repeat;
+      0 0 / var(--wide) 100% no-repeat;
+    --wide: 180px;
+    --takes: 3.8s;
+    --late: 0s;
+  }
+  /* Wide enough to be seen as another color. All began a round ago, so that none waits for its turn. */
+  .row-sweep.full {
+    --wide: 212px;
+    --takes: 4.2s;
+    --late: calc(var(--place, 0) * 0.14s - 4.2s);
+    mask-image: linear-gradient(90deg, transparent, #000 84px, #000 128px, transparent);
   }
   .row-sweep::before {
     content: attr(data-title);
@@ -70,28 +81,28 @@
   @media (prefers-reduced-motion: no-preference) {
     :global(:root.sidebar-motion) .row-sweep {
       display: block;
-      animation: row-sweep 3.8s linear infinite;
+      animation: row-sweep var(--takes) linear var(--late) infinite;
     }
     :global(:root.sidebar-motion) .row-sweep::before {
-      animation: row-sweep-back 3.8s linear infinite;
+      animation: row-sweep-back var(--takes) linear var(--late) infinite;
     }
   }
   @keyframes row-sweep {
     from {
-      transform: translateX(-180px);
+      transform: translateX(calc(-1 * var(--wide)));
     }
     70%,
     to {
-      transform: translateX(410px);
+      transform: translateX(calc(590px - var(--wide)));
     }
   }
   @keyframes row-sweep-back {
     from {
-      transform: translateX(180px);
+      transform: translateX(var(--wide));
     }
     70%,
     to {
-      transform: translateX(-410px);
+      transform: translateX(calc(var(--wide) - 590px));
     }
   }
 </style>

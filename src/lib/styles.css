@@ -1326,6 +1326,11 @@ pre {
 .stands.on.under:is(.is-work, .is-wait) {
   --ink: var(--text);
 }
+/* Names at work in full color stay in it, and the time beside the open one's reads on its ground too. */
+:root[data-row-work~='full'] .stands.on.is-work {
+  --ink: var(--row-works);
+  --row-when: var(--row-when-on);
+}
 .conversation-list .stands > :is(.conversation-item, .subchat-item) {
   color: var(--ink, var(--text));
 }

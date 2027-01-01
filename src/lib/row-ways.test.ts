@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { contrast, mix, parseColor } from './colors';
 import {
+  colorOf,
   colorSets,
   colorsName,
   firstWays,
@@ -11,6 +12,7 @@ import {
   lightsWays,
   marksNames,
   marksWays,
+  painted,
   readsNames,
   readsWays,
   readOwnRows,
@@ -57,14 +59,18 @@ describe('the ways of the rows', () => {
       expect(native).toContain(`Self::${name} => "${dark}"`);
       expect(native).toContain(`Self::${name} => "${light}"`);
     }
-    const sets = [...native.matchAll(/set\("([^"]+)", \[([^\]]+)\]\)/g)].map((own) => [
-      own[1],
-      own[2].toLowerCase().split(', '),
-    ]);
+    const sets = [
+      ...native.matchAll(
+        /(?:set|named)\(\s*"([^"]+)",\s*\[([^\]]+)\](?:,\s*\[([^\]]+)\],?\s*)?\)/g,
+      ),
+    ].map((own) => [own[1], [own[2], own[3]].map((hues) => hues?.toLowerCase().split(', '))]);
     expect(sets).toEqual(
       colorSets.map(({ name, colors }) => [
         name,
-        [colors.work, colors.wait, colors.done, colors.asks, colors.bad],
+        [
+          [colors.work, colors.wait, colors.done, colors.asks, colors.bad],
+          colors.name && [colors.name, colors.sweep],
+        ],
       ]),
     );
   });
@@ -138,7 +144,7 @@ describe('the ways of the rows', () => {
     const colors = { ...firstWays.colors, read: 'pink' as const };
     const own = { ...firstWays, colors };
     expect([templateName(own), colorsName(colors)]).toEqual([undefined, undefined]);
-    const quiet = rowTemplates[1].ways;
+    const quiet = rowTemplates.find(({ name }) => name === 'Quiet')!.ways;
     const kept = withOwnRows(withOwnRows({}, own), quiet);
     expect(kept).toEqual({ ways: own, colors });
     // Another combination of theirs takes its place, and their colors stay until they make others.
@@ -168,18 +174,119 @@ describe('what the styles go by', () => {
     expect(value({ work: ['grey'] }, '--row-open')).toBe('var(--text-secondary)');
   });
 
+  // The owner's pick of 2026-12-31 has all three.
+  it('is a color of the names at work, and another of the light over them', () => {
+    const of = (colors: RowWays['colors']) =>
+      ['--row-works', '--row-below', '--row-when', '--row-core', '--row-work'].map((name) =>
+        value({ work: ['full', 'sweep'], colors }, name),
+      );
+    const set = (name: string) => colorSets.find((each) => each.name === name)!.colors;
+    const quiet = 'var(--text-quiet)';
+    expect(of(set('Green and blue'))).toEqual(['#acfdd1', '#acfdd1', quiet, '#77e8dc', '#7cdd93']);
+    // Without colors of their own the light is a brighter one of the names'.
+    const core = 'color-mix(in srgb, #8ebdf5 45%, #ffffff)';
+    expect(of(set('Blue and green'))).toEqual(['#8ebdf5', '#8ebdf5', quiet, core, '#8ebdf5']);
+    // And the plain one of what works over names in another.
+    const named = painted(set('Blue and green'), 'name', 'mint');
+    expect(of(named)).toEqual(['#acfdd1', '#acfdd1', quiet, '#8ebdf5', '#8ebdf5']);
+    // What has the color of the one it follows has none of its own.
+    expect(painted(named, 'name', 'blue')).toEqual(set('Blue and green'));
+    expect(painted(named, 'sweep', 'aqua').sweep).toBe('aqua');
+    expect(colorOf(named, 'sweep')).toBe('blue');
+    expect(colorOf(named, 'read')).toBe('green');
+    expect(readWays({ colors: named }).colors).toEqual(named);
+    // What tells is the color that shows, not whether one was chosen: over names of the very same one the light is
+    // brighter, or nothing of it would be seen.
+    const chosen = (own: Partial<RowWays['colors']>) => of({ ...set('Blue and green'), ...own });
+    expect(chosen({ name: 'blue' })).toEqual(of(set('Blue and green')));
+    expect(chosen({ name: 'blue', sweep: 'blue' })).toEqual(of(set('Blue and green')));
+    expect(chosen({ name: 'mint', sweep: 'mint' })[3]).toBe(
+      'color-mix(in srgb, #acfdd1 45%, #ffffff)',
+    );
+    // Over grey names no color of theirs shows, so theirs changes nothing of it.
+    const grey = (own: Partial<RowWays['colors']>) =>
+      value(
+        { work: ['grey', 'sweep'], colors: { ...set('Blue and green'), ...own } },
+        '--row-core',
+      );
+    expect(grey({ name: 'mint' })).toBe(grey({}));
+    expect(grey({ name: 'mint', sweep: 'aqua' })).toBe('#77e8dc');
+  });
+
+  // That page opens from the disk, and so works them out by itself.
+  it("is the same in the design's page of 2.0", () => {
+    const read = (file: string) => readFileSync(`native/pictures/mock/page/${file}`, 'utf8');
+    const its = `return { THEME, waysVars, sets: SETS.map(([name, set]) => [name, colorsOf(set)]) };`;
+    const page = new Function([read('theme.js'), read('ways.js'), its].join('\n'))();
+    const looks: RowWays['work'][] = [
+      ['grey', 'tint', 'sweep'],
+      ['full', 'sweep'],
+      ['sweep'],
+      ['grey'],
+    ];
+    for (const theme of presets) {
+      const shows = lookOf(theme).shown;
+      const there = page.THEME.lookOf(page.THEME.presetTheme(theme.id));
+      for (const work of looks)
+        for (const [name, colors] of page.sets) {
+          const ways = {
+            ...firstWays,
+            work,
+            colors: colorSets.find((set) => set.name === name)!.colors,
+          };
+          const values = page.waysVars({ ...ways, colors }, there.base, there.shown);
+          const own = Object.entries(values).map(([key, value]) => [
+            key.replace(/^--(c-)?/, '--row-'),
+            value,
+          ]);
+          expect(Object.fromEntries(own), `${name}, ${work} in ${theme.id}`).toEqual(
+            rowTokens(ways, theme.mode, shows),
+          );
+        }
+    }
+  });
+
+  // A theme of its reader can have a dark list on a light page, or a light one on a dark page.
+  it('is a light brighter than the names on whatever ground the list has', () => {
+    const ways: RowWays = { ...firstWays, work: ['full', 'sweep'] };
+    for (const [sidebar, end] of [
+      ['#0c0c0e', '#ffffff'],
+      ['#f6f6f7', '#000000'],
+    ])
+      for (const mode of ['dark', 'light'] as const) {
+        const tokens = rowTokens(ways, mode, { sidebar, text: end, muted: '#808080' });
+        expect(tokens['--row-core'], `${mode} on ${sidebar}`).toMatch(`${end})`);
+        const open = mix(parseColor(sidebar)!, parseColor(end)!, 0.08);
+        expect(contrast(parseColor(tokens['--row-when-on'])!, open)).toBeGreaterThan(4.49);
+      }
+  });
+
   // A tag is a color with letters of the list's ground on it, and a mark one on that ground, which is another one
   // where the chat is open. What was read has a quieter color of its own, that reads as well.
   it('is a color that reads on whatever ground a row has', () => {
+    /** The color, or that of a mix of two. */
+    const shownAs = (own: string) => {
+      const [, one, share, other] = /^color-mix\(in srgb, (#\w+) (\d+)%, (#\w+)\)$/.exec(own) ?? [];
+      return one
+        ? mix(parseColor(other)!, parseColor(one)!, Number(share) / 100)
+        : parseColor(own)!;
+    };
     for (const theme of presets) {
       const shows = lookOf(theme).shown;
       const [sidebar, text] = [shows.sidebar, shows.text].map((one) => parseColor(one)!);
       for (const done of hueNames) {
-        const ways = { ...firstWays, colors: { ...firstWays.colors, done } };
+        const colors = { ...firstWays.colors, done, name: done, sweep: done };
+        const ways: RowWays = { ...firstWays, work: ['full', 'sweep'], colors };
         const tokens = rowTokens(ways, theme.mode, shows);
         for (const ground of [sidebar, mix(sidebar, text, 0.08)])
-          for (const name of ['--row-done', '--row-dim']) {
-            const reads = contrast(parseColor(tokens[name])!, ground);
+          for (const name of [
+            '--row-done',
+            '--row-dim',
+            '--row-works',
+            '--row-core',
+            '--row-when-on',
+          ]) {
+            const reads = contrast(shownAs(tokens[name]), ground);
             expect(reads, `${name} ${done} in ${theme.id}`).toBeGreaterThan(4.49);
           }
       }

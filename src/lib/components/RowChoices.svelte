@@ -7,6 +7,7 @@
   import ValueSlider from './ValueSlider.svelte';
   import { appearance } from '$lib/appearance.svelte';
   import {
+    colorOf,
     colorSets,
     colorsName,
     hueColor,
@@ -17,6 +18,7 @@
     litRange,
     marksNames,
     marksWays,
+    painted,
     readsNames,
     readsWays,
     rowStates,
@@ -54,13 +56,11 @@
     colorSets.find((each) => each.name === name)?.colors ??
     (set ? own.colors : undefined) ??
     ways.colors;
-  const colorOf = (state: RowState) => ways.colors[state] ?? ways.colors.done;
-  function paint(state: RowState, hue: Hue) {
-    const colors = { ...ways.colors, [state]: hue };
-    // What was read has the color of what is finished until it gets one of its own.
-    if (state === 'read' && hue === ways.colors.done) delete colors.read;
-    change({ colors });
-  }
+  /** Nothing shows the color of names, or of the light over them, where the rows have neither. */
+  const shows = (state: RowState) =>
+    state === 'name'
+      ? ways.work.includes('tint') || ways.work.includes('full')
+      : state !== 'sweep' || ways.work.includes('sweep');
 
   const from = [
     { id: 'left', name: 'Left' },
@@ -168,17 +168,17 @@
 </div>
 <details class="each">
   <summary><ChevronRight size={14} aria-hidden="true" />Each color</summary>
-  {#each rowStates as state (state.id)}
+  {#each rowStates.filter(({ id }) => shows(id)) as state (state.id)}
     <div class="named">
       <span class="name">{state.name}</span>
       <ChoicePicker
         label={state.name}
         options={colorChoices}
-        value={colorOf(state.id)}
+        value={colorOf(ways.colors, state.id)}
         field
-        onchange={(hue) => paint(state.id, hue as Hue)}
+        onchange={(hue) => change({ colors: painted(ways.colors, state.id, hue as Hue) })}
       >
-        {#snippet icon()}{@render dot(colorOf(state.id))}{/snippet}
+        {#snippet icon()}{@render dot(colorOf(ways.colors, state.id))}{/snippet}
         {#snippet optionMark(option)}{@render dot(option.id as Hue)}{/snippet}
       </ChoicePicker>
     </div>
@@ -200,7 +200,7 @@
   }
   .named {
     display: grid;
-    grid-template-columns: calc(72px * var(--text-scale)) minmax(0, 1fr);
+    grid-template-columns: calc(84px * var(--text-scale)) minmax(0, 1fr);
     align-items: center;
     gap: 8px;
     min-height: var(--control-lg);

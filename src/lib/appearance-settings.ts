@@ -9,6 +9,8 @@ import {
   readWays,
   same,
   waysBefore,
+  waysThere,
+  withNamesOf,
   withOwnRows,
   type OwnRows,
   type RowWays,
@@ -146,32 +148,48 @@ const savedSchema = z.object({
   subchats: usual(z.enum(subchatsChoices), defaultAppearance.subchats),
 });
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
 /** What was saved as `text`: nothing where that is none, or not of this app. */
-function savedObject(text: string | null): Record<string, unknown> | undefined {
+function savedObject(text: string | null): unknown {
   try {
-    const saved: unknown = JSON.parse(text ?? '');
-    if (saved && typeof saved === 'object' && !Array.isArray(saved))
-      return saved as Record<string, unknown>;
+    return JSON.parse(text ?? '');
   } catch {
     // The app's own look, then.
+    return undefined;
   }
-  return undefined;
 }
 
 /**
+ * What the pages of this release write into each text as its version. Those before 2.0.6 write 1, so one
+ * with that was saved last by such a page, which left out what it does not know.
+ */
+const version = 2;
+
+/**
  * The settings a device saved, with the app's own look for whatever it did not or cannot say: `rows` is
- * what it saved of how the sidebar's rows look (`rowsText`).
+ * what it saved of how the sidebar's rows look (`rowsText`), and `newer` both once more, by which what an
+ * older page left out of either comes back (`newerText`).
  */
 export function readAppearance(
   text: string | null,
   rows: string | null = null,
+  newer: string | null = null,
 ): AppearanceSettings {
-  const saved = savedObject(text) ?? {};
-  const own = savedObject(rows);
-  const ways = (own ? undefined : waysBefore(saved)) ?? readWays(own);
+  const [appearance, own, kept] = [text, rows, newer].map(savedObject);
+  const now = settingsOf(appearance, own);
+  if (!isObject(kept)) return now;
+  // Each by itself: a save that ended halfway leaves one from before.
+  const last = (saved: unknown, copy: unknown) =>
+    isObject(saved) && Number(saved.version) >= version ? saved : copy;
+  return withNewer(now, settingsOf(last(appearance, kept.appearance), last(own, kept.rows)));
+}
+function settingsOf(appearance: unknown, rows: unknown): AppearanceSettings {
+  const saved = isObject(appearance) ? appearance : {};
+  const own = isObject(rows) ? rows : undefined;
   return whole({
     ...savedSchema.parse(saved),
-    rows: ways,
+    rows: (own ? undefined : waysBefore(saved)) ?? readWays(own),
     ownRows: readOwnRows(own?.own),
   });
 }
@@ -194,8 +212,6 @@ export const mergedAppearance = (
   theirs: AppearanceSettings,
 ): AppearanceSettings => whole(mergedChanges(base, mine, theirs));
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 const isNamed = (value: unknown): value is { id: string }[] =>
   Array.isArray(value) && value.every((each) => isObject(each) && typeof each.id === 'string');
 /**
@@ -225,6 +241,59 @@ export function mergedChanges<T>(base: T, mine: T, theirs: T): T {
   return Object.fromEntries(each.filter(([, value]) => value !== undefined)) as T;
 }
 
+/** The themes that releases before 2.0.6 do not know. */
+const newerThemes = ['leaf-dark', 'leaf-light'];
+/**
+ * What a page of such a release makes of `settings` as it reads them, which is all it leaves of them once
+ * it saves something of its own: it may be open in another tab still, or come from a computer that has yet
+ * to be updated.
+ */
+function settingsThere(settings: AppearanceSettings): AppearanceSettings {
+  const { themes, own, rows, ownRows } = settings;
+  const theme = (mode: ThemeMode) =>
+    newerThemes.includes(themes[mode]) ? defaultTheme[mode] : themes[mode];
+  const { ways, colors } = ownRows;
+  return {
+    ...settings,
+    themes: { dark: theme('dark'), light: theme('light') },
+    own: own.map(({ colors: { model: _, commands: _commands, ...colors }, ...theme }) => ({
+      ...theme,
+      colors,
+    })),
+    rows: waysThere(rows),
+    ownRows: {
+      ...(ways && { ways: waysThere(ways) }),
+      ...(colors && { colors: waysThere({ ...rows, colors }).colors }),
+    },
+  };
+}
+/**
+ * The settings as they are saved `now`, with what an older page left out of them since they were as in
+ * `was`. Whatever was changed there is as it was made there.
+ */
+function withNewer(now: AppearanceSettings, was: AppearanceSettings): AppearanceSettings {
+  const there = settingsThere(was);
+  // A theme that was deleted there is gone.
+  const ids = new Set(now.own.map(({ id }) => id));
+  const own = was.own.filter(({ id }) => ids.has(id));
+  const all = mergedChanges(there, now, { ...was, own });
+  // How names at work look is one choice, of which an older page shows a part alone.
+  const names = ({ rows: { work, colors } }: AppearanceSettings) => [work, colors.work];
+  const rows = same(names(now), names(there)) ? all.rows : withNamesOf(all.rows, now.rows);
+  // Such a page takes what it makes of the rows here for its user's own, and what shows it does not save twice: only
+  // what is neither was made there.
+  const { ways, colors } = now.ownRows;
+  const { rows: shown, ownRows: kept } = there;
+  const isMade = (own: object | undefined, ...known: unknown[]) =>
+    !!own && !known.some((each) => same(each, own));
+  const ownRows = {
+    ...was.ownRows,
+    ...(isMade(ways, shown, kept.ways) && { ways }),
+    ...(isMade(colors, shown.colors, kept.colors) && { colors }),
+  };
+  return whole({ ...all, rows, ownRows });
+}
+
 /** What differs from the app's own look, the only part that is saved. */
 export function changedAppearance(settings: AppearanceSettings): Partial<AppearanceSettings> {
   const changed = (value: object, usual: object) =>
@@ -247,17 +316,12 @@ export function changedAppearance(settings: AppearanceSettings): Partial<Appeara
   );
 }
 const asText = (changed: object | undefined) =>
-  changed && Object.keys(changed).length ? JSON.stringify({ version: 1, ...changed }) : undefined;
-/** The settings as text to save, or nothing when the look is the app's own. */
-export function appearanceText(settings: AppearanceSettings): string | undefined {
+  changed && Object.keys(changed).length ? JSON.stringify({ version, ...changed }) : undefined;
+function savedAppearance(settings: AppearanceSettings) {
   const { rows: _, ownRows: _own, ...changed } = changedAppearance(settings);
-  return asText(changed);
+  return changed;
 }
-/**
- * How the sidebar's rows look, saved by itself: a page of a release that knows nothing of it, still open
- * in another tab, leaves it out of what it saves of the settings.
- */
-export function rowsText(settings: AppearanceSettings): string | undefined {
+function savedRows(settings: AppearanceSettings) {
   // What shows of the user's own is there already.
   const { rows, ownRows } = settings;
   const own = Object.fromEntries(
@@ -266,8 +330,23 @@ export function rowsText(settings: AppearanceSettings): string | undefined {
     ),
   );
   const kept = Object.keys(own).length ? { own } : {};
-  return asText({ ...changedAppearance(settings).rows, ...kept });
+  return { ...changedAppearance(settings).rows, ...kept };
 }
+/** The settings as text to save, or nothing when the look is the app's own. */
+export const appearanceText = (settings: AppearanceSettings) => asText(savedAppearance(settings));
+/**
+ * How the sidebar's rows look, saved by itself: a page of a release that knows nothing of it, still open
+ * in another tab, leaves it out of what it saves of the settings.
+ */
+export const rowsText = (settings: AppearanceSettings) => asText(savedRows(settings));
+/**
+ * Both once more, for as long as a page of a release before 2.0.6 would leave out any of it (`withNewer`).
+ * To be saved after them: until then the one from before goes with whatever such a page saved.
+ */
+export const newerText = (settings: AppearanceSettings) =>
+  same(settings, settingsThere(settings))
+    ? undefined
+    : asText({ appearance: savedAppearance(settings), rows: savedRows(settings) });
 /** The settings with these rows, which its user can go back to where they made them themselves. */
 export const withRows = (settings: AppearanceSettings, rows: RowWays): AppearanceSettings => ({
   ...settings,

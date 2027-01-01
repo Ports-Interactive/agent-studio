@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 /// The colors every theme names.
 pub const MAIN: [&str; 3] = ["accent", "background", "text"];
 /// The colors a theme may name, which otherwise follow the main ones.
-pub const OTHERS: [&str; 17] = [
+pub const OTHERS: [&str; 19] = [
     "sidebar",
     "surface",
     "border",
@@ -31,6 +31,8 @@ pub const OTHERS: [&str; 17] = [
     "title",
     "type",
     "comment",
+    "model",
+    "commands",
 ];
 
 /// The colors a theme names, by the names `MAIN` and `OTHERS` give them.
@@ -53,7 +55,7 @@ impl Colors {
     }
 
     fn mode(&self) -> Mode {
-        if self.background.luminance() < 0.179 {
+        if self.background.is_dark() {
             Mode::Dark
         } else {
             Mode::Light
@@ -563,6 +565,17 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         background.with_alpha(0.68)
     };
     set("--quota-share-stripe", stripe);
+    // What a reply's time went to: the model and its commands.
+    let mut spent = |key: &str, name: &str| {
+        let usual = base_color(name);
+        let color = own(key, &[background]).unwrap_or(usual);
+        if color.hex() != usual.hex() {
+            set(name, color.hex());
+        }
+        color
+    };
+    let model = spent("model", "--time-model");
+    let commands = spent("commands", "--time-work");
     set("--time-overhead", over(step.overhead).hex());
     set("--time-unknown", over(step.unknown).hex());
     set("--chart-rest", over(step.rest).hex());
@@ -641,6 +654,8 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         ("info", info.0),
         ("code", code),
         ("comment", comment),
+        ("model", model),
+        ("commands", commands),
     ]);
     shown.extend(written);
     ThemeLook {

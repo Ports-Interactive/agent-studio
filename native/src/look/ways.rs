@@ -4,7 +4,7 @@
 //! has them (its ways.js). Picked by the user on 2026-12-28 after a day with grey names alone; every other
 //! way is a choice of Customize.
 use super::{
-    arranged::{Edge, choices},
+    arranged::{Edge, at, choices, put},
     colors::{BLACK, Rgb, WHITE, contrast, readable},
     sheet::Mode,
     themes::ThemeLook,
@@ -16,8 +16,8 @@ use std::{cell::RefCell, rc::Rc};
 choices! {
     /// How the name of a chat that works by itself looks, and what is beside it.
     AtWork {
-        Grey = "grey", Soft = "soft", White = "white", Tint = "tint", Sweep = "sweep", Line = "line",
-        Faded = "faded",
+        Grey = "grey", Soft = "soft", White = "white", Tint = "tint", Full = "full", Sweep = "sweep",
+        Line = "line", Faded = "faded",
     }
     /// What marks a chat that ended, asks or failed until its reader saw it.
     Mark {
@@ -35,7 +35,8 @@ choices! {
     /// that it can be read.
     Hue {
         White = "white", Grey = "grey", Red = "red", Orange = "orange", Amber = "amber", Yellow = "yellow",
-        Lime = "lime", Green = "green", Teal = "teal", Blue = "blue", Violet = "violet", Pink = "pink",
+        Lime = "lime", Green = "green", Mint = "mint", Aqua = "aqua", Teal = "teal", Blue = "blue",
+        Violet = "violet", Pink = "pink",
     }
 }
 
@@ -46,6 +47,7 @@ impl AtWork {
             Self::Soft => "Soft white",
             Self::White => "White",
             Self::Tint => "In its color",
+            Self::Full => "In full color",
             Self::Sweep => "Moving light",
             Self::Line => "Line of steps",
             Self::Faded => "Faded icons",
@@ -105,6 +107,8 @@ impl Hue {
             Self::Yellow => "Yellow",
             Self::Lime => "Lime",
             Self::Green => "Green",
+            Self::Mint => "Mint",
+            Self::Aqua => "Aqua",
             Self::Teal => "Teal",
             Self::Blue => "Blue",
             Self::Violet => "Violet",
@@ -123,6 +127,8 @@ impl Hue {
                 Self::Yellow => "#eed469",
                 Self::Lime => "#c4e88c",
                 Self::Green => "#7cdd93",
+                Self::Mint => "#acfdd1",
+                Self::Aqua => "#77e8dc",
                 Self::Teal => "#5fd3cf",
                 Self::Blue => "#8ebdf5",
                 Self::Violet => "#aa94fd",
@@ -137,6 +143,8 @@ impl Hue {
                 Self::Yellow => "#8b7000",
                 Self::Lime => "#578514",
                 Self::Green => "#1f8a4b",
+                Self::Mint => "#059864",
+                Self::Aqua => "#009fac",
                 Self::Teal => "#0b8782",
                 Self::Blue => "#2b6fd2",
                 Self::Violet => "#6b4fdc",
@@ -146,10 +154,13 @@ impl Hue {
     }
 }
 
-/// The color of each state. What was read has that of what is finished until it is given one of its own.
+/// The color of each state. What was read has that of what is finished until it is given one of its own, and so have
+/// the names at work, with the light that goes over them, that of what works.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Hues {
     pub work: Hue,
+    pub name: Option<Hue>,
+    pub sweep: Option<Hue>,
     pub wait: Hue,
     pub done: Hue,
     pub read: Option<Hue>,
@@ -161,12 +172,22 @@ impl Hues {
     pub fn read(&self) -> Hue {
         self.read.unwrap_or(self.done)
     }
+
+    pub fn name(&self) -> Hue {
+        self.name.unwrap_or(self.work)
+    }
+
+    pub fn sweep(&self) -> Hue {
+        self.sweep.unwrap_or(self.work)
+    }
 }
 
-/// Several colors at once, by a name: of what works, waits, is finished, asks and failed.
+/// Several colors at once, by a name: of what works, waits, is finished, asks and failed, and of names at work and the
+/// light over them, where those have their own.
 pub struct Set {
     pub name: &'static str,
     pub hues: [Hue; 5],
+    pub names: Option<[Hue; 2]>,
 }
 
 impl Set {
@@ -174,6 +195,8 @@ impl Set {
         let [work, wait, done, asks, bad] = self.hues;
         Hues {
             work,
+            name: self.names.map(|[name, _]| name),
+            sweep: self.names.map(|[_, sweep]| sweep),
             wait,
             done,
             read: None,
@@ -184,13 +207,29 @@ impl Set {
 }
 
 const fn set(name: &'static str, hues: [Hue; 5]) -> Set {
-    Set { name, hues }
+    Set {
+        name,
+        hues,
+        names: None,
+    }
 }
 
-pub const SETS: [Set; 8] = {
+const fn named(name: &'static str, hues: [Hue; 5], names: [Hue; 2]) -> Set {
+    Set {
+        names: Some(names),
+        ..set(name, hues)
+    }
+}
+
+pub const SETS: [Set; 9] = {
     use Hue::*;
     [
         set("Blue and green", [Blue, Grey, Green, Amber, Red]),
+        named(
+            "Green and blue",
+            [Green, Grey, Blue, Amber, Red],
+            [Mint, Aqua],
+        ),
         set("Lime and blue", [Lime, Grey, Blue, Amber, Red]),
         set("White and lime", [White, Grey, Lime, Amber, Red]),
         set("Teal and violet", [Teal, Grey, Violet, Yellow, Red]),
@@ -260,6 +299,12 @@ impl Way {
         self.work.contains(&way)
     }
 
+    /// Whether the light over names at work comes to each by the place of its line in the list (`--place`): so it goes
+    /// down that at a slant.
+    pub fn slants(&self) -> bool {
+        self.works(AtWork::Full) && self.works(AtWork::Sweep)
+    }
+
     pub fn marks(&self, way: Mark) -> bool {
         self.mark.contains(&way)
     }
@@ -313,6 +358,7 @@ impl Way {
         let color = |own: Hue| reads(Rgb::parse(own.css(mode)).unwrap_or(ground));
         let hue = |own: Hue| color(own).hex();
         let works = hue(self.colors.work);
+        let names = hue(self.colors.name());
         let read = color(self.colors.read());
         let (text, soft, muted, quiet) = (
             "var(--text)",
@@ -328,10 +374,17 @@ impl Way {
                 AtWork::Soft => of([soft, soft, muted, muted]),
                 AtWork::White => of([text, text, soft, muted]),
                 AtWork::Tint => Some([
-                    mix(&works, 55., soft),
+                    mix(&names, 55., soft),
                     soft.into(),
-                    mix(&works, 40., muted),
-                    mix(&works, 40., muted),
+                    mix(&names, 40., muted),
+                    mix(&names, 40., muted),
+                ]),
+                // One that waits, and the time, are quieter beside it.
+                AtWork::Full => Some([
+                    names.clone(),
+                    mix(soft, 50., quiet),
+                    names.clone(),
+                    quiet.into(),
                 ]),
                 _ => None,
             }
@@ -354,18 +407,28 @@ impl Way {
             had
         };
         let waits = hue(self.colors.wait);
-        let (pale, bright) = match mode {
-            Mode::Dark => ("#ececee", "#ffffff"),
-            Mode::Light => ("#101014", "#000000"),
-        };
         // The name of the open chat is brighter, and white where those at work are not grey.
         let open = match own.iter().all(|way| *way == AtWork::Grey) {
             true => soft,
             false => text,
         };
-        let band = match own.contains(&AtWork::Tint) {
-            true => mix(&works, 50., pale),
-            false => works.clone(),
+        // Brighter is what stands out more from the list's ground.
+        let (pale, bright) = match ground.is_dark() {
+            true => ("#ececee", "#ffffff"),
+            false => ("#101014", "#000000"),
+        };
+        // The light over names has its own color. Where they show that very one it is brighter, or nothing of it would be
+        // seen, and so it is where it goes in the color of what works over names that show none.
+        let light = hue(self.colors.sweep());
+        let is_tinted = own.contains(&AtWork::Tint);
+        let under = match is_tinted || own.contains(&AtWork::Full) {
+            true => &names,
+            false => &works,
+        };
+        let [band, core] = match light == *under {
+            true if is_tinted => [mix(&light, 50., pale), mix(&light, 45., bright)],
+            true => [light.clone(), mix(&light, 45., bright)],
+            false => [light.clone(), light],
         };
         vec![
             ("--c-rest", mix(&waits, 70., "var(--bg-sidebar)")),
@@ -380,9 +443,11 @@ impl Way {
             ("--waits", blended(1)),
             ("--below", blended(2)),
             ("--when", blended(3)),
+            // And the time on the open chat's ground, where the quietest would not read.
+            ("--when-on", reads(shows.muted).hex()),
             ("--open", open.into()),
             ("--band", band),
-            ("--core", mix(&works, 45., bright)),
+            ("--core", core),
             ("--c-work", works),
         ]
     }
@@ -604,12 +669,65 @@ pub(super) fn taken_over(mut look: Value) -> Value {
         mark: is_on(lit).then_some(Mark::Ground).into_iter().collect(),
         read: Vec::new(),
         light: Vec::new(),
-        colors: SETS[1].all(),
+        // The colors they had then, whichever are to be chosen now.
+        colors: set(
+            "Before",
+            [Hue::Lime, Hue::Grey, Hue::Blue, Hue::Amber, Hue::Red],
+        )
+        .all(),
         ..Way::first()
     };
     let way = json!(way);
     row.insert("way".into(), way);
     look
+}
+
+/// `now`, the way of the rows as a release before 2.0.6 may have kept it last, with what that left out of `way`, which this
+/// one had kept before. Whatever was changed there since stays: of how names at work look, which is one choice, and of each
+/// other color.
+pub(super) fn brought_back(way: &Value, mut now: Value) -> Value {
+    const NAMES: [&str; 4] = ["work", "colors.work", "colors.name", "colors.sweep"];
+    const OTHERS: [&str; 5] = [
+        "colors.wait",
+        "colors.done",
+        "colors.read",
+        "colors.asks",
+        "colors.bad",
+    ];
+    let left = left_of(way);
+    let stands = |path: &&str| at(&now, path) == at(&left, path);
+    let mut back: Vec<&str> = OTHERS.into_iter().filter(stands).collect();
+    if NAMES.iter().all(stands) {
+        back.extend(NAMES);
+    }
+    for path in back {
+        if let Some(own) = at(way, path) {
+            put(&mut now, path, own.clone());
+        }
+    }
+    now
+}
+
+/// What a release before 2.0.6 leaves of the `way` of the rows as it keeps that: it knows no names in full color, no color
+/// of names or of the light over them, and neither Mint nor Aqua.
+pub(super) fn left_of(way: &Value) -> Value {
+    let is_new = |word: &Value| ["full", "mint", "aqua"].iter().any(|own| word == own);
+    let mut left = Map::new();
+    for (name, value) in way.as_object().into_iter().flatten() {
+        let value = match value.is_object() {
+            true => left_of(value),
+            false => value.clone(),
+        };
+        let is_known = match &value {
+            Value::Array(words) => !words.iter().any(is_new),
+            Value::Object(all) => !all.is_empty(),
+            word => !is_new(word) && !["name", "sweep"].contains(&name.as_str()),
+        };
+        if is_known {
+            left.insert(name.clone(), value);
+        }
+    }
+    Value::Object(left)
 }
 
 /// What a way differs in from the one the app begins with, for a look or a template that says no more.
@@ -637,7 +755,12 @@ mod tests {
             (grey.mark.as_slice(), grey.light.len()),
             (&[Mark::Ground][..], 0)
         );
-        assert_eq!(grey.colors, SETS[1].all());
+        // In the colors those releases had, whichever sets there are now.
+        let own = grey.colors;
+        assert_eq!((own.work, own.done), (Hue::Lime, Hue::Blue));
+        assert_eq!((own.name, own.sweep, own.read), (None, None, None));
+        let was = SETS.iter().find(|set| set.name == "Lime and blue");
+        assert_eq!(own, was.unwrap().all());
         let plain = of(json!({ "fade": "off", "dim": false, "lit": false }));
         assert_eq!((plain.work, plain.mark), (vec![AtWork::Soft], Vec::new()));
         // One that has ways of its own already has only what is left of before taken away.
@@ -692,25 +815,122 @@ mod tests {
         assert_eq!(value(&grey, "--open"), "var(--text-secondary)");
     }
 
+    /// Names at work and the light over them have the color of what works, or each one of its own.
+    #[test]
+    fn names_at_work_can_have_a_color_of_their_own_and_their_light_another() {
+        let shows = Shows::of(&themes::preset("leaf-dark").unwrap().look());
+        let of = |work: &[AtWork], colors: Hues| {
+            let way = Way {
+                work: work.to_vec(),
+                colors,
+                ..Way::first()
+            };
+            let values = way.values(Mode::Dark, shows);
+            ["--works", "--below", "--when", "--core", "--c-work"].map(|name| {
+                let own = values.iter().find(|(own, _)| *own == name);
+                own.unwrap().1.clone()
+            })
+        };
+        let full = [AtWork::Full, AtWork::Sweep];
+        let set = |name: &str| SETS.iter().find(|set| set.name == name).unwrap().all();
+        let quiet = "var(--text-quiet)";
+        // The owner's pick of 2026-12-31.
+        let picked = of(&full, set("Green and blue"));
+        assert_eq!(picked, ["#acfdd1", "#acfdd1", quiet, "#77e8dc", "#7cdd93"]);
+        // Without colors of their own the light is a brighter one of the names'.
+        let core = "color-mix(in srgb, #8ebdf5 45%, #ffffff)";
+        let blue = of(&full, set("Blue and green"));
+        assert_eq!(blue, ["#8ebdf5", "#8ebdf5", quiet, core, "#8ebdf5"]);
+        // And the plain one of what works over names in another.
+        let named = Hues {
+            name: Some(Hue::Mint),
+            ..set("Blue and green")
+        };
+        let named = of(&full, named);
+        assert_eq!(named, ["#acfdd1", "#acfdd1", quiet, "#8ebdf5", "#8ebdf5"]);
+        let tinted = of(&[AtWork::Tint, AtWork::Sweep], set("Green and blue"));
+        assert_eq!(
+            tinted[0],
+            "color-mix(in srgb, #acfdd1 55%, var(--text-secondary))"
+        );
+        // What tells is the color that shows, not whether one was chosen: over names of the very same one the light is
+        // brighter, or nothing of it would be seen.
+        let chosen = |name: Hue, sweep: Option<Hue>| Hues {
+            name: Some(name),
+            sweep,
+            ..set("Blue and green")
+        };
+        assert_eq!(of(&full, chosen(Hue::Blue, None)), blue);
+        assert_eq!(of(&full, chosen(Hue::Blue, Some(Hue::Blue))), blue);
+        let core = "color-mix(in srgb, #acfdd1 45%, #ffffff)";
+        assert_eq!(of(&full, chosen(Hue::Mint, Some(Hue::Mint)))[3], core);
+        // Over grey names no color of theirs shows, so theirs changes nothing of it.
+        let grey = [AtWork::Grey, AtWork::Sweep];
+        let plain = of(&grey, set("Blue and green"));
+        assert_eq!(of(&grey, chosen(Hue::Mint, None)), plain);
+        assert_eq!(of(&grey, chosen(Hue::Mint, Some(Hue::Aqua)))[3], "#77e8dc");
+    }
+
+    /// A theme of its reader can have a dark list in a light window, or a light one in a dark window: what goes over names
+    /// stands out from the ground they are on.
+    #[test]
+    fn the_light_over_names_is_brighter_than_them_on_whatever_ground_the_list_has() {
+        let way = Way {
+            work: vec![AtWork::Full, AtWork::Sweep],
+            ..Way::first()
+        };
+        for (sidebar, end) in [("#0c0c0e", "#ffffff"), ("#f6f6f7", "#000000")] {
+            for mode in [Mode::Dark, Mode::Light] {
+                let shows = Shows {
+                    sidebar: Rgb::parse(sidebar).unwrap(),
+                    text: Rgb::parse(end).unwrap(),
+                    muted: Rgb::parse("#808080").unwrap(),
+                };
+                let values = way.values(mode, shows);
+                let value = |own: &str| &values.iter().find(|(name, _)| *name == own).unwrap().1;
+                let core = value("--core");
+                let ends = core.ends_with(&format!(" 45%, {end})"));
+                assert!(ends, "{core} on {sidebar} in {mode:?}");
+                let open = shows.sidebar.mix(shows.text, 0.08);
+                let time = Rgb::parse(value("--when-on")).unwrap();
+                assert!(contrast(time, open) > 4.49, "{} on {sidebar}", time.hex());
+            }
+        }
+    }
+
     /// A tag is a color with letters of the list's ground on it, and a mark one on that ground, which is another one where
     /// the chat is open. What was read has a quieter color of its own, that reads as well.
     #[test]
     fn the_colors_of_the_rows_read_on_every_ground() {
+        /// The color, or that of a mix of two.
+        fn shown(own: &str) -> Rgb {
+            let mix = own.strip_prefix("color-mix(in srgb, ");
+            let Some((one, other)) = mix.and_then(|own| own.split_once("%, ")) else {
+                return Rgb::parse(own).unwrap();
+            };
+            let (one, share) = one.split_once(' ').unwrap();
+            let [one, other] =
+                [one, other.trim_end_matches(')')].map(|own| Rgb::parse(own).unwrap());
+            other.mix(one, share.parse::<f64>().unwrap() / 100.)
+        }
         for look in themes::PRESETS.iter().map(Theme::look) {
             let (mode, shows) = (look.base, Shows::of(&look));
             let open = shows.sidebar.mix(shows.text, 0.08);
             for hue in Hue::ALL {
                 let way = Way {
+                    work: vec![AtWork::Full, AtWork::Sweep],
                     colors: Hues {
+                        name: Some(*hue),
+                        sweep: Some(*hue),
                         done: *hue,
                         ..SETS[0].all()
                     },
                     ..Way::first()
                 };
                 let values = way.values(mode, shows);
-                for name in ["--c-done", "--c-dim"] {
+                for name in ["--c-done", "--c-dim", "--works", "--core", "--when-on"] {
                     let own = values.iter().find(|(own, _)| *own == name);
-                    let color = Rgb::parse(&own.unwrap().1).unwrap();
+                    let color = shown(&own.unwrap().1);
                     for ground in [shows.sidebar, open] {
                         let reads = contrast(color, ground);
                         let on = ground.hex();

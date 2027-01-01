@@ -465,6 +465,8 @@ impl Element for Lines {
         let pointed = self.stage.borrow().pointed.clone();
         // Nothing of a line goes by what the list tells as it scrolls, or as one of them is dragged: it moves whole.
         let own = [self.list.entity_id()];
+        // Where nothing moves no place shows.
+        let slants = cx.own().row.way.slants() && !cx.reduce_motion();
         // The lights of the rows lie beneath all of them: they reach out over the rows beside their own.
         let lit = !cx.own().row.way.light.is_empty();
         for at in near.iter().copied().filter(|_| lit) {
@@ -532,7 +534,13 @@ impl Element for Lines {
                     goes_by_all(cx);
                     // Each line is known by what it is of, wherever that lies.
                     let line = draw(&list, &shown, &stage, at, window, cx);
+                    // Of those that work alone: whatever is told of its place is drawn again for standing elsewhere.
+                    let slants = slants && line.has_class(rows::Is::Works.class());
                     let line = el("div").key(shown.key(at)).child(line);
+                    let line = match slants {
+                        true => line.own("--place", at),
+                        false => line,
+                    };
                     tells_shown(&line, window);
                     div().h(height).child(line).into_any_element()
                 },

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   black,
   contrast,
+  isDark,
   mix as mixed,
   parseColor,
   readable,
@@ -19,7 +20,16 @@ import shared from './row-templates.json';
 import type { ThemeMode } from './themes';
 
 /** How the name of a chat that works by itself looks, and what is beside it. */
-export const worksWays = ['grey', 'soft', 'white', 'tint', 'sweep', 'line', 'faded'] as const;
+export const worksWays = [
+  'grey',
+  'soft',
+  'white',
+  'tint',
+  'full',
+  'sweep',
+  'line',
+  'faded',
+] as const;
 /** What marks a chat that ended, asks or failed until its reader saw it. */
 export const marksWays = ['ground', 'edge', 'name', 'tag', 'badge', 'bold'] as const;
 /** What is left of that once they did. */
@@ -38,6 +48,7 @@ export const worksNames: Record<WorksWay, string> = {
   soft: 'Soft white',
   white: 'White',
   tint: 'In its color',
+  full: 'In full color',
   sweep: 'Moving light',
   line: 'Line of steps',
   faded: 'Faded icons',
@@ -78,6 +89,8 @@ export const hues = {
   yellow: ['Yellow', '#eed469', '#8b7000'],
   lime: ['Lime', '#c4e88c', '#578514'],
   green: ['Green', '#7cdd93', '#1f8a4b'],
+  mint: ['Mint', '#acfdd1', '#059864'],
+  aqua: ['Aqua', '#77e8dc', '#009fac'],
   teal: ['Teal', '#5fd3cf', '#0b8782'],
   blue: ['Blue', '#8ebdf5', '#2b6fd2'],
   violet: ['Violet', '#aa94fd', '#6b4fdc'],
@@ -87,9 +100,14 @@ export type Hue = keyof typeof hues;
 export const hueNames = Object.keys(hues) as Hue[];
 export const hueColor = (hue: Hue, mode: ThemeMode) => hues[hue][mode === 'dark' ? 1 : 2];
 
-/** The color of each state. What was read has that of what is finished until it gets its own. */
+/**
+ * The color of each state. What was read has that of what is finished until it gets its own, and so
+ * have names at work, and the light that goes over them, that of what works.
+ */
 export type RowColors = {
   work: Hue;
+  name?: Hue;
+  sweep?: Hue;
   wait: Hue;
   done: Hue;
   read?: Hue;
@@ -99,12 +117,29 @@ export type RowColors = {
 export type RowState = keyof RowColors;
 export const rowStates: { id: RowState; name: string }[] = [
   { id: 'work', name: 'Working' },
+  { id: 'name', name: 'Name at work' },
+  { id: 'sweep', name: worksNames.sweep },
   { id: 'wait', name: 'Waiting' },
   { id: 'done', name: 'Finished' },
   { id: 'read', name: 'Read' },
   { id: 'asks', name: 'Question' },
   { id: 'bad', name: 'Failed' },
 ];
+
+/** The state whose color one has that has none of its own. */
+const follows: Partial<Record<RowState, 'work' | 'done'>> = {
+  name: 'work',
+  sweep: 'work',
+  read: 'done',
+};
+export const colorOf = (colors: RowColors, state: RowState): Hue =>
+  colors[state] ?? colors[follows[state]!];
+/** The same with `state` in that color, which is one of its own where it is not the one it follows. */
+export function painted(colors: RowColors, state: RowState, hue: Hue): RowColors {
+  const own = { ...colors, [state]: hue };
+  if (follows[state] && hue === colors[follows[state]]) delete own[state as 'name'];
+  return own;
+}
 
 const colorsOf = (work: Hue, wait: Hue, done: Hue, asks: Hue, bad: Hue): RowColors => ({
   work,
@@ -116,6 +151,10 @@ const colorsOf = (work: Hue, wait: Hue, done: Hue, asks: Hue, bad: Hue): RowColo
 /** Several colors at once, by a name. */
 export const colorSets: { name: string; colors: RowColors }[] = [
   { name: 'Blue and green', colors: colorsOf('blue', 'grey', 'green', 'amber', 'red') },
+  {
+    name: 'Green and blue',
+    colors: { ...colorsOf('green', 'grey', 'blue', 'amber', 'red'), name: 'mint', sweep: 'aqua' },
+  },
   { name: 'Lime and blue', colors: colorsOf('lime', 'grey', 'blue', 'amber', 'red') },
   { name: 'White and lime', colors: colorsOf('white', 'grey', 'lime', 'amber', 'red') },
   { name: 'Teal and violet', colors: colorsOf('teal', 'grey', 'violet', 'yellow', 'red') },
@@ -140,6 +179,11 @@ export type RowWays = {
 };
 /** The least and the most of a light's strength and of how far it goes. */
 export const litRange = { least: 10, most: 100 };
+/**
+ * Whether the light over names at work comes to each by its place in the list (name-places.ts): so it
+ * goes down that at a slant.
+ */
+export const slants = ({ work }: RowWays) => work.includes('full') && work.includes('sweep');
 
 /** Those the app begins with. */
 export const firstWays = { ...shared.first, colors: setOf(shared.first.colors) } as RowWays;
@@ -151,6 +195,7 @@ const each = <T extends string>(all: readonly T[], usual: T[]) =>
     .transform((own) => all.filter((way) => own.includes(way)))
     .catch(() => [...usual]);
 const hue = (usual: Hue) => z.enum(hueNames).catch(usual);
+const ownHue = z.enum(hueNames).optional().catch(undefined);
 const range = (usual: number) =>
   z
     .number()
@@ -170,13 +215,20 @@ const waysSchema = z.object({
   colors: z
     .object({
       work: hue(firstWays.colors.work),
+      name: ownHue,
+      sweep: ownHue,
       wait: hue(firstWays.colors.wait),
       done: hue(firstWays.colors.done),
-      read: z.enum(hueNames).optional().catch(undefined),
+      read: ownHue,
       asks: hue(firstWays.colors.asks),
       bad: hue(firstWays.colors.bad),
     })
-    .transform(({ read, ...own }) => (read ? { ...own, read } : own))
+    .transform(({ name, sweep, read, ...own }) => ({
+      ...own,
+      ...(name && { name }),
+      ...(sweep && { sweep }),
+      ...(read && { read }),
+    }))
     .catch(firstWays.colors),
 });
 
@@ -222,6 +274,28 @@ export const withOwnRows = (own: OwnRows, ways: RowWays): OwnRows => ({
   ...(!templateName(ways) && { ways }),
   ...(!colorsName(ways.colors) && { colors: ways.colors }),
 });
+
+/** The colors that releases before 2.0.6 do not know. */
+const newerHues: Hue[] = ['mint', 'aqua'];
+/**
+ * What a page of such a release makes of `ways` as it reads them: it knows no names in full color, and
+ * no color of those or of the light over them either.
+ */
+export const waysThere = ({ colors, ...ways }: RowWays): RowWays =>
+  readWays({
+    ...ways,
+    work: ways.work.filter((way) => way !== 'full'),
+    colors: Object.fromEntries(
+      Object.entries(colors).filter(
+        ([state, own]) => !newerHues.includes(own) && !['name', 'sweep'].includes(state),
+      ),
+    ),
+  });
+/** `ways` with the names at work as `other` has them: how they look, their color and that of the light. */
+export function withNamesOf(ways: RowWays, other: RowWays): RowWays {
+  const { work, name, sweep } = other.colors;
+  return readWays({ ...ways, work: other.work, colors: { ...ways.colors, work, name, sweep } });
+}
 
 /**
  * What a release before kept of three choices in the place of all of these: how grey names at work
@@ -271,7 +345,8 @@ export function rowTokens(
   const reads = (own: Rgb) => toHex(readable(parseColor(toHex(own))!, grounds, ratio));
   const color = (own: Hue) => reads(parseColor(hueColor(own, mode))!);
   const works = color(ways.colors.work);
-  const read = color(ways.colors.read ?? ways.colors.done);
+  const names = color(colorOf(ways.colors, 'name'));
+  const read = color(colorOf(ways.colors, 'read'));
   const [text, soft, muted, quiet] = [
     'var(--text)',
     'var(--text-secondary)',
@@ -283,15 +358,26 @@ export function rowTokens(
     grey: [quiet, quiet, quiet, quiet],
     soft: [soft, soft, muted, muted],
     white: [text, text, soft, muted],
-    tint: [mix(works, 55, soft), soft, mix(works, 40, muted), mix(works, 40, muted)],
+    tint: [mix(names, 55, soft), soft, mix(names, 40, muted), mix(names, 40, muted)],
+    // One that waits, and the time, are quieter beside it.
+    full: [names, mix(soft, 50, quiet), names, quiet],
   };
   const chosen = ways.work.filter((way) => way in inks);
   const own: WorksWay[] = chosen.length ? chosen : ['soft'];
   // Several inks are one, each by the same share.
   const blended = (at: number) =>
     own.map((way) => inks[way]![at]).reduce((had, ink, count) => mix(ink, 100 / (count + 1), had));
-  const [pale, bright] = mode === 'dark' ? ['#ececee', '#ffffff'] : ['#101014', '#000000'];
   const waits = color(ways.colors.wait);
+  // Brighter is what stands out more from the list's ground.
+  const [pale, bright] = isDark(ground) ? ['#ececee', '#ffffff'] : ['#101014', '#000000'];
+  // The light over names has its own color. Where they show that very one it is brighter, or nothing of it would be
+  // seen, and so it is where it goes in the color of what works over names that show none.
+  const light = color(colorOf(ways.colors, 'sweep'));
+  const under = own.includes('tint') || own.includes('full') ? names : works;
+  const [band, core] =
+    light === under
+      ? [own.includes('tint') ? mix(light, 50, pale) : light, mix(light, 45, bright)]
+      : [light, light];
   return {
     '--row-work': works,
     '--row-wait': waits,
@@ -306,11 +392,13 @@ export function rowTokens(
     '--row-waits': blended(1),
     '--row-below': blended(2),
     '--row-when': blended(3),
+    // And the time on the open chat's ground, where the quietest would not read.
+    '--row-when-on': reads(faint),
     // The name of the open chat is brighter, and white where those at work are not grey.
     '--row-open': own.every((way) => way === 'grey') ? soft : text,
     // The light that goes over names, at its middle and beside that.
-    '--row-core': mix(works, 45, bright),
-    '--row-band': own.includes('tint') ? mix(works, 50, pale) : works,
+    '--row-core': core,
+    '--row-band': band,
   };
 }
 

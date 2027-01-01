@@ -746,7 +746,7 @@ test('Sidebar animations off in Settings keeps every mark still and messages fro
   // This device keeps the choice, and everything moves again once it is taken back.
   const saved = () =>
     page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? 'null'));
-  await expect.poll(saved).toEqual({ version: 1, sidebarMotion: false });
+  await expect.poll(saved).toEqual({ version: 2, sidebarMotion: false });
   await page.reload();
   const measuring = async () => {
     await pc('open');

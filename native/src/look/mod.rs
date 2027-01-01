@@ -148,9 +148,15 @@ fn read(kept: &BTreeMap<String, String>) -> Made {
     };
     let beside = text(arranged::BESIDE).and_then(|text| serde_json::from_str::<Value>(text).ok());
     let beside = beside.unwrap_or_default();
+    let newer = text(arranged::NEWER).and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let newer = newer.unwrap_or_default();
     let list = |name: &str| saved[name].as_array().cloned().unwrap_or_default();
     let mut themes: Vec<Theme> = Vec::new();
-    for theme in list("themes").iter().filter_map(Theme::read) {
+    let own = list("themes");
+    let own = own
+        .iter()
+        .map(|own| arranged::theme_with_newer(own, &newer));
+    for theme in own.filter_map(|own| Theme::read(&own)) {
         if themes::preset(&theme.id).is_none() && !themes.iter().any(|own| own.id == theme.id) {
             themes.push(theme);
         }
@@ -178,6 +184,7 @@ fn read(kept: &BTreeMap<String, String>) -> Made {
         false => look_of(&saved),
     };
     let look = arranged::with_way(look, &beside["way"]);
+    let look = arranged::with_newer(look, &newer);
     let templates = beside["templates"].as_array().cloned().unwrap_or_default();
     let templates = templates.into_iter().filter_map(|own| {
         Some(Rc::new(Template {
@@ -622,6 +629,7 @@ fn kept(shown: &Shown) -> BTreeMap<String, Option<String>> {
         .map(|own| json!({"part": own.part, "id": own.id, "name": own.name, "set": own.set}))
         .collect();
     let beside = json!({ "way": arranged::at(&look, "row.way"), "templates": templates });
+    let newer = arranged::newer(&look, &themes);
     let all = json!({
         "version": VERSION,
         "look": look,
@@ -631,6 +639,7 @@ fn kept(shown: &Shown) -> BTreeMap<String, Option<String>> {
     BTreeMap::from([
         (arranged::KEPT.into(), Some(all.to_string())),
         (arranged::BESIDE.into(), Some(beside.to_string())),
+        (arranged::NEWER.into(), newer.map(|own| own.to_string())),
     ])
 }
 
@@ -894,6 +903,104 @@ mod tests {
         });
     }
 
+    /// What of the look the app's own one of that name has other than the first.
+    fn named(id: &str) -> Value {
+        let own = arranged::LOOKS.iter().find(|look| look.id == id);
+        (own.unwrap().own)()
+    }
+
+    /// A release before 2.0.6 knows no names in full color, and no color of those or of a reply's time. What it left out is
+    /// there again beside whatever its reader changed there, but where that is the very thing.
+    #[gpui_kit::test]
+    fn an_earlier_release_loses_nothing_of_the_names_in_full_color(cx: &mut TestAppContext) {
+        let start = |texts: &BTreeMap<String, Option<String>>, cx: &mut App| {
+            let texts = texts.iter();
+            let texts = texts.filter_map(|(name, text)| Some((name.clone(), text.clone()?)));
+            init(&texts.collect(), None, cx);
+        };
+        let written_by_another = |texts: &mut BTreeMap<String, Option<String>>, way: Value| {
+            let text = texts[arranged::KEPT].clone().unwrap();
+            let mut own: Value = serde_json::from_str(&text).unwrap();
+            own["look"]["row"]["way"] = way.clone();
+            let colors = own["themes"][0]["colors"].as_object_mut().unwrap();
+            colors.retain(|name, _| !["model", "commands"].contains(&name.as_str()));
+            texts.insert(arranged::KEPT.into(), Some(own.to_string()));
+            let beside = json!({"way": way, "templates": []});
+            texts.insert(arranged::BESIDE.into(), Some(beside.to_string()));
+        };
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            wear(&named("leaf"), cx);
+            let leaf = cx.own().row.way.clone();
+            assert!(leaf.slants());
+            let mine = Theme {
+                id: "mine".into(),
+                from: Some("leaf-dark".into()),
+                ..themes::preset("leaf-dark").unwrap().clone()
+            };
+            change_themes(cx, |all| all.push(mine.clone()));
+            let first = kept(cx.global::<Shown>());
+            start(&first, cx);
+            assert_eq!((&cx.own().row.way, &themes(cx)[0]), (&leaf, &mine));
+            let known = json!({"work": "green", "done": "blue"});
+            let mut texts = first.clone();
+            written_by_another(&mut texts, json!({ "colors": known }));
+            start(&texts, cx);
+            assert_eq!((&cx.own().row.way, &themes(cx)[0]), (&leaf, &mine));
+            // Something else of the rows was changed there.
+            let mut texts = first.clone();
+            let more = json!({"power": 75, "colors": {"work": "green", "done": "pink"}});
+            written_by_another(&mut texts, more);
+            start(&texts, cx);
+            let done = ways::Hue::Pink;
+            let due = ways::Way {
+                power: 75.,
+                colors: ways::Hues {
+                    done,
+                    ..leaf.colors
+                },
+                ..leaf.clone()
+            };
+            assert_eq!(cx.own().row.way, due);
+            // How names at work look is one choice, and the color of what works is part of it.
+            for (chosen, work) in [
+                (
+                    json!({"work": ["white"], "colors": known}),
+                    vec![ways::AtWork::White],
+                ),
+                (
+                    json!({"colors": {"work": "lime", "done": "blue"}}),
+                    ways::Way::first().work,
+                ),
+            ] {
+                let mut texts = first.clone();
+                written_by_another(&mut texts, chosen);
+                start(&texts, cx);
+                let way = cx.own().row.way.clone();
+                assert_eq!(way.work, work);
+                assert_eq!((way.colors.name, way.colors.sweep), (None, None));
+            }
+            // A color it does not know comes back by itself, whatever was chosen for others.
+            wear(&named("leaf"), cx);
+            set("row.way.colors.asks", "aqua", cx);
+            set("row.way.colors.bad", "mint", cx);
+            let mut texts = kept(cx.global::<Shown>());
+            let own = json!({"colors": {"work": "green", "done": "blue", "bad": "orange"}});
+            written_by_another(&mut texts, own);
+            start(&texts, cx);
+            let colors = cx.own().row.way.colors;
+            assert_eq!(
+                (colors.asks, colors.bad),
+                (ways::Hue::Aqua, ways::Hue::Orange)
+            );
+            assert_eq!(cx.own().row.way.work, leaf.work);
+            // Where an earlier one knows all of it, nothing is kept for it.
+            set("row.way", json!(ways::Way::first()), cx);
+            change_themes(cx, Vec::clear);
+            assert_eq!(kept(cx.global::<Shown>())[arranged::NEWER], None);
+        });
+    }
+
     #[gpui_kit::test]
     fn undo_takes_a_change_back_and_a_whole_drag_at_once(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -916,7 +1023,7 @@ mod tests {
             assert_eq!(width(cx), 430.);
             // A look is taken on whole, and what the window does stays.
             set("do.enter", "line", cx);
-            wear(&(arranged::LOOKS[4].own)(), cx);
+            wear(&named("pixels"), cx);
             assert!(cx.own().is_pixels());
             assert_eq!(width(cx), 400.);
             assert_eq!(cx.own().acts.enter, arranged::Enter::Line);

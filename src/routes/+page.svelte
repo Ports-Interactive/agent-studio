@@ -60,6 +60,8 @@
   import { restartBlocked } from '$lib/app-updates';
   import { newlyUpdated } from '$lib/cli-updates';
   import { modelMark } from '$lib/model-marks';
+  import { placesNames } from '$lib/name-places';
+  import { slants } from '$lib/row-ways';
   import {
     ArrowUp,
     ArrowDown,
@@ -3426,6 +3428,7 @@
       monitored.keeps,
     );
   }
+  const namesSlant = $derived(slants(appearance.settings.rows));
   /** How a row looks that stands so since then: whether it is marked, and its classes. */
   function rowLook(stand: RowStand | undefined, since: number | undefined) {
     const marked = rowMarked(stand, since, appearance.settings.rows);
@@ -12377,7 +12380,7 @@
         >{#if screensChecked}<span class="conversation-tab-count">{screenCount}</span>{/if}</button
       >
     </div>
-    <div class="conversation-list">
+    <div class="conversation-list" {@attach namesSlant && placesNames}>
       {#each conversationGroups as group}
         <div
           id={`conversation-panel-${group.id}`}

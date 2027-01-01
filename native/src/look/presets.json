@@ -11,6 +11,19 @@
   }
  },
  {
+  "id": "leaf-dark",
+  "name": "Leaf Dark",
+  "mode": "dark",
+  "colors": {
+   "accent": "#7cdd93",
+   "background": "#111113",
+   "text": "#ececee",
+   "sidebar": "#0c0c0e",
+   "model": "#7cdd93",
+   "commands": "#5296ee"
+  }
+ },
+ {
   "id": "black",
   "name": "Black",
   "mode": "dark",
@@ -264,6 +277,19 @@
    "background": "#ffffff",
    "text": "#18181b",
    "sidebar": "#f6f6f7"
+  }
+ },
+ {
+  "id": "leaf-light",
+  "name": "Leaf Light",
+  "mode": "light",
+  "colors": {
+   "accent": "#1d8749",
+   "background": "#ffffff",
+   "text": "#18181b",
+   "sidebar": "#f6f6f7",
+   "model": "#1d8749",
+   "commands": "#2a75d8"
   }
  },
  {

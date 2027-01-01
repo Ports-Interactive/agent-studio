@@ -62,9 +62,17 @@ struct Tells {
 }
 
 impl Window {
-    /// Something in this window goes on moving with the next frame.
-    pub(crate) fn moves_on(&self) {
+    /// Runs `step` with the next frame, as [`Self::on_next_frame`] does, for what moves something on by it and asks
+    /// for the frame after it the same way, as a glide does. For as long as something does, each frame is shown in its
+    /// turn, where one that came late would give its place to the next, and what only news changed takes turns.
+    pub fn moves_on(&self, step: impl FnOnce(&mut Window, &mut App) + 'static) {
         self.turns.moves.set(true);
+        self.on_next_frame(step);
+    }
+
+    /// Whether something moves by itself in the frame that is drawn now, or did until this one.
+    pub fn is_in_motion(&self) -> bool {
+        self.turns.moves.get() || self.turns.goes_on
     }
 
     fn is_moved(&mut self, cx: &App) {

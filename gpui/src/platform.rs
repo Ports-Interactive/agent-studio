@@ -1537,6 +1537,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn shown_frames(&self) -> Option<ShownFrames> {
         None
     }
+    /// Whether each frame that is handed over from now on is shown, one after another, or the newest
+    /// in place of one that still waits for the display.
+    fn show_each_frame(&self, _each: bool) {}
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
 

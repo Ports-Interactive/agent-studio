@@ -131,6 +131,9 @@ pub struct D3D11Renderer {
     /// them holds it.
     frames_of_scene: usize,
 
+    /// Each frame is to be shown, and none in the place of one that still waits for the display.
+    shows_each: bool,
+
     /// The last frame, where there was no room for it yet: it is in the buffer that is drawn in next.
     waiting: Option<Drawn>,
 
@@ -140,6 +143,8 @@ pub struct D3D11Renderer {
 
 /// A frame that is drawn, and what is to be once it is handed over.
 struct Drawn {
+    /// It is shown after those that wait for the display, and not in their place.
+    in_turn: bool,
     frames_of_scene: usize,
     /// Where it has the native views, if they may be elsewhere.
     native_views: Option<Vec<PaintNativeView>>,
@@ -319,6 +324,7 @@ impl D3D11Renderer {
             height: 1,
             skip_draws: false,
             frames_of_scene: 0,
+            shows_each: false,
             waiting: None,
             drawn: 0,
         })
@@ -444,7 +450,7 @@ impl D3D11Renderer {
     /// Presents what was drawn, of which only `changed` is told to differ from the last frame, or all
     /// of it where that is empty. Answers whether there was room for it: where the graphics card or the
     /// display is behind, the window's thread does not wait for them here.
-    fn present(&self, changed: &[RECT]) -> Result<bool> {
+    fn present(&self, changed: &[RECT], in_turn: bool) -> Result<bool> {
         let swap_chain = self
             .resources
             .as_ref()
@@ -452,15 +458,16 @@ impl D3D11Renderer {
             .swap_chain
             .as_ref()
             .context("offscreen renderers have no swap chain to present")?;
+        let refreshes = u32::from(in_turn);
         let result = if changed.is_empty() {
-            unsafe { swap_chain.Present(0, DXGI_PRESENT_DO_NOT_WAIT) }
+            unsafe { swap_chain.Present(refreshes, DXGI_PRESENT_DO_NOT_WAIT) }
         } else {
             let parameters = DXGI_PRESENT_PARAMETERS {
                 DirtyRectsCount: changed.len() as u32,
                 pDirtyRects: changed.as_ptr().cast_mut(),
                 ..Default::default()
             };
-            unsafe { swap_chain.Present1(0, DXGI_PRESENT_DO_NOT_WAIT, &parameters) }
+            unsafe { swap_chain.Present1(refreshes, DXGI_PRESENT_DO_NOT_WAIT, &parameters) }
         };
         if result == DXGI_ERROR_WAS_STILL_DRAWING {
             return Ok(false);
@@ -471,7 +478,7 @@ impl D3D11Renderer {
 
     /// Presents `frame`, or keeps it for [`present_waiting`](Self::present_waiting).
     fn hand_over(&mut self, changed: &[RECT], frame: Drawn) -> Result<()> {
-        if !self.present(changed)? {
+        if !self.present(changed, frame.in_turn)? {
             self.waiting = Some(frame);
             return Ok(());
         }
@@ -572,11 +579,19 @@ impl D3D11Renderer {
         self.waiting = None;
         self.render(scene, clear_color(background_appearance))?;
         let frame = Drawn {
+            // The system moves a native view with the display's next frame, and not in its turn.
+            in_turn: self.shows_each && scene.native_views.is_empty(),
             frames_of_scene: 1,
             native_views: Some(scene.native_views.clone()),
         };
         self.drawn += 1;
         self.hand_over(&[], frame)
+    }
+
+    /// Has each frame that is drawn from now on shown in its turn, or the newest in place of those that
+    /// still wait for the display.
+    pub fn show_each_frame(&mut self, each: bool) {
+        self.shows_each = each;
     }
 
     /// Whether every buffer holds the last scene, so that a part of it can be drawn alone.
@@ -612,6 +627,7 @@ impl D3D11Renderer {
         }
         let clear_color = clear_color(background_appearance);
         let frame = Drawn {
+            in_turn: false,
             frames_of_scene: std::mem::take(&mut self.frames_of_scene) + 1,
             // One that waited is drawn over, and where it had them is yet to be shown.
             native_views: self.waiting.take().and_then(|frame| frame.native_views),
@@ -2274,7 +2290,9 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
     Ok(())
 }
 
-const BUFFER_COUNT: usize = 3;
+/// The one on the display, the one the compositor has taken for its next frame, the one in hand while each is shown in
+/// its turn, and the one that is drawn: with fewer the graphics card waits for the first of them.
+const BUFFER_COUNT: usize = 4;
 
 /// Whole pixels of the display, as Direct3D has them.
 fn rect_of(bounds: &Bounds<ScaledPixels>) -> RECT {
@@ -2458,8 +2476,9 @@ mod tests {
         let id = NativeViewId::for_test(1);
         renderer.attach_native_view(id)?;
         let left = |renderer: &D3D11Renderer| renderer.native_view_place(id).map(|it| it.origin[0]);
-        // Alone, and where a native view moves with them.
-        for views in [false, true] {
+        // Each in its turn, the newest at once, and where a native view moves with them.
+        for (in_turn, views) in [(true, false), (false, false), (true, true)] {
+            renderer.show_each_frame(in_turn);
             let (before, mut drawn) = (presented(&renderer)?, 0);
             let began = Instant::now();
             while renderer.waiting.is_none() {
@@ -2469,7 +2488,10 @@ mod tests {
                 };
                 renderer.draw(&scene, WindowBackgroundAppearance::Opaque)?;
                 drawn += 1;
-                assert!(began.elapsed() < Duration::from_secs(20), "{drawn}");
+                assert!(
+                    began.elapsed() < Duration::from_secs(20),
+                    "{in_turn} {drawn}"
+                );
             }
             assert_eq!(presented(&renderer)? - before, drawn - 1);
             assert!(!renderer.takes_part());
@@ -2480,7 +2502,7 @@ mod tests {
             let began = Instant::now();
             while !renderer.present_waiting()? {
                 std::thread::sleep(Duration::from_millis(1));
-                assert!(began.elapsed() < Duration::from_secs(20));
+                assert!(began.elapsed() < Duration::from_secs(20), "{in_turn}");
             }
             assert_eq!(presented(&renderer)? - before, drawn);
             assert_eq!(left(&renderer), place(drawn));

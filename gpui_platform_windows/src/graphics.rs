@@ -139,6 +139,10 @@ mod unavailable {
         pub(crate) fn shown_frames(&self) -> Option<ShownFrames> {
             match *self {}
         }
+
+        pub(crate) fn show_each_frame(&mut self, _each: bool) {
+            match *self {}
+        }
     }
 }
 pub(crate) const WINDOWING_REQUIRES_D3D11: &str = "Windows windowing requires the `d3d11` feature";

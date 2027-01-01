@@ -1163,6 +1163,10 @@ impl PlatformWindow for WindowsWindow {
         self.state.renderer.borrow().shown_frames()
     }
 
+    fn show_each_frame(&self, each: bool) {
+        self.state.renderer.borrow_mut().show_each_frame(each);
+    }
+
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
         let scale_factor = self.state.scale_factor.get();
         let caret_position = POINT {

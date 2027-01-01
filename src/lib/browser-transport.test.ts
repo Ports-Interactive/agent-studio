@@ -400,6 +400,89 @@ it('keeps the images of drafts in this browser for as long as they name them, an
   expect(kept()).toEqual([]);
 });
 
+it('reads whole chats so many at a time as a phone can hold, and says which of them lack a part', async () => {
+  const f = await fixture();
+  const at = '2027-01-01T12:00:00.000Z';
+  const hash = (n: number) => String(n).repeat(64);
+  // Four chats, each of a reply that showed a page, and how long that is.
+  const sizes = [12_000_000, 12_000_000, 12_000_000, 90_000_000];
+  const chats = sizes.map((bytes, n) => ({
+    id: crypto.randomUUID(),
+    title: `Chat ${n}`,
+    createdAt: at,
+    updatedAt: at,
+    settings: { provider: 'codex', model: '', reasoning: '', instructions: '' },
+    messages: [
+      {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        blocks: [{ type: 'markdown', text: 'Done.' }],
+        status: 'complete',
+        createdAt: at,
+        artifacts: [
+          {
+            id: 'page',
+            revision: 1,
+            title: 'A page',
+            language: 'html',
+            source: { piece: hash(n), count: 1, bytes },
+          },
+        ],
+      },
+    ],
+  }));
+  const asked: string[][] = [];
+  let lost = true;
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const original = f.fetcher.getMockImplementation()!;
+  const head = { instanceId: 'instance-alice', revision: 0, metaRevision: 0 };
+  f.fetcher.mockImplementation(async (path: string, options: RequestInit) => {
+    if (path === '/v1/state/revision') return json({ ...head, pieces: 1 });
+    if (path === '/v1/state/chats') return json({ ...head, chats, rest: [] });
+    if (!path.startsWith('/v1/pieces')) return original(path, options);
+    const { hashes } = JSON.parse(String(options.body)) as { hashes: string[] };
+    // The relay lost the page of the second.
+    const gone = hashes.filter((h) => lost && h === hash(1));
+    if (path === '/v1/pieces/missing') return json({ missing: gone });
+    asked.push(hashes);
+    const held = hashes.filter((h) => !gone.includes(h));
+    const pieces = Object.fromEntries(held.map((h) => [h, `<p>${h[0]}</p>`]));
+    return json({ pieces, gone, rest: [] });
+  });
+  const { transport } = f;
+  await transport.connectRelay(window.location.origin, 'alice');
+  const ids = chats.map(({ id }) => id);
+  const came: [title: string, pages: string[], lost: boolean][][] = [];
+  await transport.readWholeChats(ids, (some, lost) => {
+    for (const one of some) expect(sharedChatSchema.safeParse(one).error).toBeUndefined();
+    const pages = (c: Conversation) => c.messages[0].artifacts!.map(({ source }) => source);
+    came.push(some.map((c) => [c.title, pages(c), lost.has(c.id)]));
+  });
+  expect(asked).toEqual([[hash(0), hash(1)], [hash(2)], [hash(3)]]);
+  expect(came).toEqual([
+    [
+      ['Chat 0', ['<p>0</p>'], false],
+      ['Chat 1', [], true],
+    ],
+    [['Chat 2', ['<p>2</p>'], false]],
+    [['Chat 3', ['<p>3</p>'], false]],
+  ]);
+  // Who shows or forks one gets no chat that only looks whole, and asks for what it lacks alone until then.
+  const reads = () => f.fetcher.mock.calls.filter(([path]) => path === '/v1/state/chats').length;
+  const before = reads();
+  for (let n = 0; n < 2; n++)
+    await expect(transport.readWholeChats([ids[1]])).rejects.toThrow(
+      'The relay has lost a part of “Chat 1”.',
+    );
+  expect(reads()).toBe(before);
+  lost = false;
+  chats.splice(0, 4, chats[1]);
+  const [whole] = await transport.readWholeChats([ids[1]]);
+  expect(whole.messages[0].artifacts![0].source).toBe('<p>1</p>');
+  expect(asked.at(-1)).toEqual([hash(1)]);
+});
+
 it('turns images a Viewer copy saved inline into the references the relay keeps', async () => {
   const { transport, session, replace, fetcher } = await fixture();
   const png = Buffer.from(

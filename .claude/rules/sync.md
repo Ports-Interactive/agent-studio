@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/lib/{sync,incremental-sync,change-marks,chat-snapshots,json-equal,chat-bytes}.ts"
+  - "src/lib/{sync,incremental-sync,change-marks,chat-snapshots,json-equal,chat-bytes,pieces}.ts"
   - "relay/**"
   - "src-tauri/core/src/{relay,sent,sync_state,relay_sync}.rs"
   - "src-tauri/core/src/relay_sync/**"
@@ -38,7 +38,9 @@ paths:
 
 - Nothing, while nothing changed: only the revision is asked for. Never copy, compare or save the whole workspace, and never ask a relay that has the routes for chats for the whole state.
 - A running reply is no reason to sync: only its events are, and a call's running time counts as none.
-- A chat goes up whole, so a large one takes turns, and a change its reader waits for goes at once. No upload is refused for its size: large ones go in parts, and a first sync takes the chats in parts too.
+- **What changed goes over, never the whole chat.** A chat names the work of its replies and their pages, which the relay keeps as pieces, each once ([why](../../docs/decisions/work-goes-over-once.md)). Neither send, load, save nor compare a piece that both sides name. Large changes take turns, one its reader waits for goes at once, and none is refused for its size. A first sync takes the chats in parts.
+- **The same data has the same names,** or two computers send each other a chat for ever: cut a message as the copy beside it was (`cut`, `cutChat`), and change the rules or the canonical text only in both languages. `pieces.cases.json` holds them to each other, and `random_edits` in `relay_sync/tests/cut.rs` holds the merges of named chats to those of whole ones.
+- No schema takes a name, so what is not whole is neither shown nor saved here. Make it whole first (`whole`, `wholeChat`). On the relay a chat's pieces are written before the chat.
 - Compare settings by the ids of their items, never by their order: two computers once sent the same list back and forth at every poll.
 - The checkpoint is written after the workspace and names the revisions it stands for, so that a crash between the two never lets an old copy win.
 - In the page, change a message by replacing its parts, never in place, and mark the message: the copies share what did not change.

@@ -23,15 +23,20 @@ const opened = (fields: Record<string, unknown>) => {
 };
 
 /**
- * The JSON of `state` in pieces, none longer than one conversation's: what `JSON.stringify`
- * would write, but for the order of its fields.
+ * The JSON of `state` in parts, none longer than one conversation's: what `JSON.stringify`
+ * would write, but for the order of its fields. Each conversation is written as `as` gives it.
  */
-export function* stateParts(state: State): Generator<string> {
+export function* stateParts<Conversation>(
+  state: Omit<State, 'workspace'> & {
+    workspace: Record<string, unknown> & { conversations: Conversation[] };
+  },
+  as: (conversation: Conversation) => unknown = (conversation) => conversation,
+): Generator<string> {
   const { workspace, ...head } = state;
   const { conversations, ...meta } = workspace;
   yield `${opened(head)}"workspace":${opened(meta)}"conversations":[`;
   for (let index = 0; index < conversations.length; index++)
-    yield `${index ? ',' : ''}${JSON.stringify(conversations[index])}`;
+    yield `${index ? ',' : ''}${JSON.stringify(as(conversations[index]))}`;
   yield ']}}';
 }
 

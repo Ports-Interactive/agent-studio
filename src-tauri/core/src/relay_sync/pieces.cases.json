@@ -1,0 +1,352 @@
+{
+ "texts": [
+  {
+   "text": "{\"b\":1,\"a\":{\"d\":[],\"c\":{}},\"\\uff61\":2,\"\\ud83d\\ude00\":3,\"Z\":4,\"é\":5}",
+   "canonical": "{\"Z\":4,\"a\":{\"c\":{},\"d\":[]},\"b\":1,\"é\":5,\"😀\":3,\"｡\":2}",
+   "hash": "f7b40a4bda1a0e07b8c7d016b37d4ff71c6a8cea640eb259ab1867f9957658dc"
+  },
+  {
+   "text": "[1,1.0,-0,-0.0,0.1,1e3,1e21,1e+21,123456789012345680000,1e-6,1e-7,-1.5e-9,1.7976931348623157e308]",
+   "canonical": "[1,1,0,0,0.1,1000,1e+21,1e+21,123456789012345680000,0.000001,1e-7,-1.5e-9,1.7976931348623157e+308]",
+   "hash": "37f282aa741f84cda69afc90f0ad679303d64b7f5062e3cd16b9ac574f40c670"
+  },
+  {
+   "text": "[9007199254740991,9007199254740993,12345678901234567890,-9223372036854775808,5e-324,100000000000000000000000]",
+   "canonical": "[9007199254740991,9007199254740992,12345678901234567000,-9223372036854776000,5e-324,1e+23]",
+   "hash": "d3b85329b01534cfaa69ff22b70cc955497648ebc46693c80eee46b55128ffbe"
+  },
+  {
+   "text": "\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f \\\"\\\\\\/\\u007f\\u0080\\u2028\\u2029\\ufffe\"",
+   "canonical": "\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f \\\"\\\\/  ￾\"",
+   "hash": "177d6e6cd6832c466335977796a470b522d0406b0b70512e2eb5f2c5b6ddda28"
+  },
+  {
+   "text": "[true,false,null,\"\",[[]],[{}]]",
+   "canonical": "[true,false,null,\"\",[[]],[{}]]",
+   "hash": "d9fd17433bff53946261cf05209c8db7e143f237b8c898b21033c7ca83035ba6"
+  }
+ ],
+ "chats": [
+  [
+   {
+    "blocks": [
+     40000,
+     40000,
+     40000,
+     "Done."
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "d7774a162a3d6be7c3c0f45b6fb68992b770bf47fcc174f9d8c60594a74fc4de",
+       "count": 2,
+       "bytes": 80081
+      },
+      {
+       "piece": "e881613aa17db58edd2ee49f12aa7f91c98165c460496cff333dc95540a05841",
+       "count": 1,
+       "bytes": 40041
+      },
+      null
+     ],
+     "edits": [],
+     "pages": []
+    }
+   }
+  ],
+  [
+   {
+    "blocks": [
+     65000,
+     500,
+     40,
+     "Said.",
+     2000,
+     1900,
+     100
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "d411d332b80548382ddd40c77f36437fde2d398de41b224a7470ffcaa54abc76",
+       "count": 2,
+       "bytes": 65581
+      },
+      null,
+      null,
+      {
+       "piece": "5f20a29566a308b356647bec385cb291e1bcb65a28adf51028e8779af18ac170",
+       "count": 3,
+       "bytes": 4121
+      }
+     ],
+     "edits": [],
+     "pages": []
+    }
+   }
+  ],
+  [
+   {
+    "status": "running",
+    "blocks": [
+     3000,
+     "Said.",
+     70000,
+     3000,
+     20
+    ],
+    "edits": [
+     70000,
+     10,
+     2500
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "b9fc8b2e4063f67b6054f18f8d5ae3c7432d813b6ef12a09b4b9cda93eccd04b",
+       "count": 1,
+       "bytes": 3041
+      },
+      null,
+      {
+       "piece": "c1491c3ad678b54da247a56d575d1e9cd918be02e5cd7d557f52a27977a5b751",
+       "count": 1,
+       "bytes": 70041
+      },
+      null,
+      null
+     ],
+     "edits": [
+      {
+       "piece": "578e5c9e169a26e2f0ab5b5729e737a47fd132036fddc4e188477c2218ee87b4",
+       "count": 1,
+       "bytes": 70057
+      },
+      null,
+      null
+     ],
+     "pages": []
+    }
+   }
+  ],
+  [
+   {
+    "blocks": [
+     1,
+     2,
+     3
+    ],
+    "edits": [
+     300
+    ],
+    "pages": [
+     509,
+     510,
+     511,
+     90000
+    ],
+    "named": {
+     "blocks": [
+      null,
+      null,
+      null
+     ],
+     "edits": [
+      null
+     ],
+     "pages": [
+      null,
+      {
+       "piece": "349e1436c30f8978e406924cb219494bd25e7ec8c4c5601d38201593d4b1c703",
+       "count": 1,
+       "bytes": 512
+      },
+      {
+       "piece": "365d97fd1fd085a8825e9e0d5ed480709bde4330ad70dc1a5070e3d676243305",
+       "count": 1,
+       "bytes": 513
+      },
+      {
+       "piece": "aa691623c014ebff926ac296f93aabe7f12b5ee2697ddab2e5ee098a4489b9da",
+       "count": 1,
+       "bytes": 90002
+      }
+     ]
+    }
+   }
+  ],
+  [
+   {
+    "status": "running",
+    "blocks": [
+     30000,
+     30000,
+     30000,
+     30000
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "48598d1d5f7efd25a10d0103aa99e9594dd773a212ed5966387f1f43da0aebd8",
+       "count": 3,
+       "bytes": 90121
+      },
+      null
+     ],
+     "edits": [],
+     "pages": []
+    }
+   },
+   {
+    "status": "running",
+    "blocks": [
+     30000,
+     30000,
+     30000,
+     30000,
+     30000,
+     30000,
+     100
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "48598d1d5f7efd25a10d0103aa99e9594dd773a212ed5966387f1f43da0aebd8",
+       "count": 3,
+       "bytes": 90121
+      },
+      {
+       "piece": "2d487152d9f9ea0f2046982d1fc14b7c99a3cb6c693e82ce81d15cb0b6fa0316",
+       "count": 3,
+       "bytes": 90121
+      },
+      null
+     ],
+     "edits": [],
+     "pages": []
+    }
+   },
+   {
+    "blocks": [
+     30000,
+     30000,
+     30000,
+     30000,
+     30000,
+     30000,
+     100,
+     "Done."
+    ],
+    "edits": [
+     5000
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "48598d1d5f7efd25a10d0103aa99e9594dd773a212ed5966387f1f43da0aebd8",
+       "count": 3,
+       "bytes": 90121
+      },
+      {
+       "piece": "2d487152d9f9ea0f2046982d1fc14b7c99a3cb6c693e82ce81d15cb0b6fa0316",
+       "count": 3,
+       "bytes": 90121
+      },
+      null,
+      null
+     ],
+     "edits": [
+      {
+       "piece": "f7168f72c588e5c29fce390d89cdd8f21bd322ca4f3da52e199ab5c3cf564922",
+       "count": 1,
+       "bytes": 5057
+      }
+     ],
+     "pages": []
+    }
+   },
+   {
+    "blocks": [
+     30000,
+     31000,
+     30000,
+     30000,
+     30000,
+     30000,
+     100,
+     "Done.",
+     9
+    ],
+    "edits": [
+     5000
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "1679e25534b35afa18322a91a87254ec0db9ed81afa52d68cc17da19749bcd7d",
+       "count": 3,
+       "bytes": 91121
+      },
+      {
+       "piece": "2d487152d9f9ea0f2046982d1fc14b7c99a3cb6c693e82ce81d15cb0b6fa0316",
+       "count": 3,
+       "bytes": 90121
+      },
+      null,
+      null,
+      null
+     ],
+     "edits": [
+      {
+       "piece": "f7168f72c588e5c29fce390d89cdd8f21bd322ca4f3da52e199ab5c3cf564922",
+       "count": 1,
+       "bytes": 5057
+      }
+     ],
+     "pages": []
+    }
+   },
+   {
+    "blocks": [
+     30000,
+     31000,
+     30000,
+     30000,
+     30000,
+     30000,
+     100,
+     "Done.",
+     9
+    ],
+    "edits": [
+     5000
+    ],
+    "named": {
+     "blocks": [
+      {
+       "piece": "1679e25534b35afa18322a91a87254ec0db9ed81afa52d68cc17da19749bcd7d",
+       "count": 3,
+       "bytes": 91121
+      },
+      {
+       "piece": "2d487152d9f9ea0f2046982d1fc14b7c99a3cb6c693e82ce81d15cb0b6fa0316",
+       "count": 3,
+       "bytes": 90121
+      },
+      null,
+      null,
+      null
+     ],
+     "edits": [
+      {
+       "piece": "f7168f72c588e5c29fce390d89cdd8f21bd322ca4f3da52e199ab5c3cf564922",
+       "count": 1,
+       "bytes": 5057
+      }
+     ],
+     "pages": []
+    }
+   }
+  ]
+ ]
+}

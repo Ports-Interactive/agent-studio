@@ -207,6 +207,12 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 
 ### Inside
 
+- **A computer writes a chat whole to its own disk** each time it changes, every 15 seconds at the latest while a reply streams: 268 MB for the
+  owner's largest, and 1.7 MB a second with six chats of 1 to 5 MB at work. It could name its pieces there as on the relay
+  ([why it does not](decisions/work-goes-over-once.md)): first a 1.x that reads such files, then the version that writes them.
+- **Every answer to an upload, and every look at what moved, lists the revisions of all chats:** 138 KB for 2,984 of them, more than most uploads have
+  now, and for the phone every few seconds while something is at work. What moved since the revision its asker has would do (`manifest` in
+  `relay/server.ts`).
 - **A release build under another identity turns the owner's computer off** with Shut down when chats finish: `shutdown.rs` goes by
   `cfg!(debug_assertions)`, while the restart beside it goes by what only the released app says of itself (`Restarts` in `native/src/start.rs`). Have
   both go by that.
@@ -260,7 +266,8 @@ Rare, mostly older than the change whose review found them, and here so that the
   ended by force, or a phone's page that is closed, in the moment between saving what came and noting that it came, some milliseconds, takes it for
   its own change: a message taken back elsewhere then comes back and goes, and what changes once more is kept twice. So it is where one is ended in an
   upload that a full disk could not note, and where the answer to an upload is lost and the relay is from before 1 January 2027, which can't say that
-  it took it. A message that waited can go twice where the computer that sends it runs a version from before then. It goes with the account or model
+  it took it. Going back to a version from before pieces, which compares everything anew, can undo a name that another device gave a chat in the
+  moments before. A message that waited can go twice where the computer that sends it runs a version from before then. It goes with the account or model
   from before where its writer's device, the relay or that computer runs one from before 31 December 2026. Of two choices for one chat, made on two
   devices that did not know of each other's, the clocks say which is the later, so one that is far behind loses. A message written there in the same
   moment can go with the one before, where the reply it waits for ends between two uploads of one sync.

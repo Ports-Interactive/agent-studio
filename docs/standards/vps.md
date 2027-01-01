@@ -14,7 +14,7 @@ The owner's VPS runs the relay, the page their phones open, and Agent Studio its
 
 | Data | |
 | --- | --- |
-| Every workspace: chats, drafts, images, sign-ins, phone alerts | `/var/lib/agent-studio` |
+| Every workspace: chats, what their replies did (`pieces`), drafts, images, sign-ins, phone alerts | `/var/lib/agent-studio` |
 | What the updater knows and does | `/var/lib/agent-studio-update/state.json` |
 | Backups, of the last five releases it installed | `/var/backups/agent-studio/pre-<commit>.tar.gz`: the data right before that release was put in |
 | The Windows installer it offers, and nothing else, since anybody may load what is in there | `/opt/agent-studio/downloads` |
@@ -105,6 +105,9 @@ systemctl start --no-block agent-studio-update
 - **"Intervene manually":** the relay is down, and neither the new release nor the one before starts. `error` says what each did last.
 - **The relay does not start, for a chat that is named and has no file.** Every device would take it for deleted, so the relay refuses. Put
   `chats/<id>.json` back from a backup, or the whole folder.
+- **A device says that the relay has lost a part of a chat:** a file below `pieces` is gone or damaged, and apps up to 2.0.5 may send nothing
+  until it is back. Change something in that chat on a computer that has all of it, or copy the folder `pieces` of a backup over the one there: what has a
+  name holds the same in both. The relay needs no restart.
 - **A check that hangs** ends by itself after some twenty minutes, and the next goes on where it stood. `systemctl stop agent-studio-update` does so
   at once.
 - **The host shows as offline** though it runs: its log. A second one on the same data refuses to start.
@@ -135,8 +138,8 @@ systemctl start agent-studio
 ### Backups
 
 **Backups stay on the same server,** and each goes as the fifth release after it is installed. For one of your own copy all of
-`/var/lib/agent-studio`, never only `workspace.json`: it lists the chats, and the folder `chats` has them. `relay.env` is kept apart from it, and both
-are private.
+`/var/lib/agent-studio`, never only `workspace.json`: it lists the chats, the folder `chats` has them, and `pieces` what they name. `relay.env` is kept
+apart from it, and both are private.
 
 ## The updater
 

@@ -17,7 +17,7 @@ use crate::sends::{
 const BEGAN: i64 = 1_798_000_000_000;
 
 /// Chances that come the same for one seed (splitmix64).
-struct Chances(u64);
+pub(super) struct Chances(pub u64);
 impl Chances {
     fn next(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -26,7 +26,7 @@ impl Chances {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
     }
-    fn below(&mut self, count: usize) -> usize {
+    pub fn below(&mut self, count: usize) -> usize {
         (self.next() * count as f64) as usize
     }
 }

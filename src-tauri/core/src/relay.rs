@@ -381,10 +381,12 @@ pub async fn request(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(bytes);
     }
-    let mut response = request
-        .send()
-        .await
-        .map_err(|_| "Relay connection lost. Local changes remain on this device.")?;
+    let mut response = request.send().await.map_err(|_reason| {
+        // What a user is told holds for each of them, and a test that fails needs to know which it was.
+        #[cfg(test)]
+        eprintln!("{method} {path}: {_reason:?}");
+        "Relay connection lost. Local changes remain on this device."
+    })?;
     let status = response.status().as_u16();
     let bytes = read_body(&mut response).await?;
     let value: Value =

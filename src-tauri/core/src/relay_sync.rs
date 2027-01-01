@@ -10,6 +10,7 @@
 //! computer is online, and what the other devices ask of it, is the app's too (devices.rs).
 pub mod chats;
 pub(crate) mod json;
+mod pieces;
 mod poll;
 pub(crate) mod reply;
 pub mod schema;
@@ -151,6 +152,21 @@ pub(crate) fn initial_index() -> serde_json::Map<String, Value> {
         Value::Object(index) => index,
         _ => serde_json::Map::new(),
     }
+}
+
+/// Whether a chat's text in the sync checkpoint names pieces (pieces.rs).
+pub(crate) fn names_pieces(chat: &str) -> bool {
+    // Most that do not are told without taking them apart.
+    chat.contains(r#""piece":""#)
+        && serde_json::from_str(chat).is_ok_and(|chat| !pieces::names(&chat).is_empty())
+}
+/// Whether the copy of a chat that names its pieces stands for the chat of this text.
+pub(crate) fn stands_for(copy: &str, chat: &str) -> bool {
+    let (Ok(copy), Ok(chat)) = (serde_json::from_str(copy), serde_json::from_str(chat)) else {
+        return false;
+    };
+    let chat = pieces::cut(chat, &[Some(&copy)], &mut pieces::Pieces::default());
+    json::same(&copy, &chat)
 }
 
 /// Whether two chats or settings hold the same data, as the window compares them.

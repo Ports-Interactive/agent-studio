@@ -6,6 +6,8 @@
 //!   what changed in it since it was last written held here until it is written again.
 //! - This computer's copy of each chat is its saved file: what the window changed reaches the
 //!   sync once the window saved it, and each change it asks for marks its chats (`Marks`).
+//! - A chat here is cut into pieces as the relay keeps it, and compared, merged and sent by their names
+//!   (pieces.rs): what changed in it goes over, and nothing that the relay has. So is the baseline kept.
 //! - A chat the merge changed here is saved over the copy the merge read from, merged again with
 //!   one the window saved meanwhile, and the window hears of it (`window.rs`).
 //! - The relay refuses what a poll sends once any device wrote since the poll began, which reading a
@@ -14,13 +16,15 @@
 //!   chat (2026-12-28).
 use super::{
     chats,
-    json::{same, same_opt},
+    json::{same, same_opt, text},
+    pieces::{self, Pieces},
     schema, settings, Marks, Outcome, Sync, RELAY_REPLACED,
 };
 use crate::chat_files::{Entry, Found, Listed, CHECKPOINT, WORKSPACE};
 use crate::sends::{letter, queue};
 use crate::{relay, App};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{atomic::Ordering, Arc};
@@ -30,8 +34,13 @@ use std::time::{Duration, Instant};
 const UPLOAD_BUDGET: usize = 48_000_000;
 /// How many conversations a poll asks the relay for; it answers with 32 MB of them or so.
 const ASKED_AT_ONCE: usize = 100;
+/// How much of the pieces that the relay lacks one request brings it, in bytes of JSON: it checks each and
+/// answers nobody else meanwhile.
+const PIECES_AT_ONCE: usize = 8_000_000;
 /// How many conversations the relay did not move a poll reads from the files to compare.
 const READ_AT_ONCE: usize = 64;
+/// How many conversations of a checkpoint from before pieces a poll cuts into them.
+const CUT_AT_ONCE: usize = 64;
 /// A conversation's uploads take at most a third of the time and average at most this many bytes a
 /// second, and a poll within `TURN_SLACK` of a turn takes it.
 const PUBLISH_SHARE: f64 = 2.0;
@@ -46,7 +55,10 @@ const RESEND_WITHIN: Duration = Duration::from_secs(3);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(60);
 const TOO_LARGE: &str = "This workspace change is too large to sync.";
 const SENT_NONE: &str = "The relay sent none of the conversations it was asked for.";
+const NO_PIECES: &str = "The relay sent none of the parts of a chat it was asked for.";
+const PIECE_GONE: &str = "A part of a chat is neither on the relay nor on this computer.";
 const UNREADABLE: &str = "The saved workspace could not be read for the sync.";
+const FILE_GONE: &str = "The file of a chat is gone.";
 
 /// The relay's revisions: of the workspace, the replicated settings and each conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +182,13 @@ pub(super) struct Baseline {
     ids: Vec<String>,
     /// Those that changed since the checkpoint was written.
     unwritten: HashMap<String, Unwritten>,
+    /// The marks of this computer's files that hold a conversation as both sides have it
+    /// (`Entry::mark`), by which a start knows what changed here without reading either copy.
+    agreed: HashMap<String, Value>,
+    /// Whether the conversations name their pieces, as the relay keeps them, and those that the checkpoint
+    /// may hold whole still, from before it did.
+    names: bool,
+    older: Vec<String>,
     /// The revision the written checkpoint holds, and when all of it was written.
     written: Option<u64>,
     written_at: Option<Instant>,
@@ -197,10 +216,18 @@ impl Baseline {
             meta: empty_meta(),
             ids: Vec::new(),
             unwritten: HashMap::new(),
+            agreed: HashMap::new(),
+            names: false,
+            older: Vec::new(),
             written: None,
             written_at: None,
             saved: false,
         }
+    }
+    /// The conversations, each with the number of this computer's file that holds it as both sides have it.
+    fn agreed_files(&self) -> crate::sync_state::Agreed {
+        let file = |id: &String| self.agreed.get(id)?.get(0)?.as_u64();
+        self.ids.iter().map(|id| (id.clone(), file(id))).collect()
     }
     /// The revision at which the checkpoint's files hold a conversation of which only the replies moved on.
     fn filed(&self, id: &str) -> Option<i64> {
@@ -209,11 +236,30 @@ impl Baseline {
             None => self.chats.get(id).copied(),
         }
     }
+    /// Takes out a conversation that this computer lost and nobody deleted: a file of it is gone. The relay
+    /// has it, and a poll reads what the baseline lacks.
+    fn misses(&mut self, id: &str) {
+        if self.chats.remove(id).is_none() && !self.ids.iter().any(|held| held == id) {
+            return;
+        }
+        self.ids.retain(|held| held != id);
+        self.agreed.remove(id);
+        let none = Unwritten {
+            text: None,
+            filed: None,
+        };
+        self.unwritten.insert(id.into(), none);
+        self.revision = None;
+        self.manifest = false;
+        self.written = None;
+        self.written_at = None;
+    }
     /// Takes in what both sides have since the relay took it. At which revision it has it is not known, so a
     /// poll reads it anew.
     fn takes(&mut self, own: Own) {
         let unwritten = |text| Unwritten { text, filed: None };
         for (id, text) in own.chats {
+            self.agreed.remove(&id);
             self.unwritten.insert(id.clone(), unwritten(Some(text)));
             if !self.ids.contains(&id) {
                 self.ids.push(id.clone());
@@ -246,6 +292,41 @@ pub(super) struct Link {
     instance: String,
 }
 
+/// What the relay says it knows, with its revision.
+#[derive(Clone, Copy, Default)]
+struct Knows {
+    /// Whether it keeps images in its image store.
+    images: bool,
+    /// Whether it keeps when a chat's settings were chosen (sends/queue.rs).
+    choices: bool,
+    /// Whether it keeps the work and the pages of chats as pieces, which they can name (pieces.rs).
+    pieces: bool,
+}
+
+impl Knows {
+    fn read(answer: &Value) -> Self {
+        let knows = |name: &str| answer.get(name).and_then(Value::as_u64) == Some(1);
+        Self {
+            images: knows("images"),
+            choices: knows("choices"),
+            pieces: knows("pieces"),
+        }
+    }
+}
+
+/// A copy of the relay's that is not taken in: this version can't read it, or a part of it is gone.
+struct Refused {
+    /// The revision it was read at.
+    revision: u64,
+    lacks: Option<Lacks>,
+}
+/// What the relay lost of a chat: a piece that was gone, and whose it is. Any device can send that again, with
+/// another chat too, and this one is whole then without having moved.
+struct Lacks {
+    title: String,
+    piece: String,
+}
+
 /// What a poll keeps between polls.
 #[derive(Default)]
 pub struct Poller {
@@ -255,8 +336,8 @@ pub struct Poller {
     turns: HashMap<String, Instant>,
     /// Conversations that wait for images the relay lacks.
     held: HashSet<String>,
-    /// The relay's copies this version cannot read, at the revision they were read at.
-    refused: HashMap<String, u64>,
+    /// The relay's copies that are not taken in, each until its chat moves on.
+    refused: HashMap<String, Refused>,
     /// Conversations polls read since the first one of a sync cut in parts.
     caught_up: HashSet<String>,
     /// The uploads that the baseline does not hold, in the order they went, and whether the checkpoint has
@@ -266,10 +347,7 @@ pub struct Poller {
     left: usize,
     first_look: bool,
     revision_route: bool,
-    /// Whether the relay keeps images in its image store.
-    stores_images: bool,
-    /// Whether it keeps when a chat's settings were chosen (sends/queue.rs).
-    keeps_choices: bool,
+    knows: Knows,
     /// What an upload carries at most, which tests of several make little.
     #[cfg(test)]
     pub(super) budget: Option<usize>,
@@ -397,22 +475,22 @@ fn read_lists(app: &App) -> Result<(PathBuf, Lists), String> {
     })
 }
 
-/// A saved conversation's text, read again from a newer list when a save removed its file meanwhile.
-fn saved_text(app: &App, root: &Path, entry: &Entry) -> Result<String, String> {
-    match WORKSPACE.text(root, entry) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let (_, lists) = read_lists(app)?;
-            let entry = lists
-                .here
-                .chats
-                .iter()
-                .find(|chat| chat.id == entry.id)
-                .ok_or(UNREADABLE)?;
-            WORKSPACE.text(root, entry).map_err(|_| UNREADABLE.into())
-        }
-        Err(_) => Err(UNREADABLE.into()),
+/// A saved conversation's text, read again from a newer list when a save removed its file meanwhile, and the
+/// mark of the file it is from. Nothing where its file is gone or was cut short.
+fn saved_text(app: &App, root: &Path, entry: &Entry) -> Result<Option<(String, Value)>, String> {
+    use std::io::ErrorKind::{InvalidData, NotFound};
+    let read = |entry: &Entry| match WORKSPACE.text(root, entry) {
+        Ok(text) => Ok(Some((text, entry.mark()))),
+        Err(error) if matches!(error.kind(), NotFound | InvalidData) => Ok(None),
+        Err(_) => Err(UNREADABLE.to_owned()),
+    };
+    if let Some(found) = read(entry)? {
+        return Ok(Some(found));
     }
+    let (_, lists) = read_lists(app)?;
+    let mut now = lists.here.chats.iter();
+    let now = now.find(|chat| chat.id == entry.id).ok_or(UNREADABLE)?;
+    read(now)
 }
 
 fn parse(text: &str) -> Result<Value, String> {
@@ -441,6 +519,10 @@ fn origin(url: &str) -> String {
 impl Poller {
     /// The baseline of a connection, from the checkpoint when it was written for this relay.
     fn start(&mut self, app: &App, link: Link, restoring: bool) -> Result<(), String> {
+        // No chat that stands as both sides had it is read from here on, so a file that is gone is found now.
+        crate::with_workspace(app, |root, held| {
+            crate::workspace_file::mend(root, held, None)
+        })?;
         let (_, lists) = read_lists(app)?;
         let mut baseline = Baseline::empty();
         let mut resumed = false;
@@ -465,6 +547,12 @@ impl Poller {
                 );
                 baseline.ids = listed.chats.iter().map(|chat| chat.id.clone()).collect();
                 baseline.saved = true;
+                let agreed = rest.get("agreed").and_then(Value::as_object);
+                let agreed = agreed.into_iter().flatten();
+                baseline.agreed = agreed
+                    .map(|(id, mark)| (id.clone(), mark.clone()))
+                    .collect();
+                baseline.names = rest.get("cut") == Some(&Value::Bool(true));
                 let sent = rest.get("sent").and_then(Value::as_array);
                 self.sent = sent.into_iter().flatten().filter_map(Sent::read).collect();
                 let revisions = rest.get("revisions");
@@ -610,11 +698,9 @@ fn image_hashes(conversation: &Value) -> Vec<String> {
         .collect()
 }
 
-fn titles(app: &[&Value]) -> String {
-    app.iter()
-        .map(|c| format!("“{}”", c.get("title").and_then(Value::as_str).unwrap_or("")))
-        .collect::<Vec<_>>()
-        .join(", ")
+fn titles<'a>(chats: impl Iterator<Item = &'a str>) -> String {
+    let named: Vec<String> = chats.map(|title| format!("“{title}”")).collect();
+    named.join(", ")
 }
 
 /// A JSON list of texts already written.
@@ -681,7 +767,11 @@ pub(super) async fn poll(app: &App, sync: &Sync, urgent: bool) -> Result<Outcome
         // long this poll takes (devices.rs).
         sync.verified.store(generation, Ordering::SeqCst);
     }
-    let result = run(app, sync, &mut poller, &relay, urgent, &mut outcome).await;
+    let mut result = run(app, sync, &mut poller, &relay, urgent, &mut outcome).await;
+    if result.as_ref().is_err_and(|error| error == FILE_GONE) {
+        // The list names that file no more, and the chat is read from the relay.
+        result = run(app, sync, &mut poller, &relay, urgent, &mut outcome).await;
+    }
     match &result {
         Ok(()) if !outcome.whole => sync.verified.store(generation, Ordering::SeqCst),
         // A relay without per-conversation revisions is the window's to speak to.
@@ -723,8 +813,7 @@ async fn run(
             return Err(refusal(status, &body, "Relay request failed"));
         }
         if status == 200 {
-            poller.stores_images = knows(&body, "images");
-            poller.keeps_choices = knows(&body, "choices");
+            poller.knows = Knows::read(&body);
             outcome.probe = Some(body.clone());
         }
         match (
@@ -760,8 +849,7 @@ async fn run(
             if outcome.probe.is_none() {
                 let (status, body) = ask(relay, "GET", "v1/state/revision", None).await?;
                 if status == 200 {
-                    poller.stores_images = knows(&body, "images");
-                    poller.keeps_choices = knows(&body, "choices");
+                    poller.knows = Knows::read(&body);
                     outcome.probe = Some(body);
                 }
             }
@@ -787,9 +875,11 @@ async fn run(
         // It may come as long as the relay stands at the revision it names, whatever its user did since. One
         // that carries nothing moves the relay past that, and its answer says whether the other came.
         let nothing = format!(r#"{{"revision":{}}}"#, manifest.revision);
-        let answered = upload(relay, nothing, &instance).await;
-        let moved = answered.map_err(|failed| failed.error)?;
-        moved.or_else(|found| found.ok_or("Relay returned an invalid response"))?
+        match upload(relay, nothing, &instance).await {
+            Ok(Answer::Took(found) | Answer::Moved(Some(found))) => found,
+            Ok(_) => return Err("Relay returned an invalid response".into()),
+            Err(failed) => return Err(failed.error),
+        }
     } else {
         manifest
     };
@@ -825,22 +915,46 @@ async fn run(
         poller.sent.clear();
         taken.marks.chats = None;
     }
+    if let Some(baseline) = &mut poller.baseline {
+        let names = std::mem::replace(&mut baseline.names, poller.knows.pieces);
+        if baseline.names && !names {
+            baseline.older = baseline.ids.clone();
+        }
+        // One whose file is gone was deleted by nobody, whatever a merge would make of it.
+        let listed: HashSet<&String> = lists.here.chats.iter().map(|chat| &chat.id).collect();
+        for id in lists.here.gone().filter(|id| !listed.contains(id)) {
+            baseline.misses(id);
+        }
+    }
     let baseline = poller.baseline.as_ref().ok_or(UNREADABLE)?;
     // Where nothing names what changed here, as after a start of the app, the files tell: those
     // saved otherwise than the checkpoint holds them, and those whose baseline it does not hold yet.
     if taken.marks.chats.is_none() && !first && baseline.saved {
         if let Some(there) = &lists.there {
+            let agreed = baseline.agreed.clone();
             let (here, there, root) = (lists.here.chats.clone(), there.chats.clone(), root.clone());
             let changed = crate::panics::spawn_blocking(move || {
-                crate::workspace_file::unsynced(&root, &here, &there)
+                crate::workspace_file::unsynced(&root, &here, &there, &agreed)
             })
             .await
             .map_err(|_| UNREADABLE)?;
             let mut chats: HashSet<String> = changed.into_iter().collect();
             chats.extend(baseline.unwritten.keys().cloned());
+            // The files of the others hold what the checkpoint does, which the next start need not find out.
+            let same = lists.here.chats.iter();
+            let same = same.filter(|chat| !chats.contains(&chat.id));
+            let found: Vec<(String, Value)> = same
+                .map(|chat| (chat.id.clone(), chat.mark()))
+                .filter(|(id, mark)| baseline.agreed.get(id) != Some(mark))
+                .collect();
+            if let Some(baseline) = poller.baseline.as_mut().filter(|_| !found.is_empty()) {
+                baseline.agreed.extend(found);
+                baseline.written = None;
+            }
             taken.marks.chats = Some(chats);
         }
     }
+    let baseline = poller.baseline.as_ref().ok_or(UNREADABLE)?;
     let mut changes = Marks {
         chats: taken.marks.chats.clone(),
         meta: taken.marks.meta,
@@ -880,12 +994,52 @@ async fn run(
     if published {
         taken.marks = Marks::none();
     }
-    result
+    result?;
+    // Once nothing is left but what can't be read.
+    if poller.left <= poller.refused.len() && !urgent {
+        cut_older(app, poller, &root).await?;
+    }
+    Ok(())
 }
 
-/// Whether the relay names something it knows in its revision answer.
-fn knows(answer: &Value, name: &str) -> bool {
-    answer.get(name).and_then(Value::as_u64) == Some(1)
+/// Cuts some of the conversations that the checkpoint holds whole, as one from before pieces does, which took
+/// as much room on the disk as all chats. They stay at the revision they are at.
+async fn cut_older(app: &App, poller: &mut Poller, root: &Path) -> Result<(), String> {
+    let (Some(link), Some(baseline)) = (&poller.link, &mut poller.baseline) else {
+        return Ok(());
+    };
+    if baseline.older.is_empty() {
+        return Ok(());
+    }
+    let from = baseline.older.len().saturating_sub(CUT_AT_ONCE);
+    let some: HashSet<String> = baseline.older[from..].iter().cloned().collect();
+    let root = root.to_owned();
+    let cut = crate::panics::spawn_blocking(move || {
+        let Ok(Found::Listed(listed)) = CHECKPOINT.read(&root) else {
+            return Vec::new();
+        };
+        let some = listed.chats.iter().filter(|chat| some.contains(&chat.id));
+        let cut = some.filter_map(|chat| {
+            let text = CHECKPOINT.text(&root, chat).ok()?;
+            let named = pieces::cut(parse(&text).ok()?, &[], &mut Pieces::default());
+            let named = serde_json::to_string(&named).ok()?;
+            (named.len() < text.len()).then(|| (chat.id.clone(), Arc::new(named)))
+        });
+        cut.collect::<Vec<_>>()
+    });
+    let cut = cut.await.map_err(|_| UNREADABLE)?;
+    baseline.older.truncate(from);
+    for (id, text) in cut {
+        // What changed since stands.
+        if baseline.ids.contains(&id) {
+            baseline.unwritten.entry(id).or_insert(Unwritten {
+                text: Some(text),
+                filed: None,
+            });
+        }
+    }
+    let (url, instance) = (link.url.clone(), link.instance.clone());
+    write_checkpoint(app, baseline, &poller.sent, &url, &instance, false).await
 }
 
 /// An upload that failed, and whether the relay may have taken it all the same.
@@ -894,13 +1048,16 @@ struct Failed {
     unheard: bool,
 }
 
-/// Uploads a patch: the relay's revisions once it took it, or those that made it refuse, if it named
-/// them.
-async fn upload(
-    relay: &relay::Relay,
-    body: String,
-    instance: &str,
-) -> Result<Result<Manifest, Option<Manifest>>, Failed> {
+/// What the relay answered an upload: its revisions once it took it, or those that made it refuse, if it
+/// named them, or the pieces it lacks of those the chats name.
+enum Answer {
+    Took(Manifest),
+    Moved(Option<Manifest>),
+    Lacks(Vec<String>),
+}
+
+/// Uploads a patch.
+async fn upload(relay: &relay::Relay, body: String, instance: &str) -> Result<Answer, Failed> {
     let failed = |error: &str, unheard| Failed {
         error: error.into(),
         unheard,
@@ -911,18 +1068,119 @@ async fn upload(
     if told.as_ref().is_some_and(|told| told.instance != instance) {
         return Err(failed(RELAY_REPLACED, false));
     }
+    let lacks = texts(answer.get("lacks"));
     match status {
         200 => told
-            .map(Ok)
+            .map(Answer::Took)
             .ok_or(failed("Relay returned an invalid response", true)),
-        409 => Ok(Err(told)),
+        409 => Ok(Answer::Moved(told)),
         413 => Err(failed(TOO_LARGE, false)),
+        422 if !lacks.is_empty() => Ok(Answer::Lacks(lacks)),
         // What stands before the relay may answer in its place, as where that takes long.
         _ => {
             let error = refusal(status, &answer, "Workspace sync failed");
             Err(failed(&error, status >= 500))
         }
     }
+}
+
+/// The texts of a JSON list.
+fn texts(list: Option<&Value>) -> Vec<String> {
+    let all = super::json::list_of(list).iter();
+    all.filter_map(|text| text.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Reads these pieces from the relay into `held`, but for those that it does not have, or not as they are
+/// named.
+async fn read_pieces(
+    relay: &relay::Relay,
+    mut hashes: Vec<String>,
+    held: &mut Pieces,
+) -> Result<(), String> {
+    while !hashes.is_empty() {
+        let body = serde_json::to_vec(&serde_json::json!({ "hashes": hashes }));
+        let body = body.map_err(|_| UNREADABLE)?;
+        let (status, mut answer) = ask(relay, "POST", "v1/pieces", Some(body)).await?;
+        if status != 200 {
+            return Err(refusal(status, &answer, "Relay request failed"));
+        }
+        // It answers with a part of them, and names the others.
+        let rest = texts(answer.get("rest"));
+        if rest.len() >= hashes.len() {
+            return Err(NO_PIECES.into());
+        }
+        hashes = rest;
+        if let Some(Value::Object(pieces)) = answer.get_mut("pieces").map(Value::take) {
+            for (hash, piece) in pieces {
+                if pieces::hash(&piece) == hash {
+                    held.insert(hash, piece);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Which of these pieces the relay lacks.
+async fn lacked(relay: &relay::Relay, hashes: &[String]) -> Result<HashSet<String>, String> {
+    let mut lacking = HashSet::new();
+    for some in hashes.chunks(10_000) {
+        let body = serde_json::to_vec(&serde_json::json!({ "hashes": some }));
+        let body = body.map_err(|_| UNREADABLE)?;
+        let (status, answer) = ask(relay, "POST", "v1/pieces/missing", Some(body)).await?;
+        if status != 200 {
+            return Err(refusal(status, &answer, "Workspace sync failed"));
+        }
+        lacking.extend(texts(answer.get("missing")));
+    }
+    Ok(lacking)
+}
+
+/// Brings the relay these pieces.
+async fn send_pieces(
+    relay: &relay::Relay,
+    hashes: Vec<String>,
+    held: &Pieces,
+) -> Result<(), String> {
+    let mut hashes = hashes.into_iter().peekable();
+    while hashes.peek().is_some() {
+        let mut body = String::from(r#"{"pieces":{"#);
+        while body.len() < PIECES_AT_ONCE {
+            let Some(hash) = hashes.next() else {
+                break;
+            };
+            let piece = held.get(&hash).ok_or(PIECE_GONE)?;
+            if !body.ends_with('{') {
+                body.push(',');
+            }
+            body.push_str(&format!(r#""{hash}":"#));
+            body.push_str(&pieces::json(piece));
+        }
+        body.push_str("}}");
+        let body = Some(body.into_bytes());
+        let (status, answer) = ask(relay, "POST", "v1/pieces/keep", body).await?;
+        if status != 200 {
+            return Err(refusal(status, &answer, "Workspace sync failed"));
+        }
+    }
+    Ok(())
+}
+
+/// Has a chat read again that the relay had lost a part of, once it has the piece that was gone.
+async fn found_again(relay: &relay::Relay, poller: &mut Poller) -> Result<(), String> {
+    if !poller.knows.pieces {
+        // An older relay gives its chats whole.
+        poller.refused.retain(|_, refused| refused.lacks.is_none());
+    }
+    let lacks = |refused: &Refused| Some(refused.lacks.as_ref()?.piece.clone());
+    let hashes: Vec<String> = poller.refused.values().filter_map(lacks).collect();
+    if !hashes.is_empty() {
+        let still = lacked(relay, &hashes).await?;
+        let waits = |refused: &Refused| lacks(refused).is_none_or(|piece| still.contains(&piece));
+        poller.refused.retain(|_, refused| waits(refused));
+    }
+    Ok(())
 }
 
 /// Which of the messages `brought` to a merge their chats hold as they are saved here, for the chats that
@@ -950,6 +1208,24 @@ async fn held_here(
     held.await.map_err(|_| UNREADABLE.into())
 }
 
+/// The copies of the chats a poll looks at.
+#[derive(Default)]
+struct Copies {
+    /// As both sides last agreed on them.
+    base: HashMap<String, Value>,
+    /// As this computer has them, as text too, with the marks of their files.
+    local: HashMap<String, Value>,
+    texts: HashMap<String, Arc<String>>,
+    marks: HashMap<String, Value>,
+    /// As the relay sent them.
+    fetched: HashMap<String, Value>,
+    /// What they name, as far as it is here.
+    work: Pieces,
+    /// Whether the checkpoint lacks one, and whether the file of one is gone.
+    lost: bool,
+    gone: bool,
+}
+
 /// The merge of what a poll looks at, and what it sends, saves and keeps as its baseline.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn publish(
@@ -965,6 +1241,7 @@ async fn publish(
     outcome: &mut Outcome,
     published: &mut bool,
 ) -> Result<(), String> {
+    found_again(relay, poller).await?;
     let instance = relayed.instance.clone();
     let local_ids: Vec<String> = lists.here.chats.iter().map(|c| c.id.clone()).collect();
     let local_entries: HashMap<String, Entry> = lists
@@ -1049,10 +1326,13 @@ async fn publish(
             .cmp(&turn(b))
             .then_with(|| relayed.chats[b].cmp(&relayed.chats[a]))
     });
-    // A copy this version cannot read waits until the relay holds another.
+    // A copy that was not taken in waits until the relay holds another, or all of it.
     let refused_now: HashSet<String> = fetch
         .iter()
-        .filter(|id| poller.refused.get(*id) == relayed.chats.get(*id))
+        .filter(|id| {
+            let refused = poller.refused.get(*id).map(|refused| &refused.revision);
+            refused == relayed.chats.get(*id)
+        })
         .cloned()
         .collect();
     fetch.retain(|id| !refused_now.contains(id));
@@ -1065,10 +1345,14 @@ async fn publish(
     let mut left: HashSet<String> = fetch[asked.len()..].iter().cloned().collect();
     left.extend(refused_now.iter().cloned());
     let mut fetched: HashMap<String, Value> = HashMap::new();
-    let mut unreadable: Vec<String> = Vec::new();
+    // Whether chats name their work and their pages here, as the relay keeps them.
+    let names = poller.knows.pieces;
     if !asked.is_empty() {
-        let body =
-            serde_json::to_vec(&serde_json::json!({ "ids": asked })).map_err(|_| UNREADABLE)?;
+        let mut body = serde_json::json!({ "ids": asked });
+        if names {
+            body["pieces"] = true.into();
+        }
+        let body = serde_json::to_vec(&body).map_err(|_| UNREADABLE)?;
         let (status, answer) = ask(relay, "POST", "v1/state/chats", Some(body)).await?;
         if status != 200 {
             return Err(refusal(status, &answer, "Relay request failed"));
@@ -1093,11 +1377,19 @@ async fn publish(
                 continue;
             }
             sent_any = true;
-            if let Some(problem) = schema::conversation_problem(&chat) {
+            // What it names is looked at once it is here.
+            let itself = if names {
+                Cow::Owned(pieces::checked(&chat, &|_| false, &Pieces::default()))
+            } else {
+                Cow::Borrowed(&chat)
+            };
+            if schema::conversation_problem(&itself).is_some() {
                 // Not merged, saved or taken for deleted: it waits for a copy this version reads.
-                unreadable.push(format!("{id}: {problem}"));
-                if let Some(revision) = relayed.chats.get(&id) {
-                    poller.refused.insert(id.clone(), *revision);
+                if let Some(&revision) = relayed.chats.get(&id) {
+                    let lacks = None;
+                    poller
+                        .refused
+                        .insert(id.clone(), Refused { revision, lacks });
                 }
                 left.insert(id);
                 continue;
@@ -1131,9 +1423,13 @@ async fn publish(
             continue;
         }
         if moved_there.contains(id) {
-            // One the relay names and did not send has nothing to be merged with: taken for one
-            // this device deleted, it would go everywhere.
-            if !fetched.contains_key(id) && !base_held.contains(id) {
+            // One the relay names and did not send has nothing to be merged with. Taken for one this computer
+            // deleted, it would go everywhere, and merged with the baseline's copy it would go over what others
+            // wrote in it since. It was deleted meanwhile, as the next poll finds.
+            if !fetched.contains_key(id) {
+                if base_held.contains(id) {
+                    left.insert(id.clone());
+                }
                 continue;
             }
         } else if sending > budget || reading >= READ_AT_ONCE {
@@ -1145,8 +1441,17 @@ async fn publish(
         }
         part.push(id.clone());
     }
-    // Each side's copy of them, read from the files and the checkpoint.
-    let (base_chats, local_chats, local_texts) = {
+    // Each side's copy of them, read from the files and the checkpoint, and what they name.
+    let Copies {
+        base: base_chats,
+        local: local_chats,
+        texts: local_texts,
+        marks,
+        mut work,
+        mut fetched,
+        lost,
+        gone,
+    } = {
         let app = app.clone();
         let root = root.to_owned();
         let part = part.clone();
@@ -1159,41 +1464,69 @@ async fn publish(
             .collect();
         let held: HashSet<String> = base_held.iter().map(|id| (*id).clone()).collect();
         crate::panics::spawn_blocking(move || -> Result<_, String> {
-            let mut base = HashMap::new();
-            let mut local = HashMap::new();
-            let mut texts = HashMap::new();
+            let mut copies = Copies::default();
             for id in &part {
+                let there = fetched.get(id);
+                let mut own = None;
+                if let Some(entry) = local_entries.get(id) {
+                    let Some((text, mark)) = saved_text(&app, &root, entry)? else {
+                        copies.gone = true;
+                        continue;
+                    };
+                    own = Some(parse(&text)?);
+                    copies.marks.insert(id.clone(), mark);
+                    copies.texts.insert(id.clone(), Arc::new(text));
+                }
                 if held.contains(id) {
                     let text = match unwritten.get(id) {
-                        Some(Some(text)) => Some(text.as_str().to_owned()),
-                        Some(None) => None,
-                        // One the checkpoint's files no longer hold gives the baseline up below.
+                        Some(text) => text.clone(),
                         None => checkpoint_entries
                             .get(id)
-                            .and_then(|entry| CHECKPOINT.text(&root, entry).ok()),
+                            .and_then(|entry| CHECKPOINT.text(&root, entry).ok())
+                            .map(Arc::new),
                     };
-                    if let Some(text) = text {
-                        base.insert(id.clone(), parse(&text)?);
-                    }
+                    let copy = text.map(|text| parse(&text)).transpose()?;
+                    copies.lost |= copy.is_none() && !matches!(unwritten.get(id), Some(None));
+                    let copy = match copy {
+                        Some(copy) if names => Some(pieces::cut(copy, &[there], &mut copies.work)),
+                        // The relay is an older one again, which knows nothing of what this names.
+                        Some(copy) if !pieces::names(&copy).is_empty() => {
+                            Some(pieces::whole_by(&copy, &[own.as_ref(), there]))
+                        }
+                        copy => copy,
+                    };
+                    copies.base.extend(copy.map(|copy| (id.clone(), copy)));
                 }
-                if let Some(entry) = local_entries.get(id) {
-                    let text = saved_text(&app, &root, entry)?;
-                    local.insert(id.clone(), parse(&text)?);
-                    texts.insert(id.clone(), Arc::new(text));
+                if let Some(mut chat) = own {
+                    if names {
+                        let as_held = [copies.base.get(id), there];
+                        chat = pieces::cut(chat, &as_held, &mut copies.work);
+                        let text = serde_json::to_string(&chat).map_err(|_| UNREADABLE)?;
+                        copies.texts.insert(id.clone(), Arc::new(text));
+                    }
+                    copies.local.insert(id.clone(), chat);
                 }
             }
-            Ok((base, local, texts))
+            copies.fetched = fetched;
+            Ok(copies)
         })
         .await
         .map_err(|_| UNREADABLE)??
     };
+    if gone {
+        let app = app.clone();
+        let agreed = baseline.agreed_files();
+        let mended = crate::panics::spawn_blocking(move || {
+            crate::with_workspace(&app, |root, held| {
+                crate::workspace_file::mend(root, held, Some(&agreed))
+            })
+        });
+        let mended = mended.await.map_err(|_| UNREADABLE)??;
+        return Err(if mended { FILE_GONE } else { UNREADABLE }.into());
+    }
     // A baseline the checkpoint no longer completes is given up: merged without it, a conversation
     // both sides hold would pass for one each of them added.
-    if part.iter().any(|id| {
-        base_held.contains(id)
-            && !base_chats.contains_key(id)
-            && !poller.baseline.as_ref().unwrap().unwritten.contains_key(id)
-    }) {
+    if lost {
         let link = poller.link.take();
         if let Some(link) = link {
             *poller = Poller::default();
@@ -1206,6 +1539,62 @@ async fn publish(
             meta: true,
         });
         return Err("The sync checkpoint is being rebuilt.".into());
+    }
+    // What the relay's copies name and this computer does not have, of what it takes to merge and save them.
+    // One poll takes so much of it in, the newest first, and leaves the other chats for the next.
+    let mut came: HashSet<String> = HashSet::new();
+    if names {
+        let lacks = |id: &String, fetched: &HashMap<String, Value>, work: &Pieces| {
+            let (base, own) = (base_chats.get(id), local_chats.get(id));
+            let held = relayed.chats.contains_key(id);
+            let there = fetched.get(id).or(base.filter(|_| held));
+            // Of one that is there as it was a merge takes this computer's copy. Deleted here it goes, whatever
+            // it held, and no page of it is looked into.
+            let moved = there.is_some_and(|there| !same_opt(base, Some(there)));
+            let there = there.filter(|_| own.is_some() || moved);
+            there.map_or(Vec::new(), |there| pieces::lacking(own, there, work, moved))
+        };
+        let mut coming = 0;
+        let mut later: HashSet<String> = HashSet::new();
+        let first = asked.iter().filter(|id| part.contains(id));
+        let others = part.iter().filter(|id| !fetched.contains_key(*id));
+        for id in first.chain(others) {
+            let mut wanted = lacks(id, &fetched, &work);
+            // What another chat of this poll needs as well comes once.
+            wanted.retain(|(hash, _)| !came.contains(hash));
+            let bytes: usize = wanted.iter().map(|(_, bytes)| bytes).sum();
+            if bytes > 0 && coming > 0 && coming + bytes > budget {
+                later.insert(id.clone());
+                continue;
+            }
+            coming += bytes;
+            came.extend(wanted.into_iter().map(|(hash, _)| hash));
+        }
+        read_pieces(relay, came.iter().cloned().collect(), &mut work).await?;
+        for id in &part {
+            let Some(chat) = fetched.get(id).filter(|_| !later.contains(id)) else {
+                continue;
+            };
+            let checked = pieces::checked(chat, &|hash| came.contains(hash), &work);
+            let lacks = lacks(id, &fetched, &work).into_iter().next();
+            if lacks.is_none() && schema::conversation_problem(&checked).is_none() {
+                continue;
+            }
+            if let Some(&revision) = relayed.chats.get(id) {
+                let title = text(chat, "title").unwrap_or_default();
+                let lacks = lacks.map(|(piece, _)| Lacks {
+                    title: title.to_owned(),
+                    piece,
+                });
+                poller
+                    .refused
+                    .insert(id.clone(), Refused { revision, lacks });
+            }
+            later.insert(id.clone());
+        }
+        part.retain(|id| !later.contains(id));
+        fetched.retain(|id, _| !later.contains(id));
+        left.extend(later);
     }
     let remote_chat = |id: &str| -> Option<&Value> {
         fetched.get(id).or_else(|| {
@@ -1223,11 +1612,22 @@ async fn publish(
         dead_run: Some(&dead),
         ..chats::Options::default()
     };
-    let base_list: Vec<&Value> = part.iter().filter_map(|id| base_chats.get(id)).collect();
-    let local_list: Vec<&Value> = part.iter().filter_map(|id| local_chats.get(id)).collect();
-    let remote_list: Vec<&Value> = part.iter().filter_map(|id| remote_chat(id)).collect();
+    let copies = |id: &str| [base_chats.get(id), local_chats.get(id), remote_chat(id)];
+    let opened: Vec<[Option<Value>; 3]> = part
+        .iter()
+        .filter(|_| names)
+        .map(|id| pieces::opened(copies(id), &work))
+        .collect();
+    let list = |copy: usize| -> Vec<&Value> {
+        let all = part.iter().enumerate();
+        all.filter_map(|(at, id)| match opened.get(at) {
+            Some(opened) => opened[copy].as_ref(),
+            None => copies(id)[copy],
+        })
+        .collect()
+    };
     let base_meta = poller.baseline.as_ref().unwrap().meta.clone();
-    let merged = chats::merge(&base_list, &local_list, &remote_list, &options);
+    let merged = chats::merge(&list(0), &list(1), &list(2), &options);
     let mut merged_meta = settings::merge(&base_meta, &local_meta, &remote_meta)?;
     let brought = queue::brought(&base_meta, &merged_meta);
     let held = held_here(root, &brought, &merged).await?;
@@ -1238,8 +1638,12 @@ async fn publish(
     let merged_meta = Value::Object(merged_meta);
     // What to send the relay, and what to save here.
     let mut result: Vec<(String, Value)> = Vec::new();
-    for chat in merged {
+    for mut chat in merged {
         if let Some(id) = chat.get("id").and_then(Value::as_str).map(str::to_owned) {
+            if names {
+                let as_held = [remote_chat(&id), local_chats.get(&id)];
+                chat = pieces::cut(chat, &as_held, &mut work);
+            }
             result.push((id, chat));
         }
     }
@@ -1247,11 +1651,10 @@ async fn publish(
     let mut invalid: Vec<String> = Vec::new();
     let mut send: Vec<(String, Arc<String>)> = Vec::new();
     let mut apply: Vec<(String, Value)> = Vec::new();
-    let keeps_choices = poller.keeps_choices;
     for (id, chat) in &result {
         // A relay that does not keep when its settings were chosen is not told that alone: it would come
         // back without it as often as the reply goes on.
-        let alike = if keeps_choices {
+        let alike = if poller.knows.choices {
             same
         } else {
             chats::same_but_when_chosen
@@ -1261,7 +1664,14 @@ async fn publish(
         if !to_send && !to_apply {
             continue;
         }
-        if let Some(problem) = schema::conversation_problem(chat) {
+        let to_check = if names {
+            let known = base_chats.get(id).map(pieces::names).unwrap_or_default();
+            let new = |hash: &str| !known.contains_key(hash) && !came.contains(hash);
+            Cow::Owned(pieces::checked(chat, &new, &work))
+        } else {
+            Cow::Borrowed(chat)
+        };
+        if let Some(problem) = schema::conversation_problem(&to_check) {
             invalid.push(format!("{id}: {problem}"));
             continue;
         }
@@ -1274,7 +1684,13 @@ async fn publish(
             send.push((id.clone(), text));
         }
         if to_apply {
-            apply.push((id.clone(), chat.clone()));
+            // This computer's files hold chats whole.
+            let whole = if names {
+                pieces::whole(chat, &work).map_err(|_| PIECE_GONE)?
+            } else {
+                chat.clone()
+            };
+            apply.push((id.clone(), whole));
         }
     }
     let remove: Vec<String> = part
@@ -1310,7 +1726,7 @@ async fn publish(
             .filter(|(_, hashes)| !hashes.is_empty())
             .collect();
         if !named.is_empty() {
-            let lacking: Option<HashSet<String>> = if poller.stores_images {
+            let lacking: Option<HashSet<String>> = if poller.knows.images {
                 let wanted: Vec<String> = named.iter().flat_map(|(_, h)| h.clone()).collect();
                 Some(
                     crate::chat_images::upload(app, wanted)
@@ -1332,19 +1748,48 @@ async fn publish(
         }
     }
     send.retain(|(id, _)| !held.contains(id));
+    // Why an upload failed. What came from the relay is saved here and recorded all the same, as is what
+    // it took before: the next poll would take that for changed here since, queue again a message that was
+    // sent meanwhile, and take the choice they made for another device's.
+    let mut failed: Option<String> = None;
+    // The pieces that the chats to send name and the relay lacks, each with its bytes, by the first chat that
+    // names it: two of them can share one, as a fork does with what it came from.
+    let mut brings: HashMap<&String, Vec<(&str, usize)>> = HashMap::new();
+    if names {
+        let goes: HashSet<&String> = send.iter().map(|(id, _)| id).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for (id, chat) in result.iter().filter(|(id, _)| goes.contains(id)) {
+            let known = remote_chat(id).map(pieces::names).unwrap_or_default();
+            let new = pieces::names(chat).into_iter();
+            let new = new.filter(|(hash, _)| !known.contains_key(hash) && seen.insert(hash));
+            brings.insert(id, new.collect());
+        }
+        let all: Vec<String> = seen.into_iter().map(str::to_owned).collect();
+        match lacked(relay, &all).await {
+            Ok(lacks) => brings
+                .values_mut()
+                .for_each(|new| new.retain(|(hash, _)| lacks.contains(*hash))),
+            Err(error) => failed = Some(error),
+        }
+    }
+    let size = |id: &String, text: &str| -> usize {
+        let brought = brings.get(id).into_iter().flatten();
+        text.len() + brought.map(|(_, bytes)| bytes).sum::<usize>()
+    };
     // Uploads in turns of about the budget, a larger conversation in one of its own, and removals a
     // thousand at a time.
     let mut batches: Vec<Vec<(String, Arc<String>)>> = Vec::new();
-    let mut size = 0;
+    let mut full = 0;
     for item in send.iter().cloned() {
-        if batches.last().is_some_and(|b| !b.is_empty()) && size + item.1.len() > budget {
+        let bytes = size(&item.0, &item.1);
+        if batches.last().is_some_and(|b| !b.is_empty()) && full + bytes > budget {
             batches.push(Vec::new());
-            size = 0;
+            full = 0;
         }
         if batches.is_empty() {
             batches.push(Vec::new());
         }
-        size += item.1.len();
+        full += bytes;
         batches.last_mut().unwrap().push(item);
     }
     let removals: Vec<&[String]> = remove.chunks(1000).collect();
@@ -1352,6 +1797,8 @@ async fn publish(
         .len()
         .max(removals.len())
         .max(usize::from(send_meta.is_some()));
+    // Nothing goes to a relay that did not say what it lacks.
+    let rounds = if failed.is_none() { rounds } else { 0 };
     // The relay's revisions of what this poll read, with those of what the relay took from it since.
     // Once it refused any of that, its newest too, which name what other devices wrote meanwhile.
     let mut seen = relayed.clone();
@@ -1359,10 +1806,6 @@ async fn publish(
     let mut accepted: HashSet<String> = HashSet::new();
     let mut meta_sent = false;
     let mut refusals = 0;
-    // Why an upload failed. What came from the relay is saved here and recorded all the same, as is what
-    // it took before: the next poll would take that for changed here since, queue again a message that was
-    // sent meanwhile, and take the choice they made for another device's.
-    let mut failed: Option<String> = None;
     // Where it may have come all the same, its name and what it carried as merged.
     let mut unheard: Option<(String, Own)> = None;
     let mut went: Option<String> = None;
@@ -1379,6 +1822,15 @@ async fn publish(
         let mut upsert: Vec<&(String, Arc<String>)> =
             batches.get(round).into_iter().flatten().collect();
         let mut gone: Vec<&String> = removals.get(round).copied().into_iter().flatten().collect();
+        // What the chats name goes before they do, and what the relay then says it lacks.
+        let mut pieces: Vec<String> = upsert
+            .iter()
+            .filter_map(|(id, _)| brings.get(id))
+            .flatten()
+            .map(|(hash, _)| (*hash).to_owned())
+            .collect();
+        let mut lacked = false;
+        let began = Instant::now();
         loop {
             // What moved there since this poll read it waits for the next one, in every upload.
             if let Some(newest) = &newest {
@@ -1388,6 +1840,12 @@ async fn publish(
             }
             if meta.is_none() && upsert.is_empty() && gone.is_empty() {
                 break;
+            }
+            if !pieces.is_empty() {
+                if let Err(error) = send_pieces(relay, std::mem::take(&mut pieces), &work).await {
+                    failed = Some(error);
+                    break 'rounds;
+                }
             }
             let revision = newest.as_ref().unwrap_or(&seen).revision;
             let texts = upsert.iter();
@@ -1410,6 +1868,9 @@ async fn publish(
             if let Some(name) = &name {
                 body.push_str(&format!(r#","upload":"{name}""#));
             }
+            if names {
+                body.push_str(r#","pieces":true"#);
+            }
             if let Some(meta) = meta {
                 body.push_str(r#","meta":"#);
                 body.push_str(&serde_json::to_string(meta).map_err(|_| UNREADABLE)?);
@@ -1426,8 +1887,8 @@ async fn publish(
             }
             body.push('}');
             let started = Instant::now();
-            let taken = match upload(relay, body, &instance).await {
-                Ok(taken) => taken,
+            let answer = match upload(relay, body, &instance).await {
+                Ok(answer) => answer,
                 Err(failure) if failure.error == RELAY_REPLACED => return Err(failure.error),
                 Err(failure) => {
                     failed = Some(failure.error);
@@ -1447,30 +1908,41 @@ async fn publish(
                     break 'rounds;
                 }
             };
-            poller.heard(name.as_ref(), taken.is_ok());
-            let Ok(answered) = taken else {
+            poller.heard(name.as_ref(), matches!(answer, Answer::Took(_)));
+            let answered = match answer {
+                Answer::Took(answered) => answered,
                 // Another device wrote first: what this poll read stands, and what it sends goes
                 // again. With settings it all waits for the next poll: they belong with the chats
                 // that changed with them, of which more may have moved or changed since.
-                refusals += 1;
-                let slow = started.elapsed() >= RESEND_WITHIN;
-                let again = meta.is_none() && !slow && refusals <= RESENDS;
-                let Some(found) = taken.err().flatten().filter(|_| again) else {
-                    break 'rounds;
-                };
-                newest = Some(found);
-                continue;
+                Answer::Moved(found) => {
+                    refusals += 1;
+                    let slow = started.elapsed() >= RESEND_WITHIN;
+                    let again = meta.is_none() && !slow && refusals <= RESENDS;
+                    let Some(found) = found.filter(|_| again) else {
+                        break 'rounds;
+                    };
+                    newest = Some(found);
+                    continue;
+                }
+                // It cut its copy otherwise, as one that it had from before pieces, or lost some.
+                Answer::Lacks(hashes) => {
+                    if std::mem::replace(&mut lacked, true) {
+                        failed = Some(PIECE_GONE.into());
+                        break 'rounds;
+                    }
+                    pieces = hashes;
+                    continue;
+                }
             };
             // When each conversation's next turn comes: its share of this upload's time is by size.
             let ended = Instant::now();
-            let took = ended.duration_since(started).as_secs_f64();
-            let sent: usize = upsert.iter().map(|(_, t)| t.len()).sum();
+            let took = ended.duration_since(began);
+            let sent: usize = upsert.iter().map(|(id, text)| size(id, text)).sum();
             for (id, text) in &upsert {
-                let share = took * text.len() as f64 / sent.max(1) as f64;
-                let next = Duration::from_secs_f64(PUBLISH_SHARE * share).max(
-                    Duration::from_secs_f64(text.len() as f64 / PUBLISH_RATE)
-                        .saturating_sub(ended.duration_since(started)),
-                );
+                let bytes = size(id, text) as f64;
+                let share = took.as_secs_f64() * bytes / sent.max(1) as f64;
+                let next = Duration::from_secs_f64(PUBLISH_SHARE * share)
+                    .max(Duration::from_secs_f64(bytes / PUBLISH_RATE).saturating_sub(took));
                 poller.turns.insert(
                     id.clone(),
                     (ended + next).checked_sub(TURN_SLACK).unwrap_or(ended),
@@ -1513,8 +1985,8 @@ async fn publish(
     poller.held = held.clone();
     let mut notices = Vec::new();
     if !held_chats.is_empty() {
-        let names = titles(&held_chats);
-        notices.push(if poller.stores_images {
+        let names = titles(held_chats.iter().filter_map(|chat| text(chat, "title")));
+        notices.push(if poller.knows.images {
             format!(
                 "{names} {} the relay does not have yet. {} once the computer that attached them is connected.",
                 if held_chats.len() == 1 { "names images" } else { "name images" },
@@ -1528,12 +2000,31 @@ async fn publish(
             )
         });
     }
+    // Those that are not taken in, as long as that lasts.
+    let waits = poller.refused.iter();
+    let waits = waits.filter(|(id, refused)| relayed.chats.get(*id) == Some(&refused.revision));
+    let (lacking, unreadable): (Vec<_>, Vec<_>) = waits
+        .map(|(_, refused)| refused.lacks.as_ref())
+        .partition(Option::is_some);
     if !unreadable.is_empty() || !invalid.is_empty() {
         let count = unreadable.len() + invalid.len();
         notices.push(format!(
             "{count} {} not synced: {} a newer version of Agent Studio.",
             if count == 1 { "chat is" } else { "chats are" },
             if count == 1 { "it needs" } else { "they need" }
+        ));
+    }
+    if !lacking.is_empty() {
+        let mut lost: Vec<&str> = lacking
+            .iter()
+            .flatten()
+            .map(|lacks| &*lacks.title)
+            .collect();
+        lost.sort_unstable();
+        let it = if lost.len() == 1 { "it" } else { "them" };
+        notices.push(format!(
+            "The relay has lost a part of {}, which waits for a computer that has all of {it} to change {it}.",
+            titles(lost.into_iter()),
         ));
     }
     outcome.notice = notices.join(" ");
@@ -1578,10 +2069,21 @@ async fn publish(
         .into_iter()
         .filter(|(id, _)| !invalid_ids.contains(id))
         .collect();
+    let mut read = Cow::Borrowed(&local_chats);
+    if names {
+        let changes = apply.iter().map(|(id, _)| id).chain(&forget);
+        let whole = changes.filter_map(|id| Some((id.clone(), local_chats.get(id)?)));
+        let whole = whole.map(|(id, chat)| Ok((id, pieces::whole(chat, &work)?)));
+        read = Cow::Owned(
+            whole
+                .collect::<Result<_, String>>()
+                .map_err(|_| PIECE_GONE)?,
+        );
+    }
     let saved = super::store::apply(
         app,
         sync,
-        &local_chats,
+        &read,
         apply.clone(),
         forget.clone(),
         apply_meta.clone(),
@@ -1651,6 +2153,22 @@ async fn publish(
             unwritten.insert(id.clone(), Unwritten { text, filed: None });
         }
     }
+    // Which files here hold what both sides have now.
+    let mut agreed = baseline.agreed.clone();
+    for id in &part {
+        let mark = if apply.iter().any(|(applied, _)| applied == id) {
+            saved.marks.get(id).filter(|_| !unsent.contains(id))
+        } else {
+            let (here, both) = (local_chats.get(id), next.get(id));
+            marks
+                .get(id)
+                .filter(|_| here.is_some() && same_opt(here, both))
+        };
+        match mark {
+            Some(mark) => agreed.insert(id.clone(), mark.clone()),
+            None => agreed.remove(id),
+        };
+    }
     // What is left is at the revision it was last read at, if it was.
     let mut revisions: HashMap<String, i64> = seen
         .chats
@@ -1680,6 +2198,9 @@ async fn publish(
         },
         ids,
         unwritten,
+        agreed,
+        names,
+        older: std::mem::take(&mut baseline.older),
         written: baseline.written,
         written_at: baseline.written_at,
         saved: baseline.saved,
@@ -1744,6 +2265,16 @@ async fn write_checkpoint(
     rest.insert("base".into(), baseline.meta.clone());
     if !sent.is_empty() {
         rest.insert("sent".into(), sent.iter().map(Sent::written).collect());
+    }
+    // Those that stay as the files hold them are not what this computer's files have.
+    let agreed = baseline.agreed.iter();
+    let agreed = agreed.filter(|(id, _)| !waiting.contains_key(*id));
+    let agreed: Map<String, Value> = agreed
+        .map(|(id, mark)| (id.clone(), mark.clone()))
+        .collect();
+    rest.insert("agreed".into(), agreed.into());
+    if baseline.names && baseline.older.is_empty() {
+        rest.insert("cut".into(), true.into());
     }
     let revision = baseline.revision.filter(|_| waiting.is_empty());
     if revision.is_some() || !baseline.unwritten.is_empty() || !baseline.ids.is_empty() {

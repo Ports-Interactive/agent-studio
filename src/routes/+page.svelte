@@ -282,6 +282,7 @@
     sameMarkdown,
     workSignature,
   } from '$lib/light-chats';
+  import { MissingPiece } from '$lib/pieces';
   import { createKeptWork, withSavedWork } from '$lib/kept-work';
   import ScreenView from '$lib/components/ScreenView.svelte';
   import DriverPicker from '$lib/components/DriverPicker.svelte';
@@ -1039,6 +1040,8 @@
   const workShown = new Set<string>();
   const shownWork = new Map<string, string>();
   let workReading = 0;
+  // The open chat whose reader was told that the relay lost a part of it.
+  let lossTold: string | undefined;
   // The chat that shows the relay's work since it was opened, which the page reads.
   let workHere = $state.raw<string>();
   // The desktop window holds its chats light too, the work of their replies kept in this
@@ -1177,6 +1180,7 @@
     if (!holdsLightChats()) return;
     const id = activeId;
     for (const other of [...chatsWithWork]) if (other !== id) lightenChat(other);
+    if (lossTold !== id) lossTold = undefined;
     if (!id || workShown.has(id)) return;
     const reading = ++workReading;
     try {
@@ -1188,8 +1192,11 @@
         workShown.add(id);
         workHere = id;
       }
-    } catch {
-      // Tried again after the next sync.
+    } catch (e) {
+      // Tried again after the next sync. Why that may take a while is told once as the chat is opened.
+      if (!(e instanceof MissingPiece) || reading !== workReading || lossTold === id) return;
+      lossTold = id;
+      notice = e.message;
     }
   }
   /** Shows the relay's whole copy of the open chat. */
@@ -11117,10 +11124,13 @@
   }
   // An export stands on its own: its images carry their bytes, which the desktop reads from its
   // image store and a browser from the relay's. Images neither holds keep their references.
-  const unexported = (missing: number) =>
-    missing
+  const unexported = (missing: number, lost: string[] = []) =>
+    (missing
       ? ` ${missing} ${missing === 1 ? 'image was' : 'images were'} not available and ${missing === 1 ? 'keeps its reference' : 'keep their references'}.`
-      : '';
+      : '') +
+    (lost.length
+      ? ` The relay has lost a part of ${lost.map((title) => `“${title}”`).join(', ')}, which this file lacks as well. A computer that has all of ${lost.length === 1 ? 'the chat' : 'these chats'} can export ${lost.length === 1 ? 'it' : 'them'} whole.`
+      : '');
   async function exportWorkspace() {
     try {
       // Workflows go with the export, from their own store.
@@ -11136,7 +11146,7 @@
         notice = `Workspace exported to ${exported.path}.${unexported(exported.missingImages)}`;
       } else {
         // A light Viewer puts back each chat's work from the relay as it writes the file.
-        const { blob, missing } = await browserExport({
+        const { blob, missing, lost } = await browserExport({
           ...detached(workspace),
           queuedMessages: undefined,
           ...(workflowStore ? { workflowStore } : {}),
@@ -11147,7 +11157,7 @@
         a.download = 'agent-studio-workspace.json';
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        if (missing) notice = `Workspace exported.${unexported(missing)}`;
+        if (missing || lost.length) notice = `Workspace exported.${unexported(missing, lost)}`;
       }
     } catch (e) {
       notice = String(e);

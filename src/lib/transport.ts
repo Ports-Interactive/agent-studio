@@ -198,6 +198,7 @@ import {
   mergeInvolved,
   metaAnswerSchema,
   nextBaselineChats,
+  piecesAnswerSchema,
   shareBaseline,
   syncPlan,
   uploadBatches,
@@ -231,6 +232,16 @@ import {
   restoreChat,
   workIds,
 } from './light-chats';
+import {
+  MissingPiece,
+  contents,
+  eachMessage,
+  messagesOf,
+  namesOf,
+  placesIn,
+  wholeMessage,
+  type NamingChat,
+} from './pieces';
 import { withSavedWork } from './kept-work';
 import {
   begunReplySchema,
@@ -261,9 +272,7 @@ import { sendDeviceSettingsWith } from './device-storage';
 export const desktop = () => isTauri();
 // The desktop app keeps this device's settings, which the page asks it to change
 // (src-tauri/core/src/device_settings.rs).
-sendDeviceSettingsWith((changes, copied) =>
-  invoke('change_device_settings', { changes, copied }),
-);
+sendDeviceSettingsWith((changes, copied) => invoke('change_device_settings', { changes, copied }));
 
 /** The version this frontend was built from. */
 export const buildVersion: string = packageVersion;
@@ -415,7 +424,8 @@ export async function installCli(provider: UpdatedCli, environmentId: string): P
  * CLAUDE.md with the Claude app (`linking.rs`). Agent Studio itself keeps running as the user.
  */
 export async function shareClaudeFiles(): Promise<void> {
-  if (!desktop()) throw new Error('Allow this from Agent Studio on the computer of these accounts.');
+  if (!desktop())
+    throw new Error('Allow this from Agent Studio on the computer of these accounts.');
   await invoke('share_claude_files');
 }
 export async function watchCliUpdates(
@@ -1025,6 +1035,14 @@ let lightSession = false;
 // (src/lib/light-chats.ts).
 let relayPages = false;
 let lightPages = false;
+// Whether the relay keeps what replies recorded and the pages they showed as pieces, which a chat can name
+// (src/lib/pieces.ts), and those of the chat this page shows, by their hashes: so a step of its reply loads
+// what came with it, and not all of the chat again, as 4 MB every eight seconds were (2027-01-01).
+let relayPieces = false;
+let shownPieces: { chat?: string; held: Map<string, unknown> } = { held: new Map() };
+// The chat that was last read and lacked some of its pieces, and which: the relay lost them, and is asked for
+// those alone until it has them again.
+let brokenChat: { id: string; title: string; lacks: string[] } | undefined;
 const lightRelayGone = 'The relay no longer keeps chats light. Reload this page to continue.';
 // The messages the relay holds, those of the baseline. A light connection leaves their recorded
 // work out of what it syncs and stores, as the relay keeps it; a message only this device holds,
@@ -1650,6 +1668,8 @@ async function endBrowserSession(reason: string) {
   notifyRelayConnection(false);
   lightSession = false;
   lightPages = false;
+  shownPieces = { held: new Map() };
+  brokenChat = undefined;
   resetBaseline(emptyShared());
   contextCache = makeContextCache();
   updatePendingBadge(0);
@@ -2088,6 +2108,7 @@ function noteImageStore(probe: { status: number; body: any }) {
   relayKeepsChoices = probe.body?.choices === 1;
   relayLight = probe.body?.light === 1;
   relayPages = relayLight && probe.body?.pages === 1;
+  relayPieces = probe.body?.pieces === 1;
   // Uploads leave out what the relay keeps, so a relay that no longer keeps it stops the syncing.
   if ((lightSession && !relayLight) || (lightPages && !relayPages)) throw new Error(lightRelayGone);
 }
@@ -2370,6 +2391,66 @@ export async function disconnectRelay() {
   relayConnected = false;
 }
 /**
+ * Conversations as the relay answered them, with the pieces they name, of which it is asked for those that
+ * this page does not hold. `lost` names those of which the relay lost a piece, which have all else.
+ */
+async function withPieces(
+  chats: readonly NamingChat[],
+): Promise<{ chats: Conversation[]; lost: Set<string> }> {
+  const places = new Map<string, keyof typeof contents>();
+  for (const chat of chats)
+    for (const message of messagesOf(chat))
+      for (const [{ piece }, place] of placesIn(message)) places.set(piece, place);
+  const held = new Map([...shownPieces.held].filter(([hash]) => places.has(hash)));
+  let wanted = [...places.keys()].filter((hash) => !held.has(hash));
+  while (wanted.length) {
+    const answer = piecesAnswerSchema.parse(
+      await relayApi<unknown>('POST', 'v1/pieces', { hashes: wanted }),
+    );
+    for (const [hash, piece] of Object.entries(answer.pieces))
+      held.set(hash, contents[places.get(hash)!].parse(piece));
+    if (answer.rest.length >= wanted.length)
+      throw new Error('The relay sent none of the parts of a chat it was asked for.');
+    wanted = answer.rest;
+  }
+  const shown = lightSession ? runtime?.openChat?.() : undefined;
+  const lost = new Set<string>();
+  const found = chats.map((chat) => {
+    const names = [...new Set([...namesOf(chat)].map(({ piece }) => piece))];
+    const here = names.filter((hash) => held.has(hash));
+    if (chat.id === shown && here.length)
+      shownPieces = { chat: shown, held: new Map(here.map((hash) => [hash, held.get(hash)])) };
+    if (brokenChat?.id === chat.id) brokenChat = undefined;
+    if (here.length < names.length) {
+      lost.add(chat.id);
+      const lacks = names.filter((hash) => !held.has(hash));
+      brokenChat = { id: chat.id, title: chat.title, lacks };
+    }
+    return eachMessage(chat, (m) => wholeMessage(m, (hash) => held.get(hash))) as Conversation;
+  });
+  return { chats: found, lost };
+}
+/**
+ * These conversations in parts, each of which names some 32 MB, as an answer of the relay holds of them whole,
+ * or is one conversation: a phone does not hold more at once.
+ */
+function* inParts(chats: readonly NamingChat[]): Generator<NamingChat[]> {
+  let part: NamingChat[] = [];
+  let size = 0;
+  for (const chat of chats) {
+    let bytes = 0;
+    for (const name of namesOf(chat)) bytes += name.bytes;
+    if (part.length && size + bytes > 32_000_000) {
+      yield part;
+      part = [];
+      size = 0;
+    }
+    part.push(chat);
+    size += bytes;
+  }
+  if (part.length) yield part;
+}
+/**
  * How many conversations a poll asks the relay for. It answers with 32 MB of them or so and names
  * the rest.
  */
@@ -2531,6 +2612,9 @@ async function syncIncremental(
   urgent = false,
 ): Promise<boolean | null> {
   if (!runtime || !manifestEndpoint) return false;
+  // A page lets go of a chat it shows no more, and of what it held for the next step of it.
+  if (shownPieces.chat && shownPieces.chat !== runtime.openChat?.())
+    shownPieces = { held: new Map() };
   // The baseline's whole copies kept for chats the window held whole go once it lets those go.
   if (storeLight && checkpointStale)
     for (const id of [...checkpointWholes.keys()])
@@ -2727,12 +2811,18 @@ async function syncIncremental(
                 light: true,
                 ...(lightPages ? { pages: true } : {}),
                 full: ids.filter((id) => whole.has(id)),
+                ...(relayPieces ? { pieces: true } : {}),
               }
             : { ids },
         ),
       );
       if (answer.instanceId !== relayInstance) throw new Error(relayReplaced);
-      for (const conversation of answer.chats) {
+      const { chats: came, lost } = await withPieces(answer.chats);
+      if (generation !== relayGeneration) return null;
+      for (const sent of came) {
+        // One of which the relay lost a piece shows what was said in it.
+        const conversation = lost.has(sent.id) ? lightChat(sent, undefined, true) : sent;
+        if (lost.has(sent.id)) whole.delete(sent.id);
         if (!lightSession) {
           fetched.set(conversation.id, conversation);
           continue;
@@ -2768,8 +2858,12 @@ async function syncIncremental(
       if (left.has(id)) continue;
       if (movedThere.has(id)) {
         // One the relay names and did not send has nothing to be merged with. Taken for one this
-        // device deleted, it would go everywhere.
-        if (!fetched.has(id) && !baseChats.has(id)) continue;
+        // device deleted, it would go everywhere, and merged with the baseline's copy it would go over what
+        // others wrote in it since. It was deleted meanwhile, as the next poll finds.
+        if (!fetched.has(id)) {
+          if (baseChats.has(id)) left.add(id);
+          continue;
+        }
       } else if (sending > uploadBudget || reading >= wholeAtOnce) {
         left.add(id);
         continue;
@@ -3157,12 +3251,13 @@ export async function exportSaved(
 }
 /**
  * The relay's whole copies of these conversations, for a light connection to show, fork or export
- * one: all of them, or each answer handed to `each` in turn, so an export never holds every chat
- * whole at once. A conversation the relay lacks is left out.
+ * one: all of them, or some at a time handed to `each`, so an export never holds every chat whole at
+ * once. A conversation the relay lacks is left out. Of one that it lost a part of `each` has what is there
+ * and is told so, and nobody else gets it.
  */
 export async function readWholeChats(
   ids: string[],
-  each?: (chats: Conversation[]) => void | Promise<void>,
+  each?: (chats: Conversation[], lost: ReadonlySet<string>) => void | Promise<void>,
 ): Promise<Conversation[]> {
   // This computer's files keep them whole, as they were saved, but for what a sync just brought.
   if (storeLight) {
@@ -3173,23 +3268,38 @@ export async function readWholeChats(
       (conversation) => found.push(conversation),
       false,
     );
-    await each?.(found);
+    await each?.(found, new Set());
     return each ? [] : found;
   }
   if (!relayConnected) throw new Error('Connect to your workspace to read this chat.');
   const generation = relayGeneration;
+  if (!each && brokenChat && ids.includes(brokenChat.id)) {
+    const chat = brokenChat;
+    const { missing } = await relayApi<{ missing: string[] }>('POST', 'v1/pieces/missing', {
+      hashes: chat.lacks,
+    });
+    if (missing.length) throw new MissingPiece(chat);
+  }
   const found: Conversation[] = [];
   const wanted = [...ids];
   while (wanted.length) {
     const batch = wanted.splice(0, 1000);
     const answer = chatsAnswerSchema.parse(
-      await relayApi<unknown>('POST', 'v1/state/chats', { ids: batch }),
+      await relayApi<unknown>('POST', 'v1/state/chats', {
+        ids: batch,
+        ...(relayPieces ? { pieces: true } : {}),
+      }),
     );
-    if (generation !== relayGeneration)
-      throw new Error('The private workspace connection changed. Try again after pairing.');
     if (answer.instanceId !== relayInstance) throw new Error(relayReplaced);
-    if (each) await each(answer.chats);
-    else found.push(...answer.chats);
+    for (const part of inParts(answer.chats)) {
+      const { chats, lost } = await withPieces(part);
+      if (generation !== relayGeneration)
+        throw new Error('The private workspace connection changed. Try again after pairing.');
+      const broken = chats.find((chat) => lost.has(chat.id));
+      if (each) await each(chats, lost);
+      else if (broken) throw new MissingPiece(broken);
+      else found.push(...chats);
+    }
     const asked = new Set(batch);
     const sent = new Set(answer.chats.map((c) => c.id));
     const rest = (answer.rest ?? []).filter((id) => asked.has(id) && !sent.has(id));
@@ -3201,12 +3311,16 @@ export async function readWholeChats(
 }
 /**
  * A browser's workspace export, as indented JSON with its images' bytes inline. A light connection
- * puts each conversation's work back from the relay's whole copy, an answer at a time; one the
- * relay lacks, such as a new one not synced yet, is exported as this device holds it.
+ * puts each conversation's work back from the relay's whole copy, some at a time; one the
+ * relay lacks, such as a new one not synced yet, is exported as this device holds it. `missing` counts the
+ * images that nobody has, and `lost` has the titles of the chats of which the relay lost a part.
  */
-export async function browserExport(copy: Workspace): Promise<{ blob: Blob; missing: number }> {
+export async function browserExport(
+  copy: Workspace,
+): Promise<{ blob: Blob; missing: number; lost: string[] }> {
   const { conversations, ...rest } = copy;
   let missing = 0;
+  const incomplete: string[] = [];
   const chunks: Blob[] = [];
   const done = new Set<string>();
   const write = async (list: Conversation[]) => {
@@ -3223,7 +3337,8 @@ export async function browserExport(copy: Workspace): Promise<{ blob: Blob; miss
   };
   if (lightSession) {
     const local = new Map(conversations.map((c) => [c.id, c]));
-    await readWholeChats([...local.keys()], async (wholes) => {
+    await readWholeChats([...local.keys()], async (wholes, lost) => {
+      incomplete.push(...wholes.filter(({ id }) => lost.has(id)).map(({ title }) => title));
       const found = messagesById(wholes);
       await write(
         wholes.flatMap((whole) => {
@@ -3240,6 +3355,7 @@ export async function browserExport(copy: Workspace): Promise<{ blob: Blob; miss
       type: 'application/json',
     }),
     missing,
+    lost: incomplete,
   };
 }
 /**
@@ -4019,8 +4135,7 @@ async function executeJob(job: RelayJob, resumed = false) {
             await invoke('cancel_run', { runId: (job.args.request as RunRequest)?.runId });
           if (job.method === 'title')
             await invoke('cancel_title', { conversationId: job.args.conversationId });
-          if (job.method === 'signIn' && signInId)
-            await invoke('cancel_sign_in', { id: signInId });
+          if (job.method === 'signIn' && signInId) await invoke('cancel_sign_in', { id: signInId });
         }
       });
     return publishing;
@@ -6556,12 +6671,18 @@ export function setQuietChats(chats: () => Set<string>, isolated: () => Set<stri
 /** A workflow run's alert, as a desktop notification that opens the workflow. */
 export async function notifyWorkflow(
   runId: string,
-  alert: { id: string; kind: 'question' | 'notify' | 'completed' | 'failed'; title: string; text: string },
+  alert: {
+    id: string;
+    kind: 'question' | 'notify' | 'completed' | 'failed';
+    title: string;
+    text: string;
+  },
 ) {
   if (!desktop() || serverHost()) return;
   await invoke('desktop_notification', {
     notice: {
-      kind: alert.kind === 'question' ? 'attention' : alert.kind === 'failed' ? 'error' : 'complete',
+      kind:
+        alert.kind === 'question' ? 'attention' : alert.kind === 'failed' ? 'error' : 'complete',
       workflowId: runId,
       tag: `${runId}:workflow:${alert.id}`,
       title: alert.title,

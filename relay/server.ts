@@ -18,9 +18,12 @@ import {
 } from '../src/lib/sync.ts';
 import { sameData } from '../src/lib/json-equal.ts';
 import { withSettings } from '../src/lib/queue.ts';
-import { savedState, type RelayState } from './saved-state.ts';
-import { stateParts, type State } from '../scripts/vps/state-file.ts';
+import { savedState, type NamingWorkspace, type RelayState } from './saved-state.ts';
+import { stateParts } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
+import { MissingPiece, pieceHash, readNaming, type NamingChat } from '../src/lib/pieces.ts';
+import { cutChat, pieceStore } from './pieces.ts';
+import type { Conversation } from '../src/lib/domain.ts';
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
 import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
 import { endsForStarter } from '../src/lib/started-chats.ts';
@@ -299,17 +302,19 @@ const presenceInput = z.object({
 const count = z.number().int().nonnegative();
 /** The replicated fields other than the conversations, which move together. */
 const metaSchema = sharedSchema.omit({ conversations: true });
-const chatSchema = sharedSchema.shape.conversations.element;
+const chatSchema = z.unknown().transform(readNaming);
 const patchInput = z.object({
   revision: count,
   // The name its sender gives this upload, by which it asks whether it came where the answer was lost.
   upload: uuid.optional(),
+  // Its sender knows of pieces: it names those of its chats, and sent this relay any that it lacked.
+  pieces: z.literal(true).optional(),
   meta: metaSchema.optional(),
   upsert: z.array(chatSchema).optional(),
   remove: z.array(uuid).optional(),
 });
 /** Everything but the conversations, as stored. */
-const metaOf = (workspace: z.infer<typeof sharedSchema>): z.infer<typeof metaSchema> => {
+const metaOf = (workspace: NamingWorkspace): z.infer<typeof metaSchema> => {
   const { conversations, ...meta } = workspace;
   return meta;
 };
@@ -326,6 +331,10 @@ const runMessages = (job: { method: string; args: Record<string, unknown> }) => 
  * Uploads, requests and their updates have no size limit (requested 2026-10-10).
  */
 const chatsAnswerBudget = 32_000_000;
+const hashesInput = z.strictObject({ hashes: z.array(pieceHash) });
+const piecesInput = z.strictObject({ pieces: z.record(pieceHash, z.unknown()) });
+/** How long at a time chats from before pieces are cut into them, in milliseconds. */
+const cutFor = 40;
 /** How many uploads of a device it knows by name: what the user of a page changes in some hours. */
 const rememberedUploads = 50;
 /**
@@ -385,6 +394,24 @@ export function createRelay({
     // Definitions and runs of workflows, beside the workspace.
     const workflows = relayWorkflows(directory, now);
     const images = imageStore(directory, now);
+    // What the replies of its chats recorded and the pages they showed, which the chats name.
+    const pieces = pieceStore(directory, now);
+    /**
+     * A chat as those read it who go by what it says and how it stands: without the work and the pages,
+     * which it names. Made once for each copy of it.
+     */
+    const lights = new WeakMap<NamingChat, Conversation>();
+    const light = (chat: NamingChat) => {
+      const made = lights.get(chat) ?? lightChat(chat as Conversation, undefined, true);
+      lights.set(chat, made);
+      return made;
+    };
+    const held = (id: string | undefined) => state.workspace.conversations.find((c) => c.id === id);
+    /** Throws for the first of these chats that can't be read whole, as a piece of it is gone. */
+    const complete = (conversations: readonly NamingChat[]) => {
+      const lacks = conversations.find((chat) => pieces.lacking([chat]).length);
+      if (lacks) throw new MissingPiece(lacks);
+    };
     // What the devices' composers hold and have not sent, beside it too (relay/drafts.ts).
     const drafts = relayDrafts(directory, now, images.renew);
     // The chats each computer's Monitors keep at work, which have not finished.
@@ -401,7 +428,7 @@ export function createRelay({
       // once.
       pendingCount: () =>
         listedPendingCount(
-          state.workspace.conversations,
+          state.workspace.conversations.map(light),
           state.workspace.comparisons,
           workflows.workflowChats(),
           new Map(
@@ -412,26 +439,31 @@ export function createRelay({
           monitors.chats(now()),
           now(),
         ),
-      conversationTitle: (id) => state.workspace.conversations.find((c) => c.id === id)?.title,
-      conversationExists: (id) => state.workspace.conversations.some((c) => c.id === id),
+      conversationTitle: (id) => held(id)?.title,
+      conversationExists: (id) => !!held(id),
+      work: pieces.work,
       // The runs of a comparison end quietly but the last, which announces them all, and so does
       // a chat that did its work for the chat whose agent started it.
-      quiet: (id) =>
-        workflows.workflowChats().has(id) ||
-        endsForStarter(
-          state.workspace.conversations.find((c) => c.id === id),
-          (starter) => state.workspace.conversations.find((c) => c.id === starter),
-        ) ||
-        quietRun(
-          id,
-          state.workspace.conversations,
-          state.workspace.comparisons,
-          monitors.chats(now()),
-        ),
+      quiet: (id) => {
+        const said = (id: string) => {
+          const chat = held(id);
+          return chat && light(chat);
+        };
+        return (
+          workflows.workflowChats().has(id) ||
+          endsForStarter(said(id), said) ||
+          quietRun(
+            id,
+            state.workspace.conversations.map(light),
+            state.workspace.comparisons,
+            monitors.chats(now()),
+          )
+        );
+      },
       isolated: (id) => workflows.runChats().has(id),
       monitors,
       passed: (id, runId) => {
-        const chat = state.workspace.conversations.find((c) => c.id === id);
+        const chat = held(id);
         if (!chat) return true;
         // A run the chat does not hold yet ended before its computer's checkpoint arrived.
         const reply = chat.messages.findLastIndex((m) => m.runId === runId);
@@ -457,6 +489,7 @@ export function createRelay({
       workspace: emptyShared(),
       chatRevisions: {},
       metaRevision: 0,
+      cut: true,
     };
     const peers = new Map<string, Presence>();
     const jobs = new Map<string, RelayJob & { created: number; updated: number }>();
@@ -467,10 +500,16 @@ export function createRelay({
      * app's upload ever erases the work a reply recorded. Nor does one that does not know of
      * worktrees or of chats agents start erase where a chat works or which chat started it, which
      * never change, or one that does not know of Codex's Persistent mode erase whether the chat, or
-     * a reply of it, is in it. When a chat's settings were chosen stays as long as they do.
+     * a reply of it, is in it. When a chat's settings were chosen stays as long as they do. What an app that
+     * knows of no pieces sends is cut into them (`cuts`).
+     *
+     * These go by what a chat says of itself, and pass on what it names as it is. Only what a message did is
+     * looked into, where its own is put together with that, and refused where a part of it is gone.
      */
-    const restored = (conversations: z.infer<typeof chatSchema>[]) => {
-      const held = new Map(state.workspace.conversations.map((c) => [c.id, c]));
+    const restored = (sent: NamingChat[], cuts: boolean): NamingChat[] => {
+      const conversations = sent as Conversation[];
+      const all = state.workspace.conversations as Conversation[];
+      const held = new Map(all.map((c) => [c.id, c]));
       let everywhere: ReturnType<typeof messagesById> | undefined;
       return conversations.map((conversation) => {
         const own = held.get(conversation.id);
@@ -483,11 +522,13 @@ export function createRelay({
           true,
           waiting.map((m) => m.chosenAt),
         );
-        return restoreChat(
+        const chat = restoreChat(
           known!,
-          (id) =>
-            mine?.get(id) ?? (everywhere ??= messagesById(state.workspace.conversations)).get(id),
+          (id) => mine?.get(id) ?? (everywhere ??= messagesById(all)).get(id),
+          (message) =>
+            pieces.whole({ ...conversation, messages: [message], rewind: undefined }).messages[0],
         );
+        return cuts ? cutChat(chat, [own], pieces.keep) : chat;
       });
     };
     /** Settings as a device sent them, with what its app may not know of a queued message. */
@@ -496,7 +537,7 @@ export function createRelay({
       return queue ? { ...meta, queuedMessages: queue } : meta;
     };
     /** A whole workspace from an app without the incremental routes, marking what moved. */
-    const replaced = (workspace: z.infer<typeof sharedSchema>): RelayState => {
+    const replaced = (workspace: NamingWorkspace): RelayState => {
       const revision = state.revision + 1;
       const before = new Map(state.workspace.conversations.map((c) => [c.id, c]));
       const chatRevisions: Record<string, number> = {};
@@ -518,6 +559,7 @@ export function createRelay({
           ? state.metaRevision
           : revision,
         took: state.took,
+        cut: state.cut,
       };
     };
     /** The conversations and meta a device sent, over what this relay already holds. */
@@ -551,6 +593,7 @@ export function createRelay({
                 [device]: [...(state.took?.[device] ?? []), value.upload].slice(-rememberedUploads),
               }
             : state.took,
+        cut: state.cut,
       };
     };
     const manifest = (device?: string) => ({
@@ -561,6 +604,8 @@ export function createRelay({
       took: device && state.took?.[device],
     });
     const save = (next: RelayState) => {
+      // What the chats name is there before they are.
+      pieces.settled();
       saved.save(next);
       state = next;
     };
@@ -573,6 +618,40 @@ export function createRelay({
     // A paired but empty relay must retain its identity before the first workspace edit, and
     // conversations that have no files of their own yet get them.
     if (!found || found.whole) save(state);
+    /** The chats of a relay from before pieces that are yet to be cut into them. */
+    const uncut = state.cut ? [] : state.workspace.conversations.map(({ id }) => id);
+    let cutting = false;
+    /**
+     * Cuts them a few milliseconds at a time, beside what the relay answers meanwhile. Each holds what it
+     * did, so its revision stays and no device reads it again.
+     */
+    async function cutOlder() {
+      if (cutting) return;
+      cutting = true;
+      try {
+        while (uncut.length && active()) {
+          const until = performance.now() + cutFor;
+          const conversations = [...state.workspace.conversations];
+          const places = new Map(conversations.map(({ id }, at) => [id, at]));
+          let done = 0;
+          while (done < uncut.length && (!done || performance.now() < until)) {
+            const at = places.get(uncut[done++]);
+            if (at !== undefined) conversations[at] = cutChat(conversations[at], [], pieces.keep);
+          }
+          save({
+            ...state,
+            workspace: { ...state.workspace, conversations },
+            cut: done === uncut.length || undefined,
+          });
+          uncut.splice(0, done);
+          await new Promise((go) => setTimeout(go, cutFor).unref());
+        }
+      } catch {
+        /* A disk that is full, or a folder that is gone: the relay goes on with them as they are. */
+      } finally {
+        cutting = false;
+      }
+    }
     let imagesPrunedAt = 0;
     const expire = () => {
       for (const [id, job] of jobs) {
@@ -608,6 +687,7 @@ export function createRelay({
             drafts.entries(),
           ]),
         );
+        pieces.tidy(state.workspace.conversations);
       }
     };
     async function body(req: IncomingMessage, authorized: () => boolean, allowEmpty = false) {
@@ -633,11 +713,11 @@ export function createRelay({
         res.writeHead(code, head);
         res.end(JSON.stringify(data));
       };
-      // The whole state, a conversation at a time, each once the device took those before it: it
-      // outgrows what one text can hold, and 720 MB of it what Node keeps for a device to take.
-      const sendState = async (code: number, data: State) => {
+      // Each part once the device took those before it: a whole state outgrows what one text can hold, and
+      // 720 MB of it what Node keeps for a device to take.
+      const sendParts = async (code: number, parts: Iterable<string | Uint8Array>) => {
         res.writeHead(code, head);
-        for (const part of stateParts(data)) {
+        for (const part of parts) {
           if (res.destroyed) return;
           if (res.write(part)) continue;
           await new Promise<void>((taken) => {
@@ -654,17 +734,23 @@ export function createRelay({
       const device = uuid.safeParse(actor).data;
       // Apps that know the image store say so; the others read images inline.
       const references = req.headers['x-studio-images'] === '1';
-      // Which uploads it took of each device is for that device alone.
-      const forApp = ({ took: _, ...value }: RelayState) =>
-        references
-          ? value
-          : {
-              ...value,
-              workspace: {
-                ...value.workspace,
-                conversations: inlineImages(value.workspace.conversations, images),
-              },
-            };
+      // A chat as an app reads it that does not ask for the names of its pieces.
+      const forApp = (chat: NamingChat): Conversation => {
+        const whole = pieces.whole(chat);
+        return references ? whole : inlineImages([whole], images)[0];
+      };
+      // The whole state, a conversation at a time. Which uploads the relay took of each device is for that
+      // device alone, and whether it cut its chats into pieces for itself.
+      const sendState = async (code: number, conversations = state.workspace.conversations) => {
+        // One left out would count as deleted.
+        complete(conversations);
+        const { took: _, cut: __, ...value } = state;
+        const all = { ...value.workspace, conversations };
+        await sendParts(
+          code,
+          stateParts({ ...value, workspace: all, workspaceId: workspace.id }, forApp),
+        );
+      };
       const authorized = () =>
         active() && (bearer || (!!sessionIdentity && sessions.active(sessionIdentity)));
       if (!authorized()) {
@@ -803,22 +889,12 @@ export function createRelay({
           return;
         }
         if (url.pathname === '/v1/state' && req.method === 'GET') {
-          const value = forApp(state);
           // The Viewer starts from light chats and reads a chat whole when it shows it, and asks
           // for them without their pages' source once this relay says it keeps that too.
           const pages = url.searchParams.get('pages') === '1';
-          const light =
-            url.searchParams.get('light') === '1'
-              ? {
-                  workspace: {
-                    ...value.workspace,
-                    conversations: value.workspace.conversations.map((c) =>
-                      lightChat(c, undefined, pages),
-                    ),
-                  },
-                }
-              : {};
-          await sendState(200, { ...value, ...light, workspaceId: workspace.id });
+          const all = state.workspace.conversations;
+          const without = (c: NamingChat) => lightChat(c as Conversation, undefined, pages);
+          await sendState(200, url.searchParams.get('light') === '1' ? all.map(without) : all);
           return;
         }
         // Pollers holding the current revision skip downloading the whole workspace.
@@ -833,6 +909,8 @@ export function createRelay({
             light: 1,
             // Light chats can leave out the source of their pages too, which uploads also keep.
             pages: 1,
+            // What replies recorded and the pages they showed are kept as pieces, which chats can name.
+            pieces: 1,
             // When a chat's settings were chosen stays here (src/lib/queue.ts).
             choices: 1,
             // The workflow store's revision: it moves with every change of a workflow.
@@ -881,6 +959,8 @@ export function createRelay({
               light: z.boolean().optional(),
               pages: z.boolean().optional(),
               full: z.array(uuid).optional(),
+              // Naming their pieces, of which the device asks for those it does not have.
+              pieces: z.literal(true).optional(),
             })
             .strict()
             .parse(await body(req, authorized));
@@ -892,6 +972,8 @@ export function createRelay({
           // for the first time asks for every one of them.
           const texts: string[] = [];
           const rest: string[] = [];
+          const broken: string[] = [];
+          let lost: MissingPiece | undefined;
           let size = 0;
           for (const id of new Set(value.ids)) {
             const conversation = held.get(id);
@@ -899,9 +981,17 @@ export function createRelay({
             if (!rest.length) {
               const copy =
                 value.light && !whole.has(id)
-                  ? lightChat(conversation, undefined, value.pages)
+                  ? lightChat(conversation as Conversation, undefined, value.pages)
                   : conversation;
-              const text = JSON.stringify(references ? copy : inlineImages([copy], images)[0]);
+              let text: string;
+              try {
+                text = JSON.stringify(value.pieces ? copy : forApp(copy));
+              } catch (error) {
+                if (!(error instanceof MissingPiece)) throw error;
+                lost ??= error;
+                broken.push(id);
+                continue;
+              }
               if (!texts.length || size + text.length <= answer) {
                 texts.push(text);
                 size += text.length;
@@ -910,10 +1000,48 @@ export function createRelay({
             }
             rest.push(id);
           }
+          // One that can't be given whole is yet to come, and where nothing else comes its sender hears why. Were
+          // it left out without a word, an app up to 2.0.5 would take its own older copy for the relay's, and
+          // send that over what others wrote since.
+          if (lost && !texts.length) throw lost;
+          rest.push(...broken);
           const { chats: chatRevisions, ...known } = manifest();
-          const start = JSON.stringify({ ...known, rest, chatRevisions }).slice(0, -1);
+          // Nobody reads these any more: for 2,984 chats they were twice as long as most answers are.
+          const unread = value.pieces ? {} : { chatRevisions };
+          const start = JSON.stringify({ ...known, rest, ...unread }).slice(0, -1);
           res.writeHead(200, head);
           res.end(`${start},"chats":[${texts.join(',')}]}`);
+          return;
+        }
+        // The pieces chats name: which of these this relay lacks, so that a device sends each one once,
+        // those a device sends, before a chat that names them, and those one asks for.
+        if (url.pathname === '/v1/pieces/missing' && req.method === 'POST') {
+          const { hashes } = hashesInput.parse(await body(req, authorized));
+          send(200, { missing: pieces.missing(hashes) });
+          return;
+        }
+        if (url.pathname === '/v1/pieces/keep' && req.method === 'POST') {
+          const value = piecesInput.parse(await body(req, authorized));
+          for (const [hash, piece] of Object.entries(value.pieces)) pieces.take(hash, piece);
+          send(200, {});
+          return;
+        }
+        if (url.pathname === '/v1/pieces' && req.method === 'POST') {
+          const { hashes } = hashesInput.parse(await body(req, authorized));
+          // As with conversations, one answer carries pieces up to a budget and names the rest.
+          const found: (string | Uint8Array)[] = [];
+          const gone: string[] = [];
+          const rest: string[] = [];
+          let size = 0;
+          for (const hash of new Set(hashes)) {
+            const text = size < answer ? pieces.text(hash) : undefined;
+            if (text) {
+              found.push(`${size ? ',' : ''}"${hash}":`, text);
+              size += text.length;
+            } else (size < answer ? gone : rest).push(hash);
+          }
+          const end = `},"gone":${JSON.stringify(gone)},"rest":${JSON.stringify(rest)}}`;
+          await sendParts(200, ['{"pieces":{', ...found, end]);
           return;
         }
         if (url.pathname === '/v1/state/patch' && req.method === 'POST') {
@@ -924,13 +1052,18 @@ export function createRelay({
             send(409, manifest(device));
             return;
           }
+          const lacks = pieces.lacking(value.upsert ?? []);
+          if (lacks.length) {
+            send(422, { error: 'The relay lacks pieces that these chats name.', lacks });
+            return;
+          }
           const previous = state.workspace;
           save(
             patched(
               {
                 ...value,
                 ...(value.meta ? { meta: restoredMeta(value.meta) } : {}),
-                ...(value.upsert ? { upsert: restored(value.upsert) } : {}),
+                ...(value.upsert ? { upsert: restored(value.upsert, !value.pieces) } : {}),
               },
               device,
             ),
@@ -945,20 +1078,18 @@ export function createRelay({
             .parse(await body(req, authorized));
           storeInlineImages(value.workspace.conversations, images);
           if (value.revision !== state.revision) {
-            await sendState(409, { ...forApp(state), workspaceId: workspace.id });
+            await sendState(409);
             return;
           }
           const previous = state.workspace;
+          const conversations = restored(value.workspace.conversations, true);
+          // Its answer is all of them, so what can't be read for that is not taken either.
+          conversations.forEach(pieces.whole);
           // Record what actually moved, so a device on the incremental routes still sees
           // exactly the conversations this whole upload changed.
-          save(
-            replaced({
-              ...restoredMeta(value.workspace),
-              conversations: restored(value.workspace.conversations),
-            }),
-          );
+          save(replaced({ ...restoredMeta(value.workspace), conversations }));
           push.changed(previous, state.workspace);
-          await sendState(200, { ...forApp(state), workspaceId: workspace.id });
+          await sendState(200);
           return;
         }
         // Which of these images this relay lacks, so a device uploads each one once.
@@ -1207,6 +1338,7 @@ export function createRelay({
       push,
       workflows,
       expire,
+      cutOlder,
       handle,
       active,
       retire: () => {
@@ -1377,6 +1509,7 @@ export function createRelay({
         continue;
       }
       current.expire();
+      void current.cutOlder();
       void current.push.drain();
     }
   };

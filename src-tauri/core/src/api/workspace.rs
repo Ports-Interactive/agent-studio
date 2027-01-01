@@ -104,7 +104,9 @@ async fn unsynced_chats(app: App, _call: Call) -> Result<Answer, String> {
             let listed = with_workspace(&app, |root, held| {
                 Ok(workspace_file::listed(root, held)?.map(|lists| (root.to_owned(), lists)))
             })?;
-            Ok(listed.map(|(root, (here, there))| workspace_file::unsynced(&root, &here, &there)))
+            Ok(listed.map(|(root, (here, there))| {
+                workspace_file::unsynced(&root, &here, &there, &Default::default())
+            }))
         })
         .await
         .map_err(|_| CANNOT_READ_WORKSPACE)?,

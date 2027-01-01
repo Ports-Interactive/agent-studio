@@ -1,11 +1,11 @@
 import { signInPwa, viewerCache } from './pwa-helper';
 import { test, expect } from '@playwright/test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRelay } from '../relay/server';
 import { emptyShared } from '../src/lib/sync';
-import type { Conversation, Message } from '../src/lib/domain';
+import { workspaceSchema, type Conversation, type Message } from '../src/lib/domain';
 
 // The Viewer holds chats without the work their replies recorded, nor the source of the pages
 // they showed, which the relay keeps, and reads a chat whole to show it (src/lib/light-chats.ts,
@@ -572,6 +572,145 @@ test('the Viewer reads on in the words of a reply that ended meanwhile, once it 
     await expect.poll(async () => Math.abs((await below()) - place)).toBeLessThan(8);
     await page.waitForTimeout(500);
     expect(Math.abs((await below()) - place)).toBeLessThan(8);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a step of the long chat a phone shows loads what came with it, and not all of it again @webkit', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const directory = mkdtempSync(join(tmpdir(), 'studio-light-pieces-'));
+  const token = 'synthetic-viewer-light-pieces-owner-key';
+  const server = createRelay({ token, directory, webDirectory: resolve('build') });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'x-environment-id': crypto.randomUUID(),
+    'content-type': 'application/json',
+  };
+  // What the page loads of chats, in bytes.
+  let loaded = 0;
+  page.on('response', async (response) => {
+    if (/\/v1\/(state\/chats|pieces)$/.test(response.url()))
+      loaded += (await response.body().catch(() => Buffer.alloc(0))).length;
+  });
+  try {
+    const seeded = workspace();
+    const chat = seeded.conversations[0];
+    const reply = chat.messages[1];
+    const step = (n: number) => [
+      {
+        type: 'activity' as const,
+        text: `Ran step ${n}`,
+        tool: {
+          id: `call-${n}`,
+          revision: 1,
+          category: 'tool' as const,
+          name: 'Bash',
+          status: 'complete' as const,
+          command: `echo ${String(n).repeat(3000)}`,
+          facts: [],
+          sources: [],
+          agents: [],
+        },
+      },
+      {
+        type: 'activity' as const,
+        text: `Step ${n} is done.`,
+        progress: { id: `said-${n}`, revision: 1 },
+      },
+    ];
+    reply.status = 'running';
+    reply.blocks = Array.from({ length: 100 }, (_, n) => step(n)).flat();
+    reply.artifacts![0].source += `<!-- ${'x'.repeat(500_000)} -->`;
+    const seed = await fetch(`${url}/v1/state`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ revision: 0, workspace: seeded }),
+    });
+    expect(seed.status).toBe(200);
+    await page.goto(url);
+    await signInPwa(page, token);
+    await page.getByRole('tab', { name: /^Active/ }).click();
+    await page.getByRole('button', { name: chat.title, exact: true }).click();
+    await expect(page.getByText('Step 99 is done.', { exact: true })).toBeVisible();
+    await expect.poll(() => loaded).toBeGreaterThan(800_000);
+    // The reply goes on, on its computer.
+    for (const n of [100, 101, 102]) {
+      loaded = 0;
+      reply.blocks.push(...step(n));
+      const { revision } = await (await fetch(`${url}/v1/state/revision`, { headers })).json();
+      const patch = await fetch(`${url}/v1/state/patch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ revision, upsert: [chat] }),
+      });
+      expect(patch.status).toBe(200);
+      await expect(page.getByText(`Step ${n} is done.`, { exact: true })).toBeVisible();
+      await expect.poll(() => loaded).toBeGreaterThan(1000);
+      expect(loaded).toBeLessThan(150_000);
+    }
+    // All of it is there: the first step, and the page the reply showed.
+    await expect(page.getByText('Step 0 is done.', { exact: true })).toBeAttached();
+    await expect(
+      page.getByRole('button', { name: 'Build report Open HTML', exact: true }),
+    ).toBeAttached();
+    // It ends, and the relay then loses what it did: what it said is there all the same.
+    reply.status = 'complete';
+    reply.blocks.push({ type: 'markdown', text: 'All of it is done.' });
+    const { revision } = await (await fetch(`${url}/v1/state/revision`, { headers })).json();
+    await fetch(`${url}/v1/state/patch`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ revision, upsert: [chat] }),
+    });
+    await expect(page.getByText('All of it is done.', { exact: true })).toBeVisible();
+    // Of one that lost only its page an export has all else, and says what it lacks. A phone that shows the
+    // chat has the page itself.
+    const pieces = join(directory, 'pieces');
+    const files = readdirSync(pieces, { recursive: true, encoding: 'utf8' });
+    const shown = files.filter((file) => /[0-9a-f]{64}$/.test(file));
+    rmSync(
+      join(
+        pieces,
+        shown.find((file) => statSync(join(pieces, file)).size > 400_000)!,
+      ),
+    );
+    await page.reload();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export workspace', exact: true }).click();
+    const exported = JSON.parse(readFileSync((await (await download).path())!, 'utf8'));
+    const copy = exported.conversations.find((c: { id: string }) => c.id === chat.id);
+    expect(copy.messages[1].blocks).toEqual(reply.blocks);
+    expect(copy.messages[1].artifacts).toEqual([]);
+    expect(workspaceSchema.safeParse(exported).error).toBeUndefined();
+    await expect(
+      page.getByText(
+        `The relay has lost a part of “${chat.title}”, which this file lacks as well.`,
+      ),
+    ).toBeVisible();
+    // Who opens it reads what was said, and why that is all. What else of it there is comes once.
+    await page.getByRole('tab', { name: /^Active/ }).click();
+    await page.getByRole('button', { name: chat.title, exact: true }).click();
+    await expect(page.getByText('All of it is done.', { exact: true })).toBeVisible();
+    await expect(page.getByText(`The relay has lost a part of “${chat.title}”.`)).toBeVisible();
+    await expect.poll(() => loaded).toBeGreaterThan(300_000);
+    loaded = 0;
+    for (let polls = 0; polls < 3; polls++)
+      await page.waitForResponse((response) => response.url().endsWith('/v1/state/revision'));
+    expect(loaded).toBe(0);
+    rmSync(pieces, { recursive: true });
+    await page.reload();
+    await page.getByRole('tab', { name: /^Active/ }).click();
+    await page.getByRole('button', { name: chat.title, exact: true }).click();
+    await expect(page.getByText('All of it is done.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Step 0 is done.', { exact: true })).toHaveCount(0);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((done) => server.close(() => done()));

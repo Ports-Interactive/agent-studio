@@ -18,7 +18,11 @@ use crate::parts::{self, Chats, Opened, Split, Staged};
 use crate::sent::Sent;
 use serde::{de, Deserialize, Deserializer};
 use serde_json::{value::RawValue, Map, Value};
-use std::{collections::HashSet, io, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::Path,
+};
 
 /// Told when a write names a conversation that it does not send and that is not saved, so the
 /// window sends everything.
@@ -119,6 +123,7 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
     let (found, lost) = CHECKPOINT.open(root).map_err(unreadable)?;
     let (rest, chats, reading) = match found {
         Found::Nothing => return Ok(Some(Opened::Whole(None))),
+
         Found::Listed(mut listed) => {
             forget(&mut listed, &lost);
             let chats = listed
@@ -211,6 +216,26 @@ pub fn read_whole(root: &Path, held: &Held) -> Result<Option<Value>, String> {
     }
 }
 
+/// The conversations the checkpoint has, each with the number of this computer's file that held it as both
+/// sides had it, where that is known (`Entry::mark`).
+pub fn agreed(root: &Path) -> Result<Agreed, String> {
+    Ok(match CHECKPOINT.read(root).map_err(unreadable)? {
+        Found::Nothing => Agreed::new(),
+        Found::Listed(listed) => {
+            let marks = listed.rest.get("agreed");
+            let of = |id: &str| marks?.get(id)?.get(0)?.as_u64();
+            let chats = listed.chats.iter();
+            chats.map(|chat| (chat.id.clone(), of(&chat.id))).collect()
+        }
+        Found::Whole => {
+            let held = whole(root)?.map_or(Vec::new(), |file| file.base.conversations);
+            let ids = held.iter().filter_map(|copy| parts::id(copy));
+            ids.map(|id| (id, None)).collect()
+        }
+    })
+}
+pub type Agreed = HashMap<String, Option<u64>>;
+
 /// The checkpoint's copies of these conversations, of those it has.
 pub fn copies(root: &Path, ids: &HashSet<&str>) -> Result<Chats, String> {
     let mut copies = Chats::new();
@@ -225,6 +250,8 @@ pub fn copies(root: &Path, ids: &HashSet<&str>) -> Result<Chats, String> {
                     continue;
                 }
                 match CHECKPOINT.text(root, &chat).map(RawValue::from_string) {
+                    // One that names its work is no copy to go by: the relay has that.
+                    Ok(Ok(copy)) if crate::relay_sync::names_pieces(copy.get()) => {}
                     Ok(Ok(copy)) => drop(copies.insert(chat.id, copy)),
                     Ok(Err(_)) => {}
                     Err(error) => match error.kind() {

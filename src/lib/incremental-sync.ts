@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { chatSize } from './chat-bytes';
 import type { Conversation } from './domain';
 import { sameData } from './json-equal';
+import { readNaming } from './pieces';
 import {
   mergeShared,
   metaOf,
   sameMeta,
-  sharedChatSchema,
   sharedMetaSchema,
   type MergeOptions,
   type SharedMeta,
@@ -25,10 +25,16 @@ export const manifestSchema = z.object({
 });
 export type Manifest = z.infer<typeof manifestSchema>;
 export const chatsAnswerSchema = manifestSchema.extend({
-  chats: z.array(sharedChatSchema),
-  chatRevisions: z.record(z.string(), count),
+  /** They name their work and their pages where that was asked for (src/lib/pieces.ts). */
+  chats: z.array(z.unknown().transform(readNaming)),
   /** Conversations asked for that did not fit this answer, for another request. */
   rest: z.array(z.string()).optional(),
+});
+/** The pieces asked for, by their hashes, those the relay no longer has, and those for another request. */
+export const piecesAnswerSchema = z.object({
+  pieces: z.record(z.string(), z.unknown()),
+  gone: z.array(z.string()),
+  rest: z.array(z.string()),
 });
 export const metaAnswerSchema = manifestSchema.extend({ meta: sharedMetaSchema });
 

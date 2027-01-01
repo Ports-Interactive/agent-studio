@@ -5,7 +5,8 @@ use crate::{
     chat_files::{Entry, Found, Listed, Reading, Unsaved, WORKSPACE},
     chat_images, light,
     parts::{self, Chats, Opened, Split, Staged},
-    saved, sync_state,
+    relay_sync, saved,
+    sync_state::{self, Agreed},
 };
 use serde::Deserialize;
 use serde_json::{value::RawValue, Map, Value};
@@ -50,7 +51,7 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
         Found::Nothing => return Ok(Some(Opened::Fresh { light: true })),
         Found::Whole => return open_whole(root, held),
         Found::Listed(listed) if missing.is_empty() => (listed, 0),
-        Found::Listed(listed) => recover(root, listed, &missing)?,
+        Found::Listed(listed) => recover(root, listed, &missing, &sync_state::agreed(root)?)?,
     };
     tidy(root);
     let mut ids = HashSet::new();
@@ -75,6 +76,28 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
         lost,
         light: true,
     }))
+}
+
+/// Has the list name no conversation whose file is gone, as `open` does for a window, and answers whether
+/// there was one. A sync that finds one so, where no window opens, would read nothing from then on. `agreed`
+/// is what it last agreed on, where the checkpoint may be behind that.
+pub(crate) fn mend(root: &Path, held: &mut Held, agreed: Option<&Agreed>) -> Result<bool, String> {
+    let Found::Listed(listed) = WORKSPACE.read(root).map_err(unreadable)? else {
+        return Ok(false);
+    };
+    if !WORKSPACE.lacks_any(root, &listed).map_err(unreadable)? {
+        return Ok(false);
+    }
+    // A window that reads the files of the list from before opens it again.
+    held.opened = None;
+    let (Found::Listed(listed), missing) = WORKSPACE.open(root).map_err(unreadable)? else {
+        return Ok(false);
+    };
+    match agreed {
+        Some(agreed) => recover(root, listed, &missing, agreed)?,
+        None => recover(root, listed, &missing, &sync_state::agreed(root)?)?,
+    };
+    Ok(true)
 }
 
 /// The list a computer that never saved a workspace starts with, for the save that writes it. One
@@ -119,19 +142,27 @@ fn open_whole(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
 }
 
 /// Brings conversations whose files are gone back, from other files of theirs or from the sync
-/// checkpoint, which has the relay's copy of each, and counts those that are lost. One that the
-/// checkpoint has and this computer does not was deleted here as far as a sync can tell, and would
-/// be deleted everywhere.
+/// checkpoint, where that has a whole copy of them, and counts those that are left out. The sync reads
+/// those from the relay again (`Listed::gone`).
+///
+/// Another file counts only if it is no older than what the sync last `agreed` on: what stands in an older one
+/// would pass for a change made here, and undo on every device what came since.
 fn recover(
     root: &Path,
     listed: Listed,
     missing: &HashSet<String>,
+    agreed: &Agreed,
 ) -> Result<(Listed, usize), String> {
     let mut copies = Chats::new();
     let mut gone = HashSet::new();
     for id in missing {
-        match WORKSPACE.newest(root, id) {
-            Some(copy) => drop(copies.insert(id.clone(), copy)),
+        let newest = WORKSPACE.newest(root, id);
+        let counts = |file: u64| match agreed.get(id) {
+            Some(since) => since.is_some_and(|since| file >= since),
+            None => true,
+        };
+        match newest.filter(|(file, _)| counts(*file)) {
+            Some((_, copy)) => drop(copies.insert(id.clone(), copy)),
             None => drop(gone.insert(id.as_str())),
         }
     }
@@ -270,21 +301,36 @@ pub type Lists = (Vec<Entry>, Vec<Entry>);
 
 /// The second step of `listed`: the ids of the conversations the workspace holds otherwise than
 /// the checkpoint, or that only one of them holds. One saved again meanwhile counts as changed.
-pub fn unsynced(root: &Path, here: &[Entry], there: &[Entry]) -> Vec<String> {
+/// `agreed` has the marks of the files that hold what the checkpoint does (`Entry::mark`), which need
+/// no reading.
+pub fn unsynced(
+    root: &Path,
+    here: &[Entry],
+    there: &[Entry],
+    agreed: &HashMap<String, Value>,
+) -> Vec<String> {
     use crate::chat_files::CHECKPOINT;
     let there: HashMap<&str, _> = there.iter().map(|chat| (chat.id.as_str(), chat)).collect();
     let differs = light::each(here, |chat| {
         let Some(other) = there.get(chat.id.as_str()) else {
             return true;
         };
+        if agreed.get(&chat.id) == Some(&chat.mark()) {
+            return false;
+        }
+        let Ok(copy) = CHECKPOINT.text(root, other) else {
+            // One that cannot be read is looked at.
+            return true;
+        };
+        let names = relay_sync::names_pieces(&copy);
         // The same conversation is as long however its fields are ordered.
-        if chat.bytes != other.bytes {
+        if !names && chat.bytes != other.bytes {
             return true;
         }
-        match (WORKSPACE.text(root, chat), CHECKPOINT.text(root, other)) {
-            (Ok(a), Ok(b)) => !light::same(&a, &b),
-            // One that cannot be read is looked at.
-            _ => true,
+        match WORKSPACE.text(root, chat) {
+            Ok(text) if names => !relay_sync::stands_for(&copy, &text),
+            Ok(text) => !light::same(&text, &copy),
+            Err(_) => true,
         }
     });
     let held: HashSet<&str> = here.iter().map(|chat| chat.id.as_str()).collect();
@@ -1255,7 +1301,7 @@ mod tests {
         let unsynced = |root: &Path| {
             listed(root, &mut Held::default())
                 .unwrap()
-                .map(|(here, there)| super::unsynced(root, &here, &there))
+                .map(|(here, there)| super::unsynced(root, &here, &there, &HashMap::new()))
         };
         // Nothing to compare with: everything is this computer's own.
         let mut all = unsynced(root).unwrap();

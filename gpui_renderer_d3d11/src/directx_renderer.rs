@@ -12,7 +12,8 @@ use gpui::{
     AtlasTextureId, BackdropBlur, Bounds, DevicePixels, GpuSpecs, GroupOpacity, MonochromeSprite,
     MovingPart, NativeViewId, PaintNativeView, PaintSurface, PaintedPath, PathCurve, PathPaint,
     PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow,
-    Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+    ShownFrames, Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth,
+    quad_depth_scale,
 };
 use gpui_util::ResultExt;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -54,11 +55,12 @@ use windows::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT,
                     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_SAMPLE_DESC,
                 },
-                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT_DO_NOT_WAIT,
-                DXGI_PRESENT_PARAMETERS, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH,
-                DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                DXGI_USAGE_RENDER_TARGET_OUTPUT, DXGI_USAGE_SHADER_INPUT, IDXGIAdapter1,
-                IDXGIDevice, IDXGIFactory6, IDXGISwapChain1,
+                DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_WAS_STILL_DRAWING, DXGI_FRAME_STATISTICS,
+                DXGI_PRESENT_DO_NOT_WAIT, DXGI_PRESENT_PARAMETERS, DXGI_SCALING_NONE,
+                DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
+                DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                DXGI_USAGE_SHADER_INPUT, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
+                IDXGISwapChain1,
             },
         },
     },
@@ -131,6 +133,9 @@ pub struct D3D11Renderer {
 
     /// The last frame, where there was no room for it yet: it is in the buffer that is drawn in next.
     waiting: Option<Drawn>,
+
+    /// How many frames were drawn.
+    drawn: u32,
 }
 
 /// A frame that is drawn, and what is to be once it is handed over.
@@ -315,6 +320,7 @@ impl D3D11Renderer {
             skip_draws: false,
             frames_of_scene: 0,
             waiting: None,
+            drawn: 0,
         })
     }
 
@@ -569,6 +575,7 @@ impl D3D11Renderer {
             frames_of_scene: 1,
             native_views: Some(scene.native_views.clone()),
         };
+        self.drawn += 1;
         self.hand_over(&[], frame)
     }
 
@@ -616,6 +623,7 @@ impl D3D11Renderer {
                 Vec::new()
             }
         };
+        self.drawn += 1;
         self.hand_over(&changed, frame)
     }
 
@@ -1266,6 +1274,20 @@ impl D3D11Renderer {
             return Ok(());
         }
         Ok(())
+    }
+
+    /// How far the display is with the frames that were presented, where the system tells of it.
+    pub fn shown_frames(&self) -> Option<ShownFrames> {
+        let swap_chain = self.resources.as_ref()?.swap_chain.as_ref()?;
+        let mut told = DXGI_FRAME_STATISTICS::default();
+        unsafe { swap_chain.GetFrameStatistics(&mut told) }.ok()?;
+        let handed = unsafe { swap_chain.GetLastPresentCount() }.ok()?;
+        (told.PresentCount > 0).then_some(ShownFrames {
+            drawn: self.drawn,
+            handed,
+            shown: told.PresentCount,
+            refresh: told.PresentRefreshCount,
+        })
     }
 
     /// Returns the specifications of the GPU used by this renderer.

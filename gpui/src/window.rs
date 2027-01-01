@@ -21,7 +21,7 @@ use crate::{
     Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, SceneMove, Seen, Shadow,
-    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
+    SharedString, ShownFrames, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
     SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabStopMap, Task,
     TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
     TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
@@ -9148,6 +9148,13 @@ impl Window {
     /// Currently returns None on Mac and Windows.
     pub fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.platform_window.gpu_specs()
+    }
+
+    /// How far the display is with the frames of this window, where the system tells of it, as Windows
+    /// does. When they were drawn says nothing of that: one that comes a moment too late is shown a
+    /// whole frame of the display's later, or never where the next one took its place.
+    pub fn shown_frames(&self) -> Option<ShownFrames> {
+        self.platform_window.shown_frames()
     }
 
     /// Perform titlebar double-click action.

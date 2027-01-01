@@ -12,7 +12,7 @@ mod unavailable {
 
     use anyhow::Result;
     use gpui::{
-        DevicePixels, GpuSpecs, NativeViewId, PlatformAtlas, Scene, Size,
+        DevicePixels, GpuSpecs, NativeViewId, PlatformAtlas, Scene, ShownFrames, Size,
         WindowBackgroundAppearance,
     };
     use windows::Win32::{Foundation::HWND, Graphics::DirectComposition::IDCompositionVisual};
@@ -133,6 +133,10 @@ mod unavailable {
         }
 
         pub(crate) fn gpu_specs(&self) -> Result<GpuSpecs> {
+            match *self {}
+        }
+
+        pub(crate) fn shown_frames(&self) -> Option<ShownFrames> {
             match *self {}
         }
     }

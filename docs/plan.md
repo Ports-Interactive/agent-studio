@@ -203,6 +203,9 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - In a theme of one's own whose cards have a color much like that of work or of done, a word in that color on a card cannot be read. Both are worked out
   for the page and what lies a little above it (`readsOn` in `src/lib/row-ways.ts`, `reads_on` in `native/src/look/ways.rs`), and not for the color
   that theme names for its cards.
+- In Leaf Light the green of commands and the orange of waiting are nearly one color to whoever cannot see red: 2.5 apart in OKLab, where 8 is the
+  least and Paper has 9.2. In the bar of a reply's time and in Usage → Time only their order, a gap and their names tell them apart. `#1aa56c` for the
+  `commands` of `leaf-light` stands apart by 9.4.
 - `ScreenView.svelte` has a function that is never called where an `$effect` was meant, so the sidebar never hears of a screen's running jobs (1.x and
   the phone).
 

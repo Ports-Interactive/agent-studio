@@ -84,6 +84,8 @@ pub fn run() -> i32 {
     if server::active() {
         return server::serve(identity::config());
     }
+    #[cfg(target_os = "macos")]
+    agent_studio_core::search_path::begin(IDENTIFIER);
     let (desktop, asked) = Desktop::new();
     let Some(instance) = instance::take(IDENTIFIER, &desktop) else {
         return 0;

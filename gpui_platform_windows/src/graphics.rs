@@ -70,6 +70,10 @@ mod unavailable {
             match *self {}
         }
 
+        pub(crate) fn present_waiting(&mut self) -> Result<bool> {
+            match *self {}
+        }
+
         pub(crate) fn takes_part(&self) -> bool {
             match *self {}
         }

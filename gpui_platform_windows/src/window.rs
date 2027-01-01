@@ -1128,6 +1128,7 @@ impl PlatformWindow for WindowsWindow {
             .borrow_mut()
             .draw_again(scene, part, self.state.background_appearance.get())
             .log_err();
+        self.inner.tell_native_views_placed();
     }
 
     #[cfg(feature = "test-support")]

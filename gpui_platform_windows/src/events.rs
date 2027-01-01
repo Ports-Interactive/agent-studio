@@ -1432,6 +1432,12 @@ impl WindowsWindowInner {
         };
         let mut request_frame = self.state.callbacks.request_frame.take()?;
 
+        // The display is a frame further, and may have room for what it had none for.
+        let presented = self.state.renderer.borrow_mut().present_waiting();
+        if presented.log_err() == Some(true) {
+            self.tell_native_views_placed();
+        }
+
         self.state.direct_manipulation.update();
 
         let events = self.state.direct_manipulation.drain_events();

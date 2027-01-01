@@ -1095,6 +1095,13 @@ fn holds() -> f64 {
     0.
 }
 
+/// Ends them all, and says `why` where no test that is being run keeps it for itself.
+fn ends(why: &str) -> ! {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "{why}");
+    std::process::exit(101);
+}
+
 /// Ends the tests with the name of what has been drawn again and again for this long, which nothing else would end, or
 /// before they take the memory everything else on the computer needs.
 fn watches(is_done: &std::sync::atomic::AtomicBool) {
@@ -1103,18 +1110,16 @@ fn watches(is_done: &std::sync::atomic::AtomicBool) {
     while !is_done.load(Ordering::Relaxed) {
         std::thread::sleep(std::time::Duration::from_millis(100));
         if holds() > MOST {
-            eprintln!(
+            ends(&format!(
                 "These tests hold more than {MOST} GB: a window of theirs is kept that should be gone."
-            );
-            std::process::exit(101);
+            ));
         }
         let at = AT.lock().unwrap();
         if let Some((_, what)) = at
             .values()
             .find(|(since, _)| since.elapsed().as_secs() > ENOUGH)
         {
-            eprintln!("This never comes to rest: {what}");
-            std::process::exit(101);
+            ends(&format!("This never comes to rest: {what}"));
         }
     }
 }

@@ -1,12 +1,15 @@
 use block2::RcBlock;
 use futures::{StreamExt, channel::mpsc};
 use gpui::{ForegroundExecutor, PowerMode, Task, ThermalState};
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::{rc::Retained, runtime::ProtocolObject, sel};
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSProcessInfo,
-    NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalState,
-    NSProcessInfoThermalStateDidChangeNotification,
+    NSProcessInfoThermalState, NSProcessInfoThermalStateDidChangeNotification, NSString,
 };
+
+/// `NSProcessInfoPowerStateDidChangeNotification`, by its text: macOS has the constant since 12, and does not
+/// start a program at all that is linked to one it lacks.
+const POWER_STATE_CHANGES: &str = "NSProcessInfoPowerStateDidChangeNotification";
 
 pub fn thermal_state() -> ThermalState {
     match NSProcessInfo::processInfo().thermalState() {
@@ -18,7 +21,9 @@ pub fn thermal_state() -> ThermalState {
 }
 
 pub fn power_mode() -> PowerMode {
-    if NSProcessInfo::processInfo().isLowPowerModeEnabled() {
+    let info = NSProcessInfo::processInfo();
+    // macOS has the mode since 12.
+    if info.respondsToSelector(sel!(isLowPowerModeEnabled)) && info.isLowPowerModeEnabled() {
         PowerMode::LowPower
     } else {
         // This API does not distinguish Automatic from High Power Mode on macOS.
@@ -45,7 +50,7 @@ pub fn observe_power_mode(
     callback: Box<dyn FnMut()>,
 ) -> ProcessInfoObserver {
     ProcessInfoObserver::new(
-        unsafe { NSProcessInfoPowerStateDidChangeNotification },
+        &NSString::from_str(POWER_STATE_CHANGES),
         executor,
         callback,
     )
@@ -117,7 +122,14 @@ impl Drop for ProcessInfoObserver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2_foundation::NSProcessInfoPowerStateDidChangeNotification;
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn the_name_of_the_power_state_is_the_systems() {
+        let own = unsafe { NSProcessInfoPowerStateDidChangeNotification };
+        assert_eq!(own.to_string(), POWER_STATE_CHANGES);
+    }
 
     fn post_notification(center: &NSNotificationCenter, name: &NSNotificationName) {
         unsafe {

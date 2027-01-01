@@ -3752,12 +3752,22 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     }
 }
 
+/// What draws the frame of a beat of the display, or `None` where that beat is left
+/// out for the display to catch up (`MetalRenderer::take_waited_for_drawable`). What was
+/// to be drawn is drawn with the next one.
+fn take_frame_of_beat(state: &mut MacWindowState) -> Option<Box<dyn FnMut(RequestFrameOptions)>> {
+    if state.renderer.take_waited_for_drawable() {
+        return None;
+    }
+    state.request_frame_callback.take()
+}
+
 extern "C" fn step(view: *mut c_void) {
     let view = view as *mut AnyObject;
     let window_state = unsafe { get_window_state(&*view) };
     let mut lock = window_state.lock();
 
-    if let Some(mut callback) = lock.request_frame_callback.take() {
+    if let Some(mut callback) = take_frame_of_beat(&mut lock) {
         let signal = match &lock.frame_source {
             FrameSource::DisplayLink(Some(frame_source)) => frame_source.take_signal(),
             _ => None,
@@ -3784,7 +3794,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     let frames = frames.clone();
-    let Some(mut callback) = lock.request_frame_callback.take() else {
+    let Some(mut callback) = take_frame_of_beat(&mut lock) else {
         return;
     };
     drop(lock);

@@ -39,7 +39,15 @@ use parking_lot::Mutex;
 
 #[cfg(feature = "bench-support")]
 use std::collections::VecDeque;
-use std::{cell::Cell, mem, mem::MaybeUninit, ops::Range, ptr, slice, sync::Arc};
+use std::{
+    cell::Cell,
+    mem,
+    mem::MaybeUninit,
+    ops::Range,
+    ptr, slice,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[cfg(not(feature = "runtime_shaders"))]
 const SHADERS_METALLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.metallib"));
@@ -120,6 +128,9 @@ impl InstanceBufferPool {
     }
 }
 
+/// The longest a layer takes to hand out a drawable that is free.
+const FREE_DRAWABLE: Duration = Duration::from_millis(3);
+
 pub struct MetalRenderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     layer: Option<Retained<CAMetalLayer>>,
@@ -130,6 +141,8 @@ pub struct MetalRenderer {
     opaque: bool,
     /// Whether the last scene drawn to the layer let native views show through it.
     shows_native_views: bool,
+    /// Whether the last frame waited until the display gave a drawable back.
+    waited_for_drawable: bool,
     command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     path_tiles_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     shadows_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -409,6 +422,7 @@ impl MetalRenderer {
             is_unified_memory,
             opaque,
             shows_native_views: false,
+            waited_for_drawable: false,
             command_queue,
             path_tiles_pipeline_state,
             shadows_pipeline_state,
@@ -476,6 +490,16 @@ impl MetalRenderer {
         // nothing to do
     }
 
+    /// Whether the last frame waited for a drawable, which is told once.
+    ///
+    /// All of them were on their way to the display then, and they stay so while each
+    /// of its beats takes one and gives one back: from then on every frame waits for
+    /// most of a beat, on the thread that hears the user. Leaving out a beat lets the
+    /// display catch up, which still has frames to show meanwhile.
+    pub fn take_waited_for_drawable(&mut self) -> bool {
+        mem::take(&mut self.waited_for_drawable)
+    }
+
     pub fn draw(&mut self, scene: &Scene) {
         let layer = match &self.layer {
             Some(l) => l.clone(),
@@ -493,7 +517,10 @@ impl MetalRenderer {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);
         }
-        let Some(drawable) = layer.nextDrawable() else {
+        let asked = Instant::now();
+        let drawable = layer.nextDrawable();
+        self.waited_for_drawable = asked.elapsed() > FREE_DRAWABLE;
+        let Some(drawable) = drawable else {
             log::error!(
                 "failed to retrieve next drawable, drawable size: {:?}",
                 layer.drawableSize()

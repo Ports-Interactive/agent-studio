@@ -1139,7 +1139,7 @@ impl Platform for MacPlatform {
                 .contains(NSApplicationOcclusionState::Visible),
             "key_window_number": window_number(key_window),
             "main_window_number": window_number(main_window),
-            "low_power_mode": NSProcessInfo::processInfo().isLowPowerModeEnabled(),
+            "low_power_mode": process_info::power_mode() == PowerMode::LowPower,
         })
     }
 

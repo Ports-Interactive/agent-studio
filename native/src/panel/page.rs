@@ -6,7 +6,7 @@ use crate::{
     frame::{self, At},
     kit::{self, Child, Choice, El, el, ib_of, icon, item, menu, tabs},
     look::HasLook,
-    model::{HasModel, Place},
+    model::{Chat, HasModel, Place},
     panels::{
         self, Beside, SidePanels, Viewer,
         artifact::{ArtifactViewer, Shows},
@@ -357,12 +357,16 @@ pub fn result_name(chat: &SharedString, id: &SharedString, cx: &App) -> SharedSt
 struct ResultPage {
     chat: SharedString,
     at: At,
+    /// Its chat, whole for as long as the page is there. One that nobody holds is read anew each time something of it is
+    /// asked for, and its coming has the page drawn, which asks again.
+    held: Option<Entity<Chat>>,
 }
 
 pub fn result_page(chat: &SharedString, id: &SharedString, cx: &mut App) -> AnyView {
     let own = ResultPage {
         chat: chat.clone(),
         at: At::of("result", id.clone()),
+        held: None,
     };
     let sides = SidePanels::of(cx);
     // It is known by its name before it is drawn.
@@ -376,6 +380,9 @@ pub fn result_page(chat: &SharedString, id: &SharedString, cx: &mut App) -> AnyV
 
 impl Render for ResultPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.held.is_none() {
+            self.held = panels::whole(&self.chat, cx);
+        }
         let name = result_name(&self.chat, &self.at.id, cx);
         let title = el("div.title")
             .key("head/title")

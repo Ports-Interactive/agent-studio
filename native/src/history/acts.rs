@@ -11,6 +11,7 @@ use crate::{
     composer, format,
     model::{HasModel, Message, Place, Workspace},
     sidebar,
+    work::within,
 };
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext as _, AsyncApp, Entity, Global, SharedString, Task};
@@ -147,6 +148,24 @@ async fn edited<T: Send + 'static>(
     answer.map_err(|_| "This chat could not be changed.".into())
 }
 
+/// A sub-agent whose reply `chat` has no more is open in no tab, and nobody goes back to it.
+fn forgets_agents(chat: &SharedString, cx: &mut App) {
+    let model = cx.model();
+    let Some(held) = model.workspace.read(cx).held(chat) else {
+        return;
+    };
+    let is_gone = |place: &&Place| {
+        let own = matches!(place, Place::Agent { chat: of, .. } if of == chat);
+        own && matches!(place, Place::Agent { id, .. } if within::known(held.read(cx), id).is_none())
+    };
+    let gone = model.nav.read(cx).places().filter(is_gone);
+    let gone: HashSet<Place> = gone.cloned().collect();
+    let nav = model.nav.clone();
+    nav.update(cx, |nav, cx| {
+        nav.forget(|place| gone.contains(place), cx);
+    });
+}
+
 /// The chat `chat` was changed: its CLI is let go, since its session has another history, and the user
 /// goes on writing. What they have beside it stays as it is.
 fn went_back(chat: &SharedString, cx: &mut App) {
@@ -163,6 +182,7 @@ fn went_back(chat: &SharedString, cx: &mut App) {
     if model.nav.read(cx).chat() == Some(chat) {
         composer::focus(cx);
     }
+    forgets_agents(chat, cx);
 }
 
 /// Rewinds the chat to before the user's message `message`, which returns to its composer.

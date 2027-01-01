@@ -67,7 +67,7 @@ fn widths(cx: &mut VisualTestContext) -> Vec<f32> {
 }
 
 fn opens_apart(place: Place, cx: &mut VisualTestContext) {
-    nav(cx, |nav, cx| nav.go_as(place, How { apart: true }, cx));
+    nav(cx, |nav, cx| nav.go_as(place, How::Apart, cx));
 }
 
 /// A window with `count` chats in tabs of their own, called `0-chat` and so on, of which the last shows.
@@ -79,7 +79,7 @@ fn with_tabs(count: usize, cx: &mut TestAppContext) -> &mut VisualTestContext {
     let (_, cx) = open(chats_of(chats.collect(), json!({})), on(&names[0]), cx);
     nav(cx, |nav, cx| {
         for id in &names[1..] {
-            nav.go_as(on(id), How { apart: true }, cx);
+            nav.go_as(on(id), How::Apart, cx);
         }
     });
     cx
@@ -334,7 +334,7 @@ fn a_count_has_the_light_of_one_that_asks(cx: &mut TestAppContext) {
     let (staged, cx) = open(chats_of(chats, more), on("0-chat"), cx);
     nav(cx, |nav, cx| {
         for id in &names[1..] {
-            nav.go_as(on(id), How { apart: true }, cx);
+            nav.go_as(on(id), How::Apart, cx);
         }
         nav.go(on("0-chat"), cx);
     });
@@ -356,6 +356,9 @@ fn a_count_has_the_light_of_one_that_asks(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_others_wait_for_the_pointer_after_it_closed_one(cx: &mut TestAppContext) {
     let cx = with_tabs(6, cx);
+    // As wide as six have room in without scrolling.
+    cx.simulate_resize(size(px(1240.), px(900.)));
+    settle(cx);
     let are = |wide: f32, cx: &mut VisualTestContext| {
         let all = widths(cx);
         all.iter().all(|own| (own - wide).abs() < 0.05)

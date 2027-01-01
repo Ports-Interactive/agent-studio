@@ -82,7 +82,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     staged.answers_for_others();
     // As the app does at its start.
     agent_studio_native::screens::begin(cx);
-    world::go(shot.place.as_deref(), cx);
+    world::opens_at(shot.place.as_deref(), cx);
     let shell = cx.new(|cx| Shell::new(window, cx));
     world::tells(unread, &feed, cx);
     let draw: Draw =

@@ -1,7 +1,7 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
 //! moves and sizes it and its own buttons as the system asks for them, more tabs than have room, the
 //! keyboard with an input method, what opens over the page and gives the keyboard back, a web page beside
-//! its chat with something over it, made wider, and as the chat is rewound, Customize over all of it, the window
+//! its chat with something over it, made wider, gone back from and as the chat is rewound, Customize over all of it, the window
 //! on displays of other scales, and lines longer than their box, which go with its bar.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
@@ -30,7 +30,7 @@ use windows_sys::Win32::{
             HTMAXBUTTON, HTMINBUTTON, HTTOP, IsIconic, IsZoomed, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
             SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, ShowWindow, WM_DPICHANGED,
             WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_MOUSEMOVE,
-            WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+            WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
         },
     },
 };
@@ -89,6 +89,7 @@ pub async fn the_window_works(
     it_is_sharp_on_every_display(&mut stage, say, folder, scale, cx).await?;
     stage.close(cx).await;
     a_bar_goes_with_the_pointer(say, scale, cx).await?;
+    it_goes_back_over_a_page(say, scale, cx).await?;
     a_page_stands_through_a_rewind(say, folder, scale, cx).await
 }
 
@@ -288,7 +289,7 @@ async fn the_tabs_take_the_wheel(
             let first = nav.tab();
             let middle = chats[chats.len() / 2].clone();
             for chat in chats {
-                nav.go_as(Place::Chat(chat), How { apart: true }, cx);
+                nav.go_as(Place::Chat(chat), How::Apart, cx);
             }
             nav.go(Place::Chat(middle), cx);
             (first, nav.tab())
@@ -558,6 +559,45 @@ async fn page_pictured(stage: &Stage, scale: f32, cx: &mut AsyncApp) -> Result<i
     let whole = stage.picture(size, cx).await?;
     let [x, y, width, height] = place.map(|length| (length * scale).round() as u32);
     Ok(image::imageops::crop_imm(&whole, x, y, width, height).to_image())
+}
+
+/// What goes back is no part of the bar the system moves the window by, and the button at the side of a mouse goes back
+/// too where the pointer is on a page, which the browser would go back in by itself.
+async fn it_goes_back_over_a_page(
+    say: &impl Fn(&str),
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let stage = open(WINDOW, scale, cx).await?;
+    let shows = async |name: &str, place: Place, cx: &mut AsyncApp| {
+        let is_it = |_: &mut Window, cx: &mut App| *cx.model().nav.read(cx).on_screen() == place;
+        stage.until(name, cx, is_it).await
+    };
+    stage.click("now", cx).await?;
+    shows("Now", Place::Now, cx).await?;
+    stage.rest(300, cx).await;
+    let arrow = stage.middle("go-back", cx).await?;
+    ensure!(
+        stage.part_at(arrow) == HTCLIENT,
+        "the system takes what goes back for a part of its own"
+    );
+    stage.click("go-back", cx).await?;
+    shows("the chat before", Place::Chat(CHAT.into()), cx).await?;
+    stage.click("now", cx).await?;
+    shows("Now", Place::Now, cx).await?;
+    stage.click(&format!("chat:{CHAT}"), cx).await?;
+    shows("the chat", Place::Chat(CHAT.into()), cx).await?;
+    open_page(&stage, cx).await?;
+    let over = stage.packed(stage.middle("page/in", cx).await?);
+    let (first, held) = (usize::from(XBUTTON1) << 16, 0x20);
+    stage.post(stage.native(), WM_XBUTTONDOWN, first | held, over);
+    stage.post(stage.native(), WM_XBUTTONUP, first, over);
+    shows("Now, by the mouse", Place::Now, cx).await?;
+    stage.close(cx).await;
+    say(
+        "ok - what goes back is no part of the bar, and the button at the side of a mouse goes back over a page",
+    );
+    Ok(())
 }
 
 /// A page shows on beside its chat, as it ran, while that goes back to before the reply that made it, and

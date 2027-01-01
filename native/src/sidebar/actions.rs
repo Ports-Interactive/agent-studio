@@ -14,7 +14,7 @@ use crate::{
     format::{self, Millis},
     kit,
     look::{self, arranged::Away},
-    model::{HasModel, Location, Model, Place, Start, Ways, limits},
+    model::{HasModel, How, Location, Model, Place, Start, Ways, limits},
 };
 use gpui_kit::{App, AppContext as _, SharedString, Window};
 use serde_json::{Map, Value, json};
@@ -146,7 +146,7 @@ impl Moved {
         // A page they were put away from stays.
         let [before, after] = &self.ways;
         let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, _| nav.take_back(before, after));
+        nav.update(cx, |nav, cx| nav.take_back(before, after, cx));
         if let Some(open) = &self.open {
             self::open(open, cx);
         }
@@ -247,21 +247,14 @@ pub fn bring_back(id: &SharedString, cx: &mut App) {
 
 /// Shows a new chat in `folder` where `gone` was shown, or would be once a page is left.
 fn leave_for_new(gone: &Place, folder: Option<Location>, cx: &mut App) {
-    let nav = cx.model().nav.clone();
-    let page = nav.read(cx).place().clone();
     let start = Start {
         location: folder,
         quiet: true,
         ..Start::default()
     };
     composer::new_chat(start, cx);
-    nav.update(cx, |nav, cx| {
-        nav.replace(gone, Place::NewChat, cx);
-        // A page that was shown stays.
-        if page != *gone {
-            nav.go(page, cx);
-        }
-    });
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.replace(gone, Place::NewChat, cx));
 }
 
 /// Where the lists show the chat, whose folder a new one takes its place in.
@@ -567,6 +560,6 @@ pub(super) fn new_chat_in(computer: SharedString, location: Option<Location>, cx
 /// Opens the draft `id`, which was never sent, to go on writing it.
 pub fn open_draft(id: &SharedString, cx: &mut App) {
     let Model { next, .. } = cx.model().clone();
-    next.update(cx, |next, cx| next.open(id, cx));
+    next.update(cx, |next, cx| next.open(id, How::Here, cx));
     composer::focus(cx);
 }

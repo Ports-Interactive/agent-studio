@@ -212,8 +212,12 @@ fn the_same_task_runs_twice_side_by_side_in_worktrees_of_their_own(cx: &mut Test
             { "conversationId": second, "worktree": 1, "branch": "agent-studio/compare-1a2b3c4d-2" },
         ])
     );
-    // The comparison takes the chat's place, listed by its first run.
+    // The comparison takes the chat's place, listed by its first run, and nothing leads back to the new chat it was.
     assert_eq!(app.shown(), Place::Chat(first.clone()));
+    let leads = app
+        .cx
+        .update(|window, cx| crate::frame::leads_back(window, cx));
+    assert_eq!(leads, None);
     assert!(app.shows("run-0-header") && app.shows("run-1-header"));
     assert!(!app.shows("compare-runs"));
     let order: Vec<SharedString> = app.cx.update(|_, cx| {
@@ -281,6 +285,52 @@ fn the_same_task_runs_twice_side_by_side_in_worktrees_of_their_own(cx: &mut Test
         assert_eq!(on_screen_with(&first, cx), runs[..1]);
     });
     app.click("of-comparison");
+    assert!(!app.shows("of-comparison") && app.shows("run-0-header"));
+    // As does what goes back in the window.
+    app.click("run-0/open");
+    let leads = |app: &mut Opened| {
+        let leads = app
+            .cx
+            .update(|window, cx| crate::frame::leads_back(window, cx));
+        leads.map(|name| name.to_string())
+    };
+    assert_eq!(leads(&mut app).as_deref(), Some("the comparison"));
+    let goes = |window: &mut Window, cx: &mut App| crate::frame::go_back(window, cx);
+    assert!(app.cx.update(goes));
+    settle(app.cx);
+    assert!(!app.shows("of-comparison") && app.shows("run-0-header"));
+    assert_eq!(leads(&mut app), None);
+    // Whoever left it by itself comes back to it so, and its own button leads to all of them as the window's does.
+    app.click("run-0/open");
+    let to = |place: Place, cx: &mut App| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(place, cx));
+    };
+    app.does(|cx| to(Place::Now, cx));
+    assert!(app.cx.update(goes));
+    settle(app.cx);
+    assert!(app.shows("of-comparison") && !app.shows("run-0-header"));
+    assert_eq!(leads(&mut app).as_deref(), Some("the comparison"));
+    // So they do however one comes back to it. A press on its row while it shows has the comparison again.
+    for way in ["the page closes", "its tab", "the list"] {
+        app.does(|cx| to(Place::Settings, cx));
+        let first = first.clone();
+        app.does(|cx| match way {
+            "its tab" => to(Place::Chat(first), cx),
+            "the list" => crate::sidebar::open(&first, cx),
+            _ => {
+                let nav = cx.model().nav.clone();
+                nav.update(cx, |nav, cx| nav.close_tab(nav.tab(), cx));
+            }
+        });
+        assert!(app.shows("of-comparison"), "{way}");
+        assert!(!app.shows("run-0-header"), "{way}");
+    }
+    app.does(|cx| crate::sidebar::open(&first, cx));
+    assert!(!app.shows("of-comparison") && app.shows("run-0-header"));
+    app.does(|cx| to(Place::Now, cx));
+    assert!(app.cx.update(goes));
+    settle(app.cx);
     assert!(!app.shows("of-comparison") && app.shows("run-0-header"));
     app.click("run-1/open");
     assert_eq!(app.shown(), Place::Chat(second.clone()));

@@ -1,7 +1,8 @@
-# The desktop app: closing, stopping, starting
+# The desktop app: closing, stopping, starting, going back
 
-What whoever uses the app can count on as its window closes, stands still or comes back, and as the computer stops. A change that breaks a line here
-is a fault, unless the owner asked for it. All of it is about **the desktop**; **1.x**, **2.0** and **the phone** say where a line holds otherwise.
+What whoever uses the app can count on as its window closes, stands still or comes back, as the computer stops, and as one goes back in it. A change
+that breaks a line here is a fault, unless the owner asked for it. All of it is about **the desktop**; **1.x**, **2.0** and **the phone** say where a
+line holds otherwise.
 
 ## Closing the window
 
@@ -108,3 +109,17 @@ there.
 
 - If Windows would put the app's data into another program's storage, as for a start from inside a packaged app, the app does not open and says how to
   start it. What is saved is neither read nor changed.
+
+## Going back (2.0)
+
+- **Each tab has a way back of its own.** The arrow before the tabs shows what was in the tab before, and so do Alt ← and the button at the side of a
+  mouse, wherever the pointer is. Where no tabs stand above, the arrow is first in the head of the page, and leads through all that showed. The tabs
+  are as they were once they stand there again.
+- What shows again is as it was left: the line of the chat, the message that was not sent, the page of Settings, the side panel.
+- What was opened in the place that shows and took all of its room is left first: a memory or a skill in its chat, a run in its workflow, the first run
+  of a comparison by itself.
+- It says where it leads as one points at it, and a right click lists all that was there before, each place once.
+- What is open in another tab shows there alone and is left out, and so is a chat that was put away here or deleted. A tab that is kept open stays
+  what it is.
+- A restart keeps the way of each tab. One that closes takes its own along.
+- On a Mac Option and ← go by a word where one writes, and go back anywhere else.

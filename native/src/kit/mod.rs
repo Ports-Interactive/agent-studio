@@ -45,7 +45,10 @@ pub use marks::{
     Tab, Tone, css, danger, dot, error, figure, ib, ib_of, in_sight, meter, nums, opt, row, soft,
     state_dot, stepper, switch, tabs, tabs_marked, tabs_within,
 };
-pub use menu::{Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
+pub use menu::{
+    Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu, out_of_sight,
+    with_keyboard,
+};
 pub use name::name;
 pub use over::{copy, over, tell, tell_undo, tell_with};
 pub use pick::{Choice, pick};

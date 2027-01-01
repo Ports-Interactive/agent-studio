@@ -374,8 +374,9 @@ struct Walker<'a> {
     first: Rc<Drawn>,
     kept: Kept,
     names: Names,
-    /// How the window stood before the first press, where, and with what open over it.
+    /// How the window stood before the first press, what could be pressed there, where, and with what open over it.
     rest: Rc<Drawn>,
+    can: Vec<Control>,
     at: Option<Kept>,
     tabs: usize,
     open: Vec<String>,
@@ -470,7 +471,7 @@ impl<'a> Walker<'a> {
             first,
             kept,
         } = window;
-        stand.goes(place.at.as_deref());
+        stand.opens_at(place.at.as_deref());
         stand.rests();
         for step in &place.steps {
             stand
@@ -489,6 +490,7 @@ impl<'a> Walker<'a> {
             kept,
             names: Names::of(&place.world),
             rest: Rc::default(),
+            can: Vec::new(),
             at: None,
             tabs: 1,
             open: Vec::new(),
@@ -511,6 +513,7 @@ impl<'a> Walker<'a> {
         // What comes by itself soon after has come.
         walker.stand.pauses(3000);
         walker.rest = walker.now();
+        walker.can = walker.can();
         walker.at = Some(walker.stand.keeps());
         walker.tabs = walker.stand.tabs();
         walker.open = walker.stand.open();
@@ -565,6 +568,11 @@ impl<'a> Walker<'a> {
         self.stand.rests();
         let look = self.stand.look();
         is_there(self, look)
+    }
+
+    /// What can be pressed in the last frame.
+    fn can(&mut self) -> Vec<Control> {
+        reached(&self.stand.look(), &self.names)
     }
 
     /// The last frame, drawn anew.
@@ -969,14 +977,19 @@ impl<'a> Walker<'a> {
         let now = self.now();
         let called =
             control.map(|own| format!("{} > {} ({})", self.called(), own.name, own.stands));
-        self.stand.tabs() == self.tabs && is_as(&self.rest, &now, called.as_deref())
+        self.stand.tabs() == self.tabs
+            && is_as(&self.rest, &now, called.as_deref())
+            // A button that is on or off by what was pressed says so by its color alone.
+            && (self.rest.alike == now.alike || self.can() == self.can)
     }
 }
 
-/// What is another, but for the sidebar: nobody leaves that, and its list goes with what the window shows.
+/// What is another, but for the sidebar, which nobody leaves and whose list goes with what the window shows, and for what
+/// goes back: that says where one was, which is another place by then.
 fn beside_the_list(before: &Drawn, after: &Drawn) -> Vec<Moved> {
     let mut changed = films::changes(before, after);
-    changed.retain(|own| !own.within.iter().any(|key| key == "side-box"));
+    let stays = |key: &String| key == "side-box" || key == "go-back";
+    changed.retain(|own| !own.within.iter().any(stays));
     changed
 }
 
@@ -1335,7 +1348,7 @@ fn at_state(
     let is_near = is_for_some() && state.route.len() < NEAR;
     // How it stood at first. What was pressed since may be remembered where nobody puts it back, as how far a picture is
     // zoomed: that window is none to go on in, since it has controls nobody finds there by this way.
-    let first = walker.rest.clone();
+    let (first, can) = (walker.rest.clone(), walker.can.clone());
     for (at, control) in controls.iter().enumerate() {
         let since = Instant::now();
         let mut news = catch_unwind(AssertUnwindSafe(|| walker.presses(control)));
@@ -1404,7 +1417,7 @@ fn at_state(
             let mut next = walks(places, state, USUAL, is_whole.then_some(window));
             if let Ok(own) = &next
                 && !own.is_first
-                && !is_as(&first, &own.rest, None)
+                && !(is_as(&first, &own.rest, None) && own.can == can)
             {
                 next = walks(places, state, USUAL, None);
             }

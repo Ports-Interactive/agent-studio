@@ -5,11 +5,11 @@
 use super::{Flows, Tab, changes::user, preferences, presets::Preset};
 use crate::{
     composer, format, frame,
-    model::{ChatSettings, Flow, HasModel, Nav, Place, Start, new_id},
+    model::{ChatSettings, Flow, HasModel, How, Nav, Place, Start, new_id},
 };
 use agent_studio_core::workflows::model::{Mode, Summary, WORKFLOW_ACCOUNT};
 use gpui_kit::{App, AsyncApp, Entity, SharedString, Task, Window};
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 fn flows(cx: &App) -> Entity<Flows> {
     cx.model().flows.clone()
@@ -81,6 +81,7 @@ pub fn open(id: &str, cx: &mut App) {
         None => id.to_owned().into(),
     };
     let at_run = run.is_some();
+    let was_there = is_at(&workflow, cx);
     flows(cx).update(cx, |flows, cx| {
         match run {
             Some(run) => _ = flows.runs.insert(workflow.clone(), run),
@@ -100,11 +101,34 @@ pub fn open(id: &str, cx: &mut App) {
         Some(chat) => go(Place::Chat(chat), cx),
         None => go(Place::Workflow(workflow), cx),
     }
+    if at_run && was_there {
+        opens_within(cx);
+    }
+}
+
+/// Whether the window is at the workflow `id`, or at the chat that makes it.
+fn is_at(id: &SharedString, cx: &App) -> bool {
+    let place = cx.model().nav.read(cx).place();
+    matches!(place, Place::Workflow(own) if own == id) || at_chat(place, cx).as_ref() == Some(id)
+}
+
+/// The run that shows in the place of its workflow, which that leads back to.
+pub fn within(cx: &App) -> Option<frame::Within> {
+    let id = match cx.model().nav.read(cx).place() {
+        Place::Workflow(id) => id.clone(),
+        place => at_chat(place, cx)?,
+    };
+    flows(cx).read(cx).run_shown(&id)?;
+    Some(frame::Within {
+        says: "the workflow".into(),
+        leaves: Rc::new(move |cx| show_run(&id, None, cx)),
+    })
 }
 
 /// Shows the run `id` of the workflow `workflow` in its place, or the workflow itself again.
 pub fn show_run(workflow: &SharedString, id: Option<SharedString>, cx: &mut App) {
     let to_run = id.is_some();
+    let was_there = is_at(workflow, cx);
     flows(cx).update(cx, |flows, cx| {
         match id {
             Some(id) => _ = flows.runs.insert(workflow.clone(), id),
@@ -123,6 +147,15 @@ pub fn show_run(workflow: &SharedString, id: Option<SharedString>, cx: &mut App)
     } else if place != shown {
         go(shown, cx);
     }
+    if to_run && was_there {
+        opens_within(cx);
+    }
+}
+
+/// A run took the place of its workflow, which showed there.
+fn opens_within(cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav: &mut Nav, cx| nav.opens_within(cx));
 }
 
 /// Shows a tab of the panel beside the workflow `id`.
@@ -140,10 +173,7 @@ pub fn show_tab(id: &SharedString, tab: Tab, cx: &mut App) {
                 Some(chat) => turn(Place::Chat(chat), cx),
                 None if summary.is_some_and(|summary| summary.is_run()) => return,
                 // What is said there makes it the workflow's.
-                None => {
-                    turn(Place::NewChat, cx);
-                    new_chat_for(false, Some(id.clone()), cx);
-                }
+                None => new_chat_for(false, Some(id.clone()), How::Turned, cx),
             }
             composer::focus(cx);
         }
@@ -204,7 +234,7 @@ pub fn open_chat(chat: &str, cx: &mut App) {
 /// Opens a chat that makes a new workflow, of the kind chosen last: the one left with something
 /// written in it, if there is one.
 pub fn new_chat(cx: &mut App) {
-    new_chat_for(preferences::starts_dynamic(cx), None, cx);
+    new_chat_for(preferences::starts_dynamic(cx), None, How::Here, cx);
     composer::focus(cx);
 }
 
@@ -226,7 +256,7 @@ pub fn make(asked: &str, dynamic: bool, cx: &mut App) {
 }
 
 /// Opens a chat that makes a workflow or, with `id`, becomes that workflow's assistant.
-fn new_chat_for(mission: bool, id: Option<SharedString>, cx: &mut App) {
+fn new_chat_for(mission: bool, id: Option<SharedString>, how: How, cx: &mut App) {
     let next = cx.model().next.clone();
     let kept = next.read(cx).scratches().iter().find(|scratch| {
         let Some(flow) = &scratch.flow else {
@@ -238,9 +268,12 @@ fn new_chat_for(mission: bool, id: Option<SharedString>, cx: &mut App) {
         }
     });
     if let Some(kept) = kept.map(|scratch| scratch.id.clone()) {
-        return next.update(cx, |next, cx| next.open(&kept, cx));
+        return next.update(cx, |next, cx| next.open(&kept, how, cx));
     }
-    let start = started(mission, id, cx);
+    let start = Start {
+        how,
+        ..started(mission, id, cx)
+    };
     next.update(cx, |next, cx| next.start(start, cx));
     settle(cx);
 }

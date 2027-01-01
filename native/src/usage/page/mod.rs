@@ -43,8 +43,8 @@ pub struct UsagePage {
 
 /// Whether the page `name` of Usage is what the window shows.
 pub fn shows(name: &str, cx: &App) -> bool {
-    let model = cx.model();
-    *model.nav.read(cx).place() == Place::Usage && model.frame.read(cx).usage == name
+    let nav = cx.model().nav.read(cx);
+    *nav.place() == Place::Usage && nav.page(&Place::Usage) == name
 }
 
 /// Has the view do `act` at once as `shows` begins to answer yes and as the window comes to the front,
@@ -64,10 +64,7 @@ pub fn while_shown<T: 'static>(
             act(view, cx);
         }
     };
-    let again = look.clone();
     cx.observe(&model.nav, move |view, _, cx| look(view, cx))
-        .detach();
-    cx.observe(&model.frame, move |view, _, cx| again(view, cx))
         .detach();
     cx.observe_window_activation(window, move |view, window, cx| {
         if window.is_window_active() && shows(cx) {
@@ -119,8 +116,14 @@ pub fn comes_back(page: &AnyView, window: &mut Window, cx: &mut App) {
 
 impl UsagePage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let frame = cx.model().frame.clone();
-        cx.observe(&frame, |_, _, cx| cx.notify()).detach();
+        let (nav, mut shown) = (cx.model().nav.clone(), Self::now(cx));
+        cx.observe(&nav, move |_, _, cx| {
+            let before = std::mem::replace(&mut shown, Self::now(cx));
+            if shown != before {
+                cx.notify();
+            }
+        })
+        .detach();
         let mut page = Self {
             shown: HashMap::new(),
             beside: None,
@@ -131,7 +134,7 @@ impl UsagePage {
     }
 
     fn now(cx: &App) -> &'static str {
-        let chosen = &cx.model().frame.read(cx).usage;
+        let chosen = cx.model().nav.read(cx).page(&Place::Usage);
         let known = PAGES.iter().find(|(id, _)| *id == chosen.as_ref());
         known.map_or("limits", |(id, _)| id)
     }

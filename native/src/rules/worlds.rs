@@ -415,6 +415,8 @@ fn others(sample: &World) -> Vec<Place> {
                 &["click", "template/row/quiet"],
             ],
         ),
+        // A chat one came to from another, which there is a way back to.
+        place("gone on", sample, forecast, &[&["click", &row]]),
         // The model new chats begin with, where that is one of another agent's.
         place(
             "gemini",

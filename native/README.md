@@ -231,8 +231,9 @@ shaders are compiled as it starts. Where an Xcode is installed whose license nob
 - The system draws the window's own buttons over whatever stands at its upper left, which makes room for
   them (`src/frame/mac_buttons.rs`): beside them, or beneath where that leaves too little.
 - The menu bar (`src/menu_bar.rs`) shows the keys as Customize has them, and is there while no window is.
-- Option writes a letter with most keys. In a field that is the field's, whatever else the key is for
-  (`src/frame/keys.rs`). The owner wants no other keys there, and the Dock's number to count read chats as well.
+- Option writes a letter with most keys, and goes by a word with ← and →. In a field both are the field's,
+  whatever else the key is for (`src/frame/keys.rs`). The owner wants no other keys there, and the Dock's number
+  to count read chats as well.
 - A window goes by its number, and only the window's thread may ask it how it is (`src/window/handle.rs`).
 - The Dock's Quit and the end of a session go through `quit_for_the_system` (`src/window/mod.rs`), for which
   the system waits until all is saved and nothing of the app's runs.

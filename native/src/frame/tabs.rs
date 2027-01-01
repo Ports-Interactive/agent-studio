@@ -5,15 +5,17 @@
 //! The room and their number alone say how wide they are, and never what goes on in one of them. They get
 //! as narrow as the sheet has it, and past that they scroll (`moves`): each end counts those out of sight
 //! there, and lists them (`out`).
+mod back;
 mod moves;
 mod out;
 mod strip;
 
+pub use self::back::{Within, go_back, leads_back, leads_out};
 use self::moves::{Held, Laid, Stays};
 use super::{Fit, mac_buttons, window_keys};
 use crate::{
     chat, composer, frame,
-    kit::{self, Child, El, Sign, el, ib, icon, item, menu_here, print, signed, standing},
+    kit::{self, Child, El, Item, Sign, el, ib, icon, item, menu_here, print, signed, standing},
     look::{
         self, HasLook,
         arranged::{Row, SideKind},
@@ -39,10 +41,50 @@ struct Shows {
     light: Option<Light>,
 }
 
+/// What a place is called.
+fn called(place: &Place, cx: &App) -> SharedString {
+    if let Some(id) = workflows::made_at(place, cx) {
+        return workflows::name(&id, cx);
+    }
+    match place {
+        Place::Chat(id) => {
+            let row = cx.model().workspace.read(cx).row(id);
+            row.map_or("Gone".into(), |row| row.title.clone())
+        }
+        Place::Agent { chat, id } => chat::name_of(chat, id, cx),
+        Place::Workflow(id) => workflows::name(id, cx),
+        Place::Screen { id, .. } => Some(screens::title(id, cx))
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Screen".into()),
+        Place::Result { chat, id } => panel::result_name(chat, id, cx),
+        Place::NewChat => begun(&cx.model().nav.read(cx).page(place), cx),
+        Place::Now => "Now".into(),
+        Place::Usage => "Usage".into(),
+        Place::Settings => "Settings".into(),
+    }
+}
+
+/// What the new chat `id` is called: by what is written in it.
+fn begun(id: &str, cx: &App) -> SharedString {
+    let chats = cx.model().next.read(cx).scratches().iter();
+    let chat = chats.filter(|chat| chat.filled).find(|chat| chat.id == id);
+    chat.map_or("New chat".into(), |chat| chat.title.clone())
+}
+
+/// It in a list, as its tab shows it, by its whole name.
+fn listed(shown: Shows) -> Item {
+    let Shows {
+        mark, name, end, ..
+    } = shown;
+    let words = el("span").child(name.clone()).into();
+    let whole = [Some(mark), Some(words), end].into_iter().flatten();
+    item(name).whole(whole.collect())
+}
+
 fn shows(place: &Place, cx: &mut App) -> Shows {
-    let plain = |name: &str, own: &str| Shows {
+    let plain = |own: &str, cx: &App| Shows {
         mark: icon(own, 15.).into(),
-        name: name.to_owned().into(),
+        name: called(place, cx),
         end: None,
         light: None,
     };
@@ -54,7 +96,7 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
         Place::Chat(id) => {
             let row = cx.model().workspace.read(cx).row(id).cloned();
             let Some(row) = row else {
-                return plain("Gone", "message-circle");
+                return plain("message-circle", cx);
             };
             let account = cx.own().row.account;
             let used = sidebar::used(&row, &row, cx);
@@ -96,40 +138,35 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
             let light = sidebar::flow_light_of(id, cx);
             Shows {
                 mark: icon(workflows::icon_of(id, cx), 15.).into(),
-                name: workflows::name(id, cx),
+                name: called(place, cx),
                 end: light.draw().map(Into::into),
                 light: Some(light),
             }
         }
         Place::Screen { id, .. } => Shows {
             mark: icon(&screens::icon_of(id, cx), 15.).into(),
-            name: Some(screens::title(id, cx))
-                .filter(|name| !name.is_empty())
-                .unwrap_or("Screen".into()),
+            name: called(place, cx),
             end: screens::works(id, cx).then(|| el("i.light.work").into()),
             light: None,
         },
-        Place::Result { chat, id } => plain(&panel::result_name(chat, id, cx), "app-window"),
-        Place::NewChat => {
-            let next = cx.model().next.read(cx);
-            let title = next
-                .scratch()
-                .filter(|draft| draft.filled)
-                .map(|draft| draft.title.clone());
-            plain(title.as_deref().unwrap_or("New chat"), "pencil")
-        }
-        Place::Now => plain("Now", "inbox"),
-        Place::Usage => plain("Usage", "chart-column"),
-        Place::Settings => plain("Settings", "settings"),
+        Place::Result { .. } => plain("app-window", cx),
+        Place::NewChat => plain("pencil", cx),
+        Place::Now => plain("inbox", cx),
+        Place::Usage => plain("chart-column", cx),
+        Place::Settings => plain("settings", cx),
     }
 }
 
 /// Goes to a place that is open, and has the keyboard in the message of its chat.
 fn open(place: Place, window: &Window, cx: &mut App) {
-    let writes = place.has_box();
     let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.go(place, cx));
-    if writes && look::acts(cx).opened && !Fit::of(window).phone() {
+    nav.update(cx, |nav, cx| nav.go(place.clone(), cx));
+    writes_in(&place, window, cx);
+}
+
+/// Has the keyboard in the message of the chat at `place`, which was opened.
+fn writes_in(place: &Place, window: &Window, cx: &mut App) {
+    if place.has_box() && look::acts(cx).opened && !Fit::of(window).phone() {
         composer::focus(cx);
     }
 }
@@ -188,6 +225,7 @@ impl TopTabs {
     fn all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> El {
         let nav = cx.model().nav.read(cx);
         let (tabs, now) = (nav.tabs().to_vec(), nav.tab());
+        let can_close: Vec<bool> = tabs.iter().map(|tab| nav.can_close(tab)).collect();
         let shown: Vec<Shows> = tabs.iter().map(|tab| shows(&tab.place, cx)).collect();
         let lights: Vec<_> = shown.iter().map(|own| own.light.clone()).collect();
         if lights != self.lights {
@@ -196,12 +234,19 @@ impl TopTabs {
             let own = cx.entity_id();
             window.defer(cx, move |_, cx| cx.notify(own));
         }
-        let own = tabs.iter().zip(shown);
-        let own = own.map(|(tab, shown)| self.tab(tab, shown, tab.id == now, cx));
+        let own = tabs.iter().zip(shown).zip(can_close);
+        let own = own.map(|((tab, shown), closes)| self.tab(tab, shown, tab.id == now, closes, cx));
         el("div.tt-all").children(own.collect::<Vec<_>>())
     }
 
-    fn tab(&self, tab: &Tab, shown: Shows, on: bool, cx: &mut Context<Self>) -> El {
+    fn tab(
+        &self,
+        tab: &Tab,
+        shown: Shows,
+        on: bool,
+        can_close: bool,
+        cx: &mut Context<Self>,
+    ) -> El {
         let Shows {
             mark, name, end, ..
         } = shown;
@@ -277,7 +322,7 @@ impl TopTabs {
                 tab_menu(id, event.position, window, cx);
             })
             .child(own)
-            .child(
+            .children(can_close.then(|| {
                 ib("x", "Close")
                     .says(says)
                     .class("tt-x")
@@ -291,8 +336,8 @@ impl TopTabs {
                         }),
                     )
                     .press(move |press, _, cx| pressed(!press.by_keys(), cx))
-                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| told(false, cx)),
-            );
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| told(false, cx))
+            }));
         kit::middle(own, move |_, cx| clicked(true, cx))
     }
 }
@@ -307,6 +352,7 @@ fn tab_menu(id: u64, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut 
                 return Vec::new();
             };
             let (stays, alone) = (tab.stays(row), nav.tabs().len() < 2);
+            let can_close = nav.can_close(tab);
             let does = |act: fn(&mut crate::model::Nav, u64, &mut Context<crate::model::Nav>)| {
                 move |_: &mut Window, cx: &mut App| {
                     let nav = cx.model().nav.clone();
@@ -320,6 +366,7 @@ fn tab_menu(id: u64, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut 
                 item("Close")
                     .icon("x")
                     .keys(frame::keys::of(frame::keys::Does::Close, cx))
+                    .off(!can_close)
                     .press(does(crate::model::Nav::close_tab))
                     .into(),
                 item("Close the others")
@@ -339,9 +386,15 @@ fn tab_menu(id: u64, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut 
     );
 }
 
-/// The button that shows the list where none stands at the side. A head that moves the window occludes it, as its
-/// other controls.
-pub fn to_list(window: &Window, cx: &App) -> Option<El> {
+/// What stands first at the top of the page, before the tabs or in its head where none are above: what shows the list
+/// where that does not stand at the side, and what goes back, whose other button is its own. A head that moves the window
+/// occludes them, as its other controls.
+pub fn leading(window: &Window, cx: &App) -> [Option<El>; 2] {
+    [to_list(window, cx), back::button(window, cx)]
+}
+
+/// The button that shows the list where none stands at the side.
+fn to_list(window: &Window, cx: &App) -> Option<El> {
     let fit = Fit::of(window);
     let frame = cx.model().frame.clone();
     if fit.phone() {
@@ -447,7 +500,7 @@ impl Render for TopTabs {
         let laid = self.laid.clone();
         el("div.toptabs-in")
             .lies(move |bounds, _, _| laid.borrow_mut().bar = bounds)
-            .children(to_list(window, cx).map(|own| own.occlude()))
+            .children(leading(window, cx).into_iter().flatten().map(El::occlude))
             .child(
                 el("div.tt-strip")
                     .key("tabs-strip")

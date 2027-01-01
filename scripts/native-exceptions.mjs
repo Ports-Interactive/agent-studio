@@ -24,7 +24,8 @@ const rulesFile = 'native/markup/src/rules.rs';
 export function rulesOf(text) {
   /** @type {Record<string, string>} */
   const rules = {};
-  for (const [, may, name] of text.matchAll(/^\s*[A-Z]\w+ (may_\w+) "([^"]+)",/gm)) rules[may] = name;
+  for (const [, may, name] of text.matchAll(/^\s*[A-Z]\w+ (may_\w+) "([^"]+)",/gm))
+    rules[may] = name;
   return rules;
 }
 
@@ -51,9 +52,12 @@ function literal(text, at) {
       says += text[i++];
       continue;
     }
-    const own = /^\\(?:x([0-7][\da-fA-F])|u\{([\da-fA-F_]+)\}|\r?\n\s*|([\s\S]))/.exec(text.slice(i, i + 200));
+    const own = /^\\(?:x([0-7][\da-fA-F])|u\{([\da-fA-F_]+)\}|\r?\n\s*|([\s\S]))/.exec(
+      text.slice(i, i + 200),
+    );
     if (!own) return null;
-    if (own[1] ?? own[2]) says += String.fromCodePoint(parseInt((own[1] ?? own[2]).replaceAll('_', ''), 16));
+    if (own[1] ?? own[2])
+      says += String.fromCodePoint(parseInt((own[1] ?? own[2]).replaceAll('_', ''), 16));
     else if (own[3]) says += short[own[3]] ?? own[3];
     i += own[0].length;
   }
@@ -71,7 +75,7 @@ function brackets(text) {
   /** @type {number[]} */
   const open = [];
   const aside = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^'\\\n]|\\[^\n]{1,10}?)'/y;
-  for (let i = 0; i < text.length; ) {
+  for (let i = 0; i < text.length;) {
     aside.lastIndex = i;
     const own = "/'".includes(text[i]) ? aside.exec(text) : null;
     const begins = text[i] === '"' || ('br'.includes(text[i]) && !/\w/.test(text[i - 1] ?? ''));
@@ -96,12 +100,16 @@ function brackets(text) {
  */
 function keyAfter(text, from, opened) {
   const closed = new Map([...opened].map(([closes, opens]) => [opens, closes]));
-  for (let end = closed.get(from); end !== undefined; ) {
+  for (let end = closed.get(from); end !== undefined;) {
     const next = /^\s*\.\s*(\w+)\s*\(/.exec(text.slice(end + 1, end + 400));
     if (!next) return null;
     const opens = end + next[0].length;
     end = closed.get(opens);
-    if (next[1] === 'key') return text.slice(opens + 1, end).replace(/\s+/g, ' ').trim();
+    if (next[1] === 'key')
+      return text
+        .slice(opens + 1, end)
+        .replace(/\s+/g, ' ')
+        .trim();
   }
   return null;
 }
@@ -120,14 +128,18 @@ function elementOf(text, at, opened) {
   };
   let end = at;
   let key = keyAfter(text, text.indexOf('(', at), opened);
-  for (let i = back(at); i > 0; ) {
+  for (let i = back(at); i > 0;) {
     const closes = i - 1;
     let from = opened.get(closes) ?? i;
     while (from > 0 && /[\w:!]/.test(text[from - 1])) from--;
     const before = back(from);
     if (text[before - 1] === '.') {
       const called = text.slice(from, opened.get(closes) ?? from).trim();
-      if (called === 'key') key ??= text.slice((opened.get(closes) ?? 0) + 1, closes).replace(/\s+/g, ' ').trim();
+      if (called === 'key')
+        key ??= text
+          .slice((opened.get(closes) ?? 0) + 1, closes)
+          .replace(/\s+/g, ' ')
+          .trim();
       end = before - 1;
       i = back(end);
       continue;
@@ -135,7 +147,9 @@ function elementOf(text, at, opened) {
     const head = text.slice(from, end).replace(/\s+/g, ' ').trim();
     // One by a name of its own is what that was made as.
     const made = /^\w+$/.test(head)
-      ? [...text.slice(0, from).matchAll(new RegExp(`let (?:mut )?${head} = ([^;\\n]+)`, 'g'))].pop()?.[1].trim()
+      ? [...text.slice(0, from).matchAll(new RegExp(`let (?:mut )?${head} = ([^;\\n]+)`, 'g'))]
+          .pop()?.[1]
+          .trim()
       : null;
     return [made ? `${head} = ${made}` : head, key && `key ${key}`].filter(Boolean).join(', ');
   }
@@ -160,7 +174,14 @@ export function exceptionsOf(text, file, rules) {
     if (!(may in rules) || !code[own.index]) continue;
     const line = text.slice(0, own.index + own[0].indexOf(may)).split('\n').length;
     const why = literal(text, own.index + own[0].length)?.says ?? '';
-    found.push({ rule: rules[may], may, why, file, line, element: elementOf(text, own.index, opened) });
+    found.push({
+      rule: rules[may],
+      may,
+      why,
+      file,
+      line,
+      element: elementOf(text, own.index, opened),
+    });
   }
   return found;
 }
@@ -180,12 +201,21 @@ function files(folder) {
 /** All there are in this checkout. */
 export function exceptions() {
   const rules = rulesOf(readFileSync(join(root, rulesFile), 'utf8'));
-  return folders
-    .flatMap((folder) => files(join(root, folder)))
-    .map((path) => [relative(root, path).replaceAll('\\', '/'), path])
-    // Tests write none of their own.
-    .filter(([name]) => name !== rulesFile && !name.startsWith('native/src/rules/') && !/tests(\.rs|\/)/.test(name))
-    .flatMap(([name, path]) => exceptionsOf(readFileSync(path, 'utf8').replaceAll('\r\n', '\n'), name, rules));
+  return (
+    folders
+      .flatMap((folder) => files(join(root, folder)))
+      .map((path) => [relative(root, path).replaceAll('\\', '/'), path])
+      // Tests write none of their own.
+      .filter(
+        ([name]) =>
+          name !== rulesFile &&
+          !name.startsWith('native/src/rules/') &&
+          !/tests(\.rs|\/)/.test(name),
+      )
+      .flatMap(([name, path]) =>
+        exceptionsOf(readFileSync(path, 'utf8').replaceAll('\r\n', '\n'), name, rules),
+      )
+  );
 }
 
 /**
@@ -194,7 +224,8 @@ export function exceptions() {
  * @param {Exception[]} all
  */
 function broughtSince(since, all) {
-  const git = (/** @type {string[]} */ ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const git = (/** @type {string[]} */ ...args) =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   const rules = rulesOf(readFileSync(join(root, rulesFile), 'utf8'));
   /** @type {Map<string, Exception[]>} */
   const known = new Map();
@@ -209,7 +240,9 @@ function broughtSince(since, all) {
       known.set(own.file, exceptionsOf(before, own.file, rules));
     }
     const before = known.get(own.file) ?? [];
-    const at = before.findIndex((one) => one.may === own.may && one.why === own.why && one.element === own.element);
+    const at = before.findIndex(
+      (one) => one.may === own.may && one.why === own.why && one.element === own.element,
+    );
     if (at < 0) return true;
     before.splice(at, 1);
     return false;
@@ -229,7 +262,9 @@ function main() {
   for (const rule of new Set(all.map((own) => own.rule))) {
     console.log(`${rule}`);
     for (const own of all.filter((one) => one.rule === rule)) {
-      console.log(`  ${own.why.trim() || 'NO REASON'}\n    ${own.element}\n    ${own.file}:${own.line}`);
+      console.log(
+        `  ${own.why.trim() || 'NO REASON'}\n    ${own.element}\n    ${own.file}:${own.line}`,
+      );
     }
   }
 }

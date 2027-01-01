@@ -172,7 +172,8 @@ pub const NO_PAGES: &str = "no pages in this check";
 #[derive(Clone)]
 pub struct Kept {
     place: Place,
-    pages: [gpui_kit::SharedString; 2],
+    /// The tabs, with the way back of each and the page of Usage and of Settings.
+    stood: crate::model::nav::Stood,
     panel: Option<(gpui_kit::SharedString, crate::frame::Panel)>,
     list: look::arranged::List,
     arranged: look::Arranged,
@@ -401,7 +402,7 @@ impl Stand {
             let staged = super::scenes::world::stage(world.workspace(), world.now, cx);
             staged.answers_for_others();
             screens::begin(cx);
-            super::scenes::world::go(place, cx);
+            super::scenes::world::opens_at(place, cx);
             // What moves is there at once: a place is looked at as it comes to be.
             cx.set_reduce_motion(true);
             crate::usage::read_all(false, cx);
@@ -786,6 +787,11 @@ impl Stand {
         self.app(|cx| super::scenes::world::go(place, cx));
     }
 
+    /// Opens on it, as the app does on a place: nobody was anywhere before.
+    pub fn opens_at(&mut self, place: Option<&str>) {
+        self.app(|cx| super::scenes::world::opens_at(place, cx));
+    }
+
     /// What is open over the window's page, the topmost last: what lies there by `Nav`, and what of the frame does.
     pub fn open(&mut self) -> Vec<String> {
         let shown = self.shows();
@@ -912,7 +918,7 @@ impl Stand {
             let (nav, frame) = (model.nav.read(cx), model.frame.read(cx));
             Kept {
                 place: nav.place().clone(),
-                pages: [frame.usage.clone(), frame.setting.clone()],
+                stood: nav.stood(),
                 list,
                 panel: nav.chat().map(|chat| (chat.clone(), frame.panel(chat, cx))),
                 arranged: (*look::chosen(cx)).clone(),
@@ -942,7 +948,6 @@ impl Stand {
                 }
             });
             model.frame.update(cx, |frame, cx| {
-                [frame.usage, frame.setting] = kept.pages;
                 if let Some((chat, panel)) = kept.panel
                     && frame.panel(&chat, cx) != panel
                 {
@@ -950,9 +955,9 @@ impl Stand {
                 }
                 cx.notify();
             });
-            if *model.nav.read(cx).place() != kept.place {
-                model.nav.update(cx, |nav, cx| nav.go(kept.place, cx));
-            }
+            model
+                .nav
+                .update(cx, |nav, cx| nav.stands_as(&kept.stood, cx));
             crate::sidebar::lists(cx).update(cx, |lists, cx| lists.show_list(kept.list, cx));
         });
     }

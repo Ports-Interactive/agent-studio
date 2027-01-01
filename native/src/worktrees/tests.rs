@@ -3,7 +3,9 @@
 use super::*;
 use crate::{
     kit,
-    model::{HasModel, Location, Mention, Model, Place, Start, settings::Worktree, staged::Staged},
+    model::{
+        HasModel, How, Location, Mention, Model, Place, Start, settings::Worktree, staged::Staged,
+    },
     testing::{click, described, focused, keys, place, settle, stage},
 };
 use futures::FutureExt as _;
@@ -619,7 +621,7 @@ fn a_draft_goes_on_from_the_branch_it_began_with_whatever_other_chats_choose(
     app.chooses("feature/search");
     app.cx.update(|_, cx| {
         let next = cx.model().next.clone();
-        next.update(cx, |next, cx| next.open(&draft, cx));
+        next.update(cx, |next, cx| next.open(&draft, How::Here, cx));
     });
     settle(app.cx);
     assert_eq!(app.starts(), "A worktree from develop");

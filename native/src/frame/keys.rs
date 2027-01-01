@@ -9,8 +9,9 @@ use crate::{
     panel, sidebar, ui, window as app_window,
 };
 use gpui_kit::{
-    Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, KeystrokeEvent, SharedString, Unbind,
-    Window,
+    Action, App, Global, IntoElement, KeyBinding, KeyDownEvent, Keystroke, KeystrokeEvent,
+    MouseButton, MouseDownEvent, NavigationDirection, SharedString, Styled as _, Unbind, Window,
+    canvas,
 };
 use std::cell::{Cell, RefCell};
 
@@ -20,6 +21,7 @@ pub enum Does {
     Search,
     New,
     Now,
+    Back,
     Panel,
     Find,
     Plan,
@@ -34,8 +36,8 @@ pub enum Does {
 use Does::*;
 
 impl Does {
-    pub const ALL: [Self; 12] = [
-        Search, New, Now, Panel, Find, Plan, Steer, Next, Prev, Needs, Away, Close,
+    pub const ALL: [Self; 13] = [
+        Search, New, Now, Back, Panel, Find, Plan, Steer, Next, Prev, Needs, Away, Close,
     ];
 
     /// The name the device keeps its key by.
@@ -44,6 +46,7 @@ impl Does {
             Search => "search",
             New => "new",
             Now => "now",
+            Back => "back",
             Panel => "panel",
             Find => "find",
             Plan => "plan",
@@ -61,6 +64,7 @@ impl Does {
             Search => "Search or run",
             New => "New chat",
             Now => "Now",
+            Back => "Go back",
             Panel => "Side panel",
             Find => "Find in chat",
             Plan => "Plan first",
@@ -79,6 +83,7 @@ impl Does {
             Search => "Ctrl K",
             New => "Ctrl N",
             Now => "Ctrl 0",
+            Back => "Alt \u{2190}",
             Panel => "Ctrl B",
             Find => "Ctrl F",
             Plan => "Shift Tab",
@@ -283,20 +288,21 @@ fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     cx.defer(|_| PRESS.set(Press::Does));
 }
 
-/// Whether `key` writes something in the field that has the keyboard. With Option most do on a Mac, by its
-/// keyboard: `ñ` begins with that and an N on many, and brackets are on its digits on others. There it is the
-/// field's, whatever else it is for.
+/// Whether `key` is for the field that has the keyboard, whatever else it is for.
 fn writes(key: &Keystroke, window: &Window) -> bool {
-    writes_a_letter(key) && ui::typing(window)
+    is_for_writing(key) && ui::typing(window)
 }
 
-/// Whether `key` writes a letter with Option, as most do on a Mac, wherever one writes.
-pub fn writes_a_letter(key: &Keystroke) -> bool {
+/// Whether `key` is for writing wherever one does, as most are with Option on a Mac. They write a letter, by its
+/// keyboard: `ñ` begins with that and an N on many, and brackets are on its digits on others. And the arrows to the
+/// side go by a word.
+pub fn is_for_writing(key: &Keystroke) -> bool {
     let held = key.modifiers;
     // A line break is no letter, which Enter comes with there.
     let writes = |own: &String| own.chars().any(|letter| !letter.is_control());
     let written = key.key_char.as_ref().is_some_and(writes);
-    on_mac() && held.alt && !held.platform && !held.control && written
+    let goes = matches!(key.key.as_str(), "left" | "right");
+    on_mac() && held.alt && !held.platform && !held.control && (written || goes)
 }
 
 /// Whether `key` does something only where a message is written, as Plan does: a page that has the keyboard has it
@@ -376,7 +382,7 @@ fn act(does: Does, window: &mut Window, cx: &mut App) -> bool {
             crate::customize::close(cx);
             true
         }
-        Search | New | Now | Next | Prev | Needs => run(does, window, cx),
+        Search | New | Now | Back | Next | Prev | Needs => run(does, window, cx),
     }
 }
 
@@ -389,6 +395,7 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
         Search => crate::palette::toggle(window, cx),
         New => composer::new_chat(Start::default(), cx),
         Now => model.nav.update(cx, |nav, cx| nav.go(Place::Now, cx)),
+        Back => return super::go_back(window, cx),
         Panel if reads => toggle_panel(window, cx),
         Find if reads => crate::chat::open_find(cx),
         Plan => return composer::plan_key(window, cx),
@@ -411,6 +418,25 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
         Steer | Panel | Find => return false,
     }
     true
+}
+
+/// Hears the button at the side of a mouse, which goes back wherever the pointer is. What lies beneath it never hears
+/// of that press, or a web page would go back among its own pages by it. It draws nothing, and stands after what lies
+/// over the window, so that a menu is put away first.
+pub fn side_button() -> impl IntoElement {
+    let back = MouseButton::Navigate(NavigationDirection::Back);
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase.capture() && event.button == back {
+                    act(Back, window, cx);
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
 }
 
 /// A key was pressed in the window that is none of its own, before what has the keyboard hears it.

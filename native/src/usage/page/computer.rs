@@ -22,10 +22,6 @@ impl ComputerView {
             view.follow(window, cx)
         })
         .detach();
-        cx.observe_in(&model.frame, window, |view, _, window, cx| {
-            view.follow(window, cx)
-        })
-        .detach();
         cx.observe_window_visibility(window, |view, _, window, cx| view.follow(window, cx))
             .detach();
         cx.on_release(|view, cx| {

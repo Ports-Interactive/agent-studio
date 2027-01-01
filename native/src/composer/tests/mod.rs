@@ -17,7 +17,7 @@ use super::Composer;
 use crate::{
     chat::ChatPage,
     format::{self, Millis},
-    model::{ChatSettings, HasModel, Model, Place, Start, staged::Staged},
+    model::{ChatSettings, HasModel, How, Model, Place, Start, staged::Staged},
     testing::{click, focused, keys, place, settle, stage},
 };
 use gpui_kit::{

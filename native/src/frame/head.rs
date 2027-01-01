@@ -1,6 +1,6 @@
-//! The head of a page: what brings the list where none stands at the side, its name, what can be done
-//! with it, and the window's own buttons where no tabs stand above. It moves the window there.
-use super::{mac_buttons, tabbed, tabs::to_list, window_keys};
+//! The head of a page: what brings the list where none stands at the side and what goes back, its name, what can
+//! be done with it, and the window's own buttons where no tabs stand above. It moves the window there.
+use super::{mac_buttons, tabbed, tabs::leading, window_keys};
 use crate::{
     kit::{Child, El, el, icon},
     ui::Drags as _,
@@ -19,7 +19,9 @@ pub fn head_of(title: Vec<El>, acts: Vec<El>, ends: bool, window: &Window, cx: &
         own
     };
     let reached = |own: El| own.occlude();
-    own.children(top.then(|| to_list(window, cx)).flatten().map(reached))
+    let begins = top.then(|| leading(window, cx));
+    let begins = begins.into_iter().flatten().flatten();
+    own.children(begins.map(reached))
         .children(title)
         .children(acts.into_iter().map(reached))
         .children((top && ends).then(|| window_keys(window)).flatten())

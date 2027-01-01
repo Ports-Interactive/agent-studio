@@ -247,7 +247,7 @@ fn start(order: Order, chats: Vec<(SharedString, ChatSettings, Value)>, cx: &mut
     if shown {
         model
             .nav
-            .update(cx, |nav, cx| nav.go(Place::Chat(lead.clone()), cx));
+            .update(cx, |nav, cx| nav.becomes(Place::Chat(lead.clone()), cx));
     }
     model
         .next

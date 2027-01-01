@@ -156,7 +156,6 @@ describe('built-in themes', () => {
         expect(ratio, `${each.name} on ${page}`).toBeGreaterThanOrEqual(4.5);
       }
     }
-
   });
 
   it('show the colors they name as they name them', () => {
@@ -178,9 +177,7 @@ describe('the ground of code', () => {
   it('changes nothing outside of it', () => {
     for (const code of ['#ffffff', '#000000', '#7ed6a2']) {
       const own = themeLook({ colors: { ...colors, code }, contrast: 0 });
-      expect(outside(own.tokens), code).toEqual(
-        outside(themeLook({ colors, contrast: 0 }).tokens),
-      );
+      expect(outside(own.tokens), code).toEqual(outside(themeLook({ colors, contrast: 0 }).tokens));
     }
   });
 

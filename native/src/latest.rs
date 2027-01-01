@@ -42,6 +42,11 @@ impl<T: Clone, K> Latest<T, K> {
     pub fn seen(&self) -> (Option<T>, Reads, bool) {
         (self.shown.clone(), self.lists(), self.is_awaited())
     }
+
+    /// The same where nothing says how far it is read: what shows, and whether nobody knows of it yet.
+    pub fn stands(&self) -> (Option<T>, bool) {
+        (self.shown.clone(), self.is_awaited())
+    }
 }
 
 impl<T, K> Latest<T, K> {

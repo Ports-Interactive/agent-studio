@@ -263,7 +263,7 @@ impl Composer {
         composer
     }
 
-    /// Goes on as the app opens, once its drafts are read, with the new chat written last.
+    /// Goes on as the app opens, once its drafts are read, with the new chat that showed, or the one written last.
     fn goes_on(&mut self, cx: &mut Context<Self>) {
         let model = cx.model().clone();
         let place = model.nav.read(cx).place().clone();
@@ -273,7 +273,15 @@ impl Composer {
         if went_on || place != Place::NewChat || !unwritten {
             return;
         }
-        if let Some(last) = self.drafts.read(cx).last_scratch(cx) {
+        // Its tab is open again by now, or is yet to be.
+        let showed = crate::frame::showed(cx).filter(|own| own.place == place);
+        let shown = showed.map_or_else(|| model.nav.read(cx).page(&place), |own| own.page);
+        let mut kept = model.next.read(cx).scratches().iter();
+        let last = match kept.any(|scratch| scratch.id == shown) {
+            true => Some(shown),
+            false => self.drafts.read(cx).last_scratch(cx),
+        };
+        if let Some(last) = last {
             model.next.update(cx, |next, cx| next.go_on(&last, cx));
         }
     }
@@ -366,17 +374,21 @@ impl Composer {
         let model = cx.model().clone();
         let chat = model.nav.read(cx).of_chat().cloned();
         let place = model.nav.read(cx).place().clone();
-        let gone = chat.is_some_and(|chat| {
+        let gone = chat.filter(|chat| {
             let workspace = model.workspace.read(cx);
-            workspace.row(&chat).is_none() && !workspace.deleted_here(&chat)
+            workspace.row(chat).is_none() && !workspace.deleted_here(chat)
         });
         let none = place == Place::NewChat && model.next.read(cx).scratch().is_none();
-        if gone || none {
+        if gone.is_some() || none {
             let start = Start {
                 quiet: true,
                 ..Start::default()
             };
             model.next.update(cx, |next, cx| next.start(start, cx));
+        }
+        if let Some(gone) = gone.map(Place::Chat) {
+            let by = Place::NewChat;
+            model.nav.update(cx, |nav, cx| nav.replace(&gone, by, cx));
         }
     }
 

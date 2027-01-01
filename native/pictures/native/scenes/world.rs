@@ -26,10 +26,24 @@ pub fn stage(mut workspace: Value, now: format::Millis, cx: &mut App) -> Staged 
     staged
 }
 
-/// Goes to `place` as the pictures name it: a chat by its id, or a page, as `usage/costs`, `workflow:new` or `now`.
-/// Without one it is a new chat.
+/// Opens on `place` as the app does on one: nobody was anywhere before.
+pub fn opens_at(place: Option<&str>, cx: &mut App) {
+    let place = named(place, cx);
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.turns(place, cx));
+}
+
+/// Goes to `place`, as its reader does.
 pub fn go(place: Option<&str>, cx: &mut App) {
-    let place = match place {
+    let place = named(place, cx);
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.go(place, cx));
+}
+
+/// The place the pictures call `place`, with its page chosen: a chat by its id, or a page, as `usage/costs`, `workflow:new`
+/// or `now`. Without one it is a new chat.
+fn named(place: Option<&str>, cx: &mut App) -> Place {
+    match place {
         None => Place::NewChat,
         Some("settings") => Place::Settings,
         Some("usage") => Place::Usage,
@@ -74,9 +88,7 @@ pub fn go(place: Option<&str>, cx: &mut App) {
             }
             _ => Place::Chat(place.to_owned().into()),
         },
-    };
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.go(place, cx));
+    }
 }
 
 /// Has the window that was just made know which chats are `unread`, and what `feed` tells of.

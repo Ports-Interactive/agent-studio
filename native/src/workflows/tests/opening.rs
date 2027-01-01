@@ -1,11 +1,12 @@
 //! Where workflows open, and what stands beside their graphs.
 use super::*;
 use crate::{
-    composer,
+    composer, frame,
     look::{
         self,
         arranged::{Edge, Limits, SideKind},
     },
+    model::{How, Start},
     panels::{self, Beside},
     workflows::{self, Tab},
 };
@@ -323,6 +324,46 @@ fn one_without_a_chat_gets_one_as_that_is_asked_for(cx: &mut TestAppContext) {
     assert_eq!(shown.at(), Place::Workflow(shown.id("Every step")));
 }
 
+/// A workflow turns into its chat in the tab it is in. Nobody went anywhere by that, least of all to what was written
+/// last in another.
+#[gpui_kit::test]
+fn its_chat_leads_back_to_nothing_written_elsewhere(cx: &mut TestAppContext) {
+    let mut shown = show("Every step", cx);
+    let workflow = Place::Workflow(shown.id("Every step"));
+    shown
+        .cx
+        .update(|_, cx| composer::new_chat(Start::default(), cx));
+    settle(shown.cx);
+    shown.cx.simulate_input("Not sent yet");
+    settle(shown.cx);
+    shown.cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| {
+            nav.go(Place::Now, cx);
+            nav.go_as(workflow.clone(), How::Apart, cx);
+        });
+    });
+    settle(shown.cx);
+    let leads = |shown: &mut Shown| {
+        let leads = shown.cx.update(|window, cx| frame::leads_back(window, cx));
+        leads.map(|name| name.to_string())
+    };
+    for (tab, at) in [
+        ("Workflow", workflow.clone()),
+        ("Chat", Place::NewChat),
+        ("Workflow", workflow.clone()),
+    ] {
+        shown.presses(tab);
+        assert_eq!((shown.at(), leads(&mut shown)), (at, None));
+    }
+    shown.cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(Place::Now, cx));
+    });
+    settle(shown.cx);
+    assert_eq!(leads(&mut shown).as_deref(), Some("Not sent yet"));
+}
+
 #[gpui_kit::test]
 fn the_panel_is_put_away_and_brought_back(cx: &mut TestAppContext) {
     let mut shown = show("Ship a change", cx);
@@ -348,13 +389,27 @@ fn a_run_of_a_workflow_shows_in_its_place_and_leads_back(cx: &mut TestAppContext
     let mut shown = show("Check a change, running", cx);
     assert_eq!(shown.at(), Place::Workflow(shown.id("Check a change")));
     assert!(shown.has("What the run did") && shown.beside("This run"));
+    // What goes back in the window leads to where its reader was, which was not the workflow.
+    let leads = |shown: &mut Shown| {
+        let leads = shown.cx.update(|window, cx| frame::leads_back(window, cx));
+        leads.map(|name| name.to_string())
+    };
+    assert_ne!(leads(&mut shown).as_deref(), Some("the workflow"));
     shown.click("back");
     assert!(shown.has("The graph") && shown.beside("What it is for"));
-    // The list of its runs leads to it again.
+    // The list of its runs leads to it again, and from there both lead to the workflow.
     shown.presses("Runs");
     let run = shown.id("Check a change, running");
     shown.click(&run);
     assert!(shown.has("What the run did"));
+    assert_eq!(leads(&mut shown).as_deref(), Some("the workflow"));
+    assert!(shown.has("back"));
+    // One arrow is enough where both would stand in one head.
+    shown.cx.update(|_, cx| look::set("top.tabs", false, cx));
+    settle(shown.cx);
+    assert!(!shown.has("back"));
+    shown.click("go-back");
+    assert!(shown.has("The graph") && !shown.has("What the run did"));
 }
 
 #[gpui_kit::test]

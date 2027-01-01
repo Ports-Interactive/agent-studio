@@ -28,6 +28,12 @@ pub fn foot(window: &mut Window, cx: &mut App) -> El {
         .child(el("div.bar").children(among))
 }
 
+/// Goes to `page`, or back to the chat from it.
+pub(super) fn toggle(page: Place, window: &Window, cx: &mut App) {
+    let (nav, rooms) = (cx.model().nav.clone(), frame::rooms(window, cx));
+    nav.update(cx, |nav, cx| nav.toggle(page, rooms, cx));
+}
+
 /// The button of the page `of`, which leads back to the chat while its page shows.
 fn page(key: &'static str, icon: &str, name: &'static str, of: Place, cx: &App) -> El {
     let on = *cx.model().nav.read(cx).place() == of;
@@ -35,10 +41,7 @@ fn page(key: &'static str, icon: &str, name: &'static str, of: Place, cx: &App) 
         .key(key)
         .class_if(on, "is-on")
         .pressed(on)
-        .press(move |_, _, cx| {
-            let nav = cx.model().nav.clone();
-            nav.update(cx, |nav, cx| nav.toggle(of.clone(), cx));
-        })
+        .press(move |_, window, cx| toggle(of.clone(), window, cx))
 }
 
 fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
@@ -51,9 +54,8 @@ fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
             .press(|_, _, cx| frame::go_usage("computer", cx)),
         "usage" => page("costs", "chart-column", "Usage", Place::Usage, cx),
         "accounts" => {
-            let model = cx.model();
-            let on = *model.nav.read(cx).place() == Place::Settings
-                && model.frame.read(cx).setting == "accounts";
+            let nav = cx.model().nav.read(cx);
+            let on = *nav.place() == Place::Settings && nav.page(&Place::Settings) == "accounts";
             ib("plug", "Accounts")
                 .key("connections")
                 .class_if(on, "is-on")

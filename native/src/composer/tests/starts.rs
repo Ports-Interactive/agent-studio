@@ -159,7 +159,7 @@ fn a_start_that_fails_keeps_the_message_wherever_its_user_went(cx: &mut TestAppC
     assert_eq!(stand.told().as_deref(), Some(told));
     assert_eq!(stand.notice(), None);
     let next = stand.cx.update(|_, cx| cx.model().next.clone());
-    next.update(stand.cx, |next, cx| next.open(&id, cx));
+    next.update(stand.cx, |next, cx| next.open(&id, How::Here, cx));
     settle(stand.cx);
     assert_eq!(stand.text(), "Fix the login");
 }

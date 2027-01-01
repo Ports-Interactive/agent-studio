@@ -1,4 +1,5 @@
 //! The whole window, as its user goes through it.
+mod back;
 mod bars;
 mod buttons;
 mod focus;
@@ -146,7 +147,10 @@ pub fn open(
         for name in ["release_conversation", "cancel_title"] {
             staged.answers(name, |_| Ok(Value::Null));
         }
-        go(place, cx);
+        // As the app opens on a place: nobody was anywhere before.
+        use crate::model::HasModel;
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.turns(place, cx));
         staged
     });
     let mut shell = None;

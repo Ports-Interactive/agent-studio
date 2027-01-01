@@ -11,7 +11,7 @@ function startOver(all) {
 }
 /** What a key does. The names are those the reader chose. */
 const RUNS = {
-  search: () => palette(), new: () => newStart(), now: () => go('now'), panel: () => S.page === 'chat' && togglePanel(), find: () => S.page === 'chat' && PRESS.find(), plan: () => PRESS.mode(),
+  search: () => palette(), new: () => newStart(), now: () => go('now'), back: goBackOne, panel: () => S.page === 'chat' && togglePanel(), find: () => S.page === 'chat' && PRESS.find(), plan: () => PRESS.mode(),
   next: () => stepChat(1), prev: () => stepChat(-1), needs: () => { const l = lit('needs'), i = l.findIndex((c) => c.id === S.chat && S.page === 'chat'); const c = l[(i + 1) % l.length]; c ? openChat(c.id) : tell('Nothing needs you.'); }, away: () => { const c = chatOf(); if (S.page === 'chat' && c && !c.run && c.in === 'chats') archive(c.id); }, close: () => { const t = S.tabs.find((x) => x.id === S.tab); if (t && tabbed()) closeTab(t); },
 };
 const stepChat = (d) => { const l = chats().filter((c) => !c.under && !c.hidden && !c.flow), rows = [...mount.querySelectorAll('.side .row[data-chat]')].map((r) => r.dataset.chat), list = rows.length ? rows : l.map((c) => c.id), i = list.indexOf(S.chat); openChat(list[(i + d + list.length) % list.length]); };
@@ -47,6 +47,8 @@ function openWindow(host) {
   makeWorld(); new ResizeObserver(fit).observe(host.parentElement);
   new IntersectionObserver(([e]) => { S.visible = e.isIntersecting; }, { threshold: 0.05 }).observe(host);
   for (const k of ['click', 'input']) host.addEventListener(k, watchFlow, true);
+  // The button at the side of a mouse, which the browser would go back by itself.
+  for (const k of ['mousedown', 'mouseup']) host.addEventListener(k, (e) => { if (e.button !== 3) return; e.preventDefault(); if (k === 'mousedown' && !S.dialogs.length && !S.palette && !S.edit) goBackOne(); });
   addEventListener('keydown', pressed); addEventListener('pointerdown', (e) => { S.wasIn = host.contains(e.target); });
   fit();
 }

@@ -100,7 +100,7 @@ fn a_chat_that_only_stands_there_is_told_of_no_more(cx: &mut TestAppContext) {
     passes_by(&PLAIN, tour.cx);
     // The last of these keeps the tab it is in.
     let nav = tour.cx.update(|_, cx| cx.model().nav.clone());
-    let apart = How { apart: true };
+    let apart = How::Apart;
     nav.update(tour.cx, |nav, cx| nav.go_as(at("one"), apart, cx));
     passes_by(&["drawn"], tour.cx);
     let turns = |wheel: bool, times: usize, cx: &mut VisualTestContext| {

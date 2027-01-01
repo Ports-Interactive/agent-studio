@@ -118,7 +118,7 @@ fn refuse_saves(app: &Staged) {
 fn a_setting_is_found_by_any_word_for_it(cx: &mut TestAppContext) {
     let (_, cx) = open("accounts", computer(), cx);
     let now = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| cx.model().frame.read(cx).setting.to_string())
+        cx.update(|_, cx| cx.model().nav.read(cx).page(&crate::model::Place::Settings))
     };
     fill("find-setting", "chime", cx);
     assert!(is_there("setting/alerts", cx) && !is_there("setting/accounts", cx));

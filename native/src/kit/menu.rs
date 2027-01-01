@@ -201,6 +201,8 @@ struct Building {
     places: HashMap<SharedString, FocusHandle>,
     order: Vec<FocusHandle>,
     spare: Vec<FocusHandle>,
+    /// Which of them has the keyboard, in the order they stood.
+    at: Option<usize>,
     /// Each entry's name, whether it can be used, and whether it is the chosen one.
     names: Vec<(SharedString, bool, bool)>,
     /// What each does, and whether the menu stays open as it does.
@@ -345,17 +347,35 @@ impl Item {
     }
 }
 
+/// Notes `item` as the next entry of the menu that is drawn now, and answers what it is known by and its place for the
+/// keyboard.
+fn noted(item: &Item) -> (SharedString, Option<FocusHandle>) {
+    let mut key = item.key.as_ref().unwrap_or(&item.name).clone();
+    let place = BUILDING.with_borrow_mut(|building| {
+        let building = building.as_mut()?;
+        key = building.known_as(&key);
+        let own = (item.name.clone(), !item.off, item.on == Some(true));
+        building.names.push(own);
+        building.acts.push((item.press.clone(), item.stays));
+        building.place(&key)
+    });
+    (key, place)
+}
+
+/// The next entry of a long menu, which lies out of sight and is not drawn: the keyboard comes to it as to any, and the
+/// menu is drawn again then, `with_keyboard` on it. It is known by the same key as where it is drawn.
+pub fn out_of_sight(item: Item) {
+    noted(&item);
+}
+
+/// Which entry of the menu that is drawn now has the keyboard, by its place among all of them.
+pub fn with_keyboard() -> Option<usize> {
+    BUILDING.with_borrow(|building| building.as_ref()?.at)
+}
+
 impl From<Item> for Child {
     fn from(item: Item) -> Self {
-        let mut key = item.key.as_ref().unwrap_or(&item.name).clone();
-        let place = BUILDING.with_borrow_mut(|building| {
-            let building = building.as_mut()?;
-            key = building.known_as(&key);
-            let own = (item.name.clone(), !item.off, item.on == Some(true));
-            building.names.push(own);
-            building.acts.push((item.press.clone(), item.stays));
-            building.place(&key)
-        });
+        let (key, place) = noted(&item);
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
@@ -424,7 +444,9 @@ impl Menu {
     /// What it holds, each entry with a place for the keyboard.
     fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<Child>, Building) {
         loop {
+            let mut order = self.order.iter();
             BUILDING.set(Some(Building {
+                at: order.position(|place| place.is_focused(window)),
                 places: self.places.clone(),
                 spare: self.spare.clone(),
                 ..Building::default()

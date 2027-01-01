@@ -229,5 +229,6 @@ impl Render for Shell {
         page.put(sidebar::peeks(cx))
             .put(kit::over(cx))
             .put(app_window::counts_input())
+            .put(keys::side_button())
     }
 }

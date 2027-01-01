@@ -28,7 +28,7 @@ mod work;
 pub use diff::diff;
 pub use map::squares;
 pub use memory::{ago as moment_name, at_memory, at_skill, each_link};
-pub use opened::{at_large, large};
+pub use opened::{at_large, is_opened, large, within};
 pub use page::{Where as PageWhere, result_name, result_page, view as page_view};
 pub use pulls::{Pull, Pulls, State as PullState};
 pub use time::{Line, bar as time_bar, scale_of};

@@ -227,6 +227,7 @@
 {"name":"color","place":"00000000-0000-4000-8000-000000000021","steps":[["customize","window"],["click","tab/Choices"],["click","tab/Colors"],["away"],["wait",900],["click","color/accent"]],"world":0},
 {"name":"keys","place":"00000000-0000-4000-8000-000000000021","steps":[["customize","do"],["wheel","customize/body",60]],"world":0},
 {"name":"now","place":"now","steps":[],"world":0},
+{"name":"wayback","place":"00000000-0000-4000-8000-000000000021","steps":[["click","now"],["click","chat:00000000-0000-4000-8000-000000000044"],["menu","go-back"],["away"]],"world":0},
 {"name":"usage","place":"usage","steps":[],"world":0},
 {"name":"costs","place":"usage/costs","steps":[],"world":0},
 {"name":"hours","place":"usage/costs","steps":[["wheel","costs/over-time",60],["click","costs/by-hour"],["key","left"]],"world":0},

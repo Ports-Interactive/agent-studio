@@ -662,9 +662,9 @@ impl Live for Front {
     /// As GPUI gives it the keyboard it goes to its first element, or its last (`NativeView::enter`).
     fn enter(&self, _back: bool) {}
 
-    /// One that writes a letter with Option is the page's where that is written in, and the window's anywhere else.
+    /// One that is for writing with Option is the page's where that is written in, and the window's anywhere else.
     fn writes(&self, key: &Keystroke) -> bool {
-        keys::writes_a_letter(key) && self.is_writing()
+        keys::is_for_writing(key) && self.is_writing()
     }
 
     fn load_again(&self) {

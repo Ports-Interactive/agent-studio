@@ -7,7 +7,8 @@ import { expect, test } from 'vitest';
 import { exceptions, exceptionsOf, rulesOf } from '../../scripts/native-exceptions.mjs';
 
 const pictures = new URL('../../native/pictures/', import.meta.url);
-const text = (path: string) => readFileSync(new URL(path, pictures), 'utf8').replaceAll('\r\n', '\n');
+const text = (path: string) =>
+  readFileSync(new URL(path, pictures), 'utf8').replaceAll('\r\n', '\n');
 
 test('the places the rules are held at are those of the pictures', () => {
   const listed = execFileSync(process.execPath, ['mock/window.mjs', '--list', '-'], {
@@ -15,7 +16,10 @@ test('the places the rules are held at are those of the pictures', () => {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
   });
-  expect(listed === text('workspaces/places.json'), 'node native/pictures/mock/window.mjs --list').toBe(true);
+  expect(
+    listed === text('workspaces/places.json'),
+    'node native/pictures/mock/window.mjs --list',
+  ).toBe(true);
 });
 
 const rules = rulesOf(text('../markup/src/rules.rs'));
@@ -56,10 +60,13 @@ test('an exception is known by the element it is written on', () => {
   const field = 'el("input").key("name").says(format!("({})", 1)).may_move("Why")';
   expect(element(`el("div.page").child(${field})`)).toEqual(['el("input"), key "name"']);
   // The same words on the whole page are another exception.
-  expect(element('el("div.page").child(el("input").key("name")).may_move("Why")')).toEqual(['el("div.page")']);
+  expect(element('el("div.page").child(el("input").key("name")).may_move("Why")')).toEqual([
+    'el("div.page")',
+  ]);
   expect(element('let row = el("div.row");\nrow.may_move("Why")')).toEqual(['row = el("div.row")']);
   // Its key may come after: on another element it is another exception.
-  const keyed = (key: string) => `el("button").may_move("With (the) title").says(")").key("${key}")`;
+  const keyed = (key: string) =>
+    `el("button").may_move("With (the) title").says(")").key("${key}")`;
   expect(element(keyed('nav'))).toEqual(['el("button"), key "nav"']);
   expect(element(keyed('remove'))).toEqual(['el("button"), key "remove"']);
 });

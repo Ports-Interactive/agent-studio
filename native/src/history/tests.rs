@@ -2,7 +2,7 @@
 use super::{fork, is_busy, rewind, undo_all, undo_files, undo_rewind};
 use crate::{
     look,
-    model::{HasModel, Model, Place, staged::Staged},
+    model::{HasModel, How, Model, Place, staged::Staged},
     testing::{click, keys, place, reads, settle, stage_over},
 };
 use gpui_kit::{App, SharedString, TestAppContext, VisualTestContext};
@@ -113,6 +113,45 @@ fn a_pressed_message_is_returned_to_at_once_and_back(cx: &mut TestAppContext) {
     let saved = staged.chat(CHAT).unwrap();
     assert_eq!(ids(&saved["messages"]), ["u1", "a1", "u2", "a2"]);
     assert!(saved.get("rewind").is_none());
+}
+
+/// What a rewind took out nobody goes back to, a sub-agent among it, and its tab closes. What stayed is where it was.
+#[gpui_kit::test]
+fn a_rewind_takes_its_sub_agents_off_the_way_back(cx: &mut TestAppContext) {
+    let by = |id: &str| {
+        let agent = json!({ "id": id, "agentId": format!("agent-{id}"), "name": id,
+            "status": "complete", "startMs": 1_000, "elapsedMs": 1_000 });
+        json!([{ "type": "activity", "text": "", "tool": { "id": "claude:agents", "revision": 1,
+            "name": "Sub-agents", "category": "agent", "status": "complete", "agents": [agent] } }])
+    };
+    let mut messages = two_turns();
+    messages[1]["blocks"] = by("early");
+    messages[3]["blocks"] = by("late");
+    staged(messages, cx);
+    let agent = |id: &str| Place::Agent {
+        chat: CHAT.into(),
+        id: id.to_owned().into(),
+    };
+    for id in ["early", "late"] {
+        go(agent(id), cx);
+        go(Place::Chat(CHAT.into()), cx);
+    }
+    let nav = cx.update(|cx| cx.model().nav.clone());
+    nav.update(cx, |nav, cx| {
+        for id in ["early", "late"] {
+            nav.go_as(agent(id), How::Apart, cx);
+        }
+        nav.go(Place::Chat(CHAT.into()), cx);
+    });
+    let count = |id: &str, cx: &mut TestAppContext| {
+        let to = agent(id);
+        nav.read_with(cx, |nav, _| nav.places().filter(|own| **own == to).count())
+    };
+    // In a tab of its own, in the first one before, and in the window.
+    assert_eq!([count("early", cx), count("late", cx)], [3, 3]);
+    cx.update(|cx| rewind(&chat(), Some(&"u2".into()), cx));
+    cx.run_until_parked();
+    assert_eq!([count("early", cx), count("late", cx)], [3, 0]);
 }
 
 #[gpui_kit::test]

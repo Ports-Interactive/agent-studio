@@ -1134,7 +1134,7 @@ fn the_computer_and_the_accounts_show_at_a_glance(cx: &mut TestAppContext) {
     assert!(!reads(cx).iter().any(|line| line.contains("Graphics")));
     click("now/computer", cx);
     assert_eq!(shown(cx), Place::Usage);
-    let page = cx.update(|_, cx| cx.model().frame.read(cx).usage.to_string());
+    let page = cx.update(|_, cx| cx.model().nav.read(cx).page(&Place::Usage));
     assert_eq!(page, "computer");
 }
 

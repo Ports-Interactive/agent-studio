@@ -68,7 +68,7 @@ is a fault, unless the owner asked for it. **1.x**, **2.0** and **the phone** sa
   tabs, and which side the sidebar stands on.
 - What the window does is yours as well: where the cursor goes, what Enter does, whether an answer goes out with the press, where a chat opens, what
   shows after one is put away, how a chat follows its reply, whether pages open by themselves, and whether it alerts you.
-- Twelve things it does have a key you can change. If two have the same, it says so. Each goes back to its own.
+- Thirteen things it does have a key you can change. If two have the same, it says so. Each goes back to its own.
 
 ## What agents make
 

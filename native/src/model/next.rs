@@ -6,7 +6,7 @@ use super::{
     HasModel,
     accounts::Accounts,
     message::{ChatSettings, Location, Provider},
-    nav::{Nav, Place},
+    nav::{How, Nav, Place, Stop},
     settings::{AutoCompactDefaults, Connection, LastBranch, Preferences, list_of, object_of},
     workspace::{Workspace, new_id},
 };
@@ -76,6 +76,8 @@ pub struct Start {
     /// It takes the place of a chat that leaves, or is there as the window opens: the lists and the
     /// keyboard stay where they are.
     pub quiet: bool,
+    /// How the window goes to it, unless it is `quiet`: that one shows where the new chat before it did.
+    pub how: How,
     pub flow: Option<Flow>,
 }
 
@@ -180,6 +182,17 @@ impl Next {
             .detach();
             cx.subscribe_self(|next, _: &ScratchesChanged, cx| next.leave_unlisted(cx))
                 .detach();
+            // Each tab has one of its own, so what closes or leads back may come to another than was open last.
+            cx.observe(nav, |next, nav, cx| {
+                let shown = nav.read(cx).page(&Place::NewChat);
+                let is_other = next.open != shown;
+                // One that went meanwhile gives way to the one that is open, where there is any: as the window opens
+                // it may be yet to be read.
+                if is_other && (next.take_up(&shown, false, cx) || next.scratch().is_some()) {
+                    next.shows(None, cx);
+                }
+            })
+            .detach();
             Self {
                 workspace: workspace.clone(),
                 accounts: accounts.clone(),
@@ -541,8 +554,6 @@ impl Next {
                 (computer.clone(), given)
             }),
         });
-        // One left behind with nothing in it goes.
-        self.scratches.retain(|scratch| scratch.filled);
         let last_branch = location.as_ref();
         let last_branch = last_branch.and_then(|location| preferences.last_branch(location));
         let scratch = Scratch {
@@ -558,7 +569,7 @@ impl Next {
         };
         self.open = scratch.id.clone();
         self.scratches.push(scratch);
-        self.nav.update(cx, |nav, cx| nav.go(Place::NewChat, cx));
+        self.shows((!start.quiet).then_some(start.how), cx);
         if let Some(went) = went {
             cx.emit(went);
         }
@@ -566,27 +577,59 @@ impl Next {
         cx.notify();
     }
 
-    /// Goes back to the new chat `id` (`openScratch`), which has something written in it. Its computer
-    /// may have changed since: an account that is connected there no more gives way to one that is.
-    pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.take_up(id, true, cx);
+    /// The window shows the one that is open, which its user goes to by `how`, or by nothing they did, in the place of
+    /// the one before it. One left behind with nothing in it goes.
+    fn shows(&mut self, how: Option<How>, cx: &mut Context<Self>) {
+        let to = Stop::at(Place::NewChat, self.open.clone());
+        let (open, before) = (self.open.clone(), self.nav.read(cx).page(&Place::NewChat));
+        let mut others = self.scratches.iter().filter(|scratch| scratch.filled);
+        let leaves = others.any(|scratch| scratch.id == before);
+        self.nav.update(cx, |nav, cx| match how {
+            Some(how) => nav.go_to(to, how, cx),
+            None => nav.begun(&to, leaves, cx),
+        });
+        self.keeps(|scratch| scratch.filled || scratch.id == open, cx);
     }
 
-    /// Goes on with the new chat `id` as the window opens: the lists stay where they are.
+    /// Lets go of all but those that `stay`, and nobody goes back to one of them. Answers whether there were any.
+    fn keeps(&mut self, stay: impl Fn(&Scratch) -> bool, cx: &mut Context<Self>) -> bool {
+        let gone = self.scratches.extract_if(.., |own| !stay(own));
+        let gone: Vec<SharedString> = gone.map(|own| own.id).collect();
+        if gone.is_empty() {
+            return false;
+        }
+        let is_gone = |own: &Stop| own.place == Place::NewChat && gone.contains(&own.page);
+        self.nav.update(cx, |nav, cx| nav.leaves_out(is_gone, cx));
+        true
+    }
+
+    /// Goes back to the new chat `id` (`openScratch`), which has something written in it.
+    pub fn open(&mut self, id: &str, how: How, cx: &mut Context<Self>) {
+        if self.take_up(id, true, cx) {
+            self.shows(Some(how), cx);
+        }
+    }
+
+    /// Goes on with the new chat `id` as the window opens, or where its message came back: the lists stay where they
+    /// are.
     pub fn go_on(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.take_up(id, false, cx);
+        if self.take_up(id, false, cx) {
+            self.shows(None, cx);
+        }
     }
 
-    fn take_up(&mut self, id: &str, asked: bool, cx: &mut Context<Self>) {
+    /// Has the new chat `id` be the one that is open, where there is one of that. Its computer may have changed since:
+    /// an account that is connected there no more gives way to one that is.
+    fn take_up(&mut self, id: &str, asked: bool, cx: &mut Context<Self>) -> bool {
         let left = self.scratches.iter().find(|scratch| scratch.id == id);
-        let Some(scratch) = left.cloned() else { return };
+        let Some(scratch) = left.cloned() else {
+            return false;
+        };
         let shows = self.scratch().is_some_and(|open| open.id == id) && self.chat(cx).is_none();
-        self.scratches
-            .retain(|scratch| scratch.filled || scratch.id == id);
         self.open = scratch.id.clone();
-        self.nav.update(cx, |nav, cx| nav.go(Place::NewChat, cx));
         if shows {
-            return cx.notify();
+            cx.notify();
+            return true;
         }
         let fleet = self.workspace.read(cx).settings().fleet.clone();
         let location = match scratch.location.clone() {
@@ -632,6 +675,7 @@ impl Next {
         }
         cx.emit(ScratchesChanged);
         cx.notify();
+        true
     }
 
     /// Has a new chat that was moved to another computer take the agent that is there, once all of its
@@ -694,9 +738,7 @@ impl Next {
 
     /// Lets go of the new chat `id`: it was sent, or discarded.
     pub fn drop_scratch(&mut self, id: &str, cx: &mut Context<Self>) {
-        let before = self.scratches.len();
-        self.scratches.retain(|scratch| scratch.id != id);
-        if self.scratches.len() != before {
+        if self.keeps(|scratch| scratch.id != id, cx) {
             cx.emit(ScratchesChanged);
             cx.notify();
         }
@@ -1026,7 +1068,7 @@ mod tests {
             next.start(Start::default(), cx);
             next.start(Start::default(), cx);
             assert_eq!(next.scratches().len(), 2);
-            next.open(&first, cx);
+            next.open(&first, How::Here, cx);
             assert_eq!(next.scratches().len(), 1);
             assert_eq!(next.settings(cx).provider, Provider::Codex);
         });

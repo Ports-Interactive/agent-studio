@@ -42,8 +42,12 @@ struct About {
 }
 
 /// What is known of the folders chats work in.
-#[derive(Default)]
-struct Folders(HashMap<SharedString, Known>, HashMap<SharedString, About>);
+struct Folders(
+    HashMap<SharedString, Known>,
+    HashMap<SharedString, About>,
+    /// Hears how far each is read, which only a list of its branches says: the head of a chat is not drawn for that.
+    Entity<()>,
+);
 
 struct Shared(Entity<Folders>);
 
@@ -53,7 +57,8 @@ fn folders(cx: &mut App) -> Entity<Folders> {
     if let Some(Shared(folders)) = cx.try_global::<Shared>() {
         return folders.clone();
     }
-    let folders = cx.new(|_| Folders::default());
+    let reads = cx.new(|_| ());
+    let folders = cx.new(|_| Folders(HashMap::new(), HashMap::new(), reads));
     cx.set_global(Shared(folders.clone()));
     folders
 }
@@ -68,11 +73,8 @@ impl Folders {
         let key = SharedString::from(folder.key());
         let known = self.0.entry(key.clone()).or_default();
         known.after = after;
-        let before = known.repository.seen();
         let question = known.repository.asks(());
-        if known.repository.seen() != before {
-            cx.notify();
-        }
+        self.2.update(cx, |_, cx| cx.notify());
         let asked = repository::read(&folder.environment_id, &folder.path, cx);
         cx.spawn(async move |this, cx| {
             let read = asked.await.ok().map(Arc::new);
@@ -80,11 +82,12 @@ impl Folders {
                 let known = folders.0.get_mut(&key);
                 let Some(known) = known else { return };
                 // One that cannot be read shows as it was, and no branch where that is not known.
-                let before = known.repository.seen();
+                let before = known.repository.stands();
                 if known.repository.answers(question, read.clone()) {
-                    if known.repository.seen() != before {
+                    if known.repository.stands() != before {
                         cx.notify();
                     }
+                    folders.2.update(cx, |_, cx| cx.notify());
                     if let Some(read) = read {
                         kept::keep(&folder, &read, cx);
                     }
@@ -207,7 +210,6 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
     Some(
         el("button.branch-chip")
             .key("branch")
-            .may_move("It goes with the name it stands behind")
             .title(title)
             .child(icon(if apart { "folder-git-2" } else { "git-branch" }, 13.))
             .child(el("span").child(branch))
@@ -241,6 +243,7 @@ fn listed(
     let Some(row) = cx.model().workspace.read(cx).row(chat).cloned() else {
         return Vec::new();
     };
+    folders(cx).read(cx).2.clone().read(cx);
     let reads = known_at(&row, cx).map_or(Reads::Failed, |(_, reads)| reads);
     let Some((folder, repository)) = folder(&row).zip(look_at(&row, cx)) else {
         let says = match reads {

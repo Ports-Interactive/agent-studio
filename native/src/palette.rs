@@ -70,7 +70,7 @@ struct Found {
     mark: Mark,
     /// Listed only once something is looked for.
     deep: bool,
-    /// It changes the look, which Customize goes on showing.
+    /// It changes the look, which Customize goes on showing, or goes back out of that.
     of_look: bool,
     run: Run,
 }
@@ -281,7 +281,7 @@ fn around(row: &crate::model::Row, cx: &App) -> String {
     all.join(" ").to_lowercase()
 }
 
-fn everything(cx: &mut App) -> Vec<Found> {
+fn everything(window: &Window, cx: &mut App) -> Vec<Found> {
     let mut all = chats(cx);
     let place = |name: &'static str, icon, place: Place| {
         Found::new("Go to", name, icon, move |apart, _, cx| {
@@ -300,6 +300,13 @@ fn everything(cx: &mut App) -> Vec<Found> {
         })
         .keys(keys::Does::New, cx),
     );
+    if let Some(last) = frame::leads_back(window, cx) {
+        let back = Found::new("Go to", "Go back", "arrow-left", |_, window, cx| {
+            frame::go_back(window, cx);
+        });
+        let back = back.note(last).keys(keys::Does::Back, cx);
+        all.push(back.deep().of_look());
+    }
     all.push(usage("Usage: limits", "chart-column", "limits"));
     all.push(usage("Usage: costs", "chart-column", "costs"));
     all.push(usage("Usage: time", "clock", "time"));
@@ -435,7 +442,7 @@ impl Palette {
         });
         let mut own = Self {
             field,
-            all: everything(cx),
+            all: everything(window, cx),
             found: Vec::new(),
             at: 0,
             drawn: AT_ONCE,

@@ -1,9 +1,9 @@
 // Native check of the 2.0 window: a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
 // on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
-// end of another, has chats and pages take turns in the tab that shows, shows the pictures an agent looked
-// at, hides in the tray as its window closes, comes back for a second launch, builds its window again, and
-// ends once told not to stay in the tray. The chat it snoozed is back at its next start, where the list
+// end of another, has chats and pages take turns in the tab that shows and goes back in it, shows the pictures
+// an agent looked at, hides in the tray as its window closes, comes back for a second launch, builds its window
+// again, and ends once told not to stay in the tray. The chat it snoozed is back at its next start, where the list
 // closes up at once as its card is put away. One with nothing new stays on Now until it is moved to History
 // there, and the page stays as that is taken back.
 //
@@ -241,6 +241,27 @@ try {
   await turns('Read the menu');
   pass('chats, a new one and a page take turns in one tab, and a page that closes gives it back');
 
+  // What goes back shows what the tab did before, by its key as by its arrow, which says what that is.
+  const back = (to, of = window) => of.find('Button', new RegExp(`^Back to ${to} \\(`));
+  const altLeft = async () => {
+    await window.activate();
+    await window.key(0x25, [0x12, 0xa4]);
+  };
+  await window.click('Button', 'Settings');
+  await back('Read the menu');
+  await altLeft();
+  await turns('Read the menu');
+  const last = await back('New chat');
+  // In the message box, which has the keyboard now, Option and an arrow go by a word on a Mac.
+  await (onMac ? window.press(last) : altLeft());
+  await turns('New chat');
+  await window.press(await back(first.title));
+  await turns(first.title);
+  await picture('gone-back');
+  await window.openChat('Read the menu');
+  await turns('Read the menu');
+  pass('Alt ← and the arrow before the tabs go back, each to what the arrow said');
+
   // What an agent looked at its reader sees, beneath the line and whole once that is opened.
   await window.click('Button', /^Look at the page/);
   await window.click('Button', /^Work history/);
@@ -288,8 +309,11 @@ try {
     [opened.width, opened.height, opened.x, opened.y],
   );
   await window.find('CheckBox', keeps);
+  await back('Look at the page');
   await picture('built-again');
-  pass('Ctrl+R (⌘R on a Mac) builds the window again where it was, on what it showed');
+  pass(
+    'Ctrl+R (⌘R on a Mac) builds the window again where it was, on what it showed, with the way back from there',
+  );
   const minutes = readdirSync(join(data, 'diagnostics')).filter((name) =>
     name.endsWith('windowMinutes.json'),
   );
@@ -315,10 +339,13 @@ try {
   const next = windowOf(desktop, await start());
   await next.find('Button', `${first.title}, Standalone, snoozed until now`);
   assert.deepEqual(await tabs(next), [beside[0].title, 'Settings', beside[1].title]);
+  await back('Look at the page', next);
   await next.click('TabItem', /^History/);
   await stands(next);
   await next.picture(join(qa, 'pictures', 'snoozed-before.png'));
-  pass('a snoozed chat is back at the next start, and stands atop History as before');
+  pass(
+    'a snoozed chat is back at the next start, and stands atop History as before, as does the way back of a tab',
+  );
 
   // Another chat stands beneath its card, which is put away with the pointer on it.
   const other = 'Plan the release';

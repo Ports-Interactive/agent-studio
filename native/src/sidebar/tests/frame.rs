@@ -244,7 +244,7 @@ fn the_computers_meters_stand_among_the_buttons_or_above_them(cx: &mut TestAppCo
     click("resources-meters", cx);
     assert_eq!(place_of(cx), Place::Usage);
     assert_eq!(
-        cx.update(|_, cx| cx.model().frame.read(cx).usage.clone()),
+        cx.update(|_, cx| cx.model().nav.read(cx).page(&Place::Usage)),
         "computer"
     );
 }

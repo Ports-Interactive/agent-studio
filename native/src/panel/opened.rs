@@ -570,6 +570,27 @@ fn paper(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> El {
         .children(aside)
 }
 
+/// What is opened in the place of the chat that shows, and what leads back out of it.
+pub fn within(window: &Window, cx: &App) -> Option<frame::Within> {
+    let chat = cx.model().nav.read(cx).of_chat()?.clone();
+    let at = at_large(&chat, window, cx)?;
+    Some(frame::Within {
+        says: leads_to(&chat, &at, cx).into(),
+        leaves: Rc::new(move |cx| memory::goes_back(&Side::of(cx), &chat, &at, cx)),
+    })
+}
+
+/// What one is led back to from what is opened at `at`.
+fn leads_to(chat: &str, at: &At, cx: &App) -> &'static str {
+    let side = cx.try_global::<super::Shared>();
+    let is_led = side.is_some_and(|own| memory::is_led_to(own.0.read(cx), chat, at));
+    match cx.model().nav.read(cx).place() {
+        _ if is_led => "the page before",
+        Place::Agent { .. } => "the sub-agent",
+        _ => "the chat",
+    }
+}
+
 /// It as a page in the place of the chat `chat`.
 pub fn large(chat: &Entity<Chat>, window: &mut Window, cx: &mut App) -> Option<El> {
     let id = chat.read(cx).id.clone();
@@ -605,7 +626,6 @@ pub fn large(chat: &Entity<Chat>, window: &mut Window, cx: &mut App) -> Option<E
             }
         });
     }
-    let led = memory::is_led_to(side.read(cx), &id, &at);
     let steps = |closes: bool| {
         let (side, id, at) = (side.clone(), id.clone(), at.clone());
         move |cx: &mut App| match closes {
@@ -614,21 +634,18 @@ pub fn large(chat: &Entity<Chat>, window: &mut Window, cx: &mut App) -> Option<E
         }
     };
     let (back, close, escapes) = (steps(false), steps(true), steps(false));
-    let beside = matches!(cx.model().nav.read(cx).place(), Place::Agent { .. });
-    let says = match beside {
-        _ if led => "Back",
-        true => "Back to the sub-agent",
-        false => "Back to the chat",
-    };
-    let title = vec![
+    let says = format!("Back to {}", leads_to(&id, &at, cx));
+    // Without tabs above what goes back in the window stands here, and what puts it away at the end.
+    let back = frame::tabbed(window, cx).then(|| {
         ib("arrow-left", says)
             .key("opened/back")
             .occlude()
-            .press(move |_, _, cx| back(cx)),
-        el("div.title")
-            .child(icon(glyph, 16.))
-            .child(el("b.named").role("heading").child(name.clone())),
-    ];
+            .press(move |_, _, cx| back(cx))
+    });
+    let name_of = el("div.title")
+        .child(icon(glyph, 16.))
+        .child(el("b.named").role("heading").child(name.clone()));
+    let title = back.into_iter().chain([name_of]).collect();
     let closes = ib("x", "Close")
         .key("opened/close")
         .press(move |_, _, cx| close(cx));

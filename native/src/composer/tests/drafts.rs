@@ -145,7 +145,7 @@ fn a_new_chat_waits_until_it_is_sent(cx: &mut TestAppContext) {
     let open = |stand: &mut Stand, id: SharedString| {
         stand.cx.update(|_, cx| {
             let next = cx.model().next.clone();
-            next.update(cx, |next, cx| next.open(&id, cx));
+            next.update(cx, |next, cx| next.open(&id, How::Here, cx));
         });
         settle(stand.cx);
     };
@@ -176,19 +176,83 @@ fn a_new_chat_waits_until_it_is_sent(cx: &mut TestAppContext) {
     assert_eq!(stand.text(), "Keep typing here");
 }
 
-#[gpui_kit::test]
-fn a_start_goes_on_with_the_new_chat_written_last(cx: &mut TestAppContext) {
+/// Two new chats that were never sent: that of `ONE` was written last.
+fn two_unsent() -> Value {
     let scratch = |id: &str, text: &str, at: i64| {
         json!({ "key": format!("scratch:{id}"), "text": text, "updatedAt": at,
             "scratch": { "computerId": HERE, "location": folder(), "settings": claude(),
                 "createdAt": at } })
     };
-    let file = json!({ "version": 1, "drafts": [
+    json!({ "version": 1, "drafts": [
         scratch(ONE, "Written last", 1_790_000_000_002_i64),
         scratch(TWO, "Written before", 1_790_000_000_001_i64),
+    ] })
+}
+
+/// A start of which the drafts are read before the tabs or after, where the tabs `showed` something the last time and
+/// one of them had the new chat `TWO`, which was come to from `ONE`. Answers what shows then, and what leads back.
+fn starts(showed: &str, drafts_first: bool, cx: &mut TestAppContext) -> (String, Vec<Value>) {
+    let mut stand = open_with(two(), Place::NewChat, |app| app.holds("load_drafts"), cx);
+    let new = json!({ "page": "start" });
+    let before = json!({ "page": "start", "shows": ONE });
+    let of = |place: Value, page: &str, way: Value, shows: bool| json!({ "place": place, "page": page, "way": way, "shows": shows });
+    let chat = json!({ "page": "chat", "id": ONE });
+    let tabs = json!({ "version": 2, "tabs": [
+        of(new, TWO, json!([before]), showed == "new"),
+        of(chat, "", json!([]), showed == "chat"),
     ] });
+    stand.cx.update(|_, cx| {
+        let frame = cx.model().frame.clone();
+        frame.update(cx, |frame, _| frame.before = Some(tabs.to_string()));
+    });
+    let reads = |stand: &mut Stand| {
+        stand.app.release("load_drafts", Ok(two_unsent()));
+        settle(stand.cx);
+    };
+    if drafts_first {
+        reads(&mut stand);
+    }
+    stand.cx.update(|_, cx| crate::frame::open_again(cx));
+    settle(stand.cx);
+    if !drafts_first {
+        reads(&mut stand);
+    }
+    let kept = stand.cx.update(|_, cx| {
+        let kept = cx.model().nav.read(cx).write_tabs(|_| true);
+        serde_json::from_str::<Value>(&kept).unwrap()
+    });
+    let mut tabs = kept["tabs"].as_array().unwrap().iter();
+    let shows = tabs.find(|own| own["shows"] == true).unwrap();
+    (stand.text(), shows["way"].as_array().unwrap().clone())
+}
+
+/// A tab that showed a new chat shows that one again, though another was written in since.
+#[gpui_kit::test]
+fn a_start_shows_the_new_chat_that_showed(cx: &mut TestAppContext) {
+    let (text, way) = starts("new", true, cx);
+    assert_eq!(text, "Written before");
+    assert_eq!(way, [json!({ "page": "start", "shows": ONE })]);
+}
+
+#[gpui_kit::test]
+fn so_it_does_where_the_tabs_are_there_before_the_drafts(cx: &mut TestAppContext) {
+    let (text, way) = starts("new", false, cx);
+    assert_eq!(text, "Written before");
+    assert_eq!(way, [json!({ "page": "start", "shows": ONE })]);
+}
+
+/// Where a chat showed, it goes on with the one written last, which leads back to the one that was in its tab.
+#[gpui_kit::test]
+fn a_start_from_a_chat_goes_on_with_the_new_chat_written_last(cx: &mut TestAppContext) {
+    let (text, way) = starts("chat", true, cx);
+    assert_eq!(text, "Written last");
+    assert_eq!(way, [json!({ "page": "start", "shows": TWO })]);
+}
+
+#[gpui_kit::test]
+fn a_start_goes_on_with_the_new_chat_written_last(cx: &mut TestAppContext) {
     let mut workspace = workspace(vec![]);
-    workspace["answers"]["load_drafts"] = file;
+    workspace["answers"]["load_drafts"] = two_unsent();
     let mut stand = open_page(workspace, Place::NewChat, cx);
     assert_eq!(stand.text(), "Written last");
     let settings = stand

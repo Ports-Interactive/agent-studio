@@ -285,9 +285,8 @@ impl Sidebar {
                     .key("settings")
                     .class_if(on, "is-on")
                     .occlude()
-                    .press(|_, _, cx| {
-                        let nav = cx.model().nav.clone();
-                        nav.update(cx, |nav, cx| nav.toggle(crate::model::Place::Settings, cx));
+                    .press(|_, window, cx| {
+                        foot::toggle(crate::model::Place::Settings, window, cx);
                     }),
             )
             .still(self.flights.clone())

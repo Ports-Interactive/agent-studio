@@ -72,6 +72,8 @@ All of this is **2.0**, for the worktrees of the computer you sit at, in Setting
   it was as you chose, so no chat takes the folder from where you or an agent have put it since. **1.x** begins with the branch the folder is on.
 - **2.0 and the phone:** what you chose is never passed over. Where the folder cannot be read, or the start fails, the message stays in the box with
   the reason. **1.x** starts the chat in the folder itself where it could not read its repository.
+- **2.0:** a branch that is there no more by then is such a reason: nothing starts on another in its place. One you have made for a new chat is that
+  chat's, whatever you go on to meanwhile, and a message sent before it is there waits for it.
 
 **Without a worktree** the first message puts your folder on the branch you chose.
 
@@ -115,5 +117,6 @@ All of this is **2.0**, for the worktrees of the computer you sit at, in Setting
 - **2.0** shows the pull requests of a chat's branch and those its replies made, as GitHub's own `gh` tells them on the chat's computer. Its login
   stays there: the app sees no token of it.
 - Nothing is changed on GitHub but by your press, and a merge asks first. The question waits for how the pull request stands at that moment, and says what
-  is another than it showed. Just that is merged: with another last commit, or into another branch by then, nothing is. No WSL distribution is started
-  only to look.
+  is another than it showed. Once it can't be read any more, it can't be merged. Right before the merge that is checked once again: with another last
+  commit, or into another branch by then, nothing is merged. GitHub itself is held to the commit alone: one that is sent into another branch in the
+  moment after that check goes there. No WSL distribution is started only to look.

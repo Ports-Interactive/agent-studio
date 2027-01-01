@@ -154,6 +154,13 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - A link to another site does nothing in a page of the app, and neither the reader nor the agent is told. On the phone a shown file can't be saved at
   all, in 1.x only a picture.
 
+- A pull request that somebody sends into another branch between the app's last look and `gh pr merge` is merged into that: `gh` can be held to a
+  commit, and to no branch (`worktrees/pulls.rs`).
+- A screen of 2.0 that is left and opened again before it was read shows "Opening screen…" at once, where the first time the page before it stays until
+  then: a page that is kept has the window wait for nothing (`native/src/screens/page.rs`).
+- **On the phone a new chat whose chosen branch is gone by then starts on the one its folder is on,** without a word (`startingBranch` in
+  `src/lib/chat-worktrees.ts`, `prepareStart` in `+page.svelte`). 2.0's window says so and starts nothing.
+
 ### Limits, costs and workflows
 
 - In 2.0 the disc of a chat at its limit runs down over the last five hours only, so one that waits for a weekly limit stays whole for days
@@ -210,6 +217,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   a word.
 - In a theme of one's own whose text is a middle grey, whose page is white and whose list is almost black, the quieter words of the list cannot be read
   (`secondary` and `muted` in both `themeLook`s are worked out for the page and the list at once).
+- In a theme of one's own whose ground for code is light while its text is light as well, what a command printed can't be read: it can have the very color
+  of that ground (`Printed::set` in `native/src/chat/story/code.rs`).
 - In a theme of one's own whose cards have a color much like that of work or of done, a word in that color on a card cannot be read. Both are worked out
   for the page and what lies a little above it (`readsOn` in `src/lib/row-ways.ts`, `reads_on` in `native/src/look/ways.rs`), and not for the color
   that theme names for its cards.

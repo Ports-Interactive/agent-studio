@@ -106,10 +106,12 @@ unless the owner asked for it. **1.x**, **2.0** and **the phone** say where a li
   the computer or for background work stands apart from the work.
 - Steps and notes are the agent's own, never guessed from its calls.
 - Time that nobody recorded says so: replies from before 24 November 2026, those of Gemini, and imported ones. **2.0** says it only in the list behind
-  the bar, and counts it as "The rest" in the bar itself. One that was cut off lacks its last minute at most.
+  the bar of a chat, and counts it as "The rest" in that bar itself. One that was cut off lacks its last minute at most.
 - Any report can be copied as text. **2.0:** agents of Claude and Codex can read the report of every chat themselves: times, steps, commands, and the
   first line of each message and comment, never an answer. They can change nothing by it.
-- **2.0** also adds up the time of all chats over a period.
+- **2.0** also shows over time how long chats take: the average one and all replies by what their time went to, the typical one, and what made the
+  difference from before. Its averages are of the chats a person began, each on the day of its last reply: none of a workflow or of another agent, and
+  none that is at work ([how long chats take](../decisions/how-long-chats-take-over-time.md)).
 
 ## How full a chat is
 

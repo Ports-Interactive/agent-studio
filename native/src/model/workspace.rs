@@ -15,6 +15,7 @@ use super::{
 };
 use crate::client::{Client, Host};
 use crate::start_times::mark;
+use crate::usage::records::Records;
 use agent_studio_core::sends::queue;
 use futures::{StreamExt, channel::mpsc, channel::oneshot, future::BoxFuture, stream};
 use gpui_kit::{
@@ -555,6 +556,12 @@ impl Workspace {
     /// Every chat, in the workspace's order.
     pub fn rows(&self) -> impl DoubleEndedIterator<Item = &Row> + Clone {
         self.rows.iter()
+    }
+
+    /// What each reply of the chat of `row` used and took, with what its running one told since the lists last heard of it.
+    pub fn spent(&self, row: &Row, cx: &App) -> Records {
+        let runs = row.running().and_then(|_| self.held(&row.id));
+        runs.map_or_else(|| row.spent.clone(), |chat| chat.read(cx).spent())
     }
 
     /// The same as a list, which tells some of them apart from the others without a look at each.

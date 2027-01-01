@@ -349,9 +349,9 @@ fn a_model_that_cannot_come_whole_is_turned_through_its_pictures(cx: &mut TestAp
     assert!(!is_open(cx));
 }
 
-#[gpui_kit::test]
-fn a_table_is_read_a_page_at_a_time_and_copied_as_a_spreadsheet_takes_it(cx: &mut TestAppContext) {
-    let rows = |asked: &Value| {
+/// Answers for a workbook of two sheets, each of a thousand rows that say their number.
+fn two_long_sheets(staged: &Staged) {
+    staged.answers("read_tool_output_table", |asked| {
         let at = |name: &str| asked[name].as_u64().unwrap();
         let rows: Vec<Value> = (at("start")..(at("start") + at("count")).min(1000))
             .map(|row| json!([format!("{}.{row}", at("sheet")), "x"]))
@@ -363,9 +363,45 @@ fn a_table_is_read_a_page_at_a_time_and_copied_as_a_spreadsheet_takes_it(cx: &mu
             ],
             "lengths": [6, 1], "rows": rows,
         }))
+    });
+}
+
+/// And each of its frames shows, as of a turn of the wheel.
+#[gpui_kit::test]
+fn a_drag_beyond_a_table_goes_on_choosing_until_it_is_let_go(cx: &mut TestAppContext) {
+    let (_, _, cx) = show_with(alone("orders.xlsx", "text/csv"), two_long_sheets, cx);
+    click("table/", "", cx);
+    let grid = point(px(450.), px(400.));
+    let below = grid + point(px(0.), px(2000.));
+    cx.simulate_mouse_move(grid, None, Modifiers::default());
+    cx.simulate_mouse_down(grid, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(below, MouseButton::Left, Modifiers::default());
+    let chosen = |cx: &mut VisualTestContext| {
+        keys("ctrl-c", cx);
+        let copied = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+        copied.text().unwrap().lines().count()
     };
-    let answers = move |staged: &Staged| staged.answers("read_tool_output_table", rows);
-    let (staged, _, cx) = show_with(alone("orders.xlsx", "text/csv"), answers, cx);
+    let frames = |cx: &mut VisualTestContext| {
+        [(); 4].map(|()| {
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            cx.update(|window, _| window.is_in_motion())
+        })
+    };
+    let before = chosen(cx);
+    assert_eq!(frames(cx), [true; 4]);
+    cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::default());
+    let after = chosen(cx);
+    assert!(after > before + 20, "{before} rows, then {after}");
+    settle(cx);
+    assert_eq!(frames(cx), [false; 4]);
+    assert_eq!(chosen(cx), after);
+}
+
+#[gpui_kit::test]
+fn a_table_is_read_a_page_at_a_time_and_copied_as_a_spreadsheet_takes_it(cx: &mut TestAppContext) {
+    let (staged, _, cx) = show_with(alone("orders.xlsx", "text/csv"), two_long_sheets, cx);
     let pages = |staged: &Staged| -> Vec<(u64, u64)> {
         let asked = staged.asked("read_tool_output_table");
         let page = |asked: &Value| {

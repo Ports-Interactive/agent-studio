@@ -185,6 +185,8 @@ struct Attached {
 pub(crate) struct NativeViews {
     views: RefCell<Vec<Attached>>,
     under_pointer: Cell<Option<NativeViewId>>,
+    /// Something else may lie under the pointer, which has not moved since.
+    moved_under_pointer: Cell<bool>,
     held: Cell<Held>,
     /// The view that has keyboard input, or gets it back with the window's activation.
     focused: Cell<Option<NativeViewId>>,
@@ -296,8 +298,19 @@ impl WindowsWindowInner {
         for (view, place) in moved {
             view.placed(place.map(Into::into));
         }
-        // What lies under a pointer that stays still may be another view now, or another part of
-        // one: it is told as if it had moved, which GPUI's own content passes over.
+        self.state.native_views.moved_under_pointer.set(true);
+    }
+
+    /// What lies under a pointer that stays still may be another view now, or another part of one: it
+    /// is told as if the pointer had moved, which GPUI's own content passes over. Once all rests, as
+    /// browsers do it: where the pointer is the system's window manager is asked for, which a frame
+    /// of what moves would wait for.
+    pub(crate) fn tell_native_view_at_pointer(&self) {
+        let waits = &self.state.native_views.moved_under_pointer;
+        if !waits.get() || self.state.draw_coordinator.moved.get() {
+            return;
+        }
+        waits.set(false);
         if self.state.hovered.get() {
             let mut at = POINT::default();
             unsafe {

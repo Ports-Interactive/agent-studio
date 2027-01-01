@@ -8,18 +8,14 @@ use super::{
 use crate::{
     kit::{Child, el, sliding_but_for},
     look::HasLook,
+    motion::Turns,
     ui::made_of,
 };
 use gpui_kit::{
     App, Bounds, IntoElement, Path, PathBuilder, Pixels, Styled as _, Window, canvas, fill, point,
     px, size,
 };
-use std::{
-    cell::{Cell, RefCell},
-    ops::Range,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
 
 /// How much of its color a kind has along a reply that is not lit, and along each once another kind is looked into.
 const FAINT: f32 = 0.36;
@@ -182,34 +178,7 @@ fn line(axis: &Axis, reply: usize, run: &Run) -> Line {
 #[derive(Default)]
 struct Kept {
     drawn: RefCell<Option<Rc<Drawn>>>,
-    /// The lights before these, and since when they are others.
-    before: Cell<Option<Lights>>,
-    now: Cell<Option<Lights>>,
-    turned: Cell<Option<Instant>>,
-}
-
-impl Kept {
-    /// How far the lights are on their way to `now`, from what they were before.
-    fn turns(&self, now: Lights, window: &mut Window, cx: &App) -> (f32, Lights) {
-        let clock = cx.background_executor().now();
-        if self.now.get() != Some(now) {
-            self.before.set(self.now.get());
-            self.now.set(Some(now));
-            self.turned.set(Some(clock));
-        }
-        let from = self.before.get().unwrap_or(now);
-        let since = self
-            .turned
-            .get()
-            .map_or(TURNS, |turned| clock.saturating_duration_since(turned));
-        if cx.reduce_motion() || since >= TURNS || from == now {
-            return (1., now);
-        }
-        window.request_animation_frame();
-        let along = since.as_secs_f32() / TURNS.as_secs_f32();
-        // As `ease` has it, near enough.
-        (1. - (1. - along).powi(3), from)
-    }
+    lights: Turns<Lights>,
 }
 
 /// What it is drawn from.
@@ -255,7 +224,7 @@ impl Plot {
         let (muted, strong) = (look.text_muted, look.accent_strong);
         let inks = inks(window, cx);
         let now = (self.lit, self.into);
-        let (along, before) = kept.turns(now, window, cx);
+        let (along, before) = kept.lights.to(now, TURNS, window, cx);
         let (axis, history) = (self.axis.clone(), self.history.clone());
         let (room, limit, next) = (self.room, self.limit, self.next);
         let paints = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {

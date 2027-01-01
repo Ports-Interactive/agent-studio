@@ -17,7 +17,7 @@ background holds nothing up. Added up they come to more than the reply took, and
   from the calls.
 - **Reading apart from commands** (26 December, 2.0 and the phone): "many chats are actually read but show as command". In the month before, 127,000
   of 240,000 commands of Claude's chats did nothing but look. In older replies it is told by the times of their calls, which is an estimate where
-  those ran side by side. 2.0's page of all chats has only the saved sums and counts it as commands there.
+  those ran side by side. 2.0's [page of all chats](how-long-chats-take-over-time.md) has only the saved sums and counts it as commands there.
 - **Agents read the report themselves** (24 December, 2.0), of any chat. A report of a chat holds no answer of its agent, so there was no reason to
   keep one chat's from another's.
 

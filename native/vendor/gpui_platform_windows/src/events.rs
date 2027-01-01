@@ -23,8 +23,7 @@ use crate::graphics::GraphicsSession;
 use crate::*;
 use gpui::*;
 
-pub(crate) const WM_GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
-pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_GPUI_CURSOR_STYLE_CHANGED + 1;
+pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_USER + 1;
 pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD + 1;
 pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_GPUI_DOCK_MENU_ACTION + 1;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_GPUI_FORCE_UPDATE_WINDOW + 1;
@@ -47,12 +46,15 @@ pub(crate) struct DrawCoordinator {
     /// nest GPUI draws. Nested draws are wasted work whose output is
     /// immediately redrawn, so we defer them instead.
     drawing: Cell<bool>,
+    /// Something moves by itself in a frame that was drawn since this was last looked at.
+    pub(crate) moved: Cell<bool>,
 }
 
 impl DrawCoordinator {
     pub(crate) fn new() -> Self {
         Self {
             drawing: Cell::new(false),
+            moved: Cell::new(false),
         }
     }
 
@@ -172,9 +174,9 @@ impl WindowsWindowInner {
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
-            WM_GPUI_CURSOR_STYLE_CHANGED
-            | WM_GPUI_FORCE_UPDATE_WINDOW
-            | WM_GPUI_APPEARANCE_CHANGED => self.handle_gpui_events(handle, msg, wparam, lparam),
+            WM_GPUI_FORCE_UPDATE_WINDOW | WM_GPUI_APPEARANCE_CHANGED => {
+                self.handle_gpui_events(handle, msg, wparam, lparam)
+            }
             #[cfg(feature = "d3d11")]
             WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
@@ -327,7 +329,20 @@ impl WindowsWindowInner {
     }
 
     fn handle_paint_msg(&self, handle: HWND) -> Option<isize> {
+        let platform = self.platform.upgrade();
+        if platform.is_some_and(|platform| platform.is_busy())
+            && !self.state.asked.load(Ordering::SeqCst)
+        {
+            // It was asked by the event as well, and drew the frame for that.
+            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+            return Some(0);
+        }
         self.draw_window(handle, false)
+    }
+
+    /// Draws the frame that the display asks for.
+    pub(crate) fn draws_as_asked(&self) {
+        self.draw_frame(self.hwnd, false);
     }
 
     fn handle_close_msg(&self) -> Option<isize> {
@@ -1210,22 +1225,12 @@ impl WindowsWindowInner {
         None
     }
 
-    fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
-        let had_cursor = self.state.current_cursor.get().is_some();
-
-        self.state.current_cursor.set(if lparam.0 == 0 {
-            None
-        } else {
-            Some(HCURSOR(lparam.0 as _))
-        });
-
-        if had_cursor != self.state.current_cursor.get().is_some()
-            && !self.state.native_view_has_pointer()
-        {
-            unsafe { SetCursor(self.state.current_cursor.get()) };
+    /// Another shape shows as the pointer next moves, and at once where there was none or is none now.
+    pub(crate) fn set_cursor(&self, cursor: Option<HCURSOR>) {
+        let had_cursor = self.state.current_cursor.replace(cursor).is_some();
+        if had_cursor != cursor.is_some() && !self.state.native_view_has_pointer() {
+            unsafe { SetCursor(cursor) };
         }
-
-        Some(0)
     }
 
     fn handle_set_cursor(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
@@ -1370,13 +1375,12 @@ impl WindowsWindowInner {
         handle: HWND,
         message: u32,
         wparam: WPARAM,
-        lparam: LPARAM,
+        #[cfg_attr(not(feature = "d3d11"), expect(unused_variables))] lparam: LPARAM,
     ) -> Option<isize> {
         if wparam.0 != self.validation_number {
             return None;
         }
         match message {
-            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             WM_GPUI_APPEARANCE_CHANGED => self.handle_appearance_changed(handle),
             #[cfg(feature = "d3d11")]
@@ -1414,23 +1418,37 @@ impl WindowsWindowInner {
         None
     }
 
+    /// Draws a frame for a message.
     #[inline]
     fn draw_window(&self, handle: HWND, force_render: bool) -> Option<isize> {
+        let drawn = self.draw_frame(handle, force_render);
+        if drawn.is_some() {
+            // Otherwise a message pump keeps dispatching WM_PAINT for the still-invalid region in a busy
+            // loop, also where the draw was deferred until the one in progress unwinds.
+            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+        }
+        drawn
+    }
+
+    fn draw_frame(&self, handle: HWND, force_render: bool) -> Option<isize> {
         let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
             log::debug!("deferring re-entrant draw of window {handle:?}");
             if force_render {
                 self.state.force_render_pending.set(true);
             }
-            // Validate the region so a nested message pump doesn't keep
-            // re-dispatching WM_PAINT for the still-invalid region in a busy
-            // loop until the in-progress draw unwinds. The vsync thread
-            // re-invalidates every window on each vsync (see
+            // The vsync thread asks every window again on each vsync (see
             // `begin_vsync_thread`), so the deferred frame still gets drawn,
             // at most one vsync late.
-            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
             return Some(0);
         };
         let mut request_frame = self.state.callbacks.request_frame.take()?;
+        self.state.asked.store(false, Ordering::SeqCst);
+
+        // The display is a frame further, and may have room for what it had none for.
+        let presented = self.state.renderer.borrow_mut().present_waiting();
+        if presented.log_err() == Some(true) {
+            self.tell_native_views_placed();
+        }
 
         self.state.direct_manipulation.update();
 
@@ -1463,7 +1481,7 @@ impl WindowsWindowInner {
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);
-        unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+        self.tell_native_view_at_pointer();
 
         Some(0)
     }

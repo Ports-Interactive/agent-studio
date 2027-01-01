@@ -302,7 +302,7 @@ impl TopTabs {
             return;
         }
         let (own, last) = (cx.weak_entity(), cx.background_executor().now());
-        window.on_next_frame(move |window, cx| {
+        window.moves_on(move |window, cx| {
             let _ = own.update(cx, |tabs, cx| tabs.pulled(last, window, cx));
         });
     }

@@ -22,6 +22,8 @@ const CHAT: &str = "00000000-0000-4000-8000-000000000001";
 const TOOL: &str = "films";
 /// More than have a view at once, so that the last one loses its own as its reader goes to the first.
 const FILMS: usize = 9;
+/// Over the films, and not over the panel that opens beside them.
+pub const OVER: [f32; 2] = [WINDOW[0] * 0.6, 300.];
 /// How soon a video moves, with the time the button is held. 1.x's browser takes 300 ms more on the
 /// picture, where it waits for a second press.
 const PLAYS: Duration = Duration::from_millis(250);
@@ -256,14 +258,13 @@ pub async fn videos_play_at_once(say: &impl Fn(&str), scale: f32, cx: &mut Async
     }
 
     // Past every other one, each of which stands on screen for a while, and back in one go.
-    let over = [WINDOW[0] * 0.6, 300.];
     let mut best = LONGEST;
     for _ in 0..TRIES {
         for _ in 0..FILMS * 2 {
-            stage.wheel(over, -3);
+            stage.wheel(OVER, -3);
             stage.rest(500, cx).await;
         }
-        stage.wheel(over, 200);
+        stage.wheel(OVER, 200);
         let still = |_: &mut Window, cx: &mut App| web::on_screen(cx).contains(&Phase::Closed);
         stage.until("the last film's still", cx, still).await?;
         best = best.min(moves_after(&stage, scale, &film, film.middle(), cx).await?);

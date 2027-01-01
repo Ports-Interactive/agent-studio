@@ -9,6 +9,7 @@ paths:
   - "src-tauri/core/src/{time_report,command_kind,command_reads}.rs"
   - "src-tauri/core/src/time_report/*"
   - "native/src/usage/{time,cost,estimate}/**"
+  - "native/src/usage/page/time/**"
   - "native/src/usage/{claude_costs,spend}.rs"
 ---
 
@@ -31,6 +32,7 @@ docs/promises/usage.md has what is promised, docs/decisions/what-a-chat-used-of-
 - The ledger of a running reply gives each moment to one thing: what the reply waited on then. The user comes before everything, then a compaction, the model, hooks, its calls and sub-agents. What runs side by side shares the time.
 - It is made on the computer that runs the reply, saved with it, and joins short stretches so that it stays small.
 - The report is worked out as it is shown: never saved, synced or exported. Time nobody recorded says so.
+- **How long chats take (2.0, Usage → Time):** an average is of the chats a person began, on the day of their last reply, and one color alone of the replies that recorded theirs. docs/decisions/how-long-chats-take-over-time.md has what went wrong otherwise.
 - Its families have four hues that stay apart for color-blind readers in both themes. Check a new one against all the others.
 - **The report's rules stand three times:** in the page, in 2.0's window and in the app for `time_report`. Change them together and record the page's anew for both: `UPDATE_TIME_REPORT_CASES=1 npx vitest run src/lib/time-report-cases.test.ts` and `UPDATE_NATIVE_USAGE=1 npx vitest run src/lib/native-usage.test.ts`.
 - `time_report` only reads, needs no window, counts a running reply as far as it got, and shortens a line to 300 characters, since an agent reads every one. After a change to its text run the two `installed_…_reads_where_its_time_went`.

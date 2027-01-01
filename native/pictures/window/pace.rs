@@ -1,11 +1,15 @@
 //! Whether the window draws as often as the display shows a frame, every 4.2 ms at 240 Hz, while
-//! what it holds moves. A frame is late when the display showed the one before it twice. Run it with
-//! nothing else at work on the computer, which would make frames late as well.
+//! what it holds moves. A frame is late when the window was not free to draw it in time, or when the display
+//! showed the one before it again, as the system tells it: one that is drawn in time may still be shown late. So it may be
+//! where the system's compositor is late itself, as for a window that keeps the graphics card busy. Run it with nothing else
+//! at work on the computer, which would make frames late as well.
 use crate::{
     plays,
     scenes::web::{Chat, VISUAL, VISUALS, shown},
+    shown::Asks,
     window::Stage,
 };
+use agent_studio_native::display::{Shown, Told};
 use anyhow::{Result, ensure};
 use gpui_kit::{App, AsyncApp, Window, point, px};
 use std::{cell::RefCell, rc::Rc, time::Instant};
@@ -20,13 +24,37 @@ const FRAMES: usize = 900;
 const LATE: f64 = 1.;
 const LATE_WITH_PAGES: f64 = 2.;
 
+/// What the frames of a movement are to the display.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// The check moves something on with each of them.
+    Moves,
+    /// Each is drawn anew, and nothing moves.
+    Drawn,
+    /// The app moves something now and then, by itself.
+    Turns,
+    /// Few of them show anything new.
+    Rests,
+}
+
+impl Kind {
+    /// The system has to tell of so many of them one by one, or nobody knows what the display showed.
+    fn told_of(self) -> usize {
+        match self {
+            Kind::Moves | Kind::Drawn => FRAMES * 9 / 10,
+            Kind::Turns => FRAMES / 4,
+            Kind::Rests => 0,
+        }
+    }
+}
+
 pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
     let refresh = refresh();
     say(&format!("the display shows a frame every {refresh:.2} ms"));
     let mut slow = Vec::new();
-    let mut judge = |what: &str, may_be_late: f64, took: Vec<f64>| {
-        let pace = Pace::of(took, refresh);
-        let well = pace.late <= may_be_late;
+    let mut judge = |what: &str, may_be_late: f64, frames: Frames| {
+        let pace = Pace::of(frames, refresh);
+        let well = pace.late.max(pace.stood_still()) <= may_be_late && pace.is_told();
         say(&format!(
             "{} - {what}: {pace}",
             if well { "ok" } else { "slow" }
@@ -42,7 +70,7 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
         let stage = Stage::open(scene, WINDOW, scale, cx).await?;
         stage.rest(2000, cx).await;
         for up in [false, true] {
-            let took = frames(&stage, cx, move |at, _, cx| scroll(at, up, cx)).await?;
+            let took = frames(&stage, cx, Kind::Moves, move |at, _, cx| scroll(at, up, cx)).await?;
             let way = if up { "up" } else { "down" };
             let what = format!("a long chat scrolls {way}, {what}");
             judge(&what, may_be_late, took);
@@ -53,8 +81,8 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
     let stage = plays::open(scale, cx).await?;
     stage.rest(4000, cx).await;
     for (way, notches) in [("up", -1), ("down", 1)] {
-        let turn = stage.turns([900., 300.], notches);
-        let took = frames(&stage, cx, move |at, _, _| {
+        let turn = stage.turns(plays::OVER, notches);
+        let took = frames(&stage, cx, Kind::Turns, move |at, _, _| {
             // As a hand turns the wheel, a few notches at a time with a look at what came.
             if at.is_multiple_of(12) && at % 300 < 150 {
                 turn();
@@ -76,18 +104,19 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
 #[cfg(windows)]
 async fn the_whole_window(
     scale: f32,
-    judge: &mut impl FnMut(&str, f64, Vec<f64>),
+    judge: &mut impl FnMut(&str, f64, Frames),
     cx: &mut AsyncApp,
 ) -> Result<()> {
     use crate::{whole, window::Key};
     use agent_studio_native::look::{self, HasLook, Mode};
     let stage = whole::open(WINDOW, scale, cx).await?;
     stage.rest(2000, cx).await;
-    let took = frames(&stage, cx, |_, window, _| window.refresh()).await?;
+    let all = |_: usize, window: &mut Window, _: &mut App| window.refresh();
+    let took = frames(&stage, cx, Kind::Drawn, all).await?;
     judge("a window drawn whole", LATE, took);
     stage.click("search", cx).await?;
     stage.rest(600, cx).await;
-    let took = frames(&stage, cx, |_, window, _| window.refresh()).await?;
+    let took = frames(&stage, cx, Kind::Drawn, all).await?;
     judge("a window drawn whole under a dialog", LATE, took);
     stage.key(Key::Escape, &[], cx).await;
     stage.rest(600, cx).await;
@@ -100,7 +129,7 @@ async fn the_whole_window(
             look::set("mode", other, cx);
         }
     };
-    let took = frames(&stage, cx, turn).await?;
+    let took = frames(&stage, cx, Kind::Rests, turn).await?;
     judge("a theme takes another's place", LATE, took);
     cx.update(|cx| look::set("mode", "dark", cx));
     stage.close(cx).await;
@@ -139,52 +168,109 @@ fn scroll(at: usize, up: bool, cx: &mut App) {
     });
 }
 
-/// How long each frame took to follow the one before it, in milliseconds, with `step` run at each.
+struct Frames {
+    kind: Kind,
+    /// How long each took to follow the one before it, in milliseconds.
+    took: Vec<f64>,
+    shown: Option<Shown>,
+}
+
+/// When each frame began, and how far the display was with those before it.
+#[derive(Default)]
+struct Began {
+    at: Vec<Instant>,
+    told: Vec<Option<Told>>,
+    asks: Asks,
+}
+
+/// The frames of a movement, with `step` run at each.
 async fn frames(
     stage: &Stage,
     cx: &mut AsyncApp,
+    kind: Kind,
     step: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> Result<Vec<f64>> {
+) -> Result<Frames> {
     type Step = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-    fn next(times: Rc<RefCell<Vec<Instant>>>, step: Step, window: &mut Window, cx: &mut App) {
-        times.borrow_mut().push(Instant::now());
-        let at = times.borrow().len() - 1;
+    fn next(
+        began: Rc<RefCell<Began>>,
+        (kind, step): (Kind, Step),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let at = {
+            let began = &mut *began.borrow_mut();
+            began.at.push(Instant::now());
+            began.told.push(began.asks.told(window));
+            began.at.len() - 1
+        };
         if at < FRAMES {
             step(at, window, cx);
-            window.on_next_frame(move |window, cx| next(times, step, window, cx));
+            let again = move |window: &mut Window, cx: &mut App| {
+                next(began, (kind, step), window, cx);
+            };
+            match kind {
+                Kind::Moves => window.moves_on(again),
+                _ => window.on_next_frame(again),
+            }
         }
     }
-    let times = Rc::new(RefCell::new(Vec::with_capacity(FRAMES + 1)));
-    let began = times.clone();
+    let began = Rc::new(RefCell::new(Began::default()));
+    let own = began.clone();
     stage.update(cx, |window, _| {
-        window.on_next_frame(move |window, cx| next(began, Rc::new(step), window, cx));
+        window.on_next_frame(move |window, cx| next(own, (kind, Rc::new(step)), window, cx));
         window.refresh();
     })?;
-    let came = times.clone();
-    let all = move |_: &mut Window, _: &mut App| came.borrow().len() > FRAMES;
+    let came = began.clone();
+    let all = move |_: &mut Window, _: &mut App| came.borrow().at.len() > FRAMES;
     stage.until("every frame", cx, all).await?;
-    let times = times.borrow();
-    let took = times
+    let Began { at, told, .. } = began.take();
+    let took = at
         .windows(2)
         .map(|pair| (pair[1] - pair[0]).as_secs_f64() * 1000.);
-    Ok(took.collect())
+    Ok(Frames {
+        kind,
+        took: took.collect(),
+        shown: Shown::of(&told),
+    })
 }
 
 struct Pace {
+    kind: Kind,
     /// From the quickest to the slowest frame.
     took: Vec<f64>,
     /// How many of a hundred were late.
     late: f64,
+    shown: Option<Shown>,
 }
 
 impl Pace {
-    fn of(mut took: Vec<f64>, refresh: f64) -> Self {
+    fn of(
+        Frames {
+            kind,
+            mut took,
+            shown,
+        }: Frames,
+        refresh: f64,
+    ) -> Self {
         took.sort_by(f64::total_cmp);
         let late = took.iter().filter(|took| **took > refresh * 1.5).count();
         Self {
+            kind,
             late: late as f64 * 100. / took.len() as f64,
             took,
+            shown,
         }
+    }
+
+    /// How many of a hundred frames of the display had nothing new to show, where the system tells.
+    fn stood_still(&self) -> f64 {
+        self.shown.as_ref().map_or(0., Shown::stood_still)
+    }
+
+    /// Whether the system told of as much of it as it is to. A Mac tells nothing of what it showed.
+    fn is_told(&self) -> bool {
+        let told = self.shown.as_ref().map_or(0, |shown| shown.times as usize);
+        cfg!(target_os = "macos") || told >= self.kind.told_of()
     }
 
     fn within(&self, share: f64) -> f64 {
@@ -202,6 +288,14 @@ impl std::fmt::Display for Pace {
             self.within(0.99),
             self.within(1.),
             self.late,
-        )
+        )?;
+        match &self.shown {
+            Some(shown) => write!(f, "; {shown}")?,
+            None => write!(f, "; the system told nothing of what the display showed")?,
+        }
+        match self.is_told() {
+            true => Ok(()),
+            false => write!(f, ", of which it is to tell {} times", self.kind.told_of()),
+        }
     }
 }

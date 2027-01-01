@@ -222,6 +222,9 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - In a theme of one's own whose cards have a color much like that of work or of done, a word in that color on a card cannot be read. Both are worked out
   for the page and what lies a little above it (`readsOn` in `src/lib/row-ways.ts`, `reads_on` in `native/src/look/ways.rs`), and not for the color
   that theme names for its cards.
+- In Leaf Light the green of commands and the orange of waiting are nearly one color to whoever cannot see red: 2.5 apart in OKLab, where 8 is the
+  least and Paper has 9.2. In the bar of a reply's time and in Usage → Time only their order, a gap and their names tell them apart. `#1aa56c` for the
+  `commands` of `leaf-light` stands apart by 9.4.
 - `ScreenView.svelte` has a function that is never called where an `$effect` was meant, so the sidebar never hears of a screen's running jobs (1.x and
   the phone).
 
@@ -246,6 +249,17 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   to stand still during one stays so while its chat is asked to hand over (`Reservation::frozen`).
 - Opening a chat (1.7 to 2.6% of its frames) and resizing (2 to 3.2%, a third over Connections) are later than 1 in 100. Each start works for some
   five seconds of a processor, and nobody looked at what.
+- On a full computer a frame that brings news of any chat takes 7 to 8 ms: the message box and the tabs mark themselves as changed with each piece of
+  it (`follow` in `composer/view.rs`, `TopTabs::new`), and so wait for no turn. Only where something glides is there a frame in hand for it.
+- `native-web-smoke.mjs pace` fails at the three of its nine movements that draw the whole window with each frame, also while little else runs: 5 to
+  9 ms for one, where the display has 4.2 (1 January 2027, and no different in the build before).
+- Now and then the system's compositor is late itself, and a plain window beside ours stood still at the same frames of the display: 0 to 25 of a hundred
+  in twelve runs, while a game of another chat took 15% of the graphics card. The owner's display can take a window without the compositor
+  (`CheckHardwareCompositionSupport`), which would spare it those. Nobody tried it: the window would have to be opaque and alone in its swap chain,
+  and it shows only on a desktop that somebody looks at.
+- The window's thread stood still for 10 seconds and more three times in two days (2.0.4; 29 December 2026 08:40, 30 December 09:05 and 20:31, the
+  last for 62). In that dump it works in the app's own code, which a release has no names for, and nobody looked what at. The dumps of the others show
+  it idle: one is written after the 10 seconds, which on a full computer takes some more, and by then the thread goes on (`frozen` in `watchdog.rs`).
 - An account that shares with another one whose `autoMemoryDirectory` begins with `~/` gets no context from it, but an error (`shared_context.rs`).
 - What a release that failed on the VPS had written stays there for good, as large as all chats each time. No backup of the relay's data leaves the
   VPS.
@@ -460,6 +474,9 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   list of chats has 40 lines unless more are asked for.
 - **Time and costs:** what comes first where several things hold a reply up at once: its user, a compaction, the model, hooks, calls and sub-agents,
   background work. Hours against normal are read with 100 points of normal use beside each.
+- **How long chats take (2.0, Usage → Time):** [what an average counts](decisions/how-long-chats-take-over-time.md); a press on a week has all that
+  stands below tell of that week, against the one before; the differences turn to models and projects, and a press on one shows it alone; the line of
+  Today tells of the 24 hours up to each hour; the page opens on the average chat and its lines after each start.
 - **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, only games and editors wait once
   what it waits for has run for half an hour, and longer in each round for what was let in meanwhile, which lets a measurement begin later (four
   minutes on average, two and a half hours at worst), a build is held without a word for two minutes (20 seconds in Codex), and a forgotten server is

@@ -1,7 +1,8 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
-//! moves and sizes it and its own buttons as the system asks for them, more tabs than have room, the
-//! keyboard with an input method, what opens over the page and gives the keyboard back, a web page beside
-//! its chat with something over it, made wider, gone back from and as the chat is rewound, Customize in its place, the window
+//! moves and sizes it and its own buttons as the system asks for them, what goes on while the system has a loop of
+//! its own on the window's thread, more tabs than have room, the keyboard with an input method, what opens over the
+//! page and gives the keyboard back, a web page beside its chat with something over it, made wider, gone back from and
+//! as the chat is rewound, Customize in its place, the window
 //! on displays of other scales, and lines longer than their box, which go with its bar.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
@@ -12,10 +13,11 @@ use agent_studio_native::{
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{App, AsyncApp, Window};
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::ClientToScreen,
+    System::Threading::GetCurrentThreadId,
     UI::{
         Input::{
             Ime::{
@@ -26,11 +28,15 @@ use windows_sys::Win32::{
             KeyboardAndMouse::{VK_CONTROL, VK_DOWN, VK_ESCAPE},
         },
         WindowsAndMessaging::{
-            GetClientRect, GetWindowRect, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT,
-            HTMAXBUTTON, HTMINBUTTON, HTTOP, IsIconic, IsZoomed, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, ShowWindow, WM_DPICHANGED,
-            WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_MOUSEMOVE,
-            WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
+            AppendMenuW, CreatePopupMenu, DestroyMenu, GUI_INMENUMODE, GUI_INMOVESIZE,
+            GUITHREADINFO, GetClientRect, GetGUIThreadInfo, GetWindowRect, HTBOTTOMRIGHT,
+            HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, IsIconic,
+            IsZoomed, MF_STRING, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SW_SHOWNOACTIVATE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, ShowWindow,
+            TPM_RETURNCMD, TrackPopupMenu, WM_CANCELMODE, WM_DPICHANGED, WM_IME_COMPOSITION,
+            WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_MOUSEMOVE, WM_NCHITTEST,
+            WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND, WM_XBUTTONDOWN, WM_XBUTTONUP,
+            XBUTTON1,
         },
     },
 };
@@ -80,6 +86,8 @@ pub async fn the_window_works(
 ) -> Result<()> {
     let mut stage = open(WINDOW, scale, cx).await?;
     the_frame_is_the_systems(&stage, say, cx).await?;
+    it_goes_on_in_a_loop_of_the_systems(&stage, say, cx).await?;
+    it_comes_back_from_what_moves(&stage, say, cx).await?;
     the_tabs_take_the_wheel(&stage, say, cx).await?;
     an_input_method_writes(&stage, say, cx).await?;
     what_opens_gives_the_keyboard_back(&stage, say, cx).await?;
@@ -270,6 +278,148 @@ async fn the_frame_is_the_systems(
     );
     say(
         "ok - it fills the screen, whose corner closes it, goes to the taskbar and comes back, and its head follows its size",
+    );
+    Ok(())
+}
+
+/// What moves in it and what the app does go on while the system has a loop of its own on this thread: as the window is
+/// moved, which begins in a message, and with a menu of the system's open, as the tray's, which begins in what the app
+/// does.
+async fn it_goes_on_in_a_loop_of_the_systems(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    fn moves_on(count: Rc<Cell<[u32; 2]>>, goes: Rc<Cell<bool>>, window: &mut Window) {
+        if goes.get() {
+            let [frames, tasks] = count.get();
+            count.set([frames + 1, tasks]);
+            window.refresh();
+            window.moves_on(move |window, _| moves_on(count, goes, window));
+        }
+    }
+    let (count, goes) = (Rc::new(Cell::new([0; 2])), Rc::new(Cell::new(true)));
+    let (counts, on) = (count.clone(), goes.clone());
+    stage.update(cx, |window, _| moves_on(counts, on, window))?;
+    let (counts, on) = (count.clone(), goes.clone());
+    cx.spawn(async move |cx| {
+        while on.get() {
+            cx.background_executor()
+                .timer(Duration::from_millis(5))
+                .await;
+            let [frames, tasks] = counts.get();
+            counts.set([frames, tasks + 1]);
+        }
+    })
+    .detach();
+    /// How many frames were drawn and how many tasks run in a while.
+    async fn went(stage: &Stage, count: &Cell<[u32; 2]>, cx: &AsyncApp) -> [u32; 2] {
+        let before = count.get();
+        stage.rest(600, cx).await;
+        [0, 1].map(|at| count.get()[at] - before[at])
+    }
+    let is_in = |flag: u32| {
+        let size = size_of::<GUITHREADINFO>() as u32;
+        let mut told = GUITHREADINFO {
+            cbSize: size,
+            ..Default::default()
+        };
+        // SAFETY: fills a structure of the size it says, about this thread.
+        unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut told) != 0 && told.flags & flag != 0 }
+    };
+    let own = stage.native();
+    let usual = went(stage, &count, cx).await;
+    for (what, flag) in [
+        ("while it is moved", GUI_INMOVESIZE),
+        ("with a menu open", GUI_INMENUMODE),
+    ] {
+        if flag == GUI_INMOVESIZE {
+            stage.post(own, WM_SYSCOMMAND, SC_MOVE as usize, 0);
+        } else {
+            cx.spawn(async move |_| {
+                // SAFETY: a menu that is made and let go of here, over this thread's own window.
+                unsafe {
+                    let menu = CreatePopupMenu();
+                    AppendMenuW(menu, MF_STRING, 1, windows_sys::w!("One"));
+                    TrackPopupMenu(menu, TPM_RETURNCMD, 0, 0, 0, own as _, std::ptr::null());
+                    DestroyMenu(menu);
+                }
+            })
+            .detach();
+        }
+        stage.rest(200, cx).await;
+        ensure!(is_in(flag), "{what}: the system has no loop here");
+        let meanwhile = went(stage, &count, cx).await;
+        ensure!(is_in(flag), "{what}: its loop is over already");
+        stage.post(own, WM_CANCELMODE, 0, 0);
+        stage.rest(200, cx).await;
+        ensure!(!is_in(flag), "{what}: its loop goes on");
+        let after = went(stage, &count, cx).await;
+        for (at, kind) in ["frames", "tasks"].into_iter().enumerate() {
+            ensure!(
+                meanwhile[at] > usual[at] / 4 && after[at] > usual[at] / 4,
+                "{what}: {} {kind}, and {} after it, of {} at other times",
+                meanwhile[at],
+                after[at],
+                usual[at]
+            );
+        }
+    }
+    goes.set(false);
+    stage.rest(200, cx).await;
+    say(
+        "ok - what moves in it goes on while it is moved and with a menu of the system's open, and so does the app",
+    );
+    Ok(())
+}
+
+/// Minimized while something in it moves, it comes back as soon as it is asked to, though the app has something to do all
+/// the time: nobody asks for a frame of it any more, for which what moves would be waited for.
+async fn it_comes_back_from_what_moves(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    fn moves_on(goes: Rc<Cell<bool>>, window: &mut Window) {
+        if goes.get() {
+            window.refresh();
+            window.moves_on(move |window, _| moves_on(goes, window));
+        }
+    }
+    // SAFETY: a question about this thread's own window.
+    let is_away = || unsafe { IsIconic(stage.handle()) } != 0;
+    for _ in 0..6 {
+        let goes = Rc::new(Cell::new(true));
+        let on = goes.clone();
+        stage.update(cx, |window, _| moves_on(on, window))?;
+        let on = goes.clone();
+        cx.spawn(async move |_| {
+            while on.get() {
+                // Something else is dispatched each time this is run.
+                let mut waited = false;
+                std::future::poll_fn(|task| {
+                    task.waker().wake_by_ref();
+                    match std::mem::replace(&mut waited, true) {
+                        true => std::task::Poll::Ready(()),
+                        false => std::task::Poll::Pending,
+                    }
+                })
+                .await;
+            }
+        })
+        .detach();
+        stage.rest(150, cx).await;
+        stage.post(stage.native(), WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
+        stage.rest(250, cx).await;
+        ensure!(is_away(), "it is still there");
+        stage.post(stage.native(), WM_SYSCOMMAND, SC_RESTORE as usize, 0);
+        stage.rest(250, cx).await;
+        ensure!(!is_away(), "it stays away, however it is asked");
+        goes.set(false);
+        stage.rest(100, cx).await;
+    }
+    say(
+        "ok - minimized while something moves and the app is busy, it comes back as it is asked to",
     );
     Ok(())
 }

@@ -7,6 +7,7 @@ use crate::{
     format,
     model::{
         AccountUsage, ChatSettings, Message, Provider, Role, Status, TimeSpent, Usage, UsagePoint,
+        cut_off::CutOff,
         read::{self, maybe},
     },
     usage::{
@@ -43,12 +44,18 @@ pub struct Record {
     pub start: f64,
     /// None while it runs, when it ends now.
     pub end: Option<f64>,
+    /// When it was asked for and when it was over, none while it runs: the two above go by readings of its limits, which
+    /// lie around that.
+    pub began: f64,
+    pub over: Option<f64>,
     /// The stretches in which it only waited, in order.
     pub waits: Vec<(f64, f64)>,
     /// Its time was recorded, so those are all of them.
     pub timed: bool,
     /// Where its time went, once it recorded any.
     pub times: Option<Times>,
+    /// It only compacted the chat: nobody asked anything with it.
+    pub compacts: bool,
     /// Something of what it used is known, which costs and limits go by: of the rest only its time is.
     pub used: bool,
     /// What it cost by itself: a Claude or Gemini reply in USD, a Codex reply in credits.
@@ -57,59 +64,90 @@ pub struct Record {
     pub after: Option<Reading>,
 }
 
-/// Where the time of a reply went, in seconds: what its report tells in families, and how much of it
-/// waited for the user and for the computer.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Times {
-    pub model: f64,
-    /// As its computer told it: of a reply from before 2026-12-26 it is within `work`.
-    pub reading: f64,
-    pub work: f64,
-    pub hold: f64,
-    pub rest: f64,
-    pub user: f64,
-    pub computer: f64,
+/// What the time of a reply went to, each moment of it to one thing: its report's families, with each wait apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cause {
+    Model,
+    /// As its computer told it: of a reply from before 2026-12-26 it is within `Work`.
+    Reading,
+    Work,
+    User,
+    Computer,
+    /// What it left running, and its rests between two looks at that.
+    Background,
+    Rest,
+    /// What nobody recorded.
+    Unknown,
 }
+
+impl Cause {
+    pub const ALL: [Self; 8] = [
+        Self::Model,
+        Self::Reading,
+        Self::Work,
+        Self::User,
+        Self::Computer,
+        Self::Background,
+        Self::Rest,
+        Self::Unknown,
+    ];
+
+    fn of(kind: Kind) -> Self {
+        match (kind, kind.family()) {
+            (Kind::User, _) => Self::User,
+            (Kind::Held | Kind::Slot | Kind::Turn, _) => Self::Computer,
+            (_, Family::Model) => Self::Model,
+            (_, Family::Reading) => Self::Reading,
+            (_, Family::Work) => Self::Work,
+            (_, Family::Hold) => Self::Background,
+            (_, Family::Overhead) => Self::Rest,
+            (_, Family::Unknown) => Self::Unknown,
+        }
+    }
+}
+
+/// Where the time of a reply went, in seconds by cause, or that of several.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Times([f64; Cause::ALL.len()]);
 
 impl Times {
     fn of(time: Option<&TimeSpent>, duration_ms: Option<f64>) -> Option<Self> {
         let mut times = Self::default();
         for (name, ms) in time.into_iter().flat_map(|time| &time.spent) {
-            let (kind, seconds) = (Kind::of(name), *ms as f64 / 1000.);
-            match kind.family() {
-                Family::Model => times.model += seconds,
-                Family::Reading => times.reading += seconds,
-                Family::Work => times.work += seconds,
-                Family::Hold => times.hold += seconds,
-                Family::Overhead | Family::Unknown => times.rest += seconds,
-            }
-            match kind {
-                Kind::User => times.user += seconds,
-                Kind::Held | Kind::Slot | Kind::Turn => times.computer += seconds,
-                _ => {}
-            }
+            times.0[Cause::of(Kind::of(name)) as usize] += *ms as f64 / 1000.;
         }
-        // What nothing explains, as of a reply from before its time was recorded.
+        // What nothing explains, as of a reply from before its time was recorded. Beside what was, less than a second is
+        // what rounding left.
         let duration = duration_ms.filter(|ms| ms.is_finite()).unwrap_or(0.) / 1000.;
-        let left = duration - times.all();
-        if left >= 1. {
-            times.rest += left;
+        let (recorded, left) = (times.all(), duration - times.all());
+        if left >= 1. || (recorded <= 0. && left > 0.) {
+            times.0[Cause::Unknown as usize] += left;
         }
         (times.all() > 0.).then_some(times)
     }
 
     pub fn all(&self) -> f64 {
-        self.model + self.reading + self.work + self.hold + self.rest
+        self.0.iter().sum()
+    }
+
+    pub fn of_cause(&self, cause: Cause) -> f64 {
+        self.0[cause as usize]
+    }
+
+    /// How much of it somebody recorded.
+    pub fn recorded(&self) -> f64 {
+        self.all() - self.of_cause(Cause::Unknown)
+    }
+
+    /// Most of it was recorded, so it tells what it went to.
+    pub fn tells(&self) -> bool {
+        self.recorded() > self.all() / 2.
     }
 
     pub fn add(&mut self, other: &Self) {
-        self.model += other.model;
-        self.reading += other.reading;
-        self.work += other.work;
-        self.hold += other.hold;
-        self.rest += other.rest;
-        self.user += other.user;
-        self.computer += other.computer;
+        for (own, other) in self.0.iter_mut().zip(other.0) {
+            *own += other;
+        }
     }
 }
 
@@ -297,6 +335,9 @@ struct Reply<'a> {
     label: Option<&'a str>,
     observed: Option<&'a AccountUsage>,
     time: Option<&'a TimeSpent>,
+    compacts: bool,
+    /// When a stop cut it off.
+    cut: Option<&'a str>,
 }
 
 impl<'a> From<&'a Message> for Reply<'a> {
@@ -313,6 +354,8 @@ impl<'a> From<&'a Message> for Reply<'a> {
             label: message.execution_label.as_deref(),
             observed: message.account_usage.as_deref(),
             time: message.time_spent.as_deref(),
+            compacts: message.compact || message.idle_compact,
+            cut: message.cut_off.as_ref().map(|cut| cut.at.as_ref()),
         }
     }
 }
@@ -345,6 +388,12 @@ struct Saved {
     account_usage: Option<AccountUsage>,
     #[serde(default, deserialize_with = "maybe")]
     time_spent: Option<TimeSpent>,
+    #[serde(default)]
+    compact: bool,
+    #[serde(default)]
+    idle_compact: bool,
+    #[serde(default, deserialize_with = "maybe")]
+    cut_off: Option<CutOff>,
 }
 
 #[derive(Deserialize)]
@@ -378,6 +427,8 @@ impl<'a> From<&'a Saved> for Reply<'a> {
             label: message.execution_label.as_deref(),
             observed: message.account_usage.as_ref(),
             time: message.time_spent.as_ref(),
+            compacts: message.compact || message.idle_compact,
+            cut: message.cut_off.as_ref().map(|cut| cut.at.as_ref()),
         }
     }
 }
@@ -443,6 +494,14 @@ fn record(
         let took = reply.duration_ms.map_or(0., |duration| duration / 1000.);
         after.as_ref().map_or(start + took, |after| after.at)
     };
+    let began = created.unwrap_or(start);
+    let over = || {
+        let took = times.map_or(0., |times| times.all());
+        // One that was cut off tells no duration, and its last seconds are on no record. The stop is noted.
+        let cut = reply.cut.filter(|_| reply.duration_ms.is_none());
+        let cut = cut.and_then(format::parse).map(|at| at as f64 / 1000.);
+        cut.unwrap_or(began).max(began + took)
+    };
     // Saved as the account and its computer: `Work · Desktop / Windows`.
     let label = reply.label.and_then(|label| label.split(" · ").next());
     Some(Record {
@@ -456,9 +515,12 @@ fn record(
         model: model.to_lowercase().into(),
         start,
         end: (!running).then(ended),
+        began,
+        over: (!running).then(over),
         waits: waits(reply.time, start),
         timed: reply.time.is_some_and(|time| time.timeline.is_some()),
         times,
+        compacts: reply.compacts,
         used,
         weight,
         before,
@@ -532,6 +594,7 @@ pub fn mark(settings: &ChatSettings, messages: &[Message]) -> u64 {
         observed.map(|observed| observed.revision).hash(&mut mark);
         time.map(|time| time.revision).hash(&mut mark);
         reply.model_name.hash(&mut mark);
+        reply.cut_off.as_ref().map(|cut| &cut.at).hash(&mut mark);
     }
     mark.finish()
 }

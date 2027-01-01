@@ -26,6 +26,8 @@ pub(crate) struct DirectManipulationHandler {
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+    /// A touchpad moves it, or did and it is not at rest yet.
+    is_touched: Rc<Cell<bool>>,
 }
 
 impl DirectManipulationHandler {
@@ -65,12 +67,14 @@ impl DirectManipulationHandler {
 
             let scale_factor = Rc::new(Cell::new(scale_factor));
             let pending_events = Rc::new(RefCell::new(Vec::new()));
+            let is_touched = Rc::new(Cell::new(false));
 
             let event_handler: IDirectManipulationViewportEventHandler =
                 DirectManipulationEventHandler::new(
                     window,
                     Rc::clone(&scale_factor),
                     Rc::clone(&pending_events),
+                    Rc::clone(&is_touched),
                 )
                 .into();
 
@@ -86,6 +90,7 @@ impl DirectManipulationHandler {
                 window,
                 scale_factor,
                 pending_events,
+                is_touched,
             })
         }
     }
@@ -100,14 +105,20 @@ impl DirectManipulationHandler {
             let mut pointer_type = POINTER_INPUT_TYPE::default();
             if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
             {
-                self.viewport.SetContact(pointer_id).log_err();
+                if self.viewport.SetContact(pointer_id).log_err().is_some() {
+                    self.is_touched.set(true);
+                }
             }
         }
     }
 
+    /// Goes on with what a touchpad moves. Each call waits for the system's window manager, so a frame of anything else
+    /// makes none.
     pub fn update(&self) {
-        unsafe {
-            self.update_manager.Update(None).log_err();
+        if self.is_touched.get() {
+            unsafe {
+                self.update_manager.Update(None).log_err();
+            }
         }
     }
 
@@ -143,6 +154,7 @@ struct DirectManipulationEventHandler {
     last_y_offset: Cell<f32>,
     scroll_phase: Cell<TouchPhase>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+    is_touched: Rc<Cell<bool>>,
 }
 
 impl DirectManipulationEventHandler {
@@ -150,6 +162,7 @@ impl DirectManipulationEventHandler {
         window: HWND,
         scale_factor: Rc<Cell<f32>>,
         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+        is_touched: Rc<Cell<bool>>,
     ) -> Self {
         Self {
             window,
@@ -160,6 +173,7 @@ impl DirectManipulationEventHandler {
             last_y_offset: Cell::new(0.0),
             scroll_phase: Cell::new(TouchPhase::Started),
             pending_events,
+            is_touched,
         }
     }
 
@@ -242,6 +256,8 @@ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHan
                             .log_err();
                     }
                 }
+            } else {
+                self.is_touched.set(false);
             }
 
             self.last_scale.set(1.0);

@@ -324,7 +324,7 @@ impl Scroller {
             return;
         }
         let (own, handle) = (cx.weak_entity(), handle.clone());
-        window.on_next_frame(move |window, cx| {
+        window.moves_on(move |window, cx| {
             let _ = own.update(cx, |this, cx| {
                 this.goes = false;
                 let now = cx.background_executor().now();

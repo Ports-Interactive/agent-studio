@@ -205,8 +205,8 @@ part for each action, `--pages` for the pages over a fleet, `--profile` for wher
 `--heap` for who holds the memory; `wheel=<how a chat's id begins>` scrolls that chat, `wheel-busy`
 and `busy` have fourteen others reply meanwhile, `tests` has a reply run 400 tests, `news` tells what each
 thing the window is drawn from has drawn as it changes, and `wheel-heard` scrolls while something listens as assistive
-technology does; its `work` is what the window's thread did for each frame, which a full computer
-leaves as it is) and
+technology does; its `work` is what the window's thread did for each frame, and `display` what Windows says it
+showed of them, and for how many of its own its compositor was late itself, which Windows tells from 11 on) and
 `scripts/native-start.mjs` (the app from its process to its chats), and
 `scripts/native-profile.mjs` reads their stacks. What they told and the rules drawn from it are in
 [performance.md](../docs/standards/performance.md). Reserve the computer for them.

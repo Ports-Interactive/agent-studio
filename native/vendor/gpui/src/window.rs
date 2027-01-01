@@ -21,7 +21,7 @@ use crate::{
     Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, SceneMove, Seen, Shadow,
-    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
+    SharedString, ShownFrames, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
     SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabStopMap, Task,
     TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
     TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
@@ -3664,9 +3664,8 @@ impl Window {
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
     pub fn request_animation_frame(&self) {
-        self.moves_on();
         let entity = self.current_view();
-        self.on_next_frame(move |_, cx| cx.notify(entity));
+        self.moves_on(move |_, cx| cx.notify(entity));
     }
 
     /// Tells what the view that is being rendered shows, by a number, where that is one of [`Entity::kept`]. While
@@ -4892,6 +4891,10 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        // One that took too long is shown with the display's next frame, and the one after it with the next
+        // but one: from then on one is in hand, and another that takes long leaves no gap. At rest the
+        // newest shows as soon as it can.
+        self.platform_window.show_each_frame(self.is_in_motion());
         draw(&*self.platform_window, &self.rendered_frame.scene);
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -9150,6 +9153,13 @@ impl Window {
         self.platform_window.gpu_specs()
     }
 
+    /// How far the display is with the frames of this window, where the system tells of it, as Windows
+    /// does. When they were drawn says nothing of that: one that comes a moment too late is shown a
+    /// whole frame of the display's later, or never where the next one took its place.
+    pub fn shown_frames(&self) -> Option<ShownFrames> {
+        self.platform_window.shown_frames()
+    }
+
     /// Perform titlebar double-click action.
     /// This is macOS specific.
     pub fn titlebar_double_click(&self) {
@@ -10562,6 +10572,57 @@ mod tests {
             .update(cx, |_, window, _| assert!(window.is_visible()))
             .unwrap();
         assert_eq!(test_window.frame_wake_count(), frame_wake_count);
+    }
+
+    /// What moves by itself has each frame of it shown. Anything else shows its newest as soon as that can be.
+    #[gpui::test]
+    fn test_each_frame_is_shown_in_motion_alone(cx: &mut TestAppContext) {
+        struct Glides(usize);
+
+        impl Render for Glides {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                if let Some(left) = self.0.checked_sub(1) {
+                    self.0 = left;
+                    window.request_animation_frame();
+                }
+                div()
+            }
+        }
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        // A window that is not the active one is asked for a frame as soon as any other.
+        let options = WindowOptions {
+            inactive_frame_interval: None,
+            ..Default::default()
+        };
+        let window = cx
+            .app
+            .borrow_mut()
+            .open_window_sync(options, |_, cx| cx.new(|_| Glides(0)))
+            .unwrap();
+        let platform_window = cx.test_window(window.into());
+        let shown = || {
+            for _ in 0..8 {
+                platform_window.simulate_frame_request(RequestFrameOptions::default());
+            }
+            std::mem::take(&mut platform_window.0.lock().each_frame_shown)
+        };
+        let glides = |frames: usize, cx: &mut TestAppContext| {
+            let goes = |own: &mut Glides, _: &mut Window, cx: &mut Context<Glides>| {
+                own.0 = frames;
+                cx.notify();
+            };
+            window.update(cx, goes).unwrap();
+        };
+        shown();
+
+        glides(0, cx);
+        assert_eq!(shown(), [false]);
+        // Three it goes on from, and the one it comes to rest with.
+        glides(3, cx);
+        assert_eq!(shown(), [true; 4]);
+        glides(0, cx);
+        assert_eq!(shown(), [false]);
     }
 
     /// What changed while nobody could see the window is told apart in the first frame they see again, which

@@ -1,8 +1,11 @@
 //! What was measured of something: how often the window's thread kept the pace of the display, what the
 //! frames it drew took and which parts of the window they drew, and what the process used meanwhile.
-use crate::window::Stage;
+use crate::{shown::Asks, window::Stage};
 use agent_studio_core::resources::gpu::Counters;
-use agent_studio_native::ui;
+use agent_studio_native::{
+    display::{Shown, Told},
+    ui,
+};
 use anyhow::Result;
 use gpui_kit::{AsyncApp, FrameEvent, FrameTimingCollector, Window};
 use serde_json::{Value, json};
@@ -72,6 +75,8 @@ struct Tick {
     at: Instant,
     worked: u64,
     drawn: Parts,
+    /// How far the display was.
+    told: Option<Told>,
 }
 
 type Ticks = Vec<Tick>;
@@ -130,21 +135,27 @@ pub(super) fn told(mut times: Vec<f64>) -> Value {
 impl Watching {
     /// `ticks` asks for every frame of the display, which a window at rest would not have.
     pub fn begin(stage: &Stage, ticks: bool, cx: &mut AsyncApp) -> Result<Self> {
-        fn next(times: Rc<RefCell<Ticks>>, on: Rc<Cell<bool>>, window: &mut Window) {
+        fn next(
+            times: Rc<RefCell<Ticks>>,
+            on: Rc<Cell<bool>>,
+            mut asks: Asks,
+            window: &mut Window,
+        ) {
             times.borrow_mut().push(Tick {
                 at: Instant::now(),
                 worked: used()[0],
                 drawn: ui::drawn(),
+                told: asks.told(window),
             });
             if on.get() {
-                window.on_next_frame(move |window, _| next(times, on, window));
+                window.on_next_frame(move |window, _| next(times, on, asks, window));
             }
         }
         let ticks = ticks.then(|| (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(true))));
         gpu();
         ui::drawn();
         if let Some((times, on)) = ticks.clone() {
-            stage.update(cx, |window, _| next(times, on, window))?;
+            stage.update(cx, |window, _| next(times, on, Asks::default(), window))?;
         }
         Ok(Self {
             began: Instant::now(),
@@ -243,6 +254,19 @@ impl Watching {
             told_of["ticks"] = apart.len().into();
             told_of["late%"] = (late.round() / 10.).into();
             told_of["apart"] = told(apart);
+            // Nothing where the system did not tell of it, or nothing moved.
+            let told: Vec<_> = times.iter().map(|tick| tick.told).collect();
+            told_of["display"] = Shown::of(&told).map_or(Value::Null, |shown| {
+                let [still, late, unseen] =
+                    [shown.stood_still(), shown.was_late(), shown.went_unseen()]
+                        .map(|share| (share * 10.).round() / 10.);
+                json!({
+                    "frames": shown.of,
+                    "nothing new%": still,
+                    "of that the compositor late%": late,
+                    "never seen%": unseen,
+                })
+            });
         }
         told_of
     }

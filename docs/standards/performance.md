@@ -58,6 +58,20 @@ Each of these froze the owner's app. Look here first: the next one is probably o
 | A workflow of 116 steps drew what lay outside the canvas | 20 ms a frame as it was moved | Only what shows: 4.4 ms |
 | The square for each test of a run was an element, 400 of them at most | 8 to 20 ms with each that came in, and 6 in every frame as all turned green | They are one element (`El::boxes`): 2 ms in the middle, 5 in the slowest hundredth |
 
+### A frame came late, or nobody saw it
+
+The app's own checks said 1 to 6% late while the owner saw it stutter on a full computer and Chrome not.
+
+| What happened | What it cost | What holds since |
+| --- | --- | --- |
+| 2.0's window heard of each frame by a message, and of what was dispatched to it. Messages go through the system's window manager, whose one lock all programs share, and one of low priority may hold that and wait for a processor itself | Every tenth frame began more than 4 ms late and some 50, also with the processors half busy. 11 of a hundred frames of the display showed the picture before again. Chrome's pages are drawn by processes that never go there | The window's thread is told by an event, and draws what moves before it looks for messages (`calls.rs` and `goes_round` in the GPUI fork). A frame of what moves calls nothing of the window manager's. Of the 11 (0 to 28 in twelve runs) 0.3 are left while a chat scrolls and 1.2 beside 14 that reply, 2.1 at most, where 1 is the target |
+| Each frame began as the compositor said that it was done with the last one (`DwmFlush`), which is 2 ms into the 4 a display at 240 Hz shows it for, and later the busier the computer is | 16 to 31 of a hundred came too late to be shown next, and the checks did not see it: they counted from one such signal to the next | It begins with the display's own, as in Chromium (`vsync.rs` in the fork), and the checks ask Windows what was shown |
+| One that came late gave its place to the next | Each long frame was a stutter, of a picture that stood twice as long and one that nobody saw | While something glides each is shown in its turn (`Window::moves_on`): one is in hand from the first late one on, and the next that takes up to 8 ms leaves no gap |
+
+Of the window manager's calls these wait for its lock: `PostMessage`, `GetMessage` and the other waits for a message, `RedrawWindow`,
+`ValidateRect`, `GetCursorPos`, `SetCursor`, `WindowFromPoint`, `GetWindowPlacement`, `EnumWindows`. These do not: `GetClientRect`, `IsZoomed`,
+`IsIconic`, `ScreenToClient`, `MonitorFromWindow`, `GetKeyState`, and `PeekMessage` where there is no message.
+
 ## What costs a frame in 2.0
 
 The rules for kept parts, parts that slide and news are in the rules of the native window, `native-app.md` and `native-drawing.md`. What they come to:
@@ -84,6 +98,11 @@ so that they share whatever else goes on. Do it twice.
 **Measure what is felt.** A quiet computer hides it: a page that took 93% of a core had 0.7% of its frames late there, and 58% on the computer as the
 owner uses it, full of other chats' builds. So judge by the room that is left, which is the time the thread worked, and take late frames as the second
 number. One long chat at rest shows nothing: take chats at work with long replies. A result that looks too good may not have scrolled at all.
+
+**Ask the display.** When a frame was drawn says nothing of when it was seen. `display` in what `native-speed.mjs` prints is Windows' own account: of a
+hundred frames of the display how many had nothing new while the window moved, and how many of the window's nobody saw, each at least. It tells apart
+those the compositor was late for itself, at which every window stands still: a plain window beside ours did at the same ones. Take it on a full
+computer, in turns with the build before.
 
 **2.0.** `REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]` does each action in the real window over those chats,
 `node scripts/native-speed.mjs --pages <workspace, or an app's data> [part …]` the pages and the ways between places (`accounts` and `swaps` below),

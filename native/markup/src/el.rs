@@ -13,8 +13,8 @@ use crate::{
     names::Name,
     notes::note,
     page::{
-        Apart, Inside, Kinds, New, Placed, around, held, know_room, note_room, pass_over, place,
-        stands_in, stirred, within,
+        Apart, Inside, Kinds, New, Placed, around, aside, held, know_room, note_room, pass_over,
+        place, stands_in, stirred, within,
     },
     paint,
     press::{
@@ -203,11 +203,13 @@ pub fn stands_as(signs: &[&'static str], window: &mut Window, cx: &mut App) -> R
         );
     };
     let mut own = el(first).key(SharedString::from(format!("as {first}")));
-    let placed = own.place(window, cx);
-    match more.is_empty() {
-        true => placed.computed().clone(),
-        false => within(&placed, own.kinds(), || stands_as(more, window, cx)),
-    }
+    aside(|| {
+        let placed = own.place(window, cx);
+        match more.is_empty() {
+            true => placed.computed().clone(),
+            false => within(&placed, own.kinds(), || stands_as(more, window, cx)),
+        }
+    })
 }
 
 impl El {

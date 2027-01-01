@@ -1,5 +1,6 @@
 #![cfg(target_os = "windows")]
 
+mod calls;
 mod clipboard;
 mod color_profile;
 mod destination_list;

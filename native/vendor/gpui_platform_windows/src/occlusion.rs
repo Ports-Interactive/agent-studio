@@ -14,8 +14,10 @@ use windows::{
     core::BOOL,
 };
 
-/// How often a window in sight is looked at.
+/// How often a window in sight is looked at, and how often while something moves in it: to go through all other
+/// windows can take as long as the display shows a frame.
 const IN_SIGHT: Duration = Duration::from_millis(250);
+const IN_MOTION: Duration = Duration::from_secs(2);
 /// How often a covered one is, which shows what changed of it within this time of being uncovered.
 const COVERED: Duration = Duration::from_millis(100);
 /// For how many frames of the display one that came to the front is looked at with each, until it is in
@@ -34,15 +36,16 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
-    /// Whether `window` can be seen now, which its system presents where it is `presentable`.
-    pub(crate) fn is_seen(&self, window: HWND, presentable: bool) -> bool {
+    /// Whether `window` can be seen now, which its system presents where it is `presentable`. Something in it may
+    /// move.
+    pub(crate) fn is_seen(&self, window: HWND, presentable: bool, moves: bool) -> bool {
         let comes = self.comes.load(Ordering::Relaxed);
         let is_seen = presentable && {
             let mut occlusion = self.occlusion.lock();
             if comes > 0 {
                 occlusion.looked = None;
             }
-            !occlusion.is_covered(window)
+            !occlusion.is_covered(window, moves)
         };
         if comes > 0 {
             let left = if is_seen { 0 } else { comes - 1 };
@@ -75,8 +78,12 @@ struct Occlusion {
 }
 
 impl Occlusion {
-    fn is_covered(&mut self, window: HWND) -> bool {
-        let every = if self.covered { COVERED } else { IN_SIGHT };
+    fn is_covered(&mut self, window: HWND, moves: bool) -> bool {
+        let every = match (self.covered, moves) {
+            (true, _) => COVERED,
+            (false, true) => IN_MOTION,
+            (false, false) => IN_SIGHT,
+        };
         if self.looked.is_none_or(|looked| looked.elapsed() >= every) {
             self.looked = Some(Instant::now());
             self.covered = is_covered(window);

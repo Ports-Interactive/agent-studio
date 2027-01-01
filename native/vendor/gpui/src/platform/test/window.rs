@@ -47,6 +47,8 @@ pub(crate) struct TestWindowState {
     active_status_change_callback: Option<Box<dyn FnMut(bool)>>,
     visibility: WindowVisibility,
     was_unseen: bool,
+    /// Whether each frame was to be shown, of those drawn so far.
+    pub(crate) each_frame_shown: Vec<bool>,
     visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
     hover_status_change_callback: Option<Box<dyn FnMut(bool)>>,
     resize_callback: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
@@ -152,6 +154,7 @@ impl TestWindow {
             active_status_change_callback: None,
             visibility: WindowVisibility::Visible,
             was_unseen: false,
+            each_frame_shown: Vec::new(),
             visibility_callback: None,
             hover_status_change_callback: None,
             resize_callback: None,
@@ -762,6 +765,10 @@ impl PlatformWindow for TestWindow {
 
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().appearance_change_callback = Some(callback);
+    }
+
+    fn show_each_frame(&self, each: bool) {
+        self.0.lock().each_frame_shown.push(each);
     }
 
     fn draw(&self, scene: &Scene) {

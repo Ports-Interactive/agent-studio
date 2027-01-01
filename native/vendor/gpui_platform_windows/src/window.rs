@@ -61,6 +61,8 @@ pub struct WindowsWindowState {
 
     pub callbacks: Callbacks,
     pub frame_signal: Arc<PlatformFrameSignal>,
+    /// The display began a frame for which it is not drawn yet.
+    pub asked: Arc<AtomicBool>,
     /// Whether anybody can see it, which the vsync thread looks for.
     pub(crate) seen: Arc<Seen>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
@@ -183,6 +185,7 @@ impl WindowsWindowState {
             min_size,
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
+            asked: Arc::default(),
             seen: Arc::default(),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
@@ -1128,6 +1131,7 @@ impl PlatformWindow for WindowsWindow {
             .borrow_mut()
             .draw_again(scene, part, self.state.background_appearance.get())
             .log_err();
+        self.inner.tell_native_views_placed();
     }
 
     #[cfg(feature = "test-support")]
@@ -1156,6 +1160,17 @@ impl PlatformWindow for WindowsWindow {
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.state.renderer.borrow().gpu_specs().log_err()
+    }
+
+    fn shown_frames(&self) -> Option<ShownFrames> {
+        self.state.renderer.borrow().shown_frames()
+    }
+
+    fn show_each_frame(&self, each: bool) {
+        self.state.renderer.borrow_mut().show_each_frame(each);
+        if each {
+            self.state.draw_coordinator.moved.set(true);
+        }
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {

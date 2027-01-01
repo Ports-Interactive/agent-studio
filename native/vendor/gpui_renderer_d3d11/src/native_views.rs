@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use gpui::{Bounds, NativeViewId, PaintNativeView, Rgba, ScaledPixels, Scene};
+use gpui::{Bounds, NativeViewId, PaintNativeView, Rgba, ScaledPixels};
 use windows::Win32::{
     Foundation::POINT,
     Graphics::{
@@ -166,10 +166,10 @@ impl NativeVisuals {
         self.views.get(&id)?.place
     }
 
-    /// Shows the views where `scene` painted them, and hides the others.
+    /// Shows the views where a scene painted them, and hides the others.
     pub(crate) fn follow(
         &mut self,
-        scene: &Scene,
+        painted: &[PaintNativeView],
         context: &ID3D11DeviceContext,
         device: &ID3D11Device,
         frame: [f32; 2],
@@ -180,8 +180,7 @@ impl NativeVisuals {
         }
         let mut changed = false;
         for (id, view) in &mut self.views {
-            let place = scene
-                .native_views
+            let place = painted
                 .iter()
                 .find(|painted| painted.id == *id)
                 .and_then(NativeViewPlace::new);
@@ -201,10 +200,9 @@ impl NativeVisuals {
                 }
             }
         }
-        changed |= self.restack(scene)?;
+        changed |= self.restack(painted)?;
         // One color for them all: the one painted last says which, as on macOS.
-        let background = scene
-            .native_views
+        let background = painted
             .iter()
             .rev()
             .find(|view| self.views.contains_key(&view.id))
@@ -216,10 +214,9 @@ impl NativeVisuals {
         Ok(())
     }
 
-    /// Puts the views in the order the scene draws them in, the later in front.
-    fn restack(&mut self, scene: &Scene) -> Result<bool> {
-        let stacking: Vec<_> = scene
-            .native_views
+    /// Puts the views in the order a scene painted them in, the later in front.
+    fn restack(&mut self, painted: &[PaintNativeView]) -> Result<bool> {
+        let stacking: Vec<_> = painted
             .iter()
             .map(|view| view.id)
             .filter(|id| self.views.contains_key(id))

@@ -8,6 +8,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, anyhow};
@@ -27,22 +28,30 @@ use windows::{
             Power::*,
             SystemInformation::*,
             SystemServices::{GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION},
-            Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
+            Threading::{
+                GetCurrentThread, POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT,
+                REASON_CONTEXT_0, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+            },
         },
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::*,
 };
 
+use crate::calls::{Calls, Hears, Watch};
 use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
 use crate::occlusion::Seen;
 use crate::*;
 use gpui::*;
-use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
+use windows::Win32::Graphics::Gdi::{
+    HMONITOR, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, RDW_INVALIDATE, RedrawWindow,
+};
 
 struct TrackedWindow {
     handle: SafeHwnd,
     frame_signal: Arc<PlatformFrameSignal>,
+    /// The display began a frame for which the window is not drawn yet, shared with the window.
+    asked: Arc<AtomicBool>,
     /// Whether the window was presentable at the last vsync. Only the vsync
     /// thread uses it.
     presentable: AtomicBool,
@@ -219,6 +228,7 @@ impl WindowsPlatform {
             validation_number,
             main_sender: Some(main_sender),
             main_receiver: Some(main_receiver),
+            calls: Arc::new(Calls::new()?),
             dispatcher: None,
         };
         // A hidden top-level window rather than a message-only one, since only
@@ -302,16 +312,6 @@ impl WindowsPlatform {
 
     pub(crate) fn window_from_hwnd(&self, hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
         self.inner.window_from_hwnd(hwnd)
-    }
-
-    #[inline]
-    fn post_message(&self, message: u32, wparam: WPARAM, lparam: LPARAM) {
-        self.raw_window_handles
-            .read()
-            .iter()
-            .for_each(|handle| unsafe {
-                PostMessageW(Some(handle.as_raw()), message, wparam, lparam).log_err();
-            });
     }
 
     fn generate_creation_info(&self) -> Result<WindowCreationInfo> {
@@ -473,14 +473,24 @@ impl WindowsPlatform {
         let stop = Arc::new(AtomicBool::new(false));
         *self.vsync_stop.borrow_mut() = Some(stop.clone());
         let validation_number = self.inner.validation_number;
+        let dispatcher = self.inner.dispatcher.clone();
         let all_windows = Arc::downgrade(&self.raw_window_handles);
 
         std::thread::Builder::new()
             .name("VSyncProvider".to_owned())
             .spawn(move || {
-                let vsync_provider = VSyncProvider::new();
+                // With each frame it works for a moment and waits again. Where other programs have all of the
+                // processors it would get its turn once that frame is half over.
+                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) }
+                    .context("could not put the thread that waits for the display first")
+                    .log_err();
+                let mut vsync_provider = VSyncProvider::new();
+                // The display whose frames the windows are asked for: one that shows them, or did last.
+                let mut monitor =
+                    unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+                let mut watch = Watch::default();
                 loop {
-                    let signal_source = vsync_provider.wait_for_vsync();
+                    let signal_source = vsync_provider.wait_for_vsync(monitor);
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -491,6 +501,9 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
+                    let moves = dispatcher.calls.moves();
+                    let mut monitors = SmallVec::<[HMONITOR; 4]>::new();
+                    let mut asked = SmallVec::<[HWND; 4]>::new();
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
@@ -506,7 +519,7 @@ impl WindowsPlatform {
                         }
                         // Nobody sees what a covered window draws: it is asked for nothing until
                         // it is uncovered, and draws what changed then.
-                        let seen = hwnd.seen.is_seen(hwnd.as_raw(), presentable);
+                        let seen = hwnd.seen.is_seen(hwnd.as_raw(), presentable, moves);
                         if let Some(signal_at) = signal_at {
                             if seen {
                                 hwnd.frame_signal.record(signal_at, signal_source);
@@ -516,15 +529,30 @@ impl WindowsPlatform {
                                 hwnd.frame_signal.take();
                             }
                         }
-                        if presentable && !seen {
+                        if !seen {
                             continue;
                         }
-                        unsafe {
-                            RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
-                                .ok()
-                                .log_err();
+                        let on = monitor_of(hwnd.as_raw());
+                        if !monitors.contains(&on) {
+                            monitors.push(on);
+                        }
+                        hwnd.asked.store(true, Ordering::SeqCst);
+                        asked.push(hwnd.as_raw());
+                    }
+                    match asked.is_empty() {
+                        true => dispatcher.calls.nothing_shows(),
+                        false => dispatcher.calls.ask(),
+                    }
+                    if dispatcher.is_away(&mut watch) {
+                        for hwnd in asked {
+                            unsafe {
+                                RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE)
+                                    .ok()
+                                    .log_err();
+                            }
                         }
                     }
+                    monitor = soonest_of(&monitors).unwrap_or(monitor);
                 }
             })
             .unwrap();
@@ -623,15 +651,7 @@ impl Platform for WindowsPlatform {
         }
         on_finish_launching();
 
-        let mut msg = MSG::default();
-        unsafe {
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                if !self.inner.translate_accelerator(&msg) {
-                    _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-        }
+        self.inner.goes_round();
 
         self.inner.with_callback(
             |callbacks| &callbacks.quit,
@@ -794,6 +814,7 @@ impl Platform for WindowsPlatform {
         self.raw_window_handles.write().push(TrackedWindow {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
+            asked: window.state.asked.clone(),
             presentable: AtomicBool::new(false),
             seen: window.state.seen.clone(),
         });
@@ -1044,13 +1065,16 @@ impl Platform for WindowsPlatform {
 
     fn set_cursor_style(&self, style: CursorStyle) {
         let hcursor = load_cursor(style);
-        if self.inner.state.current_cursor.get().map(|c| c.0) != hcursor.map(|c| c.0) {
-            self.post_message(
-                WM_GPUI_CURSOR_STYLE_CHANGED,
-                WPARAM(self.inner.validation_number),
-                LPARAM(hcursor.map_or(0, |c| c.0 as isize)),
-            );
-            self.inner.state.current_cursor.set(hcursor);
+        if self.inner.state.current_cursor.get().map(|c| c.0) == hcursor.map(|c| c.0) {
+            return;
+        }
+        self.inner.state.current_cursor.set(hcursor);
+        // The windows are told at once. A frame that scrolls something else under the pointer does this, and would
+        // wait for the system's window manager to send them a message.
+        for handle in self.raw_window_handles.read().iter() {
+            if let Some(window) = window_from_hwnd(handle.as_raw()) {
+                window.set_cursor(hcursor);
+            }
         }
     }
 
@@ -1209,6 +1233,11 @@ impl Platform for WindowsPlatform {
     }
 }
 
+/// How long messages, and then what was dispatched, have at least after each frame of what moves, though the display
+/// asks for the next by then, and how long at most until the other has its turn.
+const LEAST: Duration = Duration::from_millis(1);
+const MOST: Duration = Duration::from_millis(10);
+
 impl WindowsPlatformInner {
     /// The appearance of the app's windows: the one it asked for, or the system's.
     pub(crate) fn window_appearance(&self) -> WindowAppearance {
@@ -1362,70 +1391,164 @@ impl WindowsPlatformInner {
         }
     }
 
-    #[inline]
-    fn run_foreground_task(&self) -> Option<isize> {
-        const MAIN_TASK_TIMEOUT: u128 = 10;
-
-        let start = std::time::Instant::now();
-        'tasks: loop {
-            'timeout_loop: loop {
-                if start.elapsed().as_millis() >= MAIN_TASK_TIMEOUT {
-                    log::debug!("foreground task timeout reached");
-                    // we spent our budget on gpui tasks, we likely have a lot of work queued so drain system events first to stay responsive
-                    // then quit out of foreground work to allow us to process other gpui events first before returning back to foreground task work
-                    // if we don't we might not for example process window quit events
-                    let mut msg = MSG::default();
-                    let process_message = |msg: &_| {
-                        if !self.translate_accelerator(msg) {
-                            _ = unsafe { TranslateMessage(msg) };
-                            unsafe { DispatchMessageW(msg) };
-                        }
-                    };
-                    let peek_msg = |msg: &mut _, msg_kind| unsafe {
-                        PeekMessageW(msg, None, 0, 0, PM_REMOVE | msg_kind).as_bool()
-                    };
-                    // We need to process a paint message here as otherwise we will re-enter `run_foreground_task` before painting if we have work remaining.
-                    // The reason for this is that windows prefers custom application message processing over system messages.
-                    if peek_msg(&mut msg, PM_QS_PAINT) {
-                        process_message(&msg);
-                    }
-                    while peek_msg(&mut msg, PM_QS_INPUT) {
-                        process_message(&msg);
-                    }
-                    // Allow the main loop to process other gpui events before going back into `run_foreground_task`
-                    unsafe {
-                        if let Err(_) = PostMessageW(
-                            Some(self.dispatcher.platform_window_handle.as_raw()),
-                            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
-                            WPARAM(self.validation_number),
-                            LPARAM(0),
-                        ) {
-                            self.dispatcher.wake_posted.store(false, Ordering::Release);
-                        };
-                    }
-                    break 'tasks;
-                }
-                let mut main_receiver = self.main_receiver.clone();
-                match main_receiver.try_pop() {
-                    Ok(Some(runnable)) => WindowsDispatcher::execute_runnable(runnable),
-                    _ => break 'timeout_loop,
-                }
+    /// The loop of the window's thread, until the app ends. While something moves, the frame the display asks for
+    /// comes first, and what the system and the app have to tell is heard after it, until it asks for the next.
+    /// At rest that comes first, and is seen with the same frame.
+    fn goes_round(&self) {
+        let calls = &self.dispatcher.calls;
+        // The windows of a web view are of another process, which shares the input of this thread for them. What is
+        // for them ends each wait for a message here, though there is none to take. So one that is yet to come is
+        // waited for then, as in Chromium.
+        let mut for_new = false;
+        loop {
+            // With no thread that waits for the display nobody calls for what waits in another loop.
+            let hears = match self.state.graphics.borrow().is_some() {
+                true => Hears::Event,
+                false => Hears::Messages,
+            };
+            calls.now_hears(hears);
+            let by_message = calls.wait(for_new);
+            let moves = calls.moves();
+            if moves {
+                self.draws_what_is_asked_for();
             }
-
-            // Someone could enqueue a Runnable here. The flag is still true, so they will not PostMessage.
-            // We need to check for those Runnables after we clear the flag.
-            self.dispatcher.wake_posted.store(false, Ordering::Release);
-            let mut main_receiver = self.main_receiver.clone();
-            match main_receiver.try_pop() {
-                Ok(Some(runnable)) => {
-                    self.dispatcher.wake_posted.store(true, Ordering::Release);
-
-                    WindowsDispatcher::execute_runnable(runnable);
-                }
-                _ => break 'tasks,
+            let is_over = |began: Instant| {
+                let long = began.elapsed();
+                long >= MOST || (moves && long >= LEAST && calls.is_asked())
+            };
+            let Some(taken) = self.takes_messages(is_over) else {
+                break;
+            };
+            for_new = by_message && taken == 0;
+            self.runs_what_was_dispatched(is_over);
+            if !moves {
+                self.draws_what_is_asked_for();
             }
         }
+        calls.now_hears(Hears::Messages);
+    }
 
+    fn draws_what_is_asked_for(&self) {
+        let calls = &self.dispatcher.calls;
+        if !calls.take_asked() {
+            return;
+        }
+        let Some(windows) = self.raw_window_handles.upgrade() else {
+            return;
+        };
+        let asked = |window: &&TrackedWindow| window.asked.load(Ordering::SeqCst);
+        let asked: SmallVec<[HWND; 4]> = {
+            let windows = windows.read();
+            windows
+                .iter()
+                .filter(asked)
+                .map(TrackedWindow::as_raw)
+                .collect()
+        };
+        for hwnd in asked {
+            if let Some(window) = self.window_from_hwnd(hwnd) {
+                window.draws_as_asked();
+            }
+        }
+        calls.now_moves(self.state.draw_coordinator.moved.take());
+    }
+
+    /// Takes the messages there are, unless that `is_over` before. Answers how many, or nothing where the app ends.
+    fn takes_messages(&self, is_over: impl Fn(Instant) -> bool) -> Option<usize> {
+        let (began, mut taken) = (Instant::now(), 0);
+        let mut msg = MSG::default();
+        while !is_over(began) && unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool()
+        {
+            if msg.message == WM_QUIT {
+                return None;
+            }
+            taken += 1;
+            self.is_busy_with(|| {
+                if !self.translate_accelerator(&msg) {
+                    unsafe {
+                        _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+            });
+        }
+        Some(taken)
+    }
+
+    /// Runs `what`, in which another loop may begin.
+    fn is_busy_with(&self, what: impl FnOnce()) {
+        let calls = &self.dispatcher.calls;
+        let [hears, meanwhile] = match calls.hears() {
+            Hears::Messages => [Hears::Messages; 2],
+            _ => [Hears::Event, Hears::Busy],
+        };
+        calls.now_hears(meanwhile);
+        what();
+        calls.now_hears(hears);
+    }
+
+    /// Runs what was dispatched to this thread, unless that `is_over` before.
+    fn runs_what_was_dispatched(&self, is_over: impl Fn(Instant) -> bool) {
+        let began = Instant::now();
+        while !is_over(began) {
+            let Some(runnable) = self.next_dispatched() else {
+                return;
+            };
+            self.is_busy_with(|| WindowsDispatcher::execute_runnable(runnable));
+        }
+        // The rest has its turn as the loop goes round again.
+        self.dispatcher.calls.call();
+    }
+
+    /// The next of what was dispatched to this thread. Where there is none, who dispatches from then on wakes it again.
+    fn next_dispatched(&self) -> Option<RunnableVariant> {
+        loop {
+            match self.main_receiver.clone().try_pop() {
+                Ok(Some(runnable)) => return Some(runnable),
+                // One that was dispatched just before woke nobody, and is looked for again.
+                _ if self.dispatcher.wake_posted.swap(false, Ordering::SeqCst) => {}
+                _ => return None,
+            }
+        }
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.dispatcher.calls.hears() == Hears::Busy
+    }
+
+    /// Runs what was dispatched, for a message that told of it.
+    fn run_foreground_task(&self) -> Option<isize> {
+        let start = Instant::now();
+        while start.elapsed() < MOST {
+            let Some(runnable) = self.next_dispatched() else {
+                return Some(0);
+            };
+            WindowsDispatcher::execute_runnable(runnable);
+        }
+        log::debug!("foreground task timeout reached");
+        // we spent our budget on gpui tasks, we likely have a lot of work queued so drain system events first to stay responsive
+        // then quit out of foreground work to allow us to process other gpui events first before returning back to foreground task work
+        // if we don't we might not for example process window quit events
+        let mut msg = MSG::default();
+        let process_message = |msg: &_| {
+            if !self.translate_accelerator(msg) {
+                _ = unsafe { TranslateMessage(msg) };
+                unsafe { DispatchMessageW(msg) };
+            }
+        };
+        let peek_msg = |msg: &mut _, msg_kind| unsafe {
+            PeekMessageW(msg, None, 0, 0, PM_REMOVE | msg_kind).as_bool()
+        };
+        // We need to process a paint message here as otherwise we will re-enter `run_foreground_task` before painting if we have work remaining.
+        // The reason for this is that windows prefers custom application message processing over system messages.
+        if peek_msg(&mut msg, PM_QS_PAINT) {
+            process_message(&msg);
+        }
+        while peek_msg(&mut msg, PM_QS_INPUT) {
+            process_message(&msg);
+        }
+        // Allow the main loop to process other gpui events before going back into `run_foreground_task`
+        self.dispatcher.wake_by_message();
         Some(0)
     }
 
@@ -1587,6 +1710,7 @@ struct PlatformWindowCreateContext {
     validation_number: usize,
     main_sender: Option<PriorityQueueSender<RunnableVariant>>,
     main_receiver: Option<PriorityQueueReceiver<RunnableVariant>>,
+    calls: Arc<Calls>,
     dispatcher: Option<Arc<WindowsDispatcher>>,
 }
 
@@ -1869,6 +1993,7 @@ unsafe extern "system" fn window_procedure(
             main_sender,
             hwnd,
             creation_context.validation_number,
+            creation_context.calls.clone(),
         )));
 
         return match WindowsPlatformInner::new(creation_context) {

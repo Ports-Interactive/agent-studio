@@ -1,7 +1,10 @@
 use std::{
     ffi::c_void,
     ptr::NonNull,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{ThreadId, current},
     time::Duration,
 };
@@ -20,6 +23,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::PostMessageW,
 };
 
+use crate::calls::{Calls, Hears, Watch};
 use crate::{HWND, SafeHwnd, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD};
 use gpui::{
     PlatformDispatcher, Priority, PriorityQueueSender, RunnableVariant, TimerResolutionGuard,
@@ -31,6 +35,7 @@ pub(crate) struct WindowsDispatcher {
     main_thread_id: ThreadId,
     pub(crate) platform_window_handle: SafeHwnd,
     validation_number: usize,
+    pub(crate) calls: Arc<Calls>,
 }
 
 impl WindowsDispatcher {
@@ -38,6 +43,7 @@ impl WindowsDispatcher {
         main_sender: PriorityQueueSender<RunnableVariant>,
         platform_window_handle: HWND,
         validation_number: usize,
+        calls: Arc<Calls>,
     ) -> Self {
         let main_thread_id = current().id();
         let platform_window_handle = platform_window_handle.into();
@@ -48,6 +54,41 @@ impl WindowsDispatcher {
             platform_window_handle,
             validation_number,
             wake_posted: AtomicBool::new(false),
+            calls,
+        }
+    }
+
+    /// Has the main thread run what was dispatched to it, which it is told only once until it does.
+    fn wake(&self) {
+        match self.calls.hears() {
+            Hears::Event | Hears::Busy => self.calls.call(),
+            Hears::Messages | Hears::OtherLoop => self.wake_by_message(),
+        }
+    }
+
+    /// To be called with each frame of the display. Answers whether the main thread is to be asked for it by a message,
+    /// as in another loop, which what it was called for waits in as well.
+    pub(crate) fn is_away(&self, watch: &mut Watch) -> bool {
+        let was_known = matches!(self.calls.hears(), Hears::Messages | Hears::OtherLoop);
+        let is_away = self.calls.is_away(watch);
+        if is_away && !was_known && self.wake_posted.load(Ordering::SeqCst) {
+            self.wake_by_message();
+        }
+        is_away
+    }
+
+    pub(crate) fn wake_by_message(&self) {
+        let posted = unsafe {
+            PostMessageW(
+                Some(self.platform_window_handle.as_raw()),
+                WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+                WPARAM(self.validation_number),
+                LPARAM(0),
+            )
+        };
+        if posted.log_err().is_none() {
+            // The next that is dispatched tries again.
+            self.wake_posted.store(false, Ordering::SeqCst);
         }
     }
 
@@ -118,16 +159,8 @@ impl PlatformDispatcher for WindowsDispatcher {
     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, priority: Priority) {
         match self.main_sender.send(priority, runnable) {
             Ok(_) => {
-                if !self.wake_posted.swap(true, Ordering::AcqRel) {
-                    unsafe {
-                        PostMessageW(
-                            Some(self.platform_window_handle.as_raw()),
-                            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
-                            WPARAM(self.validation_number),
-                            LPARAM(0),
-                        )
-                        .log_err();
-                    }
+                if !self.wake_posted.swap(true, Ordering::SeqCst) {
+                    self.wake();
                 }
             }
             Err(runnable) => {

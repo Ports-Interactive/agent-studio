@@ -1290,6 +1290,19 @@ pub enum TextInputStateChange {
     ContentChanged,
 }
 
+/// How far the display is with the frames of a window, as the system tells of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShownFrames {
+    /// How many of them were drawn.
+    pub drawn: u32,
+    /// How many were handed over: one the display has no room for is drawn over by the next.
+    pub handed: u32,
+    /// The last one of these that was shown, by its number among them,
+    pub shown: u32,
+    /// and the number of the display's own frame it came with.
+    pub refresh: u32,
+}
+
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
@@ -1520,6 +1533,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_client_inset(&self, _inset: Pixels) {}
     fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
     fn gpu_specs(&self) -> Option<GpuSpecs>;
+    /// How far the display is with the window's frames. None where the system does not tell.
+    fn shown_frames(&self) -> Option<ShownFrames> {
+        None
+    }
+    /// Whether each frame that is handed over from now on is shown, one after another, or the newest
+    /// in place of one that still waits for the display.
+    fn show_each_frame(&self, _each: bool) {}
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
 

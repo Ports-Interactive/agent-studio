@@ -715,7 +715,7 @@ impl Render for FileViewer {
         let (body, stage): (Child, &'static [&'static str]) = match &self.picture {
             Some(picture) => {
                 let picture = picture.clone();
-                picture.update(cx, |picture, _| {
+                picture.update(cx, |picture, cx| {
                     picture.keep_clear(Inset {
                         top: 0.,
                         right: f64::from(side),
@@ -723,6 +723,7 @@ impl Render for FileViewer {
                         left: f64::from(side),
                     });
                     picture.steps = several;
+                    picture.opens_in(view, cx);
                 });
                 // It is its own stage, and tells by itself of a press beside it.
                 let shown = div()

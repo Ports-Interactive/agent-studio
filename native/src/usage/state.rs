@@ -124,6 +124,10 @@ impl Work {
     }
 }
 
+/// What the readers of the cost report and of the page Time chose.
+#[cfg(test)]
+pub type Chosen = (Choices, time::choices::Choices);
+
 pub struct Usage {
     model: Model,
     source: Arc<Source>,

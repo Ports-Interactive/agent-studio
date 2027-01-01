@@ -183,6 +183,8 @@ pub struct Kept {
     /// What the device kept, and the settings of all devices: a switch that is remembered shows something else the next time.
     device: BTreeMap<String, String>,
     settings: serde_json::Map<String, Value>,
+    /// What was chosen in Usage, which the window remembers for as long as it runs.
+    usage: crate::usage::state::Chosen,
 }
 
 /// A picture of one pixel, as a file.
@@ -937,6 +939,9 @@ impl Stand {
                 arranged: (*look::chosen(cx)).clone(),
                 device: model.device.read(cx).all().clone(),
                 settings: model.workspace.read(cx).settings().raw().clone(),
+                usage: crate::usage::state::held(cx)
+                    .map(|usage| (usage.read(cx).choices.clone(), usage.read(cx).time.clone()))
+                    .unwrap_or_default(),
             }
         })
     }
@@ -962,6 +967,12 @@ impl Stand {
                     device.set(name, kept.device.get(name).cloned(), cx);
                 }
             });
+            if let Some(usage) = crate::usage::state::held(cx) {
+                usage.update(cx, |usage, cx| {
+                    (usage.choices, usage.time) = kept.usage;
+                    cx.notify();
+                });
+            }
             if *model.workspace.read(cx).settings().raw() != kept.settings {
                 model.workspace.update(cx, |workspace, cx| {
                     workspace.change_settings(|raw| *raw = kept.settings, cx);

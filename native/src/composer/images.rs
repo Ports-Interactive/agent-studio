@@ -138,6 +138,7 @@ pub struct Opened {
     pub image: Attached,
     bytes: Vec<u8>,
     small: Arc<RenderImage>,
+    size: (u32, u32),
 }
 
 /// Reads an image, off the window's thread, or says why it cannot be attached.
@@ -148,7 +149,8 @@ pub fn open(source: Source) -> Result<Opened, String> {
     }
     let media_type =
         image_type(&bytes).ok_or_else(|| format!("{name}: this file is not a valid image."))?;
-    let small = small(&bytes).ok_or_else(|| format!("{name}: this image could not be opened."))?;
+    let (small, size) =
+        small(&bytes).ok_or_else(|| format!("{name}: this image could not be opened."))?;
     let image = Attached {
         id: new_id(),
         name: name.into(),
@@ -160,12 +162,13 @@ pub fn open(source: Source) -> Result<Opened, String> {
         image,
         bytes,
         small,
+        size,
     })
 }
 
-/// An image at the size it is drawn over the text, whole and in its own shape. A smaller one is
+/// An image at the size it is drawn over the text, whole and in its own shape, and how large it is. A smaller one is
 /// made as large: GPUI draws one larger than it is with a rim of what lies beside it in memory.
-fn small(file: &[u8]) -> Option<Arc<RenderImage>> {
+fn small(file: &[u8]) -> Option<(Arc<RenderImage>, (u32, u32))> {
     let pixels = in_srgb(file)?;
     let (wide, high) = pixels.dimensions();
     let share = (SMALL.0 as f32 / wide as f32).min(SMALL.1 as f32 / high as f32);
@@ -180,7 +183,8 @@ fn small(file: &[u8]) -> Option<Arc<RenderImage>> {
         pixel.swap(0, 2);
     }
     let frame = Frame::new(pixels);
-    Some(Arc::new(RenderImage::new(smallvec::smallvec![frame])))
+    let small = RenderImage::new(smallvec::smallvec![frame]);
+    Some((Arc::new(small), (wide, high)))
 }
 
 /// An image as it is drawn over the text.
@@ -201,6 +205,8 @@ struct Held {
     bytes: Option<Arc<Vec<u8>>>,
     keeping: Option<Keeping>,
     small: Small,
+    /// How large it is, once that was read.
+    size: Option<(u32, u32)>,
     reading: Option<Task<()>>,
 }
 
@@ -236,7 +242,7 @@ impl Images {
         if held.keeping.is_none() {
             held.bytes = Some(Arc::new(opened.bytes));
         }
-        held.small = Small::Ready(opened.small);
+        (held.small, held.size) = (Small::Ready(opened.small), Some(opened.size));
         cx.notify();
         opened.image
     }
@@ -384,7 +390,8 @@ impl Images {
                 let drawn = drawn.await;
                 let _ = images.update(cx, |images, cx| {
                     if let Some(held) = images.held.get_mut(&hash) {
-                        held.small = drawn.map_or(Small::Missing, Small::Ready);
+                        held.size = drawn.as_ref().map(|(_, size)| *size);
+                        held.small = drawn.map_or(Small::Missing, |(small, _)| Small::Ready(small));
                         held.reading = None;
                         cx.notify();
                     }
@@ -392,6 +399,11 @@ impl Images {
             }));
         }
         held.small.clone()
+    }
+
+    /// How large an image is, where that was read.
+    pub fn size(&self, image: &Attached) -> Option<(u32, u32)> {
+        self.held.get(&image.hash)?.size
     }
 
     /// Reads again those nobody had, as once the relay is reached.
@@ -449,6 +461,7 @@ pub mod tests {
         assert_eq!(whole.image.hash, hash(&file));
         let size = whole.small.size(0);
         assert_eq!((size.width.0, size.height.0), (288, 72));
+        assert_eq!(whole.size, (800, 200));
         assert_eq!(Attached::read(&json!(whole.image)), Some(whole.image));
         // One smaller than its place fills it as well.
         let size = opened("dot.png", &png(2, 1, 90))

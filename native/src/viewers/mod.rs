@@ -91,7 +91,7 @@ pub fn attached(images: &[Image], cx: &mut App) -> Option<El> {
     if images.is_empty() {
         return None;
     }
-    let all = images.to_vec();
+    let all: Vec<_> = images.iter().map(|image| (image.clone(), None)).collect();
     let open = move |at, _: &mut Window, cx: &mut App| open_image(all.clone(), at, cx);
     Some(image::attached(images, open, cx))
 }
@@ -183,12 +183,14 @@ pub fn open_page(chat: &SharedString, at: &At, cx: &mut App) {
 }
 
 /// Opens an image of the user's large, among those beside it.
-pub fn open_image(images: Vec<Image>, place: usize, cx: &mut App) {
-    let opened = images.get(place).map(|image| image.id.clone());
-    let shown: Vec<_> = images
-        .iter()
-        .filter_map(|image| Some((image.id.clone(), image::Pictured::of_message(image)?)))
-        .collect();
+pub fn open_image(images: Vec<(Image, Option<(u32, u32)>)>, place: usize, cx: &mut App) {
+    let opened = images.get(place).map(|(image, _)| image.id.clone());
+    let pictured = |(image, size): &(Image, Option<(u32, u32)>)| {
+        let pictured = image::Pictured::of_message(image)?;
+        let size = pictured.size.or(*size);
+        Some((image.id.clone(), image::Pictured { size, ..pictured }))
+    };
+    let shown: Vec<_> = images.iter().filter_map(pictured).collect();
     let at = shown.iter().position(|(id, _)| Some(id) == opened.as_ref());
     if let Some(at) = at {
         let shown = shown.into_iter().map(|(_, image)| image).collect();

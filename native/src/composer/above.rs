@@ -287,7 +287,9 @@ impl Composer {
             // One that could not be kept opens as far as it can be read.
             let _ = held.await;
             cx.update(|cx| {
-                let images = images.iter().map(Attached::image).collect();
+                let store = store.read(cx);
+                let sized = |image: &Attached| (image.image(), store.size(image));
+                let images = images.iter().map(sized).collect();
                 viewers::open_image(images, at, cx);
             });
         })

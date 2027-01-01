@@ -239,6 +239,13 @@ impl Zoomable {
         cx.notify();
     }
 
+    /// It opens over all of a window this large, by which it is known from the first frame how large it shows.
+    pub fn opens_in(&mut self, window: gpui_kit::Size<Pixels>, cx: &mut Context<Self>) {
+        if !self.is_ready() {
+            self.laid_out(Bounds::new(gpui_kit::Point::default(), window), cx);
+        }
+    }
+
     /// It was laid out in `bounds`, or its size came to be known.
     fn laid_out(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         self.bounds = bounds;

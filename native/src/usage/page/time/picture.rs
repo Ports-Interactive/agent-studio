@@ -36,6 +36,8 @@ const OF_PIECE: f32 = 0.66;
 const TURNS: Duration = Duration::from_millis(280);
 /// How far from a moment the pointer is at most, in pixels, where the next one is nearer than that.
 const REACH: f32 = 8.;
+/// How wide a piece of the ruler is at least that has no room for its name.
+const LEAST: f32 = 2.;
 /// How many days ago something was at most to be told without its year.
 const THIS_YEAR: Millis = 300 * 24 * HOUR;
 
@@ -567,14 +569,42 @@ impl Picture {
         let narrowest = (0..pieces.len())
             .map(|at| self.lies(at).1)
             .fold(f32::MAX, f32::min);
-        let every = (need / narrowest.max(1.)).ceil().max(1.) as usize;
+        // One that is named is as wide as its name, for which those beside it share what is left: each of them can still be
+        // pressed, also beside the first and the last, whose names stand within the picture.
+        let every = match need <= narrowest {
+            true => 1,
+            false => {
+                let others = (1.5 * need - narrowest / 2. - LEAST) / (narrowest - LEAST).max(1.);
+                others.ceil().max(2.) as usize
+            }
+        };
         let picture = self.report.picture(self.alone);
         let last = pieces.len().saturating_sub(1);
-        let own = pieces.iter().enumerate().map(|(at, piece)| {
+        let is_named = |at: &usize| (last - at).is_multiple_of(every);
+        let named = |at: usize| {
             let (from, slot) = self.lies(at);
-            let named = (last - at).is_multiple_of(every);
-            let wide = if named { slot.max(need) } else { slot };
+            let wide = slot.max(need);
             let left = (from + (slot - wide) / 2.).clamp(0., (self.wide - wide).max(0.));
+            (left, wide)
+        };
+        let lies = |at: usize| {
+            if is_named(&at) {
+                return named(at);
+            }
+            let before = (0..at).rev().find(is_named);
+            let after = (at + 1..=last).find(is_named).unwrap_or(last);
+            let (first, from) = match before {
+                Some(before) => {
+                    let (left, wide) = named(before);
+                    (before + 1, left + wide)
+                }
+                None => (0, self.lies(0).0),
+            };
+            let each = ((named(after).0 - from) / (after - first) as f32).max(1.);
+            (from + each * (at - first) as f32, each)
+        };
+        let own = pieces.iter().enumerate().map(|(at, piece)| {
+            let ((left, wide), named) = (lies(at), is_named(&at));
             let came = picture.pieces[at].map(|sum| format!(", {}", words::brief(sum.all())));
             let (lights, begins) = (lights.clone(), piece.span.from);
             el("button")

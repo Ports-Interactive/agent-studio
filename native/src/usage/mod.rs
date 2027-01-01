@@ -28,7 +28,7 @@ mod short;
 mod shown;
 mod spend;
 mod stand;
-mod state;
+pub(crate) mod state;
 #[cfg(test)]
 mod testing;
 pub mod time;

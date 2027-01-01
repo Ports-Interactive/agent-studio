@@ -231,6 +231,9 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
         }),
         focus: opening.focused,
         show: opening.shown,
+        // It is moved by its head here (ui/title_bar.rs). macOS 27 would have each press on what stands there wait for a
+        // second one, and take two quick ones, as on Back, for a double click that zooms the window.
+        app_owns_titlebar_drag: true,
         window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
         app_id: Some(IDENTIFIER.into()),
         // One that stands beside the window its user is in moves as smoothly, as a page does, and so does it all

@@ -269,6 +269,18 @@ mod macos {
         }
     }
 
+    /// What puts `new` in the place of `app` in a shell. The one that was there lies at `old` meanwhile, and is back
+    /// where that fails.
+    fn replaces(app: &Path, new: &Path, old: &Path) -> String {
+        let [app, new, old] = [app, new, old].map(|path| {
+            let text = path.display().to_string();
+            format!("'{}'", text.replace('\'', r"'\''"))
+        });
+        format!(
+            "mv {app} {old} && if mv {new} {app}; then rm -rf {old}; else mv {old} {app}; exit 1; fi"
+        )
+    }
+
     pub fn run(bytes: &[u8], _: &Version, relaunch: bool) -> io::Result<()> {
         let app = bundle()?;
         let program = std::env::current_exe()?;
@@ -295,15 +307,7 @@ mod macos {
             }
             // An app installed for everyone is replaced with an administrator's word.
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                let quoted = |path: &Path| {
-                    let text = path.display().to_string();
-                    format!("'{}'", text.replace('\'', r"'\''"))
-                };
-                let script = format!(
-                    "rm -rf {app} && mv -f {new} {app}",
-                    app = quoted(&app),
-                    new = quoted(new.path()),
-                );
+                let script = replaces(&app, new.path(), &old.path().join("app"));
                 let script = script.replace('\\', r"\\").replace('"', "\\\"");
                 let status = std::process::Command::new("/usr/bin/osascript")
                     .args([
@@ -325,6 +329,37 @@ mod macos {
                 .spawn()?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_app_that_was_there_goes_only_once_the_new_one_stands() {
+            let folder = tempfile::tempdir().unwrap();
+            let [app, new, old] =
+                ["It's an app.app", "new", "old"].map(|name| folder.path().join(name));
+            let holds = |path: &Path| std::fs::read_to_string(path.join("version")).ok();
+            let made = |path: &Path, version: &str| {
+                std::fs::create_dir(path).unwrap();
+                std::fs::write(path.join("version"), version).unwrap();
+            };
+            let runs = || {
+                let script = replaces(&app, &new, &old);
+                let shell = std::process::Command::new("/bin/sh")
+                    .args(["-c", &script])
+                    .output();
+                shell.unwrap().status.success()
+            };
+            made(&app, "1");
+            assert!(!runs(), "there is none to take its place");
+            assert_eq!(holds(&app).as_deref(), Some("1"));
+            made(&new, "2");
+            assert!(runs());
+            assert_eq!(holds(&app).as_deref(), Some("2"));
+            assert!(!old.exists() && !new.exists());
+        }
     }
 }
 

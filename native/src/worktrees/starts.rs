@@ -292,7 +292,7 @@ impl Starts {
     /// Whether the folder of the new chat is read for the first time.
     pub fn awaits(&self, cx: &App) -> bool {
         let known = Self::folder(cx).and_then(|folder| self.known.get(&folder.key()));
-        known.is_some_and(|known| known.shown().is_none() && known.reads() == Reads::On)
+        known.is_some_and(Latest::is_awaited)
     }
 
     /// Reads the repository of the folder shown again: its branches are being listed, or the user
@@ -376,10 +376,16 @@ impl Starts {
         known.repository.then(|| (folder, known.clone()))
     }
 
-    /// Whether that is all there is of it by now.
-    pub fn reads(&self, folder: &Location) -> Reads {
+    /// How far the last reading of it is.
+    fn reads(&self, folder: &Location) -> Reads {
         let known = self.known.get(&folder.key());
         known.map_or(Reads::Failed, Latest::reads)
+    }
+
+    /// Whether its branches are all there are.
+    pub fn lists(&self, folder: &Location) -> Reads {
+        let known = self.known.get(&folder.key());
+        known.map_or(Reads::Failed, Latest::lists)
     }
 
     /// Whether the new chat shown gets a worktree: as chosen for it, else as last chosen in its

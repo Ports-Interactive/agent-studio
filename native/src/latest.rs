@@ -25,6 +25,8 @@ pub struct Latest<T, K = ()> {
     answered: u64,
     /// How many there were as something changed it last: what answered one of those is of before that.
     changed: u64,
+    /// One of them came to its end, be it with nothing.
+    was_heard: bool,
     /// What the last question is of, until it is answered.
     asked: Option<K>,
 }
@@ -43,6 +45,7 @@ impl<T, K> Latest<T, K> {
             questions: 0,
             answered: 0,
             changed: 0,
+            was_heard: false,
             asked: None,
         }
     }
@@ -102,12 +105,26 @@ impl<T, K> Latest<T, K> {
         self.questions > 0
     }
 
+    /// Whether nobody knows anything of it yet: the first question is still to be answered. One that came to nothing says
+    /// that there is nothing to see.
+    pub fn is_awaited(&self) -> bool {
+        self.shown.is_none() && !self.was_heard
+    }
+
     /// How far the last question is.
     pub fn reads(&self) -> Reads {
         match () {
             () if self.now().is_some() => Reads::Done,
             () if self.asked.is_some() => Reads::On,
             () => Reads::Failed,
+        }
+    }
+
+    /// The same for what is a list, which was whole as it was read a moment ago: asked for again just now, it still is.
+    pub fn lists(&self) -> Reads {
+        match self.read() {
+            Some(_) => Reads::Done,
+            None => self.reads(),
         }
     }
 
@@ -121,6 +138,7 @@ impl<T, K> Latest<T, K> {
         if !self.is_last(question) || self.asked.take().is_none() {
             return false;
         }
+        self.was_heard = true;
         if let Some(answer) = answer {
             (self.shown, self.answered) = (Some(answer), question.0);
         }
@@ -163,9 +181,23 @@ mod tests {
         let second = own.asks(());
         assert_eq!((own.now(), own.since(first)), (None, Some(&"next")));
         assert_eq!(own.read(), Some(&"next"));
+        assert_eq!((own.reads(), own.lists()), (Reads::On, Reads::Done));
         assert!(own.answers(second, None));
         assert_eq!((own.shown(), own.now()), (Some(&"next"), None));
         assert_eq!((own.since(second), own.reads()), (None, Reads::Failed));
+    }
+
+    #[test]
+    fn only_the_first_question_is_waited_for() {
+        let mut own: Latest<&str> = Latest::default();
+        assert!(own.is_awaited());
+        let first = own.asks(());
+        assert!(own.is_awaited());
+        assert!(own.answers(first, None));
+        assert!(!own.is_awaited());
+        own.asks(());
+        assert!(!own.is_awaited(), "it is known to be none");
+        assert!(!Latest::<&str>::known(Some("main")).is_awaited());
     }
 
     #[test]

@@ -1635,6 +1635,11 @@ fn opens() -> Tally {
         let mut stand = Stand::new(&place.world, Some("now"), None, USUAL);
         // An account nobody has read yet is asked as its page shows, and answers later.
         let is_unread = place.name == UNREAD;
+        // GitHub answers a second or two after that.
+        let is_first = place.name == FIRST;
+        if is_first {
+            stand.staged.holds("manage_pulls");
+        }
         if !is_unread {
             stand.answers_all();
         }
@@ -1671,6 +1676,17 @@ fn opens() -> Tally {
             [first, last],
             films::refreshed(films::changes(first, last)),
         );
+        if is_first {
+            // What comes then is news, which moves nothing else.
+            stand.staged.goes_on("manage_pulls");
+            stand.rests();
+            let last = last.clone();
+            let called = format!("{} as its pull requests come", place.name);
+            for after in stand.film() {
+                let moved = films::moves(&last, &after);
+                tally.holds_frames(Rule::Stays, &called, [&last, &after], moved);
+            }
+        }
         tally
     });
     let mut tally = Tally::default();

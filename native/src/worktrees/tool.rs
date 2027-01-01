@@ -113,7 +113,7 @@ fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<
     let Some((folder, repository)) = starts.read(cx).repository(cx) else {
         return Vec::new();
     };
-    let reads = starts.read(cx).reads(&folder);
+    let reads = starts.read(cx).lists(&folder);
     let written = finds.read(cx).value().trim().to_owned();
     let sought = written.to_lowercase();
     let asked = starts.read(cx).branch(&folder, cx);

@@ -154,9 +154,11 @@ fn known_at(row: &Row, cx: &mut App) -> Option<(Option<Arc<Repository>>, Reads)>
         own.update(cx, |folders, _| folders.0.insert(key.clone(), known));
     }
     let known = &own.read(cx).0[&key];
-    let (shown, mut reads) = (known.repository.shown().cloned(), known.repository.reads());
-    if known.after != after && reads != Reads::On {
-        reads = Reads::On;
+    let (shown, mut reads) = (known.repository.shown().cloned(), known.repository.lists());
+    if known.after != after && known.repository.reads() != Reads::On {
+        if reads != Reads::Done {
+            reads = Reads::On;
+        }
         cx.defer(move |cx| own.update(cx, |folders, cx| folders.read(folder, after, cx)));
     }
     Some((shown, reads))
@@ -165,7 +167,13 @@ fn known_at(row: &Row, cx: &mut App) -> Option<(Option<Arc<Repository>>, Reads)>
 /// Whether the branch of the chat `id` is read for the first time.
 pub(super) fn awaits(id: &str, cx: &mut App) -> bool {
     let row = cx.model().workspace.read(cx).row(id).cloned();
-    row.is_some_and(|row| known_at(&row, cx) == Some((None, Reads::On)))
+    let Some((row, folder)) = row.and_then(|row| Some((row.clone(), folder(&row)?))) else {
+        return false;
+    };
+    // It is asked for as it is looked at.
+    known_at(&row, cx);
+    let known = folders(cx).read(cx).0.get(&*folder.key());
+    known.is_some_and(|known| known.repository.is_awaited())
 }
 
 /// The branch of the chat's head, and a press on it opens what can be done with it. Nothing on the

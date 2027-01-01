@@ -1031,7 +1031,7 @@ fn a_branch_kept_shows_before_the_folder_is_read(cx: &mut TestAppContext) {
     });
     settle(app.cx);
     assert!(app.shows("branch"));
-    // One that cannot be read now shows as it was.
+    // One that cannot be read now shows as it was, and is waited for by no chat.
     app.staged
         .release("manage_repository", Err("The computer is offline.".into()));
     settle(app.cx);

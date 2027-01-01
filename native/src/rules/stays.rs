@@ -185,20 +185,26 @@ const MESSAGES: &str = "messages";
 /// The way back to the end of the chat, which tells how much came, and has room for that as it does.
 const TO_THE_END: &str = "jump-to-latest";
 
-/// How much room those of the rows that `came` take in the list of chats, each with what is between it and the next one.
+/// How much room those of the rows that `came` take in the list of chats, each with what is between two rows.
 fn room_of(frame: &Drawn, came: &HashSet<String>) -> Pixels {
-    let all = frame
-        .named()
-        .filter(|(key, _)| key.starts_with("chat:") && !key.contains('/'));
-    let mut all: Vec<(&str, Pixels, Pixels)> = all
-        .map(|(key, own)| (key, own.at.top(), own.at.bottom()))
+    let rows = frame.named().filter(|(key, _)| is_row(key));
+    // A row stands in a box of its own that has its name too.
+    let mut rows: Vec<(&str, f32, f32)> = rows
+        .map(|(key, own)| (key, own.at.top().as_f32(), own.at.bottom().as_f32()))
         .collect();
-    all.sort_by(|one, other| one.1.as_f32().total_cmp(&other.1.as_f32()));
-    let gap = all.windows(2).map(|two| two[1].1 - two[0].2);
-    let gap = gap.min_by(|one, other| one.as_f32().total_cmp(&other.as_f32()));
-    let own = all.iter().filter(|(key, ..)| came.contains(*key));
-    own.map(|(_, top, bottom)| *bottom - *top + gap.unwrap_or_default())
-        .fold(Pixels::ZERO, |all, own| all + own)
+    rows.sort_by(|one, other| one.1.total_cmp(&other.1).then(one.0.cmp(other.0)));
+    rows.dedup_by(|one, other| one.0 == other.0);
+    let gaps = rows.windows(2).map(|two| two[1].1 - two[0].2);
+    let gap = gaps.filter(|gap| *gap >= -0.5).fold(f32::MAX, f32::min);
+    let gap = if gap == f32::MAX { 0. } else { gap };
+    let own = rows.iter().filter(|(key, ..)| came.contains(*key));
+    gpui_kit::px(own.map(|(_, top, bottom)| bottom - top + gap).sum())
+}
+
+/// Whether `key` is that of a row of the list, and of nothing in one.
+fn is_row(key: &str) -> bool {
+    let of = ["chat:", "draft:", "started:", "agent:"];
+    of.iter().any(|own| key.starts_with(own)) && !key.contains('/')
 }
 
 /// What moved of all that is there before and after, with the pointer `at`. The work of the reply `folds` as it ends.

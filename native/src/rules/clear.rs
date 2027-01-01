@@ -12,6 +12,9 @@ use gpui_kit::{Bounds, Overflow, Pixels, Point, accesskit::Role, point, px};
 /// How far a letter reaches out of its own room by its shape, as the foot of a `j` does.
 const SHAPE: Pixels = px(2.5);
 
+/// How much room a row has at its edges around what fills it.
+const EDGE: Pixels = px(3.);
+
 /// Whether `part` is what is moved by its own ground.
 pub fn pans(part: &Part) -> bool {
     ["div.w-canvas", "div.cx-web", "div.scene"]
@@ -380,8 +383,9 @@ fn is_part(look: &Look, one: &Part, other: &Part) -> bool {
     let Some(row) = look.stands(other).find(|own| stands_in(one, own)) else {
         return false;
     };
+    // All of it but the room at its edges.
     let fills = |own: &Part| match (own.bounds, row.bounds) {
-        (Some(own), Some(row)) => holds(&own, &row) && holds(&row, &own),
+        (Some(own), Some(row)) => holds(&own.dilate(EDGE), &row) && holds(&row, &own),
         _ => false,
     };
     // What puts it there may be what it stands in within that box.

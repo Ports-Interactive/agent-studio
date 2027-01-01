@@ -33,45 +33,7 @@ pub const ELSEWHERE: &[(&str, &str, &str)] = &[
 
 /// The places and controls that could not be gone to or pressed, by some of how a fault calls them without the numbers in
 /// it, and why.
-const UNREACHED: &[(&str, &str)] = &[
-    (
-        "that are gone, #K in # folders > The context of",
-        "what an agent proposes takes its place a moment later",
-    ),
-    (
-        "passing > the other button",
-        "what passes there may be gone by then",
-    ),
-    (
-        "Customize this > Undo #",
-        "there only while something was changed",
-    ),
-    // A second walk does not come to these, and nobody has looked into why.
-    ("> Limits: Weekly #%", "found once and not again"),
-    (
-        "the other button > Worktree (on)",
-        "found once and not again",
-    ),
-    (
-        "the other button > ·, remote (on)",
-        "found once and not again",
-    ),
-    (
-        "the other button > ·, Gemini (on)",
-        "found once and not again",
-    ),
-    ("longruns > Run the · npx", "found once and not again"),
-    ("Browse > old", "found once and not again"),
-    ("sides > #s $#.# > ", "found once and not again"),
-    (
-        "the other button > Fit, now",
-        "how far a picture can get smaller is told a moment after its menu opened",
-    ),
-    (
-        "the other button > Smaller",
-        "how far a picture can get smaller is told a moment after its menu opened",
-    ),
-];
+const UNREACHED: &[(&str, &str)] = &[];
 
 /// What of `lost` is not known to be, and after a tour of all, `is_whole`, what is known to be and is come to by now.
 pub fn told(lost: &BTreeMap<String, String>, is_whole: bool) -> String {

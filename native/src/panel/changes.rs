@@ -269,8 +269,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
     });
     el("div.file")
         .class_if(open, "open")
-        .child(sum)
-        .children(whole)
+        .child(el("header").child(sum).children(whole))
         .children(lines)
 }
 

@@ -381,6 +381,9 @@ fn of(rule: Rule) -> Tally {
         Rule::Stays => stays::tally().clone(),
         _ => tour::whole().tally.clone(),
     };
+    if rule == Rule::Stays {
+        tally.joins(tour::whole().tally.clone());
+    }
     if rule == Rule::Clear {
         tally.joins(tour::sizes().clone());
     }

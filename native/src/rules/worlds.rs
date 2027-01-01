@@ -349,6 +349,7 @@ fn others(sample: &World) -> Vec<Place> {
     const FORECAST: &str = PULLED;
     const LOGBOOK: &str = "00000000-0000-4000-8000-000000000005";
     const FLOW: &str = "workflow:00000000-0000-4000-8000-000000001952";
+    const WIND: &str = "00000000-0000-4000-8000-000000000021";
     let more = sample.with(|held| {
         let chats = held["conversations"].as_array_mut().expect("its chats");
         for chat in chats {
@@ -398,7 +399,29 @@ fn others(sample: &World) -> Vec<Place> {
     };
     let (forecast, logbook) = (Some(FORECAST), Some(LOGBOOK));
     let plugin = ["click", "plugin/review@acme/more"];
+    let (new, branches) = (["click", "new-chat"], ["click", "start/branch"]);
+    let gemini = sample.with(|held| held["preferences"]["lastProvider"] = "gemini".into());
     vec![
+        // The model new chats begin with, where that is one of another agent's.
+        place(
+            "gemini",
+            &gemini,
+            Some("settings/agents"),
+            &[&["click", "begins-with"]],
+        ),
+        // The menu of the branches as it is once a worktree and a branch of the remote were chosen.
+        place(
+            "apart",
+            sample,
+            Some(WIND),
+            &[
+                &new,
+                &["click", "start/worktree"],
+                &branches,
+                &["click", "menu/moon-phases"],
+                &branches,
+            ],
+        ),
         place("mergeable", &more, forecast, &[&["click", "pull/87"]]),
         place("native", &more, forecast, &[]),
         place("word", &more, forecast, &[&["word", "twice a day."]]),

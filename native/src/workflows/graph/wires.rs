@@ -269,12 +269,9 @@ impl Ground {
         let at = |is: bool| if is { round } else { none };
         let edge = |is: bool| if is { wide } else { none };
         let fine = extent.map(|side| side * FINE);
-        // What is painted is cut before it is scaled, so it is laid out within the canvas, by its corner,
-        // and cut there to what of the canvas it may paint in.
-        let own = window.pixel_snap_point(self.clip.origin + point(px(1.), px(1.)));
-        let inside = |at: gpui_kit::Point<Pixels>| own + (at - place) * FINE;
+        // It is laid out by whole pixels, and what clips it lies where it shows.
+        let own = window.pixel_snap_point(place);
         let shows = shows.intersect(&self.clip);
-        let cut = Bounds::from_corners(inside(shows.origin), inside(shows.bottom_right()));
         let draw = |window: &mut Window| {
             window.paint_quad(PaintQuad {
                 corner_radii: Corners {
@@ -293,11 +290,8 @@ impl Ground {
                 ..fill(Bounds::new(own, fine), Hsla::transparent_black())
             });
         };
-        window.with_content_mask(Some(ContentMask { bounds: cut }), |window| {
-            // Two scales, one in the other, move what they scale anywhere.
-            window.with_scale(own * 2. - place, 2., |window| {
-                window.with_scale(own, 0.5 / FINE, draw);
-            });
+        window.with_content_mask(Some(ContentMask { bounds: shows }), |window| {
+            window.with_scale_between(own, place, 1. / FINE, draw);
         });
     }
 
@@ -470,6 +464,9 @@ fn spans(from: f32, to: f32) -> impl Iterator<Item = (f32, f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{
+        Context, IntoElement, Render, ScaledPixels, Styled as _, TestAppContext, canvas,
+    };
 
     #[test]
     fn what_lies_between_pixels_covers_them_in_part() {
@@ -481,5 +478,67 @@ mod tests {
         );
         assert_eq!(runs(1.25, 1.75), [(1., 2., 0.5)]);
         assert!(runs(2., 2.).is_empty());
+    }
+
+    const POINTS: [Point; 4] = [(20., 20.), (120., 20.), (120., 90.), (40., 90.)];
+
+    /// A canvas with one line, at this size.
+    struct Drawn(f64);
+
+    impl Render for Drawn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let z = self.0;
+            let draws = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+                let view = View { x: 7., y: 5., z };
+                let ground = Ground {
+                    origin: bounds.origin,
+                    clip: bounds,
+                    view,
+                };
+                let pen = Pen {
+                    color: gpui_kit::red(),
+                    width: 1.5,
+                    dash: Rc::new([]),
+                };
+                ground.line(&POINTS, &pen, window);
+            };
+            canvas(|_, _, _| {}, draws).size_full()
+        }
+    }
+
+    /// Each corner is painted, at every size: a clip that lies elsewhere than what it is for takes all of it away without a
+    /// word.
+    #[gpui_kit::test]
+    fn a_line_goes_around_its_corners(cx: &mut TestAppContext) {
+        for z in [0.4, 0.74, 1., 1.6] {
+            let (_, cx) = cx.add_window_view(|_, _| Drawn(z));
+            cx.run_until_parked();
+            let (quads, scale) = cx.update(|window, _| {
+                let quads = window.painted_quads().into_iter();
+                let shown = quads.map(|quad| quad.bounds.intersect(&quad.content_mask.bounds));
+                (shown.collect::<Vec<_>>(), window.scale_factor())
+            });
+            let at = |(x, y): Point| {
+                let place = |own: f64, off: f64| ScaledPixels::from((own * z + off) as f32 * scale);
+                (place(x, 7.), place(y, 5.))
+            };
+            let (_, bends) = pieces(&POINTS);
+            assert_eq!(bends.len(), 2);
+            for bend in bends {
+                // Halfway around, which no straight piece comes near.
+                let [from, corner, to] = bend;
+                let half = |from: f64, corner: f64, to: f64| {
+                    let center = from + to - corner;
+                    center + (corner - center) * std::f64::consts::FRAC_1_SQRT_2
+                };
+                let half = (half(from.0, corner.0, to.0), half(from.1, corner.1, to.1));
+                let (x, y) = at(half);
+                let is_there = |quad: &Bounds<ScaledPixels>| {
+                    let own = quad.dilate(ScaledPixels::from(0.5));
+                    own.contains(&point(x, y))
+                };
+                assert!(quads.iter().any(is_there), "at {z}: {bend:?} of {quads:?}");
+            }
+        }
     }
 }

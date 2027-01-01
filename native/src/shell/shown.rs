@@ -98,7 +98,10 @@ impl Shown {
         }
         let place = &cx.model().nav.read(cx).place().clone();
         if self.place.as_ref() == Some(place) {
-            self.goes = None;
+            // One turned away from before it came is as any other that is left.
+            if self.goes.take().is_some() {
+                self.flows.rests(place, cx);
+            }
             return;
         }
         if self.goes.as_ref().is_none_or(|goes| goes.place != *place) {

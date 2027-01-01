@@ -422,21 +422,83 @@ fn one_deleted_while_its_reader_was_elsewhere_is_gone(cx: &mut TestAppContext) {
     let mut shown = show("Ship a change", cx);
     assert!(shown.has("flow-name"));
     shown.leaves();
-    let id = shown.id("Ship a change").to_string();
-    let read = shown
-        .store
-        .read(std::slice::from_ref(&id), &BTreeMap::new())
-        .unwrap();
-    let revision = read["docs"][0]["revision"].as_u64().unwrap();
-    assert_eq!(shown.store.remove(&id, revision).unwrap()["ok"], true);
-    shown.cx.update(|_, cx| {
-        let flows = cx.model().flows.clone();
-        flows.update(cx, |flows, cx| flows.refresh(cx));
-    });
-    settle(shown.cx);
+    shown.loses("Ship a change");
+    shown.hears();
     shown.go("Ship a change");
     assert!(shown.reads("This workflow is gone."));
     assert!(!shown.has("flow-name") && !shown.has("card/draft"));
+}
+
+impl Shown<'_> {
+    /// Another device deletes the workflow called `name`, which the window has yet to hear.
+    fn loses(&mut self, name: &str) {
+        let id = self.id(name).to_string();
+        let read = self
+            .store
+            .read(std::slice::from_ref(&id), &BTreeMap::new())
+            .unwrap();
+        let revision = read["docs"][0]["revision"].as_u64().unwrap();
+        assert_eq!(self.store.remove(&id, revision).unwrap()["ok"], true);
+    }
+
+    /// The window hears what other devices did.
+    fn hears(&mut self) {
+        self.cx.update(|_, cx| {
+            let flows = cx.model().flows.clone();
+            flows.update(cx, |flows, cx| flows.refresh(cx));
+        });
+        settle(self.cx);
+    }
+}
+
+/// Nobody else has it: it stays with its writer, who is told that there is nowhere to save it.
+#[gpui_kit::test]
+fn what_was_written_of_a_deleted_workflow_stays(cx: &mut TestAppContext) {
+    const WROTE: &str = "Look closer";
+    const SAYS: &str =
+        "This workflow was deleted. What you wrote stays here until Agent Studio closes.";
+    let mut shown = show("Ship a change", cx);
+    shown.click("card/check");
+    shown.loses("Ship a change");
+    shown.write("name", WROTE);
+    shown.hears();
+    assert!(shown.shows(WROTE) && shown.reads(SAYS));
+    for _ in 0..2 {
+        shown.leaves();
+        shown.go("Ship a change");
+        assert!(shown.has("card/check") && shown.shows(WROTE));
+        assert!(shown.reads(SAYS));
+    }
+}
+
+/// One turned away from before it came is as any other that was left.
+#[gpui_kit::test]
+fn a_workflow_that_never_came_to_show_is_read_no_more(cx: &mut TestAppContext) {
+    let mut shown = open(workspace(|_| {}), cx);
+    shown.leaves();
+    let ship = shown.id("Ship a change");
+    let goes = |place: Place, shown: &mut Shown| {
+        shown.cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(place, cx));
+        });
+        shown.cx.run_until_parked();
+    };
+    shown.app.holds("workflow_store");
+    goes(Place::Workflow(ship.clone()), &mut shown);
+    assert!(!shown.has("flow-name"), "it is yet to be read");
+    goes(Place::Now, &mut shown);
+    shown.app.lets_go("workflow_store");
+    settle(shown.cx);
+    let reads = |shown: &Shown| {
+        let asked = shown.app.asked("workflow_store").into_iter();
+        asked
+            .filter(|asked| asked["request"]["op"] == "read")
+            .count()
+    };
+    let before = reads(&shown);
+    shown.changes(&ship, |body| body["description"] = "From the phone.".into());
+    assert_eq!(reads(&shown), before, "nobody sees it");
 }
 
 /// Only what shows is followed. What its reader left of the others is found again all the same, and what they did

@@ -1,7 +1,7 @@
 //! What the window keeps of the workflows and runs its reader went from: what is chosen and open, how far the panel is
 //! scrolled, what can be undone, and what is written and not saved yet. It is data, which follows and reads nothing. The
-//! page itself goes with the place it is of, and a workflow that was deleted takes what was kept of it along. Where a
-//! graph stood its canvas remembers by itself (`graph/canvas.rs`).
+//! page itself goes with the place it is of, and a workflow that was deleted takes what was kept of it along, but for what
+//! was written of it and is saved nowhere. Where a graph stood its canvas remembers by itself (`graph/canvas.rs`).
 use super::{Page, Shows, editor};
 use crate::{
     chat::ChatPage,
@@ -18,12 +18,20 @@ pub(super) struct Kept {
     pub side: Option<beside::Kept>,
 }
 
+impl Kept {
+    /// Whether it holds what was written and the store has yet to take.
+    fn is_unsaved(&self) -> bool {
+        let unsaved = self.editor.as_ref().and_then(editor::Kept::unsaved);
+        unsaved.is_some()
+    }
+}
+
 /// What stays of all of them, which the pages share.
 #[derive(Clone, Default)]
 pub(super) struct Behind(Rc<RefCell<HashMap<SharedString, Kept>>>);
 
 impl Behind {
-    /// What was left of `id`, unless that was deleted since.
+    /// What was left of `id`, unless that was deleted since and nothing of it is unsaved.
     pub fn take(&self, id: &str, cx: &App) -> Kept {
         self.prune(cx);
         self.0.borrow_mut().remove(id).unwrap_or_default()
@@ -35,7 +43,7 @@ impl Behind {
         // Until then the store has yet to list some.
         if flows.settled() {
             let mut kept = self.0.borrow_mut();
-            kept.retain(|id, _| flows.summary(id).is_some());
+            kept.retain(|id, own| flows.summary(id).is_some() || own.is_unsaved());
         }
     }
 

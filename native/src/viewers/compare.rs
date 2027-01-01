@@ -68,6 +68,11 @@ pub struct Comparison {
 
 impl EventEmitter<Escaped> for Comparison {}
 
+/// Whether the picture of `view` gets any smaller, which one that is not there yet does not.
+fn gets_smaller(view: &Zoomable) -> bool {
+    view.is_ready() && !view.is_smallest()
+}
+
 impl Comparison {
     pub fn new(of: &Of, group: Rc<SentFiles>, cx: &mut Context<Self>) -> Self {
         let panes = group.files.iter().enumerate();
@@ -251,9 +256,7 @@ impl Comparison {
             })
         };
         let zoomed = views().any(|view| !view.is_fitted());
-        // One that is not there yet gets no smaller either.
-        let is_smallest = |view: &Zoomable| !view.is_ready() || view.is_smallest();
-        let smallest = views().count() == self.panes.len() && views().all(is_smallest);
+        let smallest = views().count() == self.panes.len() && !views().any(gets_smaller);
         if (self.zoomed[at], self.smallest[at]) != (zoomed, smallest) {
             (self.zoomed[at], self.smallest[at]) = (zoomed, smallest);
             cx.notify();
@@ -311,7 +314,13 @@ impl Comparison {
 
     /// Shows the panes a `factor` larger.
     pub fn zoom(&mut self, place: Where, factor: f64, cx: &mut Context<Self>) {
-        for at in self.syncs[place as usize].acting(&self.kinds(place, cx)) {
+        let can = |at: usize| match &self.panes[at] {
+            Pane::Image { views, .. } => {
+                factor >= 1. || gets_smaller(views[place as usize].read(cx))
+            }
+            Pane::Model(_) => true,
+        };
+        for at in self.syncs[place as usize].acting(&self.kinds(place, cx), can) {
             match &self.panes[at] {
                 Pane::Image { views, .. } => {
                     views[place as usize].update(cx, |view, cx| view.zoom_by(factor, cx));
@@ -336,7 +345,11 @@ impl Comparison {
     }
 
     pub fn reset(&mut self, place: Where, cx: &mut Context<Self>) {
-        for at in self.syncs[place as usize].acting(&self.kinds(place, cx)) {
+        let can = |at: usize| match &self.panes[at] {
+            Pane::Image { views, .. } => !views[place as usize].read(cx).is_fitted(),
+            Pane::Model(_) => true,
+        };
+        for at in self.syncs[place as usize].acting(&self.kinds(place, cx), can) {
             match &self.panes[at] {
                 Pane::Image { views, .. } => {
                     views[place as usize].update(cx, |view, cx| view.fit(cx));

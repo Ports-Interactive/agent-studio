@@ -47,6 +47,9 @@ use left::{Behind, Kept};
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 const NAME: &str = "New workflow";
+/// What is said over the graph of a workflow that was deleted while somebody had written in it.
+const GONE: &str =
+    "This workflow was deleted. What you wrote stays here until Agent Studio closes.";
 
 /// What a workflow's page shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,7 +166,8 @@ pub fn around(
 enum Stage {
     /// Nothing yet, or nothing any more.
     Nothing(&'static str),
-    Edits(Entity<Editor>),
+    /// A workflow, and whether that was deleted: what was written of it then is saved nowhere, and stays to be seen.
+    Edits(Entity<Editor>, bool),
     /// A run: in the place of its workflow, or on its own.
     Ran {
         id: SharedString,
@@ -250,12 +254,9 @@ impl Page {
         if gone {
             flow.editor.take_if(|own| !own.read(cx).is_unsaved());
         }
-        // What is typed may not read as a workflow yet: it is edited on.
-        let edits = flow
-            .editor
-            .as_ref()
-            .is_some_and(|own| own.read(cx).draft().is_some());
-        if kind == Some(DocKind::Definition) && (read || edits) && flow.editor.is_none() {
+        let unsaved = flow.left.as_ref().and_then(editor::Kept::unsaved).is_some();
+        let edits = read && kind == Some(DocKind::Definition) || gone && unsaved;
+        if edits && flow.editor.is_none() {
             let editor = Editor::new(id, flow.left.take(), cx);
             cx.observe(&editor, |_, _, cx| cx.notify()).detach();
             flow.editor = Some(editor);
@@ -290,7 +291,7 @@ impl Page {
             .clone()
             .filter(|own| own.read(cx).draft().is_some())
         {
-            return Stage::Edits(editor);
+            return Stage::Edits(editor, gone);
         }
         let flows = flows.read(cx);
         match flows.summary(id).is_some() || flows.is_loading() {
@@ -808,7 +809,7 @@ impl Render for Page {
                     false,
                 )
             }
-            Stage::Edits(editor) => {
+            Stage::Edits(editor, gone) => {
                 let head = self.head_edits(&editor, ends, window, cx);
                 let cards = editor
                     .update(cx, |editor, cx| editor.cards(cx))
@@ -822,7 +823,8 @@ impl Render for Page {
                     fresh: own.fresh().cloned(),
                     steps: own.steps(),
                 };
-                let said = own.error().cloned().or(trouble);
+                let gone = gone.then_some(SharedString::new_static(GONE));
+                let said = gone.or_else(|| own.error().cloned()).or(trouble);
                 let canvas = self.canvas(id.clone(), "The graph", shows, window, cx);
                 (head, said, Child::Any(canvas.into_any_element()), false)
             }

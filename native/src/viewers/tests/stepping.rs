@@ -212,6 +212,46 @@ fn small_pictures_side_by_side_get_smaller(cx: &mut TestAppContext) {
     assert!(scale(cx) < fits, "{} is {fits} still", scale(cx));
 }
 
+/// Beside one that shows as small as it gets, the other still can.
+#[gpui_kit::test]
+fn a_small_picture_beside_a_large_one_gets_smaller(cx: &mut TestAppContext) {
+    let sized = |index: u64, name: &str, (width, height): (u32, u32)| {
+        let mut own = image(index, name);
+        (own["width"], own["height"]) = (width.into(), height.into());
+        own
+    };
+    const LARGE: (u32, u32) = (1600, 800);
+    const SMALL: (u32, u32) = (64, 32);
+    let files = vec![sized(0, "large.png", LARGE), sized(1, "small.png", SMALL)];
+    let mut compared = group("c", files);
+    compared["compare"] = true.into();
+    let answers = |staged: &Staged| {
+        staged.answers("read_tool_output_image", |asked| {
+            let (width, height) = if asked["index"] == 0 { LARGE } else { SMALL };
+            Ok(picture(width, height))
+        });
+    };
+    let (_, _, cx) = show_with(vec![reply("only", "", vec![compared])], answers, cx);
+    let scales = |cx: &mut VisualTestContext| -> Vec<f64> {
+        cx.update(|_, cx| {
+            let comparison = shelf::all::<compare::Comparison>(cx).pop().unwrap();
+            let panes = comparison.read(cx).panes.iter();
+            panes
+                .map(|pane| match pane {
+                    compare::Pane::Image { views, .. } => views[0].read(cx).scale(),
+                    compare::Pane::Model(_) => panic!("it holds images"),
+                })
+                .collect()
+        })
+    };
+    let before = scales(cx);
+    assert!(before[0] < 1. && before[1] > 1., "{before:?}");
+    click("compare-bar", "Smaller", cx);
+    let after = scales(cx);
+    assert!(after[1] < before[1], "{after:?} after {before:?}");
+    assert_eq!(after[0], before[0], "it shows whole as it is");
+}
+
 /// A file being saved holds the button of that file alone.
 #[gpui_kit::test]
 fn a_save_holds_the_button_of_its_own_file(cx: &mut TestAppContext) {

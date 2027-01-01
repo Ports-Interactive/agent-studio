@@ -85,13 +85,15 @@ impl Sync {
 
     /// The panes a button acts on, given the kind each shows once it is drawn: all of them in Free
     /// mode, and synced one of each kind, the one moved last or else the first, which the others
-    /// follow. That keeps them together exactly.
-    pub fn acting(&self, kinds: &[Option<PaneKind>]) -> Vec<usize> {
+    /// follow. That keeps them together exactly. One it does nothing to, as `can` says, leads none that it can do
+    /// something to.
+    pub fn acting(&self, kinds: &[Option<PaneKind>], can: impl Fn(usize) -> bool) -> Vec<usize> {
         let leads = |at: usize, kind: PaneKind| {
-            let lead =
-                self.leads[kind as usize].filter(|lead| kinds.get(*lead) == Some(&Some(kind)));
-            let first = || kinds.iter().position(|other| *other == Some(kind));
-            lead.or_else(first) == Some(at)
+            let of = |at: &usize| kinds.get(*at) == Some(&Some(kind));
+            let lead = self.leads[kind as usize].filter(of);
+            let mut all = lead.into_iter().chain((0..kinds.len()).filter(of));
+            let able = all.clone().find(|at| can(*at));
+            able.or_else(|| all.next()) == Some(at)
         };
         let acts = |(at, kind): (usize, &Option<PaneKind>)| {
             // One not drawn yet takes the view the others share once it is.
@@ -131,15 +133,19 @@ mod tests {
         // Two images, a model, and one not drawn yet, which has no view to follow.
         let kinds = [Some(Image), Some(Image), Some(Model), None];
         let mut sync = Sync::default();
-        assert_eq!(sync.acting(&kinds), [0, 2, 3]);
+        let all = |_| true;
+        assert_eq!(sync.acting(&kinds, all), [0, 2, 3]);
+        // Where it does nothing to the first image the second leads, and where to neither the first does.
+        assert_eq!(sync.acting(&kinds, |at| at != 0), [1, 2, 3]);
+        assert_eq!(sync.acting(&kinds, |_| false), [0, 2, 3]);
         // The image the reader moved last leads.
         sync.moved(1, Image);
-        assert_eq!(sync.acting(&kinds), [1, 2, 3]);
+        assert_eq!(sync.acting(&kinds, all), [1, 2, 3]);
         // One that is no longer drawn leads nothing.
         sync.moved(3, Model);
-        assert_eq!(sync.acting(&kinds), [1, 2, 3]);
+        assert_eq!(sync.acting(&kinds, all), [1, 2, 3]);
         sync.choose(false);
-        assert_eq!(sync.acting(&kinds), [0, 1, 2, 3]);
+        assert_eq!(sync.acting(&kinds, all), [0, 1, 2, 3]);
     }
 
     #[test]

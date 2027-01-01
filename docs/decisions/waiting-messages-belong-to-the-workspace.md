@@ -19,6 +19,11 @@ what was chosen for its chat later. Two other ways were built first and left. To
 meanwhile: the other computer could neither keep its place nor notice that the reply before it had failed. To let it wait there for the chat could
 leave it waiting for good.
 
+**It keeps its id as it is sent,** since 1 January 2027. The message in the chat had one of its own, so nothing told that it was the one that had
+waited. Where the relay took a message and its answer was lost, as with a phone that is locked right after, or an app that is closed, the device that
+wrote it took it for not yet sent and queued it again: it went twice. Now the chat says so itself, to whoever sends or merges. A list of the ids that
+went would have to be kept for as long as any device might come back.
+
 **Choices of an agent that nobody confirmed.**
 
 - An account, a model or a reasoning chosen for the chat while a message waits is that message's too, on whichever device it was chosen. So the ones

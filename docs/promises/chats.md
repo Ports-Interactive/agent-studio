@@ -59,6 +59,7 @@ reply shows in [replies.md](replies.md).
 - The computer that runs the chat sends the first of them once the reply has completed, whichever device wrote it and even while that one sleeps, and
   each later one after the reply before it. Each goes with the account and the model that its writer saw chosen in the chat, or with what was chosen
   there since, on whichever device.
+- Each goes once, and one that was taken back does not go, also where the connection broke or an app was closed right after.
 - A Claude reply that only waits for work in the background gives way to the next message at once.
 - After a reply that was stopped or failed nothing goes by itself: what waited is marked Not sent, and comes back into the box of the device that
   wrote it as the chat is opened there, the oldest first, ahead of what stands there, with its images. So does one that names files or apps chosen on

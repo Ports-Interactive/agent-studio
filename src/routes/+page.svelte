@@ -10348,6 +10348,8 @@
   function addUserMessage(
     conversation: Conversation,
     input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions' | 'about'> & {
+      // A queued message's, which it keeps as it is sent (src/lib/queue.ts).
+      id?: string;
       images: StoredImage[];
       sentBy?: Message['sentBy'];
       senders?: Sender[];
@@ -10459,6 +10461,8 @@
   }
   function userMessage(
     input: Pick<QueuedMessage, 'text' | 'skills' | 'mentions' | 'about'> & {
+      // A queued message's, which it keeps as it is sent (src/lib/queue.ts).
+      id?: string;
       images: StoredImage[];
       sentBy?: Message['sentBy'];
       senders?: Sender[];
@@ -10466,7 +10470,7 @@
     now: string,
   ): Message {
     return {
-      id: crypto.randomUUID(),
+      id: input.id ?? crypto.randomUUID(),
       role: 'user',
       ...(input.sentBy ? { sentBy: input.sentBy } : {}),
       ...(input.senders?.length ? { senders: input.senders } : {}),

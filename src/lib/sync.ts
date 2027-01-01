@@ -40,7 +40,7 @@ import { mergeSnoozes, sameSnoozes } from './snoozes.ts';
 import { mergePins, samePins } from './pins.ts';
 import { mergeSidebarOrder, sameSidebarOrder } from './sidebar-order.ts';
 import { mergeComparisons, sameComparisons } from './comparisons.ts';
-import { choiceTime, mergeQueued, sameQueued } from './queue.ts';
+import { choiceTime, holdsMessage, mergeQueued, sameQueued } from './queue.ts';
 import { sameData } from './json-equal.ts';
 
 export type SharedWorkspace = Pick<
@@ -138,6 +138,11 @@ export type MergeOptions = {
    * computer or an account both changed then stands as here, and is no conflict.
    */
   newerHere?: boolean;
+  /**
+   * Whether a conversation holds a message on this device (`holdsMessage`), for the queued messages of
+   * those that are no part of the merge.
+   */
+  holds?: (conversationId: string, message: string) => boolean;
 };
 export const emptyShared = (): SharedWorkspace => ({ fleet: emptyFleet(), conversations: [] });
 /**
@@ -936,9 +941,14 @@ export function mergeShared(
   const environments = mergeFleet(b.environments, l.environments, r.environments, runsIn);
   const isOn = environments.map((e) => e.computerId);
   const computers = mergeFleet(b.computers, l.computers, r.computers, isOn);
+  const conversations = merge(base.conversations, local.conversations, remote.conversations, true);
+  const sent = ({ id, conversationId }: { id: string; conversationId: string }) => {
+    const conversation = conversations.find((c) => c.id === conversationId);
+    return conversation ? holdsMessage(conversation, id) : !!options?.holds?.(conversationId, id);
+  };
   return {
     fleet: { computers, environments, accounts, connections },
-    conversations: merge(base.conversations, local.conversations, remote.conversations, true),
+    conversations,
     ...(local.workflows || remote.workflows || base.workflows
       ? {
           workflows: merge(
@@ -994,7 +1004,9 @@ export function mergeShared(
       mergeSidebarOrder(base.sidebarOrder, local.sidebarOrder, remote.sidebarOrder),
     ),
     ...comparisonsField(mergeComparisons(base.comparisons, local.comparisons, remote.comparisons)),
-    ...queuedField(mergeQueued(base.queuedMessages, local.queuedMessages, remote.queuedMessages)),
+    ...queuedField(
+      mergeQueued(base.queuedMessages, local.queuedMessages, remote.queuedMessages, sent),
+    ),
   };
 }
 // An absent value follows the default text, so it stays absent rather than undefined.

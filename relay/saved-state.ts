@@ -49,6 +49,12 @@ export type RelayState = {
   workspace: SharedWorkspace;
   chatRevisions: Record<string, number>;
   metaRevision: number;
+  /**
+   * The last uploads taken of each device that had a name, the newest last, which their sender asks for
+   * where the answer was lost. Two pages of one browser are one device, and the one may go on while the
+   * other waits for its connection.
+   */
+  took?: Record<string, string[]>;
 };
 type Conversation = SharedWorkspace['conversations'][number];
 
@@ -66,6 +72,7 @@ const listSchema = z.object({
   chats: z.record(uuid, count),
   /** Those that were just added. */
   added: z.array(uuid).optional(),
+  took: z.record(uuid, z.array(uuid)).optional().catch(undefined),
 });
 /** One that holds them, as up to 1.5.0, without them. */
 const wholeSchema = z.union([
@@ -174,6 +181,7 @@ export function savedState(directory: string, now: () => number) {
       workspace: { ...saved.workspace, conversations },
       chatRevisions,
       metaRevision: saved.metaRevision,
+      took: saved.took,
     };
   }
 
@@ -254,6 +262,7 @@ export function savedState(directory: string, now: () => number) {
           metaRevision: state.metaRevision,
           chats: Object.fromEntries([...ids].map((id) => [id, revision(id)])),
           ...(recent.size ? { added: [...recent.keys()] } : {}),
+          took: state.took,
           workspace: {
             ...meta,
             // The VPS updater counts the replies that run here, and waits for them.

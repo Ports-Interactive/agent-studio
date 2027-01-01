@@ -546,6 +546,8 @@ const metaSchema = sharedSchema.omit({ conversations: true });
 const chatSchema = sharedSchema.shape.conversations.element;
 const patchInput = z.object({
   revision: count,
+  // The name its sender gives this upload, by which it asks whether it came where the answer was lost.
+  upload: uuid.optional(),
   meta: metaSchema.optional(),
   upsert: z.array(chatSchema).optional(),
   remove: z.array(uuid).optional(),
@@ -568,6 +570,8 @@ const runMessages = (job: { method: string; args: Record<string, unknown> }) => 
  * Uploads, requests and their updates have no size limit (requested 2026-10-10).
  */
 const chatsAnswerBudget = 32_000_000;
+/** How many uploads of a device it knows by name: what the user of a page changes in some hours. */
+const rememberedUploads = 50;
 /**
  * Optional reads of a kept tool result, and screen requests, whose large results leave as soon
  * as the requester has them, or a minute after they finish when it never asks.
@@ -769,10 +773,11 @@ export function createRelay({
         metaRevision: sameData(metaOf(state.workspace), metaOf(workspace))
           ? state.metaRevision
           : revision,
+        took: state.took,
       };
     };
     /** The conversations and meta a device sent, over what this relay already holds. */
-    const patched = (value: z.infer<typeof patchInput>): RelayState => {
+    const patched = (value: z.infer<typeof patchInput>, device?: string): RelayState => {
       const revision = state.revision + 1;
       const chatRevisions = { ...state.chatRevisions };
       const remove = new Set(value.remove ?? []);
@@ -795,13 +800,21 @@ export function createRelay({
         workspace: { ...(moved ? value.meta! : meta), conversations },
         chatRevisions,
         metaRevision: moved ? revision : state.metaRevision,
+        took:
+          value.upload && device
+            ? {
+                ...state.took,
+                [device]: [...(state.took?.[device] ?? []), value.upload].slice(-rememberedUploads),
+              }
+            : state.took,
       };
     };
-    const manifest = () => ({
+    const manifest = (device?: string) => ({
       instanceId: state.instanceId,
       revision: state.revision,
       metaRevision: state.metaRevision,
       chats: state.chatRevisions,
+      took: device && state.took?.[device],
     });
     const save = (next: RelayState) => {
       saved.save(next);
@@ -896,9 +909,11 @@ export function createRelay({
         res.end();
       };
       const actor = req.headers['x-environment-id'];
+      const device = uuid.safeParse(actor).data;
       // Apps that know the image store say so; the others read images inline.
       const references = req.headers['x-studio-images'] === '1';
-      const forApp = (value: RelayState) =>
+      // Which uploads it took of each device is for that device alone.
+      const forApp = ({ took: _, ...value }: RelayState) =>
         references
           ? value
           : {
@@ -1136,7 +1151,7 @@ export function createRelay({
         // Which revision last changed each conversation, so a device downloads and uploads only
         // what moved. Apps without these routes keep using the whole-state ones above.
         if (url.pathname === '/v1/state/manifest' && req.method === 'GET') {
-          send(200, manifest());
+          send(200, manifest(device));
           return;
         }
         if (url.pathname === '/v1/state/meta' && req.method === 'GET') {
@@ -1192,19 +1207,22 @@ export function createRelay({
           storeInlineImages(value.upsert ?? [], images);
           if (value.revision !== state.revision) {
             // The sender's manifest is stale; it can retry without downloading everything.
-            send(409, manifest());
+            send(409, manifest(device));
             return;
           }
           const previous = state.workspace;
           save(
-            patched({
-              ...value,
-              ...(value.meta ? { meta: restoredMeta(value.meta) } : {}),
-              ...(value.upsert ? { upsert: restored(value.upsert) } : {}),
-            }),
+            patched(
+              {
+                ...value,
+                ...(value.meta ? { meta: restoredMeta(value.meta) } : {}),
+                ...(value.upsert ? { upsert: restored(value.upsert) } : {}),
+              },
+              device,
+            ),
           );
           push.changed(previous, state.workspace);
-          send(200, manifest());
+          send(200, manifest(device));
           return;
         }
         if (url.pathname === '/v1/state' && req.method === 'PUT') {

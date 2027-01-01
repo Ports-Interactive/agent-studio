@@ -17,6 +17,9 @@ export type { QueuedMessage } from './domain';
  * A message carries its chat's settings as its writer saw them, and when those were chosen: the chat
  * itself travels apart from the queue and can come later, and the message then ran with the account
  * or model from before. It goes with whichever were chosen later, its own or its chat's.
+ *
+ * As it is sent it becomes a message of its chat under the same id (`userMessage`), by which every device
+ * can tell that it went, whatever it heard of that.
  */
 
 /** A message on its way back to a composer, its images' bytes in memory, as a rewind returns it. */
@@ -177,6 +180,14 @@ export function queueStep(
   return { kind: 'send', message: open[0] };
 }
 
+/**
+ * Whether a chat holds this message, also among what a rewind took out of it that can still be undone: a
+ * queued one that it holds was sent.
+ */
+export const holdsMessage = (conversation: Conversation, id: string) =>
+  conversation.messages.some((message) => message.id === id) ||
+  !!conversation.rewind?.removed.some((message) => message.id === id);
+
 const sameMessage = (a: QueuedMessage | undefined, b: QueuedMessage | undefined) =>
   a === b ||
   (!!a &&
@@ -198,16 +209,21 @@ export function sameQueued(a: readonly QueuedMessage[] = [], b: readonly QueuedM
  * side sent or took back, which stay gone whatever the other did to them meanwhile. A message
  * either side held stays held, and one either side knows to be about a sub-agent stays about
  * that, which a page from before drops. A side without the list predates queued messages (an older relay
- * or app drops them), so its absence removes nothing.
+ * or app drops them), so its absence removes nothing. A message that one side brings and that was
+ * `sent` before comes from a device that heard nothing of it, and goes.
  */
 export function mergeQueued(
   base: readonly QueuedMessage[] | undefined,
   local: QueuedMessage[] | undefined,
   remote: QueuedMessage[] | undefined,
+  sent: (message: QueuedMessage) => boolean = () => false,
 ): QueuedMessage[] | undefined {
-  if (!remote) return local;
-  if (!local) return remote;
-  const original = new Map((base ?? []).map((m) => [m.id, m]));
+  const known = new Set((base ?? []).map((m) => m.id));
+  const went = (message: QueuedMessage) => !known.has(message.id) && sent(message);
+  if (!remote || !local) {
+    const list = local ?? remote;
+    return list?.some(went) ? list.filter((message) => !went(message)) : list;
+  }
   const ours = new Map(local.map((m) => [m.id, m]));
   const theirs = new Map(remote.map((m) => [m.id, m]));
   const merged: QueuedMessage[] = [];
@@ -215,8 +231,9 @@ export function mergeQueued(
     const left = ours.get(id);
     const right = theirs.get(id);
     // Gone from a side that had it: sent there, or taken back.
-    if ((!left || !right) && original.has(id)) continue;
+    if ((!left || !right) && known.has(id)) continue;
     const message = left ?? right!;
+    if (went(message)) continue;
     const held = left?.held || right?.held;
     const about = message.about ?? right?.about;
     const same = !held && about === message.about;

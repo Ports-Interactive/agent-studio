@@ -373,6 +373,7 @@ fn what_waits_for_an_older_computer_goes_from_here(cx: &mut TestAppContext) {
     stand.app.holds("send_message");
     ends_away(&mut stand, "complete");
     assert_eq!(texts(&stand), ["From mine"], "one written on this computer");
+    assert_eq!(stand.sent()[0]["message"]["id"], "mine");
     // Until its chat has it, it stays in the queue and goes to no one else.
     let queue = stand.app.settings()["queuedMessages"].clone();
     assert_eq!(queue[1]["id"], "mine");

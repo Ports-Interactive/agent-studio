@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::{collections::HashSet, time::Duration};
 
 /// How long a message waits that another reply of its chat was ahead of, of which this window has yet
@@ -174,7 +174,12 @@ impl Unshared {
             mentions: queued.mentions,
             ..Post::default()
         };
-        let sending = deliver(&queued.conversation_id, post.letter(), cx);
+        let mut letter = post.letter();
+        if let Some(message) = &mut letter.message {
+            // It keeps its own, by which every device tells that it went.
+            message["id"] = json!(id);
+        }
+        let sending = deliver(&queued.conversation_id, letter, cx);
         cx.spawn(async move |this, cx| {
             let sent = sending.await;
             if sent == Ok(Sent::Busy) {

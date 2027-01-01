@@ -27,7 +27,10 @@ use windows::{
             Power::*,
             SystemInformation::*,
             SystemServices::{GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION},
-            Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
+            Threading::{
+                GetCurrentThread, POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT,
+                REASON_CONTEXT_0, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+            },
         },
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
@@ -38,7 +41,9 @@ use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
 use crate::occlusion::Seen;
 use crate::*;
 use gpui::*;
-use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
+use windows::Win32::Graphics::Gdi::{
+    HMONITOR, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, RDW_INVALIDATE, RedrawWindow,
+};
 
 struct TrackedWindow {
     handle: SafeHwnd,
@@ -478,9 +483,17 @@ impl WindowsPlatform {
         std::thread::Builder::new()
             .name("VSyncProvider".to_owned())
             .spawn(move || {
-                let vsync_provider = VSyncProvider::new();
+                // With each frame it works for a moment and waits again. Where other programs have all of the
+                // processors it would get its turn once that frame is half over.
+                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) }
+                    .context("could not put the thread that waits for the display first")
+                    .log_err();
+                let mut vsync_provider = VSyncProvider::new();
+                // The display whose frames the windows are asked for: one that shows them, or did last.
+                let mut monitor =
+                    unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
                 loop {
-                    let signal_source = vsync_provider.wait_for_vsync();
+                    let signal_source = vsync_provider.wait_for_vsync(monitor);
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -491,6 +504,7 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
+                    let mut monitors = SmallVec::<[HMONITOR; 4]>::new();
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
@@ -519,12 +533,17 @@ impl WindowsPlatform {
                         if presentable && !seen {
                             continue;
                         }
+                        let on = monitor_of(hwnd.as_raw());
+                        if seen && !monitors.contains(&on) {
+                            monitors.push(on);
+                        }
                         unsafe {
                             RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
                                 .ok()
                                 .log_err();
                         }
                     }
+                    monitor = soonest_of(&monitors).unwrap_or(monitor);
                 }
             })
             .unwrap();

@@ -153,9 +153,28 @@ impl PlatformDisplay for WindowsDisplay {
     }
 
     fn refresh_interval(&self) -> Option<std::time::Duration> {
-        get_monitor_info(self.handle)
-            .log_err()
-            .and_then(|info| refresh_interval_for_device(&info.szDevice))
+        refresh_interval_of(self.handle)
+    }
+}
+
+pub(crate) fn refresh_interval_of(monitor: HMONITOR) -> Option<std::time::Duration> {
+    get_monitor_info(monitor)
+        .log_err()
+        .and_then(|info| refresh_interval_for_device(&info.szDevice))
+}
+
+/// The display `window` is on, or most of it.
+pub(crate) fn monitor_of(window: HWND) -> HMONITOR {
+    unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }
+}
+
+/// The one of `monitors` whose frames follow each other soonest.
+pub(crate) fn soonest_of(monitors: &[HMONITOR]) -> Option<HMONITOR> {
+    match monitors {
+        [only] => Some(*only),
+        several => several.iter().copied().min_by_key(|monitor| {
+            refresh_interval_of(*monitor).unwrap_or(std::time::Duration::MAX)
+        }),
     }
 }
 

@@ -17,6 +17,9 @@ rounds of pages:
 - Lime did not go with the blue of what works: "today as the progress is blue it seems to not fit the green accent color". A clear green does.
 - **A clear color mixed into a dark ground turns dull.** Of green progress they said "the darker lime by itself already looks ugly and the progress
   flash makes it even uglier, the blue doesn't has this problem". What is finished of a plan is therefore smaller, and no longer half as strong.
+- **On letters a green is never both dark and dull.** For the names of chats at work they turned down several ("overall I don't like the green color for
+  the text specifically"). What held: on the dark a lightness of at least 0.77 in OKLCH, neither a strong green, which glares on thin letters, nor one so
+  pale that it reads as white. On the light a clear one rather than a greyish one.
 - **With one color for what runs and another for what is over, neither has to be read.** Before, the steps of a plan had the accent from the first
   to the last, whether they went on or were over.
 

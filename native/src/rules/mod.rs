@@ -14,8 +14,7 @@
 //! known, too.
 //!
 //! **A test failed.** Each fault says its rule, the place, the part and by how much. Mend it. Where it has to be so, write
-//! the exception on the element itself, with its reason, name it at the end of your reply, and hold the change until the
-//! owner has seen it:
+//! the exception on the element itself, with its reason, and name it at the end of your reply. It holds no change back:
 //!
 //! ```ignore
 //! el("div.start").key("welcome").may_move("It rises into its place, as in 1.x")
@@ -323,8 +322,8 @@ impl Tally {
         let may = rule.may();
         let _ = write!(
             told,
-            "Mend it. If it has to be so, write .{may}(\"why\") on the element, name it at the end of your reply, and \
-             hold the change until the owner has seen it."
+            "Mend it. If it has to be so, write .{may}(\"why\") on the element, and name it with its reason at the end of \
+             your reply. It holds no change back."
         );
         Some(told)
     }

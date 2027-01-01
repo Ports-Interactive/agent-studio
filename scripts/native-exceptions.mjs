@@ -3,7 +3,7 @@
 // on one that has no reason or is needed no more (native/src/rules).
 //
 //   node scripts/native-exceptions.mjs                      all of them
-//   node scripts/native-exceptions.mjs --since origin/2.0   those this checkout brings, which wait for the owner's word
+//   node scripts/native-exceptions.mjs --since origin/2.0   those this checkout brings, to name at the end of a reply
 //   node scripts/native-exceptions.mjs --json               as data
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';

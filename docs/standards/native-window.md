@@ -70,8 +70,8 @@ drew it, with its pictures.
    fault.
 5. **The owner's rules of a good interface** come over a new place, dialog or menu by themselves: `cargo test --lib rules::` goes to everything the
    window shows and presses each control. Before a push do that for what you changed, with `RULES_AT=<place>`, a minute or two for each place. What it
-   says is mended. Where a rule has
-   to give way, the element says `.may_…("why")`, which waits for the owner's word. No letter's shape and no picture is seen there, so 1 and 2 stay.
+   says is mended. Where a rule has to give way, the element says `.may_…("why")`, and you name it at the end of your reply: it holds no change back.
+   No letter's shape and no picture is seen there, so 1 and 2 stay.
 
 What goes wrong with it:
 

@@ -156,6 +156,10 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 
 - A pull request that somebody sends into another branch between the app's last look and `gh pr merge` is merged into that: `gh` can be held to a
   commit, and to no branch (`worktrees/pulls.rs`).
+- The files of a pull request that could not be read stay unread in 2.0 until it has another commit: nothing tries again (`Pulls::files` in
+  `native/src/panel/pulls.rs`).
+- The branch in the head of a 2.0 chat stays as it was where its reply ended while its folder was still being read: it is read again only as the head
+  is drawn for something else (`known_at` in `native/src/worktrees/of_chat.rs`).
 - A screen of 2.0 that is left and opened again before it was read shows "Opening screen…" at once, where the first time the page before it stays until
   then: a page that is kept has the window wait for nothing (`native/src/screens/page.rs`).
 - **On the phone a new chat whose chosen branch is gone by then starts on the one its folder is on,** without a word (`startingBranch` in

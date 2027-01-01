@@ -9,14 +9,16 @@ use super::{
     shelf::{Kept, found, held},
     shown::{self, Run, Shown, Together, is_comparison, kind, pane_label, placed},
     surface::Stands,
+    table::Table,
     table_card, video, viewer,
 };
 use crate::{
-    chat::{Of, Piece},
+    chat::{Of, Piece, View},
+    client::Host,
     kit::{El, el, icon},
-    model::{Chat, FileKind, SentFiles},
+    model::{FileKind, SentFiles},
     ui::made_of,
-    work,
+    work::{self, timeline::answer},
 };
 use gpui_kit::{App, AppContext as _, ElementId, Entity, IntoElement as _, SharedString, Window};
 use std::rc::Rc;
@@ -95,38 +97,85 @@ pub fn sets(of: &Of, cx: &mut App) -> Vec<Rc<Set>> {
     sets
 }
 
-/// Whether a table among the last messages of `chat`, which is about to show, is yet to be read for the first time: how
-/// high its card is is known only then, and what stands below it would move. Asks for it.
-pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
-    /// More of them than a view of the chat holds.
-    const LAST: usize = 4;
-    let last: Vec<Of> = {
-        let own = chat.read(cx);
-        let last = own.messages.iter().rev().take(LAST);
-        let with = last.filter(|message| !message.files().is_empty());
-        let of = with.map(|message| Of {
-            chat: chat.clone(),
-            chat_id: own.owner().clone(),
-            message: message.id.clone(),
-            last: false,
-            read_only: false,
-        });
-        of.collect()
+/// Something of a message that stands below what comes before it: how high at least, and the table it is.
+pub struct Stretch {
+    pub high: f64,
+    table: Option<Entity<Table>>,
+}
+
+impl Stretch {
+    fn of(high: f64) -> Self {
+        Self { high, table: None }
+    }
+
+    /// Whether it is yet to be read, and will be in a moment. Asks for it, but for what another computer keeps: that takes
+    /// its time.
+    pub fn awaits(&self, cx: &mut App) -> bool {
+        let Some(table) = &self.table else {
+            return false;
+        };
+        if table.read(cx).kept.host(cx) != Host::Here {
+            return false;
+        }
+        table_card::near(table, cx);
+        table.read(cx).is_awaited()
+    }
+}
+
+/// What of a message stands below one another, in its order: its text, no higher than `most`, with its files where the reply
+/// has them. What is folded away in its work is none of it.
+pub fn stretches(of: &Of, view: View, most: f64, cx: &mut App) -> Vec<Stretch> {
+    /// What stands over and under a message at least, and how high a file is at least that is no table.
+    const AROUND: f64 = 30.;
+    const FILE: f64 = 40.;
+    let mut sets = sets(of, cx);
+    sets.retain(|set| set.is_in_sight(of, cx));
+    let Some(message) = of.read(cx) else {
+        return Vec::new();
     };
-    let mut waits = false;
-    for of in &last {
-        for set in sets(of, cx) {
-            for run in &set.runs {
-                if let Run::One(FileKind::Table, shown) = run
-                    && let Some(File::Table(table)) = File::of(of, shown, Stands::Over, cx)
-                {
-                    table_card::near(&table, cx);
-                    waits |= table.read(cx).is_awaited(cx);
-                }
-            }
+    let text = answer(message);
+    let marker = |set: &Set| {
+        let first = set.ids.first()?;
+        text.find(&format!("<!-- files:{first} -->"))
+    };
+    let markers: Vec<Option<usize>> = sets.iter().map(|set| marker(set)).collect();
+    let last = markers.iter().rposition(Option::is_some);
+    // Those without a marker stand in what came before the answer, or after all of it.
+    let mut from = 0;
+    let before: Vec<f64> = markers
+        .iter()
+        .enumerate()
+        .map(|(at, marker)| {
+            let to = match marker {
+                Some(marker) => *marker,
+                None if last.is_some_and(|last| at < last) => from,
+                None => text.len(),
+            };
+            let high = view.text(text.get(from..to).unwrap_or_default(), most);
+            from = from.max(to);
+            high
+        })
+        .collect();
+    let rest = view.text(text.get(from..).unwrap_or_default(), most);
+    let mut all = vec![Stretch::of(AROUND)];
+    for (set, before) in sets.iter().zip(before) {
+        all.push(Stretch::of(before));
+        for run in &set.runs {
+            let table = match run {
+                Run::One(FileKind::Table, shown) => File::of(of, shown, Stands::Over, cx),
+                _ => None,
+            };
+            all.push(match table {
+                Some(File::Table(table)) => Stretch {
+                    high: table_card::at_least(table.read(cx)),
+                    table: Some(table),
+                },
+                _ => Stretch::of(FILE),
+            });
         }
     }
-    waits
+    all.extend([Stretch::of(rest), Stretch::of(AROUND)]);
+    all
 }
 
 /// Has the videos and sounds of a message play at once when its reader comes to them, `most` of those
@@ -353,7 +402,7 @@ fn opens(of: &Of, key: SharedString) -> impl Fn(&mut Window, &mut App) + Clone +
 
 /// What of a file changes how high its card is, once there is one.
 fn standing(chat: &SharedString, key: &SharedString, cx: &App) -> u64 {
-    use super::{model::Model, sound::Sound, table::Table, video::Video};
+    use super::{model::Model, sound::Sound, video::Video};
     fn of<T: 'static>(held: Option<Entity<T>>, cx: &App, of: impl Fn(&T) -> u64) -> Option<u64> {
         held.map(|held| 1 + of(held.read(cx)))
     }

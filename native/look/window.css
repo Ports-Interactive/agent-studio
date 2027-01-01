@@ -210,7 +210,7 @@
 /* A table by its first rows, each of which lays its cells out by the same widths. */
 .as .card-table small, .as .file-line { min-width: 0; color: var(--text-muted); font: 400 var(--fs-s) / 1.4 var(--ui); } .as .card-table small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as .card-table .sheet-table { display: grid; min-width: 0; overflow: auto hidden; } .as .sheet-table > .tr { display: grid; border-bottom: 1px solid var(--border); } .as .sheet-table > .tr:last-child { border-bottom: 0; } .as .sheet-table > .tr > span { padding: 6px 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .sheet-table > .tr.th { color: var(--text-muted); font-weight: 500; }
-.as .sheet-table > .waits { min-height: 154px; }
+.as .sheet-room { position: relative; } .as .sheet-room > .waits { position: absolute; inset: 0; border-radius: var(--r2); background: var(--surface-1); }
 /* The line under what plays or shows by itself: what it is, and the ways to more of it. */
 .as .file-line { display: flex; align-items: center; gap: 2px; min-height: 26px; margin-top: -2px; } .as .file-line > small { flex: 0 1 auto; min-width: 0; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as :is(.file-line, .sound, .cmp-pane) .ib { width: 26px; height: 26px; color: var(--text-muted); } .as :is(.file-line, .sound, .cmp-pane) .ib:hover { color: var(--text); }
 /* A model: its page lies over the ground above the bar, which nothing of the window can lie over. */

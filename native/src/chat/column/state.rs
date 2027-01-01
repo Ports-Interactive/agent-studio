@@ -187,6 +187,11 @@ pub struct Place {
 }
 
 impl Place {
+    /// How far below the top of the view its message began: above that where it is less than nothing.
+    pub fn above(&self) -> f64 {
+        self.message_offset
+    }
+
     /// Where the message `message` begins, a little below the top of the view.
     pub fn start_of(message: SharedString) -> Self {
         Self {

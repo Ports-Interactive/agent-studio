@@ -140,7 +140,7 @@ impl Shown {
                     && !goes.page.as_ref().is_some_and(|page| now::awaits(page, cx))
                     && !chat
                         .filter(|_| goes.place.is_chat())
-                        .is_some_and(|chat| chat::awaits(&chat, cx))
+                        .is_some_and(|chat| chat::awaits(&chat, chat::View::of(window, cx), cx))
             }
             _ => true,
         };

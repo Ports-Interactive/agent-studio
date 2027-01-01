@@ -165,7 +165,7 @@ pub fn open(
     (staged, cx)
 }
 
-fn go(place: Place, cx: &mut App) {
+pub fn go(place: Place, cx: &mut App) {
     use crate::model::HasModel;
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav, cx| nav.go(place, cx));

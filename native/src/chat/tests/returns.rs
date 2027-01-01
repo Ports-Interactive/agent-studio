@@ -261,7 +261,10 @@ fn a_table_is_as_high_from_the_first(cx: &mut TestAppContext) {
         let chat = workspace.update(shown.cx, |own, cx| own.hold("one", cx));
         settle(shown.cx);
         let chat = chat.expect("the app has it");
-        let awaits = shown.cx.update(|_, cx| crate::chat::awaits(&chat, cx));
+        let awaits = shown.cx.update(|window, cx| {
+            let view = crate::chat::View::of(window, cx);
+            crate::chat::awaits(&chat, view, cx)
+        });
         settle(shown.cx);
         awaits
     };
@@ -282,6 +285,135 @@ fn a_table_is_as_high_from_the_first(cx: &mut TestAppContext) {
     shown.app.holds(READS);
     shown.go(Place::Chat("one".into()));
     assert_eq!(shown.rows(), read);
+}
+
+/// Whether the window shows `text`.
+fn says(text: &str, cx: &mut VisualTestContext) -> bool {
+    let all = crate::testing::reads(cx);
+    all.iter().any(|line| line.contains(text))
+}
+
+/// A question, and a reply that shows `count` tables after it.
+fn shows_tables(count: usize) -> [Value; 2] {
+    let file = |at: usize| json!({ "index": at, "name": format!("tides-{at}.csv"), "mediaType": "text/csv", "bytes": 90 });
+    let files: Vec<Value> = (0..count).map(file).collect();
+    let sent = json!({ "id": "sent", "revision": 1, "runId": "run-shows", "toolId": "send",
+        "files": files });
+    let more = json!({ "sentFiles": [sent] });
+    [
+        message("asks", "user", "Show them", json!({})),
+        message("shows", "assistant", "Here they are.", more),
+    ]
+}
+
+/// Goes from another chat to one of `messages`, whose tables have `rows` rows and are not read before they are let to.
+/// Answers how many were asked for, and whether the chat shows by then.
+fn goes_to_tables(
+    messages: Vec<Value>,
+    rows: usize,
+    cx: &mut TestAppContext,
+) -> (Staged, usize, bool, &mut VisualTestContext) {
+    let mut chat = long("one", 0);
+    chat["messages"] = messages.into();
+    let row = |at: usize| json!([format!("Station {at}"), "04:12"]);
+    let table = json!({ "sheets": [{ "name": "Table", "rows": rows, "columns": 2, "firstRow": 1 }],
+        "lengths": [9, 5], "rows": (0..rows).map(row).collect::<Vec<_>>() });
+    let more = json!({ "answers": { "read_tool_output_table": table } });
+    let workspace = shell_tests::chats_of(vec![chat, long("two", 3)], more);
+    let (staged, cx) = shell_tests::open(workspace, Place::Chat("two".into()), cx);
+    staged.holds("read_tool_output_table");
+    cx.update(|_, cx| shell_tests::go(Place::Chat("one".into()), cx));
+    // Less than a chat waits for anything.
+    passes(100, cx);
+    let asked = staged.asked("read_tool_output_table").len();
+    let shows =
+        cx.update(|_, cx| *cx.model().nav.read(cx).on_screen() == Place::Chat("one".into()));
+    (staged, asked, shows, cx)
+}
+
+/// Those further up are read as its reader comes to them, and keep no chat from showing.
+#[gpui_kit::test]
+fn a_chat_reads_no_table_that_is_out_of_sight_before_it_shows(cx: &mut TestAppContext) {
+    let paragraphs: Vec<String> = (0..200).map(|at| format!("Paragraph {at}.")).collect();
+    let mut messages = shows_tables(12).to_vec();
+    messages.push(message("more", "user", "And now?", json!({})));
+    messages.push(message(
+        "long",
+        "assistant",
+        &paragraphs.join("\n\n"),
+        json!({}),
+    ));
+    let (_, asked, shows, _) = goes_to_tables(messages, 9, cx);
+    assert_eq!((asked, shows), (0, true));
+}
+
+/// Nor are all those of one reply, of which a few fill the window.
+#[gpui_kit::test]
+fn a_chat_reads_no_more_tables_than_show_before_it_shows(cx: &mut TestAppContext) {
+    let (_, asked, shows, _) = goes_to_tables(shows_tables(40).to_vec(), 9, cx);
+    assert!((3..=8).contains(&asked) && !shows, "{asked}, {shows}");
+}
+
+/// However many short messages stand below it.
+#[gpui_kit::test]
+fn a_chat_waits_for_a_table_that_is_in_sight_as_it_shows(cx: &mut TestAppContext) {
+    let mut messages = shows_tables(1).to_vec();
+    for at in 0..2 {
+        messages.push(message(&format!("u{at}"), "user", "Good?", json!({})));
+        messages.push(message(&format!("a{at}"), "assistant", "Good.", json!({})));
+    }
+    let (staged, asked, shows, cx) = goes_to_tables(messages, 9, cx);
+    assert_eq!((asked, shows), (1, false));
+    staged.lets_go("read_tool_output_table");
+    settle(cx);
+    assert!(says("Station 3", cx), "it has come whole");
+}
+
+/// Its card is as high from the first frame on as one comes back, whatever it has. That is all that was kept of it: a file
+/// may have thousands of columns.
+#[gpui_kit::test]
+fn a_table_one_comes_back_to_has_its_room_and_then_its_rows(cx: &mut TestAppContext) {
+    const READS: &str = "read_tool_output_table";
+    let mut messages = shows_tables(1).to_vec();
+    messages.push(message("u", "user", "Good?", json!({})));
+    let (staged, _, _, cx) = goes_to_tables(messages, 2, cx);
+    staged.lets_go(READS);
+    settle(cx);
+    let length = |cx: &mut VisualTestContext| column(cx).with(|column| column.length());
+    let before = length(cx);
+    assert!(says("04:12", cx));
+    cx.update(|_, cx| shell_tests::go(Place::Chat("two".into()), cx));
+    settle(cx);
+    passes(4000, cx);
+    staged.holds(READS);
+    cx.update(|_, cx| shell_tests::go(Place::Chat("one".into()), cx));
+    passes(400, cx);
+    assert!(says("tides-0.csv, 1 row", cx) && !says("04:12", cx));
+    assert_eq!(length(cx), before);
+    staged.lets_go(READS);
+    settle(cx);
+    assert!(says("04:12", cx));
+    assert_eq!(length(cx), before);
+}
+
+/// Most tables have more rows than their card shows: one that comes late stands where it was waited for.
+#[gpui_kit::test]
+fn a_table_that_comes_late_moves_nothing(cx: &mut TestAppContext) {
+    let mut messages = shows_tables(1).to_vec();
+    messages.push(message("u", "user", "Good?", json!({})));
+    let (staged, _, _, cx) = goes_to_tables(messages, 9, cx);
+    passes(400, cx);
+    let length = |cx: &mut VisualTestContext| column(cx).with(|column| column.length());
+    let before = length(cx);
+    assert!(says("Loading", cx));
+    staged.lets_go("read_tool_output_table");
+    settle(cx);
+    assert!(says("Station 3", cx));
+    assert!(
+        (length(cx) - before).abs() < 0.5,
+        "{before}, {}",
+        length(cx)
+    );
 }
 
 /// A page keeps the chat before it, which goes on out of sight and shows again as one comes back.

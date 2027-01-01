@@ -45,7 +45,7 @@ mod zoom;
 mod zoomable;
 
 use crate::{
-    chat::{Of, Piece},
+    chat::{Of, Piece, View},
     frame::At,
     kit::El,
     look::HasLook,
@@ -57,6 +57,7 @@ use std::rc::Rc;
 pub use card::{round, waits};
 pub use coming::{coming, is_coming, sending};
 pub use drawings::answer_devices;
+pub use group::Stretch;
 pub use result::{ResultImage, read_again, seen_images, small_images, whole_images};
 #[cfg(target_os = "macos")]
 pub use saving::Coming;
@@ -74,9 +75,9 @@ pub fn files(of: &Of, id: &str, cx: &mut App) -> Vec<Piece> {
     group::pieces(of, id, cx)
 }
 
-/// Whether how high something near the end of `chat` is, which is about to show, is known only once it was read.
-pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
-    group::awaits(chat, cx)
+/// What of a message stands below one another, its text no higher than `most`.
+pub fn stretches(of: &Of, view: View, most: f64, cx: &mut App) -> Vec<Stretch> {
+    group::stretches(of, view, most, cx)
 }
 
 /// Has the videos and sounds a message shows play at once when its reader comes to them: `most` of

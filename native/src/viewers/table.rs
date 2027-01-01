@@ -4,7 +4,7 @@ use super::{
     shelf::{FileId, Kept},
     shown,
 };
-use crate::{client::Host, format, model::HasModel};
+use crate::{format, model::HasModel};
 use gpui_kit::{App, Context, Global, SharedString};
 use serde::Deserialize;
 use serde_json::json;
@@ -42,12 +42,20 @@ type Row = Vec<SharedString>;
 /// How many of its first rows its card in the chat shows, its header with them.
 pub const FIRST: usize = 5;
 
-/// What the card of each table shows, as it was read last. Its file stays as it was sent, so the card is there whole from
-/// the first frame on as its reader comes back to the chat, and as high as it was.
-#[derive(Default)]
-struct Begins(HashMap<FileId, (Vec<Sheet>, Vec<Row>)>);
+/// How much there is in a table: its sheets, and the rows and columns of the first of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    pub sheets: usize,
+    pub rows: usize,
+    pub columns: usize,
+}
 
-impl Global for Begins {}
+/// The sizes of the tables that were read, by which their cards are as high as they were from the first frame on as their
+/// reader comes back to the chat. Nothing else of them is kept: a file may have thousands of columns.
+#[derive(Default)]
+struct Sizes(HashMap<FileId, Size>);
+
+impl Global for Sizes {}
 
 pub struct Table {
     pub kept: Kept,
@@ -58,24 +66,23 @@ pub struct Table {
     /// By the sheet, and which of its pages it is.
     pages: HashMap<(usize, usize), Vec<Row>>,
     asked: HashSet<(usize, usize)>,
-    /// The first rows of its first sheet, until its page comes.
-    begins: Vec<Row>,
+    /// How large it was as it was read before.
+    was: Option<Size>,
     pub error: Option<SharedString>,
 }
 
 impl Table {
     pub fn new(kept: Kept, cx: &App) -> Self {
-        let known = cx.try_global::<Begins>();
-        let known = known.and_then(|known| known.0.get(&kept.id));
-        let (sheets, begins) = known.cloned().unwrap_or_default();
+        let known = cx.try_global::<Sizes>();
+        let was = known.and_then(|known| known.0.get(&kept.id).copied());
         Self {
             kept,
-            sheets,
+            sheets: Vec::new(),
             sheet: 0,
             lengths: HashMap::new(),
             pages: HashMap::new(),
             asked: HashSet::new(),
-            begins,
+            was,
             error: None,
         }
     }
@@ -84,10 +91,26 @@ impl Table {
         &self.kept.file.name
     }
 
-    /// What of it changes how high its card is.
+    /// What of it changes what its card is.
     pub fn standing(&self) -> u64 {
-        let rows = self.shown().map_or(0, |sheet| sheet.rows + 1);
-        rows as u64 * 2 + u64::from(self.error.is_some())
+        let rows = self.size().map_or(0, |size| size.rows + 1);
+        rows as u64 * 4 + u64::from(self.is_read()) * 2 + u64::from(self.error.is_some())
+    }
+
+    /// How large it is, once it was read at all.
+    pub fn size(&self) -> Option<Size> {
+        let first = self.sheets.first();
+        let is = first.map(|first| Size {
+            sheets: self.sheets.len(),
+            rows: first.rows,
+            columns: first.columns,
+        });
+        is.or(self.was)
+    }
+
+    /// Whether its first rows are here.
+    pub fn is_read(&self) -> bool {
+        self.pages.contains_key(&(0, 0))
     }
 
     /// The sheet shown, once its size is known.
@@ -104,15 +127,12 @@ impl Table {
 
     /// A row of the sheet shown, counted from its first, once its page has come.
     pub fn row(&self, at: usize) -> Option<&Row> {
-        match self.pages.get(&(self.sheet, at / PAGE)) {
-            Some(page) => page.get(at % PAGE),
-            None => self.begins.get(at).filter(|_| self.sheet == 0),
-        }
+        self.pages.get(&(self.sheet, at / PAGE))?.get(at % PAGE)
     }
 
-    /// Whether how high its card is is not known yet, and will be in a moment.
-    pub fn is_awaited(&self, cx: &App) -> bool {
-        self.shown().is_none() && self.error.is_none() && self.kept.host(cx) == Host::Here
+    /// Whether its first rows are still to come.
+    pub fn is_awaited(&self) -> bool {
+        !self.is_read() && self.error.is_none()
     }
 
     /// Asks for the pages that hold `rows` of the sheet shown, each once.
@@ -135,12 +155,9 @@ impl Table {
                     match read {
                         Ok(read) => {
                             table.take(sheet, page, read);
-                            if (sheet, page) == (0, 0) {
-                                let begins =
-                                    (0..FIRST).map_while(|at| table.pages[&(0, 0)].get(at));
-                                let begins = (table.sheets.clone(), begins.cloned().collect());
-                                let known = cx.default_global::<Begins>();
-                                known.0.insert(table.kept.id.clone(), begins);
+                            if let Some(size) = table.size() {
+                                let known = cx.default_global::<Sizes>();
+                                known.0.insert(table.kept.id.clone(), size);
                             }
                         }
                         Err(error) => {
@@ -182,11 +199,10 @@ impl Table {
     /// What its card and the viewer say of it: its sheets, or its rows and columns.
     pub fn detail(&self) -> SharedString {
         let file = &self.kept.file;
-        let size = match (self.sheets.len(), self.shown()) {
-            (0, _) | (_, None) => None,
-            (1, Some(sheet)) => Some(shown::table_size(sheet.rows, sheet.columns)),
-            (count, _) => Some(format!("{} sheets", format::english(count as f64, 0))),
-        };
+        let size = self.size().map(|size| match size.sheets {
+            1 => shown::table_size(size.rows, size.columns),
+            count => format!("{} sheets", format::english(count as f64, 0)),
+        });
         let format = shown::format_name(&file.media_type).to_owned();
         let parts = [Some(format), size, Some(format::bytes(file.bytes))];
         let parts: Vec<String> = parts.into_iter().flatten().collect();

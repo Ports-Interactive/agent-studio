@@ -18,6 +18,7 @@ mod fallbacks;
 mod find;
 mod folders;
 mod head;
+mod in_sight;
 mod instructions;
 mod list;
 #[cfg(test)]
@@ -44,6 +45,7 @@ pub use find::held as search_held;
 pub use find::{FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use head::ends_naming;
+pub use in_sight::View;
 pub use instructions::show as show_instructions;
 pub use list::{beside, follow};
 pub use notes::open_chat;
@@ -60,7 +62,6 @@ use crate::{
     model::{Chat, HasModel, Message, Place, Within},
     text::{Blocks, Passage, Said},
     ui::made_of,
-    viewers,
 };
 use gpui_kit::{AnyElement, App, Entity, Global, IntoElement as _, SharedString, Window, div};
 use list::MessageList;
@@ -297,8 +298,8 @@ impl Of {
 
 /// Whether `chat`, which is about to show, still waits for something near its end that takes another room than is kept for
 /// it: what its last calls printed, or the rows of a table. Asks for it.
-pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
-    let (printed, tables) = (story::awaits(chat, cx), viewers::awaits(chat, cx));
+pub fn awaits(chat: &Entity<Chat>, view: View, cx: &mut App) -> bool {
+    let (printed, tables) = (story::awaits(chat, cx), in_sight::awaits(chat, view, cx));
     printed || tables
 }
 

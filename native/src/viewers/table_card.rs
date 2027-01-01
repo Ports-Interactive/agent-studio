@@ -4,7 +4,7 @@ use super::{
     card::{Act, fails, waits},
     grid::{grid, high, wide},
     surface::Stands,
-    table::{FIRST as ROWS, Table},
+    table::{FIRST as ROWS, Size, Table},
 };
 use crate::{
     kit::{El, el, many, sideways, tabs},
@@ -38,10 +38,31 @@ fn waiting(table: &Entity<Table>, cx: &App) -> El {
 /// Has its first rows read, as it is drawn, which is as it nears the screen.
 pub fn near(table: &Entity<Table>, cx: &mut App) {
     table.update(cx, |table, cx| {
-        if table.shown().is_none() && table.error.is_none() {
+        if table.is_awaited() {
             table.need(0..1, cx);
         }
     });
+}
+
+/// How many rows its card has room for before they are there: as many as it had, or as most tables have.
+fn rows_of(table: &Table) -> usize {
+    table.size().map_or(ROWS, |size| size.rows.min(ROWS))
+}
+
+/// How high its card is at least.
+pub fn at_least(table: &Table) -> f64 {
+    const ROW: f64 = 28.;
+    (rows_of(table) + 1) as f64 * ROW
+}
+
+/// The room of its first rows until they are there.
+fn room(table: &Table) -> El {
+    let row = |at: usize| {
+        // A letter of no width gives it the height of one line.
+        let cell = el("span").child("\u{200b}");
+        el("div.tr").class_if(at == 0, "th").child(cell)
+    };
+    el("div.sheet-table").children((0..rows_of(table)).map(row).collect::<Vec<_>>())
 }
 
 /// How wide each column is for what its first rows hold, as far as any chat shows them.
@@ -108,10 +129,10 @@ fn first_rows(table: &Table, window: &Window, cx: &App) -> El {
 }
 
 /// How many rows it has below its header, or how many sheets.
-fn size(table: &Table) -> String {
-    match (table.sheets.len(), table.shown()) {
-        (0 | 1, Some(sheet)) => many(sheet.rows.saturating_sub(1), "row", "rows"),
-        (count, _) => many(count, "sheet", "sheets"),
+fn counted(size: Size) -> String {
+    match size.sheets {
+        1 => many(size.rows.saturating_sub(1), "row", "rows"),
+        count => many(count, "sheet", "sheets"),
     }
 }
 
@@ -121,16 +142,24 @@ pub fn card(table: &Entity<Table>, open: Act, window: &mut Window, cx: &mut App)
     let state = table.read(cx);
     let (name, detail) = (state.name().clone(), state.detail());
     let id = state.kept.element("table");
-    if state.shown().is_none() {
-        let place = el("div.sheet-table").child(waiting(table, cx));
-        let small = el("small").child(name);
+    let says = match state.size() {
+        Some(size) => format!("{name}, {}", counted(size)),
+        None => name.to_string(),
+    };
+    // One that was read before is as it was but for its rows, which come in a moment.
+    if !state.is_read() && (state.size().is_none() || state.error.is_some()) {
+        let place = el("div.sheet-room").child(room(state));
+        let place = place.child(waiting(table, cx));
+        let small = el("small").child(says);
         return el("div.card-table").key(id).child(place).child(small);
     }
-    let says = format!("{name}, {}", size(state));
     // Read aloud as it shows: what it is, then its rows.
     let read = (0..ROWS).map_while(|at| Some(state.row(at)?.join(", ")));
     let read: Vec<String> = [format!("Open {says}")].into_iter().chain(read).collect();
-    let rows = first_rows(state, window, cx);
+    let rows = match state.is_read() {
+        true => first_rows(state, window, cx),
+        false => room(state),
+    };
     let rows = sideways(part(&id, "rows"), rows, window, cx);
     el("button.card-table")
         .key(id)

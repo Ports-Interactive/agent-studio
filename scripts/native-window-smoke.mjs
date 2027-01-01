@@ -259,8 +259,17 @@ try {
   await turns(first.title);
   await picture('gone-back');
   await window.openChat('Read the menu');
+  await window.openChat('Look at the page');
+  // Two presses at once are two: macOS 27 takes them for a double click on a title bar that is its own.
+  const arrow = await back('Read the menu');
+  const at = [arrow.x + arrow.width / 2, arrow.y + arrow.height / 2].map(Math.round);
+  for (let twice = 0; twice < 2; twice++) await desktop.click(...at);
+  await turns(first.title);
+  await window.openChat('Read the menu');
   await turns('Read the menu');
-  pass('Alt ← and the arrow before the tabs go back, each to what the arrow said');
+  pass(
+    'Alt ← and the arrow before the tabs go back, each to what the arrow said, and two steps by two quick presses',
+  );
 
   // What an agent looked at its reader sees, beneath the line and whole once that is opened.
   await window.click('Button', /^Look at the page/);
@@ -271,11 +280,35 @@ try {
   await window.click('Button', /^Viewed 2 images/);
   await window.click('Button', /^C:.*after\.png$/);
   const whole = await window.find('Button', /^Open after\.png, 960 × 600, /);
-  assert(whole.width > 3 * small.width, `whole it is ${whole.width} by ${whole.height}`);
+  // As wide as the chat has room, which is little in the window of a small screen.
+  const room = (await window.find('Edit', 'Message')).width;
+  assert(
+    whole.width > 1.5 * small.width && whole.width > 0.8 * room,
+    `whole it is ${whole.width} by ${whole.height}, ${small.width} wide before, with room for ${room}`,
+  );
   const shape = whole.width / whole.height;
   assert(Math.abs(shape - 1.6) < 0.02, `its shape is ${shape}`);
   await picture('looked-whole');
   pass(`a picture an agent looked at shows ${small.width} pixels wide, and ${whole.width} opened`);
+
+  // While marks move, as those of these samples do, a Mac's window answers at once: each of its frames waited for
+  // the display once one had, and a click for up to eleven seconds.
+  if (onMac) {
+    let slowest = 0;
+    // The parts stand in the list while their page is open.
+    await window.settings('Look and behavior');
+    for (const part of ['Sidebar', 'Messages']) {
+      await window.settings(part);
+      for (const end = Date.now() + 5000; Date.now() < end; await sleep(30)) {
+        const asked = Date.now();
+        await window.all();
+        slowest = Math.max(slowest, Date.now() - asked);
+      }
+      await picture(`moves-in-${part.toLowerCase()}`);
+    }
+    assert(slowest < 3000, `the window answered after ${slowest} ms while marks moved in it`);
+    pass(`the window answers within ${slowest} ms while marks move in it`);
+  }
 
   await window.settings('This computer');
   const keeps = `Keep running in the ${onMac ? 'menu bar' : 'tray'}`;
@@ -304,10 +337,10 @@ try {
   // AppKit lists one that was closed for a while longer, which nobody sees.
   const open = async () => (await window.all()).filter(({ visible }) => visible || !onMac);
   await until('The end of the old window', async () => (await open()).length === 1);
-  assert.deepEqual(
-    [again.width, again.height, again.x, again.y],
-    [opened.width, opened.height, opened.x, opened.y],
-  );
+  assert.deepEqual([again.width, again.x, again.y], [opened.width, opened.x, opened.y]);
+  // On a small screen it is as high as a Mac's Dock leaves it, which each app that comes or goes changes a little.
+  const taller = Math.abs(again.height - opened.height);
+  assert(taller <= (onMac ? 5 : 0), `it was ${opened.height} high, and is ${again.height}`);
   await window.find('CheckBox', keeps);
   await back('Look at the page');
   await picture('built-again');
@@ -337,8 +370,12 @@ try {
 
   // The next start opens where it ended. It brings the snoozed chat back, and History has it atop the others still.
   const next = windowOf(desktop, await start());
+  await until('The window of the next start', next.shown);
+  // Another app may be in front, and a Mac's rows show their buttons to a pointer in the front window alone.
+  await next.activate();
   await next.find('Button', /^Settings, back,/);
-  assert.deepEqual(await tabs(next), [beside[0].title, 'Settings', beside[1].title]);
+  const tabsBefore = `${[beside[0].title, 'Settings', beside[1].title]}`;
+  await until('The tabs of before', async () => `${await tabs(next)}` === tabsBefore);
   await back('Look at the page', next);
   await next.list('Chats');
   await next.find('Button', `${first.title}, Standalone, snoozed until now`);

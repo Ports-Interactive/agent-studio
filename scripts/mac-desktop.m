@@ -10,6 +10,7 @@
 #import <dlfcn.h>
 #import <fcntl.h>
 #import <mach/mach.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import <pthread.h>
 #import <sys/event.h>
@@ -83,18 +84,22 @@ static NSEventModifierFlags flagsOf(Request *request) {
   return flags;
 }
 
-static void postMouse(NSEventType type, NSWindow *window, NSPoint at, NSEventModifierFlags flags, NSInteger clicks) {
+static NSEvent *mouseEvent(NSEventType type, NSWindow *window, NSPoint at, NSEventModifierFlags flags, NSInteger clicks) {
   static NSInteger number = 0;
   BOOL moves = type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged;
-  NSEvent *event = [NSEvent mouseEventWithType:type
-                                      location:[window convertPointFromScreen:turned(at)]
-                                 modifierFlags:flags
-                                     timestamp:NSProcessInfo.processInfo.systemUptime
-                                  windowNumber:window.windowNumber
-                                       context:nil
-                                   eventNumber:++number
-                                    clickCount:moves ? 0 : clicks
-                                      pressure:type == NSEventTypeLeftMouseDown ? 1 : 0];
+  return [NSEvent mouseEventWithType:type
+                            location:[window convertPointFromScreen:turned(at)]
+                       modifierFlags:flags
+                           timestamp:NSProcessInfo.processInfo.systemUptime
+                        windowNumber:window.windowNumber
+                             context:nil
+                         eventNumber:++number
+                          clickCount:moves ? 0 : clicks
+                            pressure:type == NSEventTypeLeftMouseDown ? 1 : 0];
+}
+
+static void postMouse(NSEventType type, NSWindow *window, NSPoint at, NSEventModifierFlags flags, NSInteger clicks) {
+  NSEvent *event = mouseEvent(type, window, at, flags, clicks);
   BOOL right = type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp;
   if (right || type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp) {
     // AppKit makes every press one of button 0, which only the event beneath can change.
@@ -104,6 +109,29 @@ static void postMouse(NSEventType type, NSWindow *window, NSPoint at, NSEventMod
     CFRelease(own);
   }
   [NSApp postEvent:event atStart:NO];
+}
+
+/// Tells the tracking areas in `view` that hold the place of `event`, a move of the pointer. Answers whether any does.
+static BOOL hearsMove(NSView *view, NSEvent *event) {
+  if (view.hiddenOrHasHiddenAncestor) return NO;
+  BOOL hears = NO;
+  NSPoint at = [view convertPoint:event.locationInWindow fromView:nil];
+  for (NSTrackingArea *area in [view.trackingAreas copy]) {
+    NSRect rect = area.options & NSTrackingInVisibleRect ? view.visibleRect : area.rect;
+    if (!(area.options & NSTrackingMouseMoved) || !NSMouseInRect(at, rect, view.flipped)) continue;
+    if (![area.owner respondsToSelector:@selector(mouseMoved:)]) continue;
+    [area.owner mouseMoved:event];
+    hears = YES;
+  }
+  for (NSView *own in [view.subviews copy]) hears |= hearsMove(own, event);
+  return hears;
+}
+
+/// Moves the pointer to a place of a window, as far as that knows. AppKit hands a move of ours on to no tracking area
+/// while the user's own pointer is elsewhere, so they are told of it here.
+static void movePointer(NSWindow *window, NSPoint at, NSEventModifierFlags flags) {
+  NSEvent *event = mouseEvent(NSEventTypeMouseMoved, window, at, flags, 0);
+  if (!hearsMove(window.contentView.superview ?: window.contentView, event)) [NSApp postEvent:event atStart:NO];
 }
 
 /// Runs `next` on the main thread once `seconds` went by, with the app's own events in between.
@@ -144,7 +172,6 @@ static void click(Request *request, Answer answer) {
   NSEventType down = right ? NSEventTypeRightMouseDown : middle ? NSEventTypeOtherMouseDown : NSEventTypeLeftMouseDown;
   NSEventType up = right ? NSEventTypeRightMouseUp : middle ? NSEventTypeOtherMouseUp : NSEventTypeLeftMouseUp;
   NSDictionary *told = described(window);
-  postMouse(NSEventTypeMouseMoved, window, at, flags, 0);
   __block void (^press)(NSInteger) = nil;
   press = ^(NSInteger count) {
     postMouse(down, window, at, flags, count);
@@ -154,7 +181,9 @@ static void click(Request *request, Answer answer) {
       else later(0.05, ^{ press = nil; answer(told); });
     });
   };
-  later(0.1, ^{ press(1); });
+  // What shows only beneath the pointer is there to be pressed once the app has heard of that and drawn it.
+  movePointer(window, at, flags);
+  afterEvents(^{ later(0.1, ^{ press(1); }); });
 }
 
 /// Presses at one point, goes to another and lets go there.
@@ -163,7 +192,7 @@ static void drag(Request *request, Answer answer) {
   NSWindow *window = windowAt(from);
   if (!window) return answer(@{FAILED : @"no window is there"});
   NSInteger steps = 12;
-  postMouse(NSEventTypeMouseMoved, window, from, 0, 0);
+  movePointer(window, from, 0);
   later(0.05, ^{ postMouse(NSEventTypeLeftMouseDown, window, from, 0, 1); });
   for (NSInteger step = 1; step <= steps; step++)
     later(0.1 + step * 0.016, ^{
@@ -223,7 +252,7 @@ static void wheel(Request *request, Answer answer) {
   NSPoint at = placeOf(request);
   NSWindow *window = windowAt(at);
   if (!window) return answer(@{FAILED : @"no window is there"});
-  postMouse(NSEventTypeMouseMoved, window, at, 0, 0);
+  movePointer(window, at, 0);
   NSInteger notches = [request[@"notches"] integerValue];
   if (notches) {
     NSInteger turns = labs(notches);
@@ -270,7 +299,7 @@ static void pinch(Request *request, Answer answer) {
   NSPoint at = placeOf(request);
   NSWindow *window = windowAt(at);
   if (!window) return answer(@{FAILED : @"no window is there"});
-  postMouse(NSEventTypeMouseMoved, window, at, 0, 0);
+  movePointer(window, at, 0);
   NSInteger steps = 20;
   double each = pow([request[@"by"] doubleValue], 1. / steps) - 1;
   for (NSInteger step = 0; step <= steps + 1; step++)
@@ -694,6 +723,27 @@ static id activity(BOOL holds) {
   return @(held != nil);
 }
 
+/// The page a window is drawn by, as 1.x's is: WebKit's view in `view`, if it holds one.
+static NSView *pageIn(NSView *view) {
+  if ([view isKindOfClass:NSClassFromString(@"WKWebView")]) return view;
+  for (NSView *own in view.subviews) {
+    NSView *found = pageIn(own);
+    if (found) return found;
+  }
+  return nil;
+}
+
+/// Runs a script in that page and answers what it came to.
+static void evaluate(NSString *script, Answer answer) {
+  NSView *page = nil;
+  for (NSWindow *own in NSApp.windows) page = page ?: pageIn(own.contentView);
+  if (!page) return answer(@{FAILED : @"no page is there"});
+  void (*run)(id, SEL, NSString *, void (^)(id, NSError *)) = (void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend;
+  run(page, NSSelectorFromString(@"evaluateJavaScript:completionHandler:"), script, ^(id result, NSError *failure) {
+    answer(failure ? @{FAILED : failure.userInfo[@"WKJavaScriptExceptionMessage"] ?: failure.localizedDescription} : result);
+  });
+}
+
 static void answerTo(Request *request, Answer answer) {
   NSString *action = request[@"action"];
   NSWindow *window = request[@"window"] ? windowNumbered(request[@"window"]) : nil;
@@ -724,7 +774,7 @@ static void answerTo(Request *request, Answer answer) {
   if ([action isEqual:@"move"]) {
     NSWindow *under = windowAt(placeOf(request));
     if (!under) return answer(@{FAILED : @"no window is there"});
-    postMouse(NSEventTypeMouseMoved, under, placeOf(request), 0, 0);
+    movePointer(under, placeOf(request), 0);
     return later(0.05, ^{ answer(described(under)); });
   }
   if ([action isEqual:@"activate"]) {
@@ -806,6 +856,7 @@ static void answerTo(Request *request, Answer answer) {
                            : nil;
     return later(0.2, ^{ answer(NSApp.effectiveAppearance.name); });
   }
+  if ([action isEqual:@"evaluate"]) return evaluate(request[@"script"], answer);
   if ([action isEqual:@"window moves"]) return answer(windowMoves());
   if ([action isEqual:@"waits"]) return answer(waits());
   if ([action isEqual:@"held back"]) return answer(heldBack());

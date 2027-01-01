@@ -157,6 +157,7 @@ npx playwright test tests/native-escape.spec.ts   # what Escape does inside a pa
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
+node scripts/native-pairing-smoke.mjs             # joins a relay by hand, and is on it again at the next start
 node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new chat, what its command prints, one 2.0.0 refused goes on, and tests come in one by one
 node scripts/native-stops-smoke.mjs               # a real Claude (Haiku): chats an ended app and a (dry) restart cut off go on, and a PowerShell that stands still is told of
 node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works on while somebody clicks in its chat, which follows its end
@@ -169,8 +170,8 @@ node scripts/native-memory-smoke.mjs              # a real Claude (Haiku) uses a
 node scripts/native-context-smoke.mjs             # a real Claude (Haiku) proposes a change of what agents are told, over the user's real files
 node scripts/native-worktree-smoke.mjs            # a real Claude (Haiku) works in worktrees that take git seconds, in chats that show at once
 node scripts/native-reused-worktrees-smoke.mjs    # a real Claude (Haiku) works in worktrees that chats have by turns, one of which comes back to another
-node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
-node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
+node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, still on its relay, and 1.x over it again
+node scripts/native-macos-check.mjs clippy --all-targets --features pictures,checks -- -D warnings  # what only a Mac builds
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare
 ```
 
@@ -237,14 +238,26 @@ shaders are compiled as it starts. Where an Xcode is installed whose license nob
 Tests on any computer see the window as on a Mac by `frame::AS_ON_A_MAC`. From Windows the crate and the
 fork are type-checked with a clang and stand-in headers (`scripts/native-macos-check.mjs`, with
 `--features checks` the checks in real windows too). On a Mac
-`scripts/native-window-smoke.mjs` and `scripts/native-composer-smoke.mjs` run as here, by
-`scripts/mac-desktop.mjs` in place of `hidden-desktop.mjs`: a small library in the app's own process
-(`mac-desktop.m`) presses, types, drags and scrolls as the system does, and reads and pictures the window. It
-asks its user for no permission, but the window shows on the screen, and nobody should use it meanwhile.
+`scripts/native-window-smoke.mjs`, `native-composer-smoke.mjs`, `native-pairing-smoke.mjs` and
+`native-updates-smoke.mjs` run as here, by `scripts/mac-desktop.mjs` in place of `hidden-desktop.mjs`: a small
+library in the app's own process (`mac-desktop.m`) presses, types, drags and scrolls as the system does, and reads
+and pictures the window. It asks its user for no permission, but the window shows on the screen, and nobody should
+use it meanwhile.
 `mac-desktop.mjs` also quits an app as the Dock does (`terminate`), opens a packed one as the Finder does,
-and tells how many frames the display showed. `scripts/native-web-smoke.mjs` runs there as well, but for `whole` and
+and tells how many frames the display showed. `native-package-starts.mjs` opens a finished package, by each of its two halves, as GitHub does before it
+joins a beta. `scripts/native-web-smoke.mjs` runs there as well, but for `whole` and
 `returns`: its windows show on the screen too, smaller than life for the scenes to fit it (`--scale`), and the samples
 come from a computer with Edge (`NATIVE_SAMPLES`). `pictures/window/hands.rs` has what only a Mac does.
+
+**GitHub's Macs.** `git push origin HEAD:refs/heads/mac-checks/<name>` has GitHub build your commit and run the core's tests and the checks above on
+macOS 15, 26 and 27, with both kinds of processor (`.github/workflows/mac-checks.yml`). It takes some two hours and needs nobody's Mac. Follow it with
+`gh run list --branch mac-checks/<name>` in WSL, and delete the branch when you are done: the repository is public. Each Mac leaves its pictures, and of
+the web content one of the whole screen each second. What fails there for the machine's sake alone:
+
+- "The job was not acquired by Runner of type hosted": there was none within a quarter of an hour, for macOS 27 often for hours. Ask again with
+  `gh run rerun <run> --failed`.
+- macOS 27 paints nothing of a page there, in Safari neither: WebKit's log says "IOSurface creation failed". The stills that stand for a page are right.
+- Their screens are 1024 by 768 but for Intel's, and they draw slowly. `files` and `strokes` go by what a hand feels, and need a real Mac.
 
 **On the owner's MacBook, from their PC.** It is a computer of Agent Studio, so a chat started there (`chat_start`) builds and looks for you.
 It reads messages only between its replies: give it a whole round at a time. macOS lets it open no connection to the PC, so run a small HTTP

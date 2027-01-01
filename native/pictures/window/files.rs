@@ -14,8 +14,11 @@ use base64::Engine as _;
 use gpui_kit::AsyncApp;
 use image::RgbaImage;
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 pub const WINDOW: [f32; 2] = [1200., 860.];
+/// How long the model may take to come.
+const LOADS: Duration = Duration::from_secs(30);
 /// What the model shows in its card, within the line around a card its reader works with.
 const CARD: [f32; 4] = [30., 30., 408., 214.];
 /// The middle of that, and a place where nothing answers.
@@ -73,7 +76,17 @@ async fn a_model_takes_the_wheel_while_it_is_worked_with(
         stage.rest(900, cx).await;
         part(stage, scale, CARD, cx).await
     };
-    let before = part(stage, scale, CARD, cx).await?;
+    // Its page loads it after that shows itself, and a slow computer takes seconds for it.
+    let began = Instant::now();
+    let before = loop {
+        let shown = part(stage, scale, CARD, cx).await?;
+        if shown.pixels().filter(|pixel| pixel.0[0] > 120).count() > 2000 {
+            stage.rest(900, cx).await;
+            break part(stage, scale, CARD, cx).await?;
+        }
+        ensure!(began.elapsed() < LOADS, "the model never came");
+        stage.rest(100, cx).await;
+    };
     ensure!(
         differ(&before, &turn(cx).await?, 12) == 0,
         "a wheel over a model in the chat is the chat's"
@@ -171,7 +184,7 @@ async fn a_model_is_drawn_for_a_device(
     say: &impl Fn(&str),
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let staged = cx.update(|cx| {
         let staged = cx.global::<Played>().0.clone();
         staged.answers("read_tool_output_model_views", |_| {

@@ -718,9 +718,14 @@ fn the_tool_of_claude_is_refused_by_the_one_it_runs() {
         known.hangs = BTreeMap::from([(program.to_owned(), 1)]);
     };
     assert!(!shells.hangs_for_the_tool());
+    // Elsewhere there is none of Windows' own.
+    #[cfg(windows)]
+    let own = crate::console::window::system_directory();
+    #[cfg(not(windows))]
+    let own: Option<std::path::PathBuf> = None;
     if platform::has_newer() {
         hangs(NEW);
-    } else if let Some(folder) = crate::console::window::system_directory() {
+    } else if let Some(folder) = own {
         hangs(&folder.join("powershell.exe").to_string_lossy());
     } else {
         return;

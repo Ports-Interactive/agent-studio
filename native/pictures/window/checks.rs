@@ -12,7 +12,10 @@ use agent_studio_native::{
 };
 use anyhow::{Result, bail, ensure};
 use gpui_kit::{App, AsyncApp, Entity, Window, WindowAppearance, point, px};
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// How far a color of a page may be from the same one beside it: on a Mac a picture has the colors of the display, a
 /// step of which is up to two of sRGB's.
@@ -21,6 +24,9 @@ const ALIKE: u8 = if cfg!(target_os = "macos") { 2 } else { 1 };
 /// How far beneath what dims both. On a Mac the system dims a live page, by the colors of the display, and the window
 /// what it draws itself, by those of sRGB: grays come out alike, and of a strong color what is dark a little brighter.
 const DIMMED: u8 = if cfg!(target_os = "macos") { 21 } else { 3 };
+
+/// How long what was drawn may take to be on the display.
+const COMES: Duration = Duration::from_secs(10);
 
 /// Every check there is on this system.
 const ALL: &[&str] = &[
@@ -189,20 +195,28 @@ async fn what_is_drawn_later_covers(
         pages.all(|page| *page.read(cx).phase() == Phase::Shown)
     };
     stage.until("both pages", cx, are_drawn).await?;
-    stage.rest(600, cx).await;
     let size = [400., 300.].map(|length| (length * scale) as u32);
-    let picture = stage.picture(size, cx).await?;
-    for (at, channel, what) in [
-        ([50., 50.], 0, "the first page"),
-        ([125., 50.], 1, "the window over it"),
-        ([175., 150.], 2, "the second page over both"),
-        ([250., 150.], 2, "the second page over the window"),
-        ([320., 250.], 2, "the second page alone"),
-    ] {
-        let [x, y] = at.map(|at| (at * scale) as u32);
-        let pixel = picture.get_pixel(x, y).0;
-        let strongest = (0..3).max_by_key(|channel| pixel[*channel]);
-        ensure!(strongest == Some(channel), "not {what}: {pixel:?}");
+    // A slow display shows them a while after they were drawn.
+    let began = Instant::now();
+    loop {
+        stage.rest(600, cx).await;
+        let picture = stage.picture(size, cx).await?;
+        let wrong = [
+            ([50., 50.], 0, "the first page"),
+            ([125., 50.], 1, "the window over it"),
+            ([175., 150.], 2, "the second page over both"),
+            ([250., 150.], 2, "the second page over the window"),
+            ([320., 250.], 2, "the second page alone"),
+        ]
+        .into_iter()
+        .find_map(|(at, channel, what)| {
+            let [x, y] = at.map(|at: f32| (at * scale) as u32);
+            let pixel = picture.get_pixel(x, y).0;
+            let strongest = (0..3).max_by_key(|channel| pixel[*channel]);
+            (strongest != Some(channel)).then_some((what, pixel))
+        });
+        let Some((what, pixel)) = wrong else { break };
+        ensure!(began.elapsed() < COMES, "not {what}: {pixel:?}");
     }
     say("ok - pages and the window's own drawing cover one another in their order");
     stage.close(cx).await;
@@ -404,11 +418,13 @@ async fn a_chat_scrolls(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> R
 
     let offset = |cx: &App| shown::<Chat>(cx).read(cx).scroll.offset().y.as_f32();
     let place = |at: usize, down: f32| [600., at as f32 * VISUAL + down];
-    // One that cannot scroll leaves the wheel to the chat.
-    stage.wheel(place(0, 120.), 1);
-    stage
-        .until("the chat's scroll", cx, move |_, cx| offset(cx) < 0.)
-        .await?;
+    // One that cannot scroll leaves the wheel to the chat, once it is as high as what it shows.
+    let began = Instant::now();
+    while cx.update(|cx| offset(cx)) == 0. {
+        ensure!(began.elapsed() < COMES, "the chat's scroll never came");
+        stage.wheel(place(0, 120.), 1);
+        stage.rest(1000, cx).await;
+    }
     let moved = cx.update(|cx| offset(cx));
     say(&format!(
         "ok - the wheel over a visual scrolls the chat, by {} px",

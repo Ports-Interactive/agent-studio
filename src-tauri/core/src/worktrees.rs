@@ -1896,6 +1896,11 @@ pub(crate) mod tests {
         assert!(!is_used("fix").await);
     }
 
+    /// Has a rebase stop before its first step, by what every system has: a Mac's `sed` takes other options.
+    pub(super) const STOPS: &str =
+        "sequence.editor=f() { { echo break; cat \"$1\"; } > \"$1.new\" && \
+         mv \"$1.new\" \"$1\"; }; f";
+
     pub(super) fn run(dir: &Path, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
             .arg("-C")

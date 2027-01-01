@@ -40,6 +40,8 @@ const WORDS: f32 = 60.;
 /// The middle of the first page and of the second, while nothing is scrolled.
 const STILL: [f32; 2] = [450., WORDS + PAGE / 2.];
 const SCROLLS: [f32; 2] = [450., 2. * WORDS + 1.5 * PAGE];
+/// How long what a page is to come to may take.
+const COMES: Duration = Duration::from_secs(10);
 /// What a page writes down of what it hears.
 const HEARS: &str = "<script>window.heard=[];for(const type of ['pointerenter','pointerleave','pointermove',\
     'mouseenter','mouseleave','wheel','pointerdown','click'])document.documentElement.addEventListener(type,\
@@ -608,9 +610,10 @@ async fn a_menu_covers_a_page(
 /// A press on a video's picture plays it, and only that; another pauses it. It fills the screen, and is in its place
 /// again after Escape.
 async fn a_video_answers_a_press(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
+    // The one of nine seconds: it must not end between two presses, however slow the Mac is.
     let film = Content::Video {
-        name: "clip.webm".into(),
-        url: format!("http://studio-file.localhost/{RUN}/0/{TOOL}"),
+        name: "film.webm".into(),
+        url: format!("http://studio-file.localhost/{RUN}/2/{TOOL}"),
         time: 0.,
         ended: false,
     };
@@ -645,15 +648,22 @@ async fn a_video_answers_a_press(say: &impl Fn(&str), scale: f32, cx: &mut Async
         film(fills, cx).await? == "no",
         "it fills the screen at first"
     );
+    // The system takes its time to fill the screen with it and to give that back, longer on a slow Mac.
+    let comes = async |expected: &str, cx: &AsyncApp| -> Result<bool> {
+        stage.rest(2500, cx).await;
+        let began = Instant::now();
+        while film(fills, cx).await? != expected {
+            if began.elapsed() > COMES {
+                return Ok(false);
+            }
+            stage.rest(100, cx).await;
+        }
+        Ok(true)
+    };
     stage.click_twice_at(STILL, cx).await;
-    stage.rest(2500, cx).await;
-    ensure!(
-        film(fills, cx).await? == "yes",
-        "it does not fill the screen"
-    );
+    ensure!(comes("yes", cx).await?, "it does not fill the screen");
     stage.escapes_in_front(cx).await;
-    stage.rest(2500, cx).await;
-    ensure!(film(fills, cx).await? == "no", "it still fills the screen");
+    ensure!(comes("no", cx).await?, "it still fills the screen");
     let after = film(place, cx).await?;
     ensure!(
         after == before,
@@ -679,17 +689,26 @@ async fn each_page_takes_back_its_own(
         let first = shown.ask("First", value, cx).await?;
         Ok([first, shown.ask("Second", value, cx).await?])
     };
-    for (at, text) in [(STILL, "one"), (SCROLLS, "two")] {
+    // A Mac writes the first letter of a sentence large by itself, unless its user turned that off.
+    for (at, text, expected) in [
+        (STILL, "One", ["One", ""]),
+        (SCROLLS, "Two", ["One", "Two"]),
+    ] {
         stage.click_at(at, cx).await;
         stage.write(text, cx).await;
+        let began = Instant::now();
+        let mut written = hold(cx).await?;
+        while written != expected {
+            ensure!(began.elapsed() < COMES, "they hold {written:?}");
+            stage.rest(50, cx).await;
+            written = hold(cx).await?;
+        }
         stage.rest(300, cx).await;
     }
-    let written = hold(cx).await?;
-    ensure!(written == ["one", "two"], "they hold {written:?}");
     stage.click_at(STILL, cx).await;
     for (action, expected) in [
-        (Undo.boxed_clone(), ["", "two"]),
-        (Redo.boxed_clone(), ["one", "two"]),
+        (Undo.boxed_clone(), ["", "Two"]),
+        (Redo.boxed_clone(), ["One", "Two"]),
     ] {
         let name = action.name();
         stage.update(cx, |window, cx| window.dispatch_action(action, cx))?;

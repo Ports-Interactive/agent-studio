@@ -1,4 +1,4 @@
-use super::super::tests::run;
+use super::super::tests::{run, STOPS};
 use super::super::{
     chats::{
         tests::{as_it_goes, at_every_moment, id, submodule, Chat, Test},
@@ -1081,8 +1081,7 @@ async fn one_git_cannot_let_go_of_stays_whole() {
     let (next, chat) = turns.begins().await;
     assert_eq!(turns.at(&next), at);
     turns.commits(&at, "first.txt");
-    let editor = "sequence.editor=sed -i 1ibreak";
-    run(&at, &["-c", editor, "rebase", "-q", "-i", "HEAD~1"]);
+    run(&at, &["-c", STOPS, "rebase", "-q", "-i", "HEAD~1"]);
     std::fs::write(kept.join("index.lock"), "").unwrap();
     assert!(turns.closes(&next).await.is_err());
     assert!(kept.join("rebase-merge/git-rebase-todo").exists());
@@ -2432,9 +2431,8 @@ async fn one_a_submodule_was_brought_to_goes_only_as_its_user_says() {
     std::fs::rename(&away, &own).unwrap();
     sub(&["reset", "-q"]);
     // The same with what git put away for a rebase that is not over.
-    let editor = "sequence.editor=sed -i 1ibreak";
     let rebase = ["rebase", "-q", "-i", "--autostash", "HEAD~1"];
-    sub(&[&["-c", editor][..], &rebase].concat());
+    sub(&[&["-c", STOPS][..], &rebase].concat());
     std::fs::rename(&own, &away).unwrap();
     std::fs::create_dir(&own).unwrap();
     is_told("what is begun in one that is somewhere else").await;
@@ -2719,9 +2717,8 @@ async fn what_is_begun_or_staged_of_a_submodule_in_one_somebody_moved_stays() {
     };
     let rebases = |at: &Path| {
         std::fs::write(at.join("app/main.txt"), "a draft").unwrap();
-        let editor = "sequence.editor=sed -i 1ibreak";
         let rebase = ["rebase", "-q", "-i", "--autostash", "HEAD~1"];
-        run(at, &[&["-c", editor][..], &rebase].concat());
+        run(at, &[&["-c", STOPS][..], &rebase].concat());
         assert_eq!(run(at, &["status", "--porcelain"]), "");
     };
     for does in [&stages as &dyn Fn(&Path), &rebases] {

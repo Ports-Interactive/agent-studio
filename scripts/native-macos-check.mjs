@@ -4,7 +4,7 @@
 //
 //   node scripts/native-macos-check.mjs [check | clippy] [arguments …]
 //
-// With `--features checks` among the arguments the checks in real windows are looked at too.
+// With `--all-targets --features pictures,checks` its tests, pictures and checks are looked at too.
 // It needs a clang, on PATH or named by CC_aarch64_apple_darwin, and Rust's macOS target:
 //   rustup target add aarch64-apple-darwin --toolchain <that of native/rust-toolchain.toml>
 import { execFileSync, spawnSync } from 'node:child_process';

@@ -2801,8 +2801,10 @@ async fn a_build_waits_for_a_slot_and_takes_the_one_its_turn_brings() {
         "{reason}"
     );
     assert!(reason.contains("Call pc_wait"), "{reason}");
-    // A command that is not a build runs.
-    assert!(broker.gate("art", "npm test", None, "pc_wait").is_none());
+    // A command that is not a build runs, and no name calls this one heavy, by which a Mac goes.
+    assert!(broker
+        .gate("art", "node scripts/patch.mjs", None, "pc_wait")
+        .is_none());
     // A third chat's build waits behind it.
     broker.run_started("run-bench", "bench");
     let behind = broker.gate("bench", "cargo test", None, "pc_wait").unwrap();

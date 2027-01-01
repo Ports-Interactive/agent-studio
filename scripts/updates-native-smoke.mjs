@@ -10,7 +10,8 @@
 //
 //   npm run build
 //   node scripts/updates-native-smoke.mjs                     The check: its windows open on your screen.
-//   node scripts/updates-native-smoke.mjs --build [version …] Only builds those releases, or all.
+//   node scripts/updates-native-smoke.mjs --build [version …] Only builds those releases, or all: on a
+//                                                             Mac too, for native-updates-smoke.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -20,7 +21,9 @@ import { join, resolve } from 'node:path';
 import { nativePage } from './native-page.mjs';
 import { verifySignature } from './release.ts';
 
-if (process.platform !== 'win32') throw new Error('This check installs a Windows NSIS package.');
+const onMac = process.platform === 'darwin';
+if (process.platform !== 'win32' && !(onMac && process.argv.includes('--build')))
+  throw new Error('This check installs a Windows NSIS package.');
 const root = resolve(import.meta.dirname, '..');
 const qa = join(root, 'artifacts', 'updates-qa');
 const product = 'Agent Studio Update QA';
@@ -31,7 +34,7 @@ const manifestPort = 1471;
 const stableFeed = '/releases/latest/download/latest.json';
 const betaFeed = '/releases/download/beta-channel/latest.json';
 const debugPort = 9541;
-const installDir = join(process.env.LOCALAPPDATA, product);
+const installDir = join(process.env.LOCALAPPDATA ?? '', product);
 const executable = join(installDir, `${binary}.exe`);
 const packages = join(qa, 'packages');
 const target = resolve(process.env.CARGO_TARGET_DIR ?? join(root, 'src-tauri/target'));
@@ -141,7 +144,7 @@ function unpackaged(file, args) {
 // Builds are cached by version and configuration; delete artifacts/updates-qa/packages to
 // rebuild them after changing the app.
 function build(version, key, password, pubkey) {
-  const name = `${binary}_${version}_x64-setup.exe`;
+  const name = `${binary}_${version}${onMac ? '.app.tar.gz' : '_x64-setup.exe'}`;
   const kept = join(packages, name);
   const base = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
   const settings = JSON.stringify({
@@ -150,6 +153,8 @@ function build(version, key, password, pubkey) {
     version,
     identifier,
     build: { beforeBuildCommand: '' },
+    // So that native-updates-smoke.mjs can read and press it (mac-desktop.m).
+    ...(onMac && { bundle: { macOS: { hardenedRuntime: false } } }),
     app: {
       windows: [
         {
@@ -178,7 +183,7 @@ function build(version, key, password, pubkey) {
   writeFileSync(config, settings);
   const status = spawnSync(
     process.execPath,
-    [tauri, 'build', '--ci', '--config', config, '--bundles', 'nsis'],
+    [tauri, 'build', '--ci', '--config', config, '--bundles', onMac ? 'app' : 'nsis'],
     {
       cwd: root,
       stdio: 'inherit',
@@ -189,11 +194,17 @@ function build(version, key, password, pubkey) {
         // Update signing and installation do not depend on whole-program optimization.
         CARGO_PROFILE_RELEASE_LTO: 'false',
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16',
+        // Sealed by its own hash, as the released one is.
+        ...(onMac && { APPLE_SIGNING_IDENTITY: '-' }),
       },
     },
   ).status;
   assert.equal(status, 0, `The ${version} QA build failed.`);
-  const built = join(target, 'release/bundle/nsis', `${product}_${version}_x64-setup.exe`);
+  const built = join(
+    target,
+    'release/bundle',
+    onMac ? `macos/${product}.app.tar.gz` : `nsis/${product}_${version}_x64-setup.exe`,
+  );
   mkdirSync(packages, { recursive: true });
   copyFileSync(built, kept);
   copyFileSync(`${built}.sig`, `${kept}.sig`);

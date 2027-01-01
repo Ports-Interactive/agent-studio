@@ -30,7 +30,9 @@
 use super::*;
 
 mod names;
-pub(super) use names::{alike, may_weigh, says, starts, weighs};
+#[cfg(windows)]
+pub(super) use names::may_weigh;
+pub(super) use names::{alike, says, starts, weighs};
 
 /// What work is taken to need until a reading saw it use as much: half of all builds held less.
 const TAKES: u64 = 1536 << 20;

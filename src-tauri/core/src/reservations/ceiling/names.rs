@@ -107,6 +107,7 @@ pub enum What {
 }
 
 /// Whether what a program of the file name `name` was given is worth reading.
+#[cfg(windows)]
 pub fn may_weigh(name: &str) -> bool {
     let program = light::program_name(name);
     RUNTIMES.contains(&program.as_str()) || weighs_by_name(&program)

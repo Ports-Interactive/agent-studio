@@ -6,7 +6,6 @@
 //   npm run build
 //   node scripts/native-drafts-smoke.mjs [--built] [--keep]   Builds the app first; --keep leaves the home.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -16,8 +15,9 @@ if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 process.env.NATIVE_QA ??= 'composer';
 const {
   build,
+  forgetPairing,
   freshHome,
-  identifier,
+  keepPairing,
   leaveHome,
   pass,
   running,
@@ -34,46 +34,6 @@ const page = resolve(import.meta.dirname, '../build');
 assert(existsSync(join(page, 'index.html')), 'Run npm run build first: the phone opens that page.');
 /** Keys by their virtual codes. */
 const [CONTROL, END, DELETE, A] = [0x11, 0x23, 0x2e, 0x41];
-
-/** Keeps the app's pairing where it looks for it (relay/credentials.rs), or takes it away. */
-function pairing(target, pairing) {
-  const script = `
-$asked = [Console]::In.ReadToEnd() | ConvertFrom-Json
-Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class Kept {
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  struct Credential {
-    public uint Flags, Type; public string Target, Comment; public long Written; public uint Size;
-    public IntPtr Blob; public uint Persist, Count; public IntPtr Attributes; public string Alias, User;
-  }
-  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  static extern bool CredWriteW(ref Credential credential, uint flags);
-  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
-  public static extern bool CredDeleteW(string target, uint type, uint flags);
-  public static void Save(string target, string secret) {
-    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(secret);
-    IntPtr blob = Marshal.AllocHGlobal(bytes.Length);
-    Marshal.Copy(bytes, 0, blob, bytes.Length);
-    // Type 1 is a program's own, and Persist 1 ends it with the user's session at the latest.
-    Credential kept = new Credential {
-      Type = 1, Target = target, User = "Agent Studio relay", Blob = blob,
-      Size = (uint)bytes.Length, Persist = 1
-    };
-    if (!CredWriteW(ref kept, 0)) throw new System.ComponentModel.Win32Exception();
-  }
-}
-'@
-if ($asked.secret) { [Kept]::Save($asked.target, $asked.secret) }
-else { [void][Kept]::CredDeleteW($asked.target, 1, 0) }`;
-  const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const input = JSON.stringify({ target, secret: pairing && JSON.stringify(pairing) });
-  execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-    input,
-    windowsHide: true,
-  });
-}
 
 if (!process.argv.includes('--built')) build();
 const { home, data } = freshHome(qa);
@@ -146,7 +106,7 @@ const attachNoise = async ({ name, width, height }) => {
   input.dispatchEvent(new Event('change', { bubbles: true }));
 };
 
-let app, browser, phone, target;
+let app, browser, phone;
 const errors = [];
 try {
   // Written before this computer knows of any relay, one with an image in the app's own store.
@@ -174,8 +134,7 @@ try {
   writeFileSync(join(data, 'drafts.json'), JSON.stringify(file));
 
   // Paired, everything written before goes to the relay, each image ahead of the draft it is in.
-  target = `${identifier}/relay/${read(join(data, 'installation.json')).id}`;
-  pairing(target, { url: `${url}/`, token });
+  keepPairing(data, { url: `${url}/`, token });
   app = await open();
   const named = () => shared().some(({ images }) => images?.[0]?.hash === hash);
   await until('The drafts on the relay', () => shared().length === 2 && named());
@@ -290,7 +249,7 @@ try {
   close();
   relay.closeAllConnections();
   relay.close();
-  if (target) pairing(target);
+  forgetPairing(data);
   await leaveHome(home);
 }
 process.exit(0);

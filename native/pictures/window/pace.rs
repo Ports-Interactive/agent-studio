@@ -26,6 +26,10 @@ const LATE_WITH_PAGES: f64 = 2.;
 
 /// What the frames of a movement are to the display.
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "only Windows has the whole window measured")
+)]
 enum Kind {
     /// The check moves something on with each of them.
     Moves,

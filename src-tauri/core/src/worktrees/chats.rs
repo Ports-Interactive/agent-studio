@@ -2601,7 +2601,7 @@ pub(super) fn names(data: &Path, location: &ChatLocation) -> Option<super::names
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::tests::{failing_hook, git_available, location, repository, run};
+    use super::super::tests::{failing_hook, git_available, location, repository, run, STOPS};
     use super::*;
     use futures_util::FutureExt;
     use std::sync::Arc;
@@ -3845,9 +3845,8 @@ pub(super) mod tests {
             run(at, &["add", "one.txt"]);
             run(at, &["commit", "-q", "-m", "one"]);
             std::fs::write(at.join("app/main.txt"), "a draft").unwrap();
-            let editor = "sequence.editor=sed -i 1ibreak";
             let rebase = ["rebase", "-q", "-i", "--autostash", "HEAD~1"];
-            run(at, &[&["-c", editor][..], &rebase].concat());
+            run(at, &[&["-c", STOPS][..], &rebase].concat());
             assert_eq!(run(at, &["status", "--porcelain"]), "");
             assert_eq!(test.held(&id).await.files, 1);
             assert_eq!(test.remove(&id, false, forget).await, Err(HOLDS.into()));
@@ -3872,9 +3871,8 @@ pub(super) mod tests {
         run(at, &["commit", "-q", "-m", "one"]);
         let puts_away = |says: &str| {
             std::fs::write(at.join("app/main.txt"), says).unwrap();
-            let editor = "sequence.editor=sed -i 1ibreak";
             let rebase = ["rebase", "-q", "-i", "--autostash", "HEAD~1"];
-            run(at, &[&["-c", editor][..], &rebase].concat());
+            run(at, &[&["-c", STOPS][..], &rebase].concat());
         };
         let told = async || Told::of(&test.record(&id).unwrap()).await.unwrap();
         let removes = async |told: Told, forget: bool| {

@@ -1,0 +1,169 @@
+name: Checks on Macs
+
+# Runs what needs a Mac on GitHub's, of every version of macOS they have, for whoever has none at hand
+# or not that one: the core's tests, and the real app and its web content in real windows. A push to a
+# branch named mac-checks/… starts it, nothing else does, and it publishes nothing. Each Mac leaves its
+# pictures. What fails there for the Mac's sake alone: native/README.md, "GitHub's Macs".
+on:
+  push:
+    branches: ['mac-checks/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Who the app is that these checks build and drive (scripts/native-app.mjs).
+  NATIVE_QA: github
+  # As its packages are built.
+  MACOSX_DEPLOYMENT_TARGET: '11.0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  build:
+    name: Build for ${{ matrix.for }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { for: apple, on: macos-latest }
+          - { for: intel, on: macos-15-intel }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install the Rust version native/rust-toolchain.toml names
+        working-directory: native
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: native -> target
+          cache-on-failure: true
+      - run: npm ci
+      - run: node scripts/native-web.mjs
+      - name: Build the app and the checks of its web content
+        run: |
+          node --input-type=module -e "(await import('./scripts/native-app.mjs')).build()"
+          cd native && cargo build --locked --features checks --bin native-checks
+          mkdir ../built && cp target/debug/agent-studio target/debug/native-checks ../built/
+      - name: Make what the web content shows, for which it takes Edge
+        if: matrix.for == 'apple'
+        run: |
+          node --input-type=module -e "await (await import('./native/pictures/samples.mjs')).makeSamples()"
+          mv artifacts/native-samples samples
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: built-for-${{ matrix.for }}
+          path: built
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: matrix.for == 'apple'
+        with:
+          name: samples
+          path: samples
+          if-no-files-found: error
+          retention-days: 3
+
+  core:
+    name: The core's tests
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+      # As the window has it: GPUI's crates change how JSON is written.
+      - run: cargo test --manifest-path src-tauri/Cargo.toml -p agent-studio-core --lib --features serde_json/preserve_order
+
+  checks:
+    name: Checks on ${{ matrix.on }}
+    # Both: those for Intel show what the one for Apple has made.
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15, macos-26, xcode-27, macos-15-intel, macos-26-intel]
+        # What these cannot do is left out. All of them are too slow for `files` and `strokes`.
+        # xcode-27 has macOS 27: there often is none for hours, and it paints no page, nor any other
+        # program's. Those with Intel's processors have other colors, and macos-26-intel fills its
+        # screen with no video.
+        include:
+          - for: apple
+            web: colors pages made chat opens covered films fields saves frame
+          - on: xcode-27
+            web: pages made covered films fields saves frame
+          - on: macos-15-intel
+            for: intel
+            web: pages made chat opens covered films fields saves frame
+          - on: macos-26-intel
+            for: intel
+            web: pages made chat opens covered fields saves frame
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      NATIVE_PROFILE: dev
+      NATIVE_SAMPLES: ${{ github.workspace }}/samples
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: built-for-${{ matrix.for }}
+          path: target/debug
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: samples
+          path: samples
+      - run: chmod +x target/debug/*; mkdir seen; sw_vers; system_profiler SPDisplaysDataType | cat
+      - name: It keeps its relay
+        if: '!cancelled()'
+        run: node scripts/native-pairing-smoke.mjs --built
+      - name: The window
+        if: '!cancelled()'
+        run: node scripts/native-window-smoke.mjs --built
+      - name: The message box
+        if: '!cancelled()'
+        run: node scripts/native-composer-smoke.mjs --built
+      - name: Web content
+        if: '!cancelled()'
+        # Each by itself, small enough for a screen of 1024 by 768, with the screen pictured each second.
+        run: |
+          failed=
+          for check in ${{ matrix.web }}; do
+            echo "== $check"; mkdir -p "seen/web/$check"
+            (for n in $(seq 1 60); do screencapture -x -t jpg "seen/web/$check/$(printf %02d "$n").jpg"; sleep 1; done) &
+            watcher=$!
+            node scripts/native-web-smoke.mjs "$check" --built --scale 0.75 || failed="$failed $check"
+            kill "$watcher" 2>/dev/null || true
+            cp artifacts/native-web-qa/window.log "seen/web/$check/" || true
+          done
+          if [ -n "$failed" ]; then echo "::error::These failed:$failed"; exit 1; fi
+      - name: What it left
+        if: always()
+        run: |
+          for own in artifacts/*/pictures; do cp -R "$own" "seen/$(basename "$(dirname "$own")")" || true; done
+          cp ~/Library/Logs/DiagnosticReports/{agent-studio,native-checks}*.ips seen/ 2>/dev/null || true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: seen-on-${{ matrix.on }}
+          path: seen
+          retention-days: 3

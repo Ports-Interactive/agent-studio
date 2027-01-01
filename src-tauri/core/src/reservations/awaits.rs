@@ -1328,12 +1328,14 @@ mod tests {
             refused.cloned().unwrap_or_default()
         };
         let test = TurnedAway {
-            weight: None,
+            // By its name alone where nothing tells of the programs it starts.
+            weight: (!cfg!(windows)).then_some(builds::Weight::Heavy),
             ..build
         };
         let tool = TurnedAway {
+            weight: None,
             renders: true,
-            ..test
+            ..build
         };
         assert_eq!(refused(&broker), [test, build, tool]);
         // Its test runs once nothing holds it, and the tool call is waited for no more either.

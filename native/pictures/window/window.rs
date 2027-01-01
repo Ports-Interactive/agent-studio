@@ -117,6 +117,7 @@ fn keep_samples(data: &Path) -> Result<()> {
     let model = keep("figure.glb", "model-0.glb")?;
     let video = keep("clip.webm", "file-0.webm")?;
     let sound = keep("tone.wav", "file-1.wav")?;
+    let film = keep("film.webm", "file-2.webm")?;
     let meta = json!({
         "version": 2,
         "toolId": scenes::web::TOOL,
@@ -124,6 +125,7 @@ fn keep_samples(data: &Path) -> Result<()> {
         "others": [
             { "file": "file-0.webm", "mediaType": "video/webm", "bytes": video },
             { "file": "file-1.wav", "mediaType": "audio/wav", "bytes": sound },
+            { "file": "file-2.webm", "mediaType": "video/webm", "bytes": film },
         ],
     });
     std::fs::write(folder.join("meta.json"), meta.to_string())?;
@@ -176,6 +178,7 @@ impl Stage {
                 ..TitlebarOptions::default()
             }),
             // As the app's own.
+            app_owns_titlebar_drag: true,
             inactive_frame_interval: None,
             low_power_frame_interval: None,
             ..WindowOptions::default()

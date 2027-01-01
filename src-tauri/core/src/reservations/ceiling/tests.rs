@@ -319,6 +319,7 @@ fn a_free_place_never_stays_empty_while_something_waits_for_it() {
 
 /// Inside WSL nobody tells of programs, nor of what a workflow's job starts there: their commands take
 /// places at the gate, and so does what a chat on Windows starts there.
+#[cfg(windows)]
 #[tokio::test]
 async fn what_runs_inside_wsl_takes_its_place_at_the_gate() {
     let broker = limited(1);
@@ -616,6 +617,7 @@ fn a_build_that_takes_more_than_is_free_holds_nobody_else() {
 
 /// A command from Windows into WSL works while its chat on Windows seems to rest: only the whole of WSL at
 /// rest says that it does.
+#[cfg(windows)]
 #[test]
 fn what_goes_into_wsl_keeps_its_place_until_nothing_works_there() {
     let broker = limited(1);
@@ -1769,10 +1771,12 @@ async fn what_is_kept_back_here_has_not_stalled() {
     assert!(!stalls(2));
     broker.lock().ceiling.starves.clear();
     assert!(stalls(3));
-    // Nor does anything here tell what a command does inside WSL.
-    let run = "wsl.exe -d Ubuntu --exec cargo test";
-    assert!(broker.gate("lands", run, Some("w"), "pc_wait").is_none());
-    assert!(!stalls(4));
+    if cfg!(windows) {
+        // Nor does anything here tell what a command does inside WSL.
+        let run = "wsl.exe -d Ubuntu --exec cargo test";
+        assert!(broker.gate("lands", run, Some("w"), "pc_wait").is_none());
+        assert!(!stalls(4));
+    }
     assert_eq!(broker.snapshot().turns[0].conversation_id, "lands");
 }
 

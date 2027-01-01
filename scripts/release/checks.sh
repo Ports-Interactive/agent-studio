@@ -38,7 +38,7 @@ native_macos() {
   export CARGO_TARGET_DIR=$W/macos
   # Any clang will do. This one came with Unreal, on the owner's computer.
   export CC_aarch64_apple_darwin=${CC_aarch64_apple_darwin:-D:/UnrealToolchains/v26_clang-20.1.8-rockylinux8/x86_64-unknown-linux-gnu/bin/clang.exe}
-  node scripts/native-macos-check.mjs clippy -- -D warnings
+  node scripts/native-macos-check.mjs clippy --all-targets --features pictures,checks -- -D warnings
 }
 core_tests() { CARGO_TARGET_DIR=$W/core cargo test $manifest --no-fail-fast -- --test-threads=8; }
 core_ordered() {
@@ -62,7 +62,7 @@ release_app() {
 dev_app() {
   export CARGO_TARGET_DIR=$W/app NATIVE_QA=dev
   local failed=0 built="" name
-  for name in window composer drafts reply follow started-chats messages any-chat sub-agents memory context stops worktree reused-worktrees; do
+  for name in window composer drafts pairing reply follow started-chats messages any-chat sub-agents memory context stops worktree reused-worktrees; do
     echo "== native-$name-smoke"
     node scripts/native-$name-smoke.mjs $built || { echo "FAILED: native-$name-smoke"; failed=1; }
     [ -f "$W/app/debug/agent-studio.exe" ] && built=--built

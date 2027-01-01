@@ -1618,7 +1618,7 @@ fn thousands_of_chats_are_told(cx: &mut TestAppContext) {
             }
             println!(
                 "{what}: {:?} a frame, {:?}",
-                began.elapsed() / FRAMES.into(),
+                began.elapsed() / u32::from(FRAMES),
                 drawn()
             );
         };

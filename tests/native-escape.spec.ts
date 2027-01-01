@@ -3,6 +3,8 @@
 // what the page fills.
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { build } from 'vite';
+import config from '../native/web/vite.config.mjs';
 
 const inside = ['older.js', 'inside.js'].map((name) =>
   readFileSync(`native/web/src/${name}`, 'utf8'),
@@ -28,12 +30,12 @@ async function open(page: Page, source: string) {
   await page.frameLocator('iframe').locator('#field').click();
 }
 
-/** Whether Escape is told on, each time it is pressed. */
-async function escapes(page: Page, times = 2) {
+/** Whether Escape is told on, each time it is pressed, or heard as `comes` has it. */
+async function escapes(page: Page, times = 2, comes = () => page.keyboard.press('Escape')) {
   const all: boolean[] = [];
   let before = 0;
   for (let press = 0; press < times; press++) {
-    await page.keyboard.press('Escape');
+    await comes();
     // The page around it hears what the frame says of a press before it answers this.
     await page.frames()[1].evaluate(() => new Promise((done) => setTimeout(done, 20)));
     const now = await page.evaluate(() => (window as unknown as { told: number }).told);
@@ -163,4 +165,32 @@ test('Escape in a frame of the native window: a page that never stands still @we
     'let at = 0; const step = () => { now.textContent = at++; requestAnimationFrame(step); }; step();';
   await open(page, `${field}<p id="now"></p><script>${moves}</script>`);
   expect(await escapes(page, 20)).toEqual(Array(20).fill(true));
+});
+
+// The keyboard goes over to a frame that is pressed, which is a process of its own, and on a full computer that takes its
+// time: a key pressed soon after is heard by the page around it, which knows the frame for what has the keyboard already.
+test('Escape in a frame of the native window: one that the page around it heard @webkit', async ({
+  page,
+}) => {
+  const built = await build({ ...config, build: { ...config.build, write: false } });
+  const { output } = built as { output: { fileName: string; code?: string }[] };
+  const host = output.find(({ fileName }) => /index[^/]*\.js$/.test(fileName))!;
+  await open(page, field + box + onEscape('box.hidden = true;'));
+  // The window's own page, in the place of the one that stands in for it here.
+  await page.evaluate(() => {
+    const said: { type: string }[] = [];
+    const webview = { postMessage: (it: { type: string }) => said.push(it), addEventListener() {} };
+    Object.assign(window, { said, chrome: { webview } });
+  });
+  await page.addScriptTag({ type: 'module', content: host.code! });
+  const around = async () => {
+    const has = await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      return document.activeElement?.tagName;
+    });
+    expect(has).toBe('IFRAME');
+  };
+  expect(await escapes(page, 2, around)).toEqual(first);
+  const said = await page.evaluate(() => (window as unknown as { said: { type: string }[] }).said);
+  expect(said.map(({ type }) => type)).toEqual(['ready']);
 });

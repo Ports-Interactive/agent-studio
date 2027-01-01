@@ -182,7 +182,7 @@ async fn as_large_as_the_window(stage: &Stage, scale: f32, cx: &mut AsyncApp) ->
             if paint.map_or(!paints.into_iter().any(is_in), is_in) {
                 return Ok(());
             }
-            ensure!(began.elapsed() < COMES, "{what}");
+            ensure!(began.elapsed() < COMES, "{what}: {there:?} shows");
             stage.rest(50, cx).await;
         }
     };

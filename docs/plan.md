@@ -33,12 +33,6 @@ its notes have to say so. A push of `2.0` to `main` publishes nothing until `sys
 
 ## Waits for the owner's pick
 
-- **Three mends found on the way to 2.0 for the Mac,** which they have not asked for. Each is done, on a branch of the repository on their computer:
-  - `agent-studio/installer-waits`, and `agent-studio/installer-waits-1x` for 1.x: an update on Windows stops at "Error opening file for writing"
-    where the app takes more than half a second to end. The installer would wait for that, and ask before it ends a copy that was opened again.
-  - `agent-studio/escape-in-a-page`: on a full computer Escape, pressed soon after a press in a page that fills the window, closes that page along
-    with what was open in it. The check `opens` fails for it at times.
-  - `agent-studio/mac-for-1x`: on a Mac 1.x forgets its relay at each start, finds no program its user installed, and does not start before macOS 14.2.
 - **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in `native/src/sidebar/actions.rs`),
   and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another folder's chat".
 - **Folders in 1.x still go by the latest chat.** 2.0 and the phone keep them in place since 26 December 2026. Bring it to `development`

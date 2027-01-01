@@ -77,8 +77,13 @@ function hear(message: FromApp) {
 // The window closes what lies over it with Escape, whichever of the two has the keyboard.
 window.addEventListener('keydown', ({ key, defaultPrevented }) => {
   // The full screen of a video goes with it.
-  if (key === 'Escape' && !defaultPrevented && !document.fullscreenElement)
-    teller(turn)({ type: 'escape' });
+  if (key !== 'Escape' || defaultPrevented || document.fullscreenElement) return;
+  // A frame that was just pressed has the keyboard as far as this page knows, and gets it a moment later, since it is
+  // another process: what is pressed until then comes here, and is for the page in the frame (inside.js).
+  const has = document.activeElement;
+  if (has instanceof HTMLIFrameElement)
+    has.contentWindow?.postMessage({ type: 'studio-takes-escape' }, '*');
+  else teller(turn)({ type: 'escape' });
 });
 listen(hear);
 teller(0)({ type: 'ready' });

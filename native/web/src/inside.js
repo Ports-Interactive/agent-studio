@@ -140,6 +140,17 @@
     add.call(window, 'scroll', soon, quietly);
     add.call(window, 'resize', soon, quietly);
     add.call(window, 'keydown', hearsFirst, true);
+    // One that the page around this one heard, while the keyboard was still on its way here (host.ts).
+    add.call(window, 'message', (event) => {
+      if (event.source !== parent || event.data?.type !== 'studio-takes-escape') return;
+      event.stopImmediatePropagation();
+      let at = document.activeElement ?? document.documentElement;
+      while (at.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+      const how = { key: 'Escape', code: 'Escape', keyCode: 27 };
+      at.dispatchEvent(
+        new KeyboardEvent('keydown', { ...how, bubbles: true, cancelable: true, composed: true }),
+      );
+    });
     // After every listener of the page: what none of them kept, and nothing here scrolls with,
     // goes back.
     add.call(

@@ -3,7 +3,7 @@
 //! from outside is told of by `crate::stops`.
 use super::tree::{Leaf, leaf};
 use crate::{
-    chat::{Of, pick_account},
+    chat::{Of, pick_account, recall::standing},
     composer,
     kit::{El, dot, el, icon, soft},
     look::HasLook,
@@ -28,11 +28,16 @@ fn account(of: &Of, message: &Message, cx: &App) -> Option<(El, SharedString)> {
     Some((dot(color, None), account.name.clone()))
 }
 
-/// Whether the reply `of` still stands as it was read while it ran: it runs, or something stopped it that
-/// waits for its user.
+/// Whether the reply `of` still stands as it was read while it ran: it goes on, or its reader was further up in it as it
+/// ended and is not back at the end yet.
 pub fn is_open(of: &Of, cx: &App) -> bool {
-    let open = |message: &Message| message.is_running() || (of.last && is_stopped(message));
-    of.read(cx).is_some_and(open)
+    goes_on(of, cx) || standing(&of.page(cx), cx).is_some_and(|own| own.contains(&of.message))
+}
+
+/// Whether the reply `of` runs, or something stopped it that waits for its user.
+pub fn goes_on(of: &Of, cx: &App) -> bool {
+    let goes = |message: &Message| message.is_running() || (of.last && is_stopped(message));
+    of.read(cx).is_some_and(goes)
 }
 
 /// Whether a usage limit stopped a reply, or anything else that went wrong.
@@ -96,7 +101,7 @@ pub fn stopped(of: &Of, cx: &mut App) -> Option<Leaf> {
     if let Some(cut) = stops::card(of, cx) {
         return cut;
     }
-    if !is_open(of, cx) {
+    if !goes_on(of, cx) {
         return passed(of, cx);
     }
     let message = of.read(cx)?;

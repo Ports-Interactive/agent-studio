@@ -435,16 +435,11 @@ fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
     // What comes to a row grows in there for longer than one of these.
     settle(cx);
     settle(cx);
-    is(
-        "chat:ends",
-        Some((Hue::Green, false)),
-        &["Ends", "13m ago"],
-        cx,
-    );
+    is("chat:ends", Some((Hue::Green, false)), &["Ends", "now"], cx);
     is(
         "chat:fails",
         Some((Hue::Red, false)),
-        &["Fails", "15m ago", "!"],
+        &["Fails", "now", "!"],
         cx,
     );
     is("chat:works", None, &["Works", "30m 00s"], cx);
@@ -454,12 +449,7 @@ fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
     is("chat:ends", Some((Hue::Green, true)), &["Ends"], cx);
     point_at("now", cx);
     settle(cx);
-    is(
-        "chat:ends",
-        Some((Hue::Green, true)),
-        &["Ends", "13m ago"],
-        cx,
-    );
+    is("chat:ends", Some((Hue::Green, true)), &["Ends", "now"], cx);
     let (light, _) = shines("chat:open", cx);
     assert!(light.is_some_and(|light| light.a < 0.4));
     assert_eq!(cx.update(apart), 0);

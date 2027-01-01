@@ -23,8 +23,9 @@ mod stretch;
 pub mod tree;
 
 pub use code::path;
-pub use fold::{Reads, fold_above, fold_done, keep_open, shows_all};
+pub use fold::{Reads, fold_above, fold_done, shows_all, stays_as_read};
 pub use people::{addressed, begins_with, mine, others, told_from, writer};
+pub use stops::is_stopped;
 
 use super::{
     Of, Piece, answer,
@@ -178,10 +179,11 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
             story.push(outs);
         }
     }
-    if !open {
-        // One that came to nothing else is read from there.
+    if !stops::goes_on(of, cx) {
+        // One that came to nothing else is read from there. What one that stands as it was read came to is gone to
+        // by nobody.
         let after = after::after(of, cx);
-        story.extend(after.map(|own| own.answers(!answers)));
+        story.extend(after.map(|own| own.answers(!answers && !open)));
         story.extend(after::knew(of, cx));
     }
     Some(article.child(story))

@@ -338,7 +338,7 @@ fn a_failed_reply_needs_its_reader_whatever_its_monitor_does(cx: &mut TestAppCon
     let (light, texts) = shines("chat:first", cx);
     let light = light.map(|light| css(Hsla { a: 1., ..light }));
     assert_eq!(light, Some(hue(Hue::Red)), "and so says all of its row");
-    assert_eq!(texts, ["First task", "10m ago", "!"]);
+    assert_eq!(texts, ["First task", "now", "!"]);
     // Once that was seen the monitor is what there is to tell.
     click("chat:first", cx);
     click("chat:second", cx);

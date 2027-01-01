@@ -7,7 +7,7 @@ use super::{
     column::{Follows, Handle, Lies, Messages, Place, column},
     find::{Ask, Finder},
     is_any_pointed, message, point_at,
-    recall::{Changes, Recalls, Seen},
+    recall::{Changes, Recalls, Seen, standing},
     story,
 };
 use crate::{
@@ -28,6 +28,7 @@ use gpui_kit::{
 };
 use std::{
     cell::Cell,
+    collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::Duration,
@@ -60,8 +61,10 @@ pub struct MessageList {
     begins: Option<Place>,
     /// What they saw of it last: of it as it was before it showed here, until it is read.
     seen: Option<Seen>,
-    /// The reply that runs, as far as it was heard of.
-    runs: Option<SharedString>,
+    /// The reply that goes on, as far as it was heard of.
+    goes_on: Option<SharedString>,
+    /// One stands as it was read only as long as its reader looks at a match of Find: they follow the chat's end.
+    looks: bool,
     /// The day it is, which the days of the chat are named from.
     today: Millis,
     /// What the rows were measured with.
@@ -115,9 +118,14 @@ impl MessageList {
         };
         let recalls = Recalls::of(cx);
         // The chat before keeps its place, and this one takes over once it is read.
-        let (begins, seen) = recalls.update(cx, |recalls, _| {
+        let (begins, seen) = recalls.update(cx, |recalls, cx| {
             recalls.show(None);
-            (recalls.place(&id), recalls.seen(&id))
+            let place = recalls.place(&id);
+            // Left at its end it is come back to with every reply in its own form.
+            if place.is_none() {
+                recalls.stand_no_more(&id, &HashSet::new(), cx);
+            }
+            (place, recalls.seen(&id))
         });
         let standing = cx.model().reservations.clone();
         let mut named = standing.read(cx).names(&id);
@@ -189,7 +197,8 @@ impl MessageList {
             lies,
             begins,
             seen,
-            runs: None,
+            goes_on: None,
+            looks: false,
             today: format::start_of_day(cx.now()),
             look: cx.look(),
             slow: false,
@@ -369,6 +378,7 @@ impl MessageList {
             cx.emit(Moved);
         }
         self.see(cx);
+        self.stands_no_more(cx);
         self.fold_behind(cx);
     }
 
@@ -427,22 +437,28 @@ impl MessageList {
         })
     }
 
-    /// What its reader was at in the work of a reply that ended since shows where that is open alone.
-    fn opens_work(&self, place: &Place, cx: &mut Context<Self>) {
+    /// What its reader was at in the work of a reply that ended since shows where that stands as it was read alone.
+    fn stands_as_left(&self, place: &Place, cx: &mut Context<Self>) {
         let messages = &self.chat.read(cx).messages;
         let own = |message: &Message| message.id == place.message && has_ended(message);
         let at = messages.iter().rposition(own).filter(|_| place.folds);
         if let Some((at, of)) = at.and_then(|at| Some((at, self.of(at, cx)?))) {
             let text = place.text.as_ref().map(|(text, _)| text.clone());
-            story::keep_open(&of, at, &[(place.row.clone(), text)], cx);
+            story::stays_as_read(&of, at, &[(place.row.clone(), text)], cx);
         }
     }
 
-    /// The work of a reply that just ended stays open for a reader who went up to it, and folds for any other.
-    fn keep_open(&mut self, cx: &mut Context<Self>) {
-        let runs = self.chat.read(cx).running().map(|reply| reply.id.clone());
-        let before = std::mem::replace(&mut self.runs, runs);
-        let Some(ended) = before.filter(|before| self.runs.as_ref() != Some(before)) else {
+    /// A reply that just ended stands as it was read for a reader who went up in it, and gives way to what it came to for
+    /// any other. So does one that something had stopped, as its chat goes on.
+    fn stands_as_read(&mut self, cx: &mut Context<Self>) {
+        let goes_on = {
+            let chat = self.chat.read(cx);
+            let stopped = || chat.messages.last().filter(|own| story::is_stopped(own));
+            let own = chat.running().or_else(stopped);
+            own.map(|reply| reply.id.clone())
+        };
+        let before = std::mem::replace(&mut self.goes_on, goes_on);
+        let Some(ended) = before.filter(|before| self.goes_on.as_ref() != Some(before)) else {
             return;
         };
         let messages = &self.chat.read(cx).messages;
@@ -451,17 +467,43 @@ impl MessageList {
             return;
         };
         let column = &self.handle;
-        let reads = column.with(|column| column.is_looked_at() || column.is_left());
-        if reads || !self.is_at_its_end() {
+        let (looks, left) = column.with(|column| (column.is_looked_at(), column.is_left()));
+        let away = left || !self.is_at_its_end();
+        self.looks = looks && !away;
+        if looks || away {
             let shown: Vec<_> = self.handle.with(|column| {
                 let shown = column.shown().iter();
                 let own = shown.filter(|(at, _)| *column.id(at.message) == of.message);
                 let pieces = own.map(|(at, _)| column.piece(*at));
-                let work = pieces.filter(|piece| piece.folds);
-                work.map(|piece| (piece.key.clone(), piece.text.clone()))
+                pieces
+                    .map(|piece| (piece.key.clone(), piece.text.clone()))
                     .collect()
             });
-            story::keep_open(&of, at, &shown, cx);
+            story::stays_as_read(&of, at, &shown, cx);
+        }
+    }
+
+    /// One that stands so takes its own form once its reader is back at the end and none of its work shows, so that
+    /// nothing they see moves by it.
+    fn stands_no_more(&mut self, cx: &mut Context<Self>) {
+        if standing(&self.id, cx).is_none() {
+            return;
+        }
+        let looked = self.looks;
+        let shown = self.handle.with(|column| {
+            if !column.is_at_its_end() || column.is_looked_at() {
+                return None;
+            }
+            let shown = column.shown().iter();
+            // Whoever is done with a match goes on to the answer, as they would have.
+            let work = shown.filter(|(at, _)| !looked && column.piece(*at).folds);
+            Some(work.map(|(at, _)| column.id(at.message).clone()).collect())
+        });
+        if let Some(shown) = shown {
+            self.looks = false;
+            Recalls::of(cx).update(cx, |recalls, cx| {
+                recalls.stand_no_more(&self.id, &shown, cx);
+            });
         }
     }
 
@@ -535,7 +577,7 @@ impl MessageList {
 
     /// Takes the chat's messages as they are now.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        self.keep_open(cx);
+        self.stands_as_read(cx);
         let chat = self.chat.read(cx);
         let messages = &chat.messages;
         self.handle.with(|column| {
@@ -562,7 +604,7 @@ impl MessageList {
             }
         }
         if let Some(place) = begins {
-            self.opens_work(&place, cx);
+            self.stands_as_left(&place, cx);
             self.handle.with(|column| column.go_back(place));
         }
         let (recalls, shown) = (Recalls::of(cx), (self.id.clone(), self.handle.clone()));

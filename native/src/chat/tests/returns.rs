@@ -2,6 +2,7 @@
 //! in its place: the first frame its reader sees again shows where that led, and nothing of the way there
 //! (reported on 2026-12-27: "it still on the place I leaved there (scroll) then it slowly scroll to the bottom").
 use super::{
+    ends::saved,
     pressed::{passes, ran, running, said},
     *,
 };
@@ -189,6 +190,98 @@ fn a_reader_is_where_they_were_as_the_window_comes_back(cx: &mut TestAppContext)
     passes(400, shown.cx);
     assert_eq!(shown.rows()[0], read);
     assert!(!shown.follows());
+}
+
+/// What its reader closed at the end of a chat leaves its room there, which is there as they come back.
+#[gpui_kit::test]
+fn the_room_left_at_the_end_is_there_as_one_comes_back(cx: &mut TestAppContext) {
+    leaves_room(false, cx);
+}
+
+/// So it is where a reply of it works meanwhile.
+#[gpui_kit::test]
+fn the_room_left_at_the_end_of_one_that_works_is_there_as_one_comes_back(cx: &mut TestAppContext) {
+    leaves_room(true, cx);
+}
+
+fn leaves_room(works: bool, cx: &mut TestAppContext) {
+    let mut chat = long("one", 6);
+    let messages = chat["messages"].as_array_mut().unwrap();
+    messages.push(message("asks", "user", "Go on", json!({})));
+    // With another below it the heading of its work is in sight at the end too.
+    let did = saved(
+        if works { 2 } else { 6 },
+        "way",
+        "It is nearly done.",
+        "It is done.",
+    );
+    messages.push(message("does", "assistant", "", did));
+    if works {
+        messages.push(message("more", "user", "And on", json!({})));
+        let mut own = saved(1, "way", "It is nearly done.", "");
+        own["blocks"].as_array_mut().unwrap().truncate(1);
+        own["status"] = "running".into();
+        messages.push(message("works", "assistant", "", own));
+    }
+    let workspace = json!({ "conversations": [chat, long("two", 3)] });
+    let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    shown.rests();
+    click("does/work//history", shown.cx);
+    shown.rests();
+    shown.wheel(40_000.);
+    shown.rests();
+    click("does/work//history", shown.cx);
+    shown.rests();
+    let read = shown.rows();
+    shown.go(Place::Chat("two".into()));
+    shown.go(Place::Chat("one".into()));
+    shown.rests();
+    assert_eq!(shown.rows(), read);
+}
+
+/// How high the card of a table is is known once it was read. The chat waits for that before it shows for the first time,
+/// and has it from the first frame as one comes back.
+#[gpui_kit::test]
+fn a_table_is_as_high_from_the_first(cx: &mut TestAppContext) {
+    const READS: &str = "read_tool_output_table";
+    let mut chat = long("one", 6);
+    let messages = chat["messages"].as_array_mut().unwrap();
+    messages.push(message("asks", "user", "Show it", json!({})));
+    let file = json!({ "index": 0, "name": "tides.csv", "mediaType": "text/csv", "bytes": 90 });
+    let sent = json!({ "id": "sent", "revision": 1, "runId": "run-shows", "toolId": "send",
+        "files": [file] });
+    let more = json!({ "sentFiles": [sent] });
+    messages.push(message("shows", "assistant", "Here it is.", more));
+    let table = json!({ "sheets": [{ "name": "Table", "rows": 2, "columns": 2, "firstRow": 1 }],
+        "lengths": [7, 5], "rows": [["Station", "High"], ["Novo", "04:12"]] });
+    let workspace = json!({ "conversations": [chat, long("two", 3)], "answers": { READS: table } });
+    let mut shown = open(workspace, Place::Chat("two".into()), cx);
+    let awaits = |shown: &mut Shown<'_>| {
+        let workspace = shown.model().workspace;
+        let chat = workspace.update(shown.cx, |own, cx| own.hold("one", cx));
+        settle(shown.cx);
+        let chat = chat.expect("the app has it");
+        let awaits = shown.cx.update(|_, cx| crate::chat::awaits(&chat, cx));
+        settle(shown.cx);
+        awaits
+    };
+    shown.app.holds(READS);
+    assert!(awaits(&mut shown) && awaits(&mut shown));
+    shown.app.lets_go(READS);
+    settle(shown.cx);
+    assert!(!awaits(&mut shown));
+    shown.go(Place::Chat("one".into()));
+    shown.rests();
+    let read = shown.rows();
+    assert!(
+        read.iter().any(|(key, _)| key.contains("/files/")),
+        "{read:?}"
+    );
+    shown.go(Place::Chat("two".into()));
+    passes(400, shown.cx);
+    shown.app.holds(READS);
+    shown.go(Place::Chat("one".into()));
+    assert_eq!(shown.rows(), read);
 }
 
 /// A page keeps the chat before it, which goes on out of sight and shows again as one comes back.

@@ -3,7 +3,7 @@
 //! at most, so that it can be read.
 use super::{items::Stretch, reply, stops::is_open, stretch::stretches};
 use crate::{
-    chat::{Of, changed, parts::divided},
+    chat::{Of, Piece, changed, parts::divided, recall::Recalls},
     look::{
         HasLook,
         arranged::{Folds, Pace, Work as Shows},
@@ -13,7 +13,6 @@ use crate::{
 use gpui_kit::{App, SharedString, Task};
 use std::{
     collections::HashMap,
-    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -80,34 +79,38 @@ pub fn fold_done(of: &Of, cx: &mut App) {
     }
 }
 
-/// Has the work of the reply `of`, the message at `at`, which just ended, stay open where a reader who went up from
-/// its end would lose what they look at: they read on. `shown` are the pieces of the work on screen, by their names
-/// and those of the texts they begin. The answer, which was among them as it was written, shows without that, and so
-/// does what it sent the user last.
-pub fn keep_open(of: &Of, at: usize, shown: &[(SharedString, Option<SharedString>)], cx: &mut App) {
+/// Has the reply `of`, the message at `at`, which just ended, stand as it was read, where a reader who went up from its
+/// end would see any of it move or go: its work folds, with a line above that, and what it came to follows apart.
+/// `shown` are its pieces on screen, from the first on, by their names and those of the texts they are of.
+pub fn stays_as_read(
+    of: &Of,
+    at: usize,
+    shown: &[(SharedString, Option<SharedString>)],
+    cx: &mut App,
+) {
     if shown.is_empty() || is_open(of, cx) {
         return;
     }
-    let folded = reply(of, at, cx).map(|own| own.pieces([false; 2]));
-    let stays = |(key, text): &(SharedString, Option<SharedString>)| {
-        let mut left = folded.iter().flatten();
-        left.any(|piece| piece.key == *key || text.is_some() && piece.text == *text)
+    let ended = reply(of, at, cx).map(|own| own.pieces([false; 2]));
+    let ended = ended.unwrap_or_default();
+    // From where to where each is among its pieces now. The answer, which was among the work as it was written, has
+    // other names there, and is the same text.
+    let place = |(key, text): &(SharedString, Option<SharedString>)| {
+        let own = ended.iter().position(|piece| piece.key == *key);
+        let own = own.map(|at| (at, at));
+        own.or_else(|| {
+            let is_of = |piece: &Piece| text.is_some() && piece.text == *text;
+            let first = ended.iter().position(is_of)?;
+            Some((first, ended.iter().rposition(is_of)?))
+        })
     };
-    if shown.iter().all(stays) {
+    let places: Option<Vec<_>> = shown.iter().map(place).collect();
+    let follow = |both: &[(usize, usize)]| both[0] == both[1] || both[0].1 + 1 == both[1].0;
+    if places.is_some_and(|all| all.windows(2).all(follow)) {
         return;
     }
-    let Some((work, divided)) = work::worked_out(of, cx).zip(divided(of, cx)) else {
-        return;
-    };
-    // The part of the work that has it, of those its steers and messages divide it into.
-    let lanes = divided.parts.iter();
-    let lanes = lanes.map(|part| Lane::reading(of, &work, part.key.clone(), false));
-    let lanes: Vec<_> = lanes.collect();
-    let holds = |lane: &&Rc<Lane>| shown.iter().any(|(key, _)| key.starts_with(&*lane.key("")));
-    // Each begins as the one before it does.
-    if let Some(lane) = lanes.iter().rev().find(holds).or(lanes.last()) {
-        lane.set_open(&"history".into(), true, cx);
-    }
+    let (chat, message) = (of.page(cx), of.message.clone());
+    Recalls::of(cx).update(cx, |recalls, cx| recalls.stands(&chat, message, cx));
 }
 
 /// Folds the entries of the running reply `of` that lie wholly above the view: those before the entry

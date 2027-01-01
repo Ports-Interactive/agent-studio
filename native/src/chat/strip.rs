@@ -103,7 +103,7 @@ pub fn strip(
     }
     let (of, runs) = last_of(chat, cx)?;
     // Of one cut short before its time was told there is nothing to say.
-    if !runs && story::took(of.read(cx)?, 0) < 1. {
+    if !runs && of.read(cx)?.duration_ms.is_none() {
         return None;
     }
     let view = list.and_then(|list| view(&of, list, window, cx));

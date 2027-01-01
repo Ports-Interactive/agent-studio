@@ -271,10 +271,17 @@ impl Staged {
     /// The reply of `run` ends, in the chat as this app holds it too.
     pub fn ends(&self, run: &str, status: &str) {
         let mut stage = self.lock();
+        let now = stage.now.unwrap_or_else(format::now);
         for chat in chats(&mut stage.workspace) {
             let messages = chat["messages"].as_array_mut().into_iter().flatten();
             for message in messages.filter(|message| message["runId"] == run) {
                 message["status"] = status.into();
+                // The app saves how long it took with its end (`reply_record::apply::end`).
+                if message["durationMs"].is_null() {
+                    let began = message["createdAt"].as_str().and_then(format::parse);
+                    let took = began.map_or(0, |began| (now - began).max(0));
+                    message["durationMs"] = took.into();
+                }
             }
         }
         let run = stage.runs.remove(run).expect("nobody follows that reply");

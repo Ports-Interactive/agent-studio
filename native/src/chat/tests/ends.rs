@@ -263,8 +263,8 @@ fn a_reply_that_ends_leaves_its_reader_in_the_work(cx: &mut TestAppContext) {
         shown.comes_to(&run, &lines(LONG), 9, Ends::Unseen);
         passes(200, shown.cx);
         match shown.step(step) {
-            // Below the line that heads it by now.
-            Some(now) if reads => assert!((0. ..30.).contains(&(now - read)), "{read}, then {now}"),
+            // The line that heads it by then would push it down.
+            Some(now) if reads => assert!((now - read).abs() < 0.01, "{read}, then {now}"),
             now => assert!(!reads && now.is_none(), "{now:?} of {read}"),
         }
         assert_eq!(shown.follows(), !reads);

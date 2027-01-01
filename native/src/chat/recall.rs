@@ -29,6 +29,8 @@ struct Recall {
     seen: Option<Seen>,
     /// What is open, by its piece's name.
     open: HashSet<SharedString>,
+    /// The replies that ended while their reader was further up in them, which stand as they were read.
+    stand: HashSet<SharedString>,
     changes: Changes,
 }
 
@@ -114,6 +116,31 @@ impl Recalls {
         self.shown.as_ref().is_some_and(|(shown, _)| shown == chat)
     }
 
+    /// The reply `message` of `chat` stands from now on as it was read while it ran, though it ended.
+    pub fn stands(&mut self, chat: &SharedString, message: SharedString, cx: &mut Context<Self>) {
+        let recall = self.chats.entry(chat.clone()).or_default();
+        if recall.stand.insert(message) {
+            self.changed(chat, cx);
+        }
+    }
+
+    /// Those of `chat` that do take their own form, but for the ones in `shown`.
+    pub fn stand_no_more(
+        &mut self,
+        chat: &SharedString,
+        shown: &HashSet<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(recall) = self.chats.get_mut(chat) else {
+            return;
+        };
+        let before = recall.stand.len();
+        recall.stand.retain(|message| shown.contains(message));
+        if recall.stand.len() != before {
+            self.changed(chat, cx);
+        }
+    }
+
     /// Something of `chat` came or went by itself though none of its messages changed.
     pub fn changed(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
         let recall = self.chats.entry(chat.clone()).or_default();
@@ -126,6 +153,14 @@ impl Recalls {
         let recall = self.chats.get(chat);
         recall.map_or(Changes::default(), |recall| recall.changes)
     }
+}
+
+/// The replies of `chat` that ended while their reader was further up in them, and stand as they were read until they
+/// are back at its end.
+pub fn standing<'a>(chat: &str, cx: &'a App) -> Option<&'a HashSet<SharedString>> {
+    let Kept(recalls) = cx.try_global::<Kept>()?;
+    let own = &recalls.read(cx).chats.get(chat)?.stand;
+    (!own.is_empty()).then_some(own)
 }
 
 /// Whether the reader left what `key` names in `chat` open.

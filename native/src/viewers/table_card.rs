@@ -4,7 +4,7 @@ use super::{
     card::{Act, fails, waits},
     grid::{grid, high, wide},
     surface::Stands,
-    table::Table,
+    table::{FIRST as ROWS, Table},
 };
 use crate::{
     kit::{El, el, many, sideways, tabs},
@@ -15,8 +15,6 @@ use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement as _, SharedString, TextRun, Window, px,
 };
 
-/// How many of its rows the chat shows, its header with them.
-const ROWS: usize = 5;
 /// How wide a column is there at most, and all that are there: further than any chat goes.
 const WIDEST: f32 = 320.;
 const ALL: f32 = 4000.;
@@ -38,7 +36,7 @@ fn waiting(table: &Entity<Table>, cx: &App) -> El {
 }
 
 /// Has its first rows read, as it is drawn, which is as it nears the screen.
-fn near(table: &Entity<Table>, cx: &mut App) {
+pub fn near(table: &Entity<Table>, cx: &mut App) {
     table.update(cx, |table, cx| {
         if table.shown().is_none() && table.error.is_none() {
             table.need(0..1, cx);

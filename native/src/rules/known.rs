@@ -73,11 +73,6 @@ const fn known(
 
 const NOW: &str = "On Now a chat that ends, asks or gets another name takes its place among the others at once, and moves those below it. The owner is asked whether the page keeps still while somebody uses it, as the list of chats does.";
 const WORK: &str = "In Work what goes on stands above what is over, so a row goes down as its work ends and the others move up. The owner is asked whether it keeps still while somebody uses it.";
-const ENDS: &str = "As a reply ends whose reader went up in it, the line of its work history comes above what they read, and steps that were folded open: it goes down by 26 pixels, and what is below such a step by as much as that shows. It could stay as it is until they are back at the end.";
-const WEB: &str = "A page an agent made and a screen say that they load until they are there. How long that shows in a real window nobody has measured: here no page of the web is drawn.";
-const BACK: &str = "The way back to the end of a chat stands over the line that tells how long its reply takes, and comes down by 27 pixels as that goes.";
-const ROOM: &str = "What its reader closed near the end of a chat whose reply works leaves its room there, which is gone as they come back: the chat stands lower by it.";
-const BEGUN: &str = "What a tidy-up of the context proposes is told a moment after its chat is begun, here within the look.";
 
 const FAULTS: &[Known] = &[
     known(Rule::Stays, "now", "now/tile/#", "", Most(541.5), NOW),
@@ -89,40 +84,6 @@ const FAULTS: &[Known] = &[
         "",
         Most(131.4),
         WORK,
-    ),
-    known(
-        Rule::Stays,
-        "further up as a reply ends",
-        "messages",
-        "",
-        Most(130.6),
-        ENDS,
-    ),
-    known(
-        Rule::Stays,
-        "further up as a reply ends",
-        "jump-to-latest",
-        "",
-        Most(27.0),
-        BACK,
-    ),
-    known(Rule::Whole, "result:", "result", "", Most(0.0), WEB),
-    known(Rule::Whole, "screen:", "", "", Most(0.0), WEB),
-    known(
-        Rule::Found,
-        "> Checked Git and edited # file",
-        "messages",
-        "",
-        Most(22.0),
-        ROOM,
-    ),
-    known(
-        Rule::Found,
-        "contextmap > · that are gone",
-        "context",
-        "",
-        Most(0.0),
-        BEGUN,
     ),
     known(
         Rule::Reads,

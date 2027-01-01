@@ -190,7 +190,11 @@ impl Render for ScreenPage {
             web,
             name: format!("{title} screen").into(),
         };
-        view.children(told)
-            .child(el("div.fills").key("screen/page").put(fills))
+        view.children(told).child(
+            el("div.fills")
+                .key("screen/page")
+                .may_come_later("The computer's browser draws it, and says when it is there")
+                .put(fills),
+        )
     }
 }

@@ -169,6 +169,17 @@ pub(super) fn open(look: Value, cx: &mut TestAppContext) -> Desk<'_> {
 }
 
 fn open_on(workspace: Value, look: Value, cx: &mut TestAppContext) -> Desk<'_> {
+    opens(workspace, look, proposal(), cx)
+}
+
+/// The same where the agent `proposes` something else by then, which the page reads with all there is.
+fn open_with(look: Value, proposes: impl FnOnce(&mut Value), cx: &mut TestAppContext) -> Desk<'_> {
+    let mut own = proposal();
+    proposes(&mut own);
+    opens(workspace(), look, own, cx)
+}
+
+fn opens(workspace: Value, look: Value, proposed: Value, cx: &mut TestAppContext) -> Desk<'_> {
     let wind = "---\ndescription: When the wind turns\n---\n\nIt turns at noon, see [[tides]].\n\n**Why:** boats drift.";
     let disk: Disk = Arc::default();
     disk.lock().unwrap().extend([
@@ -183,7 +194,7 @@ fn open_on(workspace: Value, look: Value, cx: &mut TestAppContext) -> Desk<'_> {
         staged
     });
     let files = disk.clone();
-    let proposed: Proposed = Arc::new(Mutex::new(proposal()));
+    let proposed: Proposed = Arc::new(Mutex::new(proposed));
     let own = proposed.clone();
     let told: Told = Arc::new(Mutex::new(look));
     let look = told.clone();
@@ -1173,8 +1184,7 @@ fn a_change_that_cannot_be_made_says_why(cx: &mut TestAppContext) {
 fn a_proposal_of_another_computer_waits_for_its_agent(cx: &mut TestAppContext) {
     let mut all = look();
     all["proposals"] = json!([{ "id": "p1", "at": now() / 1000, "about": "all my context" }]);
-    let mut desk = open(all, cx);
-    desk.proposed.lock().unwrap()["ready"] = json!(false);
+    let mut desk = open_with(all, |own| own["ready"] = json!(false), cx);
     desk.click("context/tidy");
     desk.is_read("All my context. Looking into it");
     desk.click("context/begun/p1");
@@ -1270,24 +1280,41 @@ fn words_stay_with_what_they_are_about(cx: &mut TestAppContext) {
     );
 }
 
+/// What was proposed is read with the page, so that the list of what there is to tidy up says it from its first frame.
+#[gpui_kit::test]
+fn what_was_proposed_is_there_as_the_list_opens(cx: &mut TestAppContext) {
+    let mut all = look();
+    all["proposals"] = json!([{ "id": "p1", "at": now() / 1000 - 9_000, "about": "all my context", "chat": "one" }]);
+    let mut desk = open(all, cx);
+    assert_eq!(desk.count("proposal"), 1);
+    // Nothing its computer says from here on is what shows.
+    desk.staged.holds(CALL);
+    desk.click("context/tidy");
+    desk.is_read("All my context. Proposes 2 changes");
+}
+
 /// What could not be told is asked for again, and nothing is changed before what became of the last change is.
 #[gpui_kit::test]
 fn an_answer_that_failed_is_asked_for_again(cx: &mut TestAppContext) {
     let mut all = look();
     all["proposals"] =
         json!([{ "id": "p1", "at": now() / 1000, "about": "all my context", "chat": "one" }]);
-    let mut desk = open(all, cx);
+    let mut desk = open_with(all, |own| own["counted"] = json!(false), cx);
+    desk.proposed.lock().unwrap()["counted"] = Value::Null;
+    // What it did is yet to be counted, for which it is asked again as the list opens.
+    desk.waits(11);
     desk.staged.holds(CALL);
     desk.click("context/tidy");
     desk.staged.release(CALL, Err("It is away.".into()));
     desk.staged.lets_go(CALL);
     desk.settles();
     desk.is_read("All my context. It is away.");
+    let asked = desk.count("proposal");
     desk.waits(6);
-    assert_eq!(desk.count("proposal"), 1);
+    assert_eq!(desk.count("proposal"), asked);
     desk.waits(6);
     desk.is_read("All my context. Proposes 2 changes");
-    assert_eq!(desk.count("proposal"), 2);
+    assert_eq!(desk.count("proposal"), asked + 1);
     // Nor does the last word of an agent that was read while it worked: why it cannot be is told.
     let run = desk.asks_chat("one", "Leave the wind");
     desk.waits(4);
@@ -1685,8 +1712,7 @@ fn a_proposal_waits_for_as_long_as_its_computer_says(cx: &mut TestAppContext) {
     let mut all = look();
     all["proposals"] =
         json!([{ "id": "p1", "at": now() / 1000, "about": "all my context", "chat": "one" }]);
-    let mut desk = open(all, cx);
-    desk.proposed.lock().unwrap()["works"] = json!(true);
+    let mut desk = open_with(all, |own| own["works"] = json!(true), cx);
     desk.click("context/tidy");
     desk.is_read("All my context. Looking into it");
     desk.click("context/begun/p1");
@@ -1732,7 +1758,9 @@ fn a_proposal_read_before_a_change_was_taken_back_is_read_again(cx: &mut TestApp
     all["proposals"] =
         json!([{ "id": "p1", "at": now() / 1000, "about": "all my context", "chat": "one" }]);
     all["undo"] = json!([{ "id": "u7", "at": now() / 1000, "says": "Join two notes" }]);
-    let mut desk = open(all.clone(), cx);
+    let mut desk = open_with(all.clone(), |own| own["counted"] = json!(false), cx);
+    // What it did is yet to be counted, for which it is asked again as the list opens.
+    desk.waits(11);
     let mut answers = Answers::of(&desk, 4);
     desk.click("context/tidy");
     desk.click("context/does/undo/u7");

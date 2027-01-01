@@ -50,7 +50,7 @@ pub use notes::open_chat;
 pub use page::ChatPage;
 #[cfg(feature = "checks")]
 pub use page::stands;
-pub use story::{addressed, awaits, begins_with, path, told_from, writer};
+pub use story::{addressed, begins_with, path, told_from, writer};
 pub use whose::{
     agent_menu, ends_agent, face, listed, name_of, on_page, open_agent, open_agent_menu, shown_of,
     works_for,
@@ -60,6 +60,7 @@ use crate::{
     model::{Chat, HasModel, Message, Place, Within},
     text::{Blocks, Passage, Said},
     ui::made_of,
+    viewers,
 };
 use gpui_kit::{AnyElement, App, Entity, Global, IntoElement as _, SharedString, Window, div};
 use list::MessageList;
@@ -292,6 +293,13 @@ impl Of {
     pub fn key(&self, part: impl std::fmt::Display) -> SharedString {
         format!("{}/{part}", self.message).into()
     }
+}
+
+/// Whether `chat`, which is about to show, still waits for something near its end that takes another room than is kept for
+/// it: what its last calls printed, or the rows of a table. Asks for it.
+pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
+    let (printed, tables) = (story::awaits(chat, cx), viewers::awaits(chat, cx));
+    printed || tables
 }
 
 /// Has the pieces of the messages of `chat` on screen made again, for what they show has come or gone by

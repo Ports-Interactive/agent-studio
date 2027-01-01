@@ -552,6 +552,21 @@ impl Files {
         }
     }
 
+    /// Reads what was proposed for the first time, before anybody opens the list of what there is to tidy up: that says
+    /// it from its first frame.
+    fn reads_ahead(&mut self, environment: &SharedString, cx: &mut Context<Self>) {
+        let look = self
+            .known
+            .get(environment)
+            .and_then(|known| known.look.clone());
+        for told in look.iter().flat_map(|look| &look.proposals) {
+            let key = (environment.clone(), told.id.clone());
+            if !self.asked.contains_key(&key) {
+                self.reads(environment, &told.id, false, cx);
+            }
+        }
+    }
+
     /// Reads what agents propose: again and again while one works, once more after it ended, and again
     /// where its chat went on since.
     fn follows(&mut self, environment: &SharedString, cx: &mut Context<Self>) {
@@ -769,6 +784,7 @@ impl Files {
                         let mut begun = files.begun.iter();
                         if !same || begun.any(|(key, own)| key.0 == whole.0 && !own.told) {
                             files.proposes(&whole.0, before.as_deref(), turn, cx);
+                            files.reads_ahead(&whole.0, cx);
                         }
                         if new {
                             cx.notify();

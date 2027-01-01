@@ -1,8 +1,11 @@
 //! A table a reply shows, read a page of rows at a time from the computer that keeps it, as its views
 //! come to them (`KeptTable` in src/lib/shown-files.svelte.ts).
-use super::{shelf::Kept, shown};
-use crate::{format, model::HasModel};
-use gpui_kit::{Context, SharedString};
+use super::{
+    shelf::{FileId, Kept},
+    shown,
+};
+use crate::{client::Host, format, model::HasModel};
+use gpui_kit::{App, Context, Global, SharedString};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -36,6 +39,16 @@ struct Page {
 
 type Row = Vec<SharedString>;
 
+/// How many of its first rows its card in the chat shows, its header with them.
+pub const FIRST: usize = 5;
+
+/// What the card of each table shows, as it was read last. Its file stays as it was sent, so the card is there whole from
+/// the first frame on as its reader comes back to the chat, and as high as it was.
+#[derive(Default)]
+struct Begins(HashMap<FileId, (Vec<Sheet>, Vec<Row>)>);
+
+impl Global for Begins {}
+
 pub struct Table {
     pub kept: Kept,
     pub sheets: Vec<Sheet>,
@@ -45,18 +58,24 @@ pub struct Table {
     /// By the sheet, and which of its pages it is.
     pages: HashMap<(usize, usize), Vec<Row>>,
     asked: HashSet<(usize, usize)>,
+    /// The first rows of its first sheet, until its page comes.
+    begins: Vec<Row>,
     pub error: Option<SharedString>,
 }
 
 impl Table {
-    pub fn new(kept: Kept) -> Self {
+    pub fn new(kept: Kept, cx: &App) -> Self {
+        let known = cx.try_global::<Begins>();
+        let known = known.and_then(|known| known.0.get(&kept.id));
+        let (sheets, begins) = known.cloned().unwrap_or_default();
         Self {
             kept,
-            sheets: Vec::new(),
+            sheets,
             sheet: 0,
             lengths: HashMap::new(),
             pages: HashMap::new(),
             asked: HashSet::new(),
+            begins,
             error: None,
         }
     }
@@ -85,8 +104,15 @@ impl Table {
 
     /// A row of the sheet shown, counted from its first, once its page has come.
     pub fn row(&self, at: usize) -> Option<&Row> {
-        let page = self.pages.get(&(self.sheet, at / PAGE))?;
-        page.get(at % PAGE)
+        match self.pages.get(&(self.sheet, at / PAGE)) {
+            Some(page) => page.get(at % PAGE),
+            None => self.begins.get(at).filter(|_| self.sheet == 0),
+        }
+    }
+
+    /// Whether how high its card is is not known yet, and will be in a moment.
+    pub fn is_awaited(&self, cx: &App) -> bool {
+        self.shown().is_none() && self.error.is_none() && self.kept.host(cx) == Host::Here
     }
 
     /// Asks for the pages that hold `rows` of the sheet shown, each once.
@@ -107,7 +133,16 @@ impl Table {
                 let read = read.await;
                 let _ = table.update(cx, |table, cx| {
                     match read {
-                        Ok(read) => table.take(sheet, page, read),
+                        Ok(read) => {
+                            table.take(sheet, page, read);
+                            if (sheet, page) == (0, 0) {
+                                let begins =
+                                    (0..FIRST).map_while(|at| table.pages[&(0, 0)].get(at));
+                                let begins = (table.sheets.clone(), begins.cloned().collect());
+                                let known = cx.default_global::<Begins>();
+                                known.0.insert(table.kept.id.clone(), begins);
+                            }
+                        }
                         Err(error) => {
                             // Asked again on Retry.
                             table.asked.remove(&(sheet, page));

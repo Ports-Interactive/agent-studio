@@ -74,6 +74,11 @@ pub fn files(of: &Of, id: &str, cx: &mut App) -> Vec<Piece> {
     group::pieces(of, id, cx)
 }
 
+/// Whether how high something near the end of `chat` is, which is about to show, is known only once it was read.
+pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
+    group::awaits(chat, cx)
+}
+
 /// Has the videos and sounds a message shows play at once when its reader comes to them: `most` of
 /// those not on screen, the last ones first of a message `above` what is. Answers how many do.
 pub fn get_ready(of: &Of, above: bool, most: usize, window: &mut Window, cx: &mut App) -> usize {

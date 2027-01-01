@@ -14,7 +14,7 @@ use super::{
 use crate::{
     chat::{Of, Piece},
     kit::{El, el, icon},
-    model::{FileKind, SentFiles},
+    model::{Chat, FileKind, SentFiles},
     ui::made_of,
     work,
 };
@@ -93,6 +93,40 @@ pub fn sets(of: &Of, cx: &mut App) -> Vec<Rc<Set>> {
         known.sets.clone_from(&sets);
     });
     sets
+}
+
+/// Whether a table among the last messages of `chat`, which is about to show, is yet to be read for the first time: how
+/// high its card is is known only then, and what stands below it would move. Asks for it.
+pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
+    /// More of them than a view of the chat holds.
+    const LAST: usize = 4;
+    let last: Vec<Of> = {
+        let own = chat.read(cx);
+        let last = own.messages.iter().rev().take(LAST);
+        let with = last.filter(|message| !message.files().is_empty());
+        let of = with.map(|message| Of {
+            chat: chat.clone(),
+            chat_id: own.owner().clone(),
+            message: message.id.clone(),
+            last: false,
+            read_only: false,
+        });
+        of.collect()
+    };
+    let mut waits = false;
+    for of in &last {
+        for set in sets(of, cx) {
+            for run in &set.runs {
+                if let Run::One(FileKind::Table, shown) = run
+                    && let Some(File::Table(table)) = File::of(of, shown, Stands::Over, cx)
+                {
+                    table_card::near(&table, cx);
+                    waits |= table.read(cx).is_awaited(cx);
+                }
+            }
+        }
+    }
+    waits
 }
 
 /// Has the videos and sounds of a message play at once when its reader comes to them, `most` of those

@@ -6,7 +6,7 @@ use super::{
     shelves::{Shelves, computer_of, host_of, is_online},
 };
 use crate::{
-    model::{HasModel, Place},
+    model::{Awaited, HasModel, Place},
     web::{Content, Named, Source, WebPage},
 };
 use gpui_kit::{
@@ -40,6 +40,13 @@ pub fn page(environment: SharedString, id: SharedString, _: &mut Window, cx: &mu
         return open.clone().into();
     }
     let page = ScreenPage::new(environment, id, cx);
+    // The place before stands until it is read, for a moment at most.
+    let nav = cx.model().nav.clone();
+    page.update(cx, |page, cx| {
+        page.awaited = page
+            .loading
+            .then(|| nav.update(cx, |nav, _| nav.awaits_first()));
+    });
     let open = cx.default_global::<Open>();
     open.0.insert(key, page.clone());
     page.into()
@@ -94,6 +101,8 @@ pub struct ScreenPage {
     pub(super) detail: Option<Rc<Detail>>,
     values: Map<String, Value>,
     pub(super) loading: bool,
+    /// The window goes to it once it is read.
+    awaited: Option<Awaited>,
     pub(super) error: Option<SharedString>,
     /// Its page: another one for each revision, and each time it is loaded again.
     pub(super) web: Option<Entity<WebPage>>,
@@ -124,6 +133,7 @@ impl ScreenPage {
                 detail: None,
                 values: Map::new(),
                 loading: false,
+                awaited: None,
                 error: None,
                 web: None,
                 hears: None,
@@ -243,6 +253,10 @@ impl ScreenPage {
         }
         if renewed || anew {
             self.open_page(cx);
+        }
+        if let Some(awaited) = self.awaited.take() {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.arrived(awaited, cx));
         }
         if self.error.is_none() {
             self.list_jobs(cx);

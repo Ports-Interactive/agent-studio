@@ -51,7 +51,9 @@ impl File {
             FileKind::Model => {
                 Self::Model(held(&chat, key, |cx| cx.new(|cx| Model::new(kept, cx)), cx))
             }
-            FileKind::Table => Self::Table(held(&chat, key, |cx| cx.new(|_| Table::new(kept)), cx)),
+            FileKind::Table => {
+                Self::Table(held(&chat, key, |cx| cx.new(|cx| Table::new(kept, cx)), cx))
+            }
             FileKind::Document => Self::Document(held(
                 &chat,
                 key,

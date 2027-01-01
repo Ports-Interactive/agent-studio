@@ -353,6 +353,24 @@ impl Sent {
     }
 }
 
+/// Why a request has no answer of the relay's own.
+#[derive(Debug)]
+pub enum Unanswered {
+    /// It went nowhere: this app has no relay, or there is no such request.
+    Unasked(String),
+    /// Nobody answered it, or what stands before the relay did, as Caddy answers 502 while the relay
+    /// starts again. Whether the relay got it is not known.
+    Away(String),
+}
+
+impl From<Unanswered> for String {
+    fn from(why: Unanswered) -> Self {
+        match why {
+            Unanswered::Unasked(why) | Unanswered::Away(why) => why,
+        }
+    }
+}
+
 /// A relay request whose body, when it has one, is JSON already written.
 pub async fn request(
     state: &Relay,
@@ -360,18 +378,31 @@ pub async fn request(
     path: &str,
     body: Option<Vec<u8>>,
 ) -> Result<Value, String> {
+    let (status, body) = exchange(state, method, path, body).await?;
+    Ok(json!({"status": status, "body": body}))
+}
+
+/// The same, with the relay's own answer, its status and its body, told apart from none.
+pub async fn exchange(
+    state: &Relay,
+    method: &str,
+    path: &str,
+    body: Option<Vec<u8>>,
+) -> Result<(u64, Value), Unanswered> {
+    let unasked = |why: &str| Unanswered::Unasked(why.into());
+    let away = |why: &str| Unanswered::Away(why.into());
     if !["GET", "POST", "PUT"].contains(&method)
         || !path.starts_with("v1/")
         || path.contains(['?', '#', '\\'])
         || path.split('/').any(|s| s == "..")
     {
-        return Err("Invalid relay operation".into());
+        return Err(unasked("Invalid relay operation"));
     }
-    let (client, url, token, environment) = connection(state)?;
+    let (client, url, token, environment) = connection(state).map_err(Unanswered::Unasked)?;
     let mut request = client
         .request(
-            method.parse().map_err(|_| "Invalid method")?,
-            url.join(path).map_err(|_| "Invalid relay path")?,
+            method.parse().map_err(|_| unasked("Invalid method"))?,
+            url.join(path).map_err(|_| unasked("Invalid relay path"))?,
         )
         .bearer_auth(token)
         .header("x-environment-id", environment)
@@ -384,12 +415,15 @@ pub async fn request(
     let mut response = request
         .send()
         .await
-        .map_err(|_| "Relay connection lost. Local changes remain on this device.")?;
-    let status = response.status().as_u16();
-    let bytes = read_body(&mut response).await?;
-    let value: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Relay returned an invalid response")?;
-    Ok(json!({"status": status, "body": value}))
+        .map_err(|_| away("Relay connection lost. Local changes remain on this device."))?;
+    let status = response.status();
+    let bytes = read_body(&mut response).await.map_err(Unanswered::Away)?;
+    // Whatever the relay itself answers is JSON.
+    let body = serde_json::from_slice(&bytes).map_err(|_| match status.is_server_error() {
+        true => away("The relay does not answer."),
+        false => away("Relay returned an invalid response"),
+    })?;
+    Ok((status.as_u16().into(), body))
 }
 type Connection = (reqwest::Client, reqwest::Url, String, String);
 fn connection(state: &Relay) -> Result<Connection, String> {

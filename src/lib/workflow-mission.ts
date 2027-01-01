@@ -146,7 +146,7 @@ function reconcileAgents(driver: RunDriver) {
       continue;
     }
     if (
-      /interrupted when the app closed|no longer running|went on in the original/i.test(
+      /interrupted when the app closed|no longer running|went on in the original|never reached the other computer/i.test(
         reply.error ?? '',
       )
     ) {
@@ -432,7 +432,11 @@ async function driveOrchestrator(driver: RunDriver) {
       await send(driver, session, conversation.id, missionResume);
       return;
     }
-    if (/interrupted when the app closed|no longer running|went on in the original/i.test(error)) {
+    if (
+      /interrupted when the app closed|no longer running|went on in the original|never reached the other computer/i.test(
+        error,
+      )
+    ) {
       await send(driver, session, conversation.id, missionResume);
       return;
     }

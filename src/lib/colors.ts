@@ -59,6 +59,9 @@ const encoded = (value: number) =>
 export const luminance = ({ r, g, b }: Rgb) =>
   0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 
+/** Whether white reads better on the colour than black does. */
+export const isDark = (color: Rgb) => luminance(color) < 0.179;
+
 /** WCAG contrast, from 1 (the same) to 21 (black on white). */
 export function contrast(one: Rgb, other: Rgb) {
   const [light, dark] = [luminance(one), luminance(other)].sort((a, b) => b - a);

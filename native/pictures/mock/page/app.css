@@ -78,9 +78,8 @@
 .as .side-top { display: flex; align-items: center; gap: 6px; height: var(--bar); flex: none; padding: 0 8px 0 12px; }
 .as .logo { display: grid; place-items: center; width: 26px; height: 30px; flex: none; margin-left: -3px; }
 .as .brand { overflow: visible; }
-.as .brand path { fill: none; stroke: currentColor; stroke-width: 8.5; stroke-linecap: round; stroke-linejoin: round; }
-.as .brand .on { stroke: var(--accent-strong); stroke-width: 5.5; }
-.as .brand circle { fill: var(--accent-strong); }
+.as .brand path { fill: currentColor; }
+.as .brand .on { fill: var(--accent-strong); }
 .as .wordmark { flex: 1; font-size: calc(var(--fs) + 1.5px); letter-spacing: -0.02em; color: var(--text-muted); }
 .as .wordmark b { color: var(--text); }
 .as .find { flex: 1; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: var(--r2); background: var(--hover); color: var(--text-muted); overflow: hidden; }
@@ -207,9 +206,9 @@
 .as .plan { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; }
 .as .plan:hover { color: var(--text-secondary); }
 .as .plan > span:nth-child(2) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .plan .more { flex: 0 100 auto; margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
-.as .segs { display: flex; gap: 3px; flex: none; }
+.as .segs { display: flex; align-items: center; gap: 3px; flex: none; min-height: 4px; }
 .as .segs i { width: 20px; height: 4px; border-radius: var(--pill); background: var(--active); }
-.as .segs .done { background: var(--accent-strong); opacity: 0.5; }
+.as .segs .done { height: 2px; background: var(--accent-strong); }
 .as .segs .now { background: var(--accent-strong); } .as .is-wait .segs :is(.done, .now) { background: var(--text-muted); }
 .as .ask { display: grid; gap: 10px; padding: 13px 15px; border-radius: var(--r3); background: color-mix(in srgb, var(--warning) 4%, var(--surface-1)); box-shadow: inset 0 0 0 1px var(--warning-border); font: 400 var(--fs) / 1.5 var(--ui); color: var(--text); }
 .as .ask.bad { background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger-border); }
@@ -299,7 +298,7 @@
 .as .steps li { display: flex; align-items: center; gap: 10px; color: var(--text-muted); }
 .as .steps li.now { color: var(--text); font-weight: 500; }
 .as .steps i { width: 12px; height: 12px; margin: 0 3px; border-radius: var(--dot); box-shadow: inset 0 0 0 1.5px var(--text-faint); }
-.as .steps .done i { background: var(--accent-strong); box-shadow: none; opacity: 0.55; }
+.as .steps .done i { width: 8px; height: 8px; margin: 0 5px; background: var(--accent-strong); box-shadow: none; }
 .as .steps .now i { box-shadow: inset 0 0 0 3.5px var(--accent-strong); }
 .as .line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 3px 8px; margin: 0 -8px; width: calc(100% + 16px); border-radius: var(--r2); }
 .as button.line:hover { background: var(--hover); }

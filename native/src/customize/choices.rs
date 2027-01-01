@@ -694,7 +694,7 @@ pub const WELLS: [(&str, &str); 4] = [
     ("text", "Text"),
 ];
 
-pub const MORE_WELLS: [(&str, &[(&str, &str)]); 4] = [
+pub const MORE_WELLS: [(&str, &[(&str, &str)]); 5] = [
     (
         "Surfaces",
         &[
@@ -713,6 +713,10 @@ pub const MORE_WELLS: [(&str, &[(&str, &str)]); 4] = [
             ("danger", "Error"),
             ("info", "Info"),
         ],
+    ),
+    (
+        "Time of a reply",
+        &[("model", "Model"), ("commands", "Commands")],
     ),
     (
         "Code",

@@ -9,6 +9,7 @@ import {
   difference,
   fromOklch,
   inkOn,
+  isDark,
   luminance,
   mix,
   parseColor,
@@ -43,6 +44,8 @@ export const otherColors = [
   'title',
   'type',
   'comment',
+  'model',
+  'commands',
 ] as const;
 export type MainColor = (typeof mainColors)[number];
 export type OtherColor = (typeof otherColors)[number];
@@ -136,7 +139,7 @@ export function readThemeText(text: string): Omit<Theme, 'id'> | undefined {
   const { name, mode, colors, contrast } = theme.data;
   return {
     name,
-    mode: mode ?? (isDark(colors) ? 'dark' : 'light'),
+    mode: mode ?? (isDark(rgb(colors.background)) ? 'dark' : 'light'),
     colors,
     ...(contrast ? { contrast } : {}),
   };
@@ -157,6 +160,12 @@ const preset = (
 export const presets: Theme[] = [
   preset('graphite', 'Graphite', 'dark', ['#111113', '#ececee', '#c4e88c'], {
     sidebar: '#0c0c0e',
+  }),
+  // Graphite in the green of work: the thinking in a reply's time is green too, and its commands are blue.
+  preset('leaf-dark', 'Leaf Dark', 'dark', ['#111113', '#ececee', '#7cdd93'], {
+    sidebar: '#0c0c0e',
+    model: '#7cdd93',
+    commands: '#5296ee',
   }),
   preset('black', 'Black', 'dark', ['#000000', '#ededf0', '#c4e88c'], {
     sidebar: '#000000',
@@ -308,6 +317,11 @@ export const presets: Theme[] = [
     comment: '#728c95',
   }),
   preset('paper', 'Paper', 'light', ['#ffffff', '#18181b', '#bde37c'], { sidebar: '#f6f6f7' }),
+  preset('leaf-light', 'Leaf Light', 'light', ['#ffffff', '#18181b', '#1d8749'], {
+    sidebar: '#f6f6f7',
+    model: '#1d8749',
+    commands: '#2a75d8',
+  }),
   preset('sepia', 'Sepia', 'light', ['#f8f1e3', '#3b2f22', '#a85f2a'], {
     sidebar: '#efe6d3',
     code: '#f1e8d6',
@@ -508,7 +522,7 @@ const neutrals = {
 };
 
 /**
- * theme.css's own status, syntax and series colours, which a theme keeps until it names its own.
+ * theme.css's own status, syntax, time and series colours, which a theme keeps until it names its own.
  * themes.test.ts holds them equal to that file.
  */
 export const baseColors = {
@@ -526,6 +540,8 @@ export const baseColors = {
     '--syntax-number': '#f0b77e',
     '--syntax-title': '#8fc0f6',
     '--syntax-type': '#7fd3c3',
+    '--time-model': '#3987e5',
+    '--time-work': '#199e70',
     '--viz-1': '#c4e88c',
     '--viz-2': '#85cfc4',
     '--viz-3': '#ebb57c',
@@ -547,6 +563,8 @@ export const baseColors = {
     '--syntax-number': '#b4570d',
     '--syntax-title': '#1f6ad0',
     '--syntax-type': '#0f7d77',
+    '--time-model': '#2a78d6',
+    '--time-work': '#1baf7a',
     '--viz-1': '#5f9a1f',
     '--viz-2': '#178f82',
     '--viz-3': '#d27a22',
@@ -557,8 +575,6 @@ export const baseColors = {
 } satisfies Record<ThemeMode, Record<string, string>>;
 
 const rgb = (color: string) => parseColor(color)!;
-const isDark = (colors: Pick<ThemeColors, 'background' | 'text'>) =>
-  luminance(rgb(colors.background)) < 0.179;
 
 export type ThemeLook = {
   /** Which of theme.css's two looks the theme writes over. */
@@ -578,7 +594,7 @@ export type ThemeLook = {
 export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook {
   const { colors } = theme;
   const background = rgb(colors.background);
-  const dark = isDark(colors);
+  const dark = isDark(background);
   const base: ThemeMode = dark ? 'dark' : 'light';
   const text = readable(rgb(colors.text), [background], 4.5);
   const step = neutrals[base];
@@ -743,6 +759,14 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
   tokens['--meter-track'] = wash(step.track);
   tokens['--meter-unmeasured'] = wash(step.unmeasured);
   tokens['--quota-share-stripe'] = withAlpha(dark ? below(0.16) : background, dark ? 0.6 : 0.68);
+  // What a reply's time went to: the model and its commands.
+  const spent = (key: OtherColor, name: '--time-model' | '--time-work') => {
+    const color = own(key) ?? rgb(defaults[name]);
+    if (toHex(color) !== defaults[name]) set(name, color);
+    return toHex(color);
+  };
+  const model = spent('model', '--time-model');
+  const commands = spent('commands', '--time-work');
   set('--time-overhead', over(step.overhead));
   set('--time-unknown', over(step.unknown));
   set('--chart-rest', over(step.rest));
@@ -809,6 +833,8 @@ export function themeLook(theme: Pick<Theme, 'colors' | 'contrast'>): ThemeLook 
       title,
       type,
       comment: toHex(comment),
+      model,
+      commands,
     },
   };
 }

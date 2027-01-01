@@ -257,7 +257,7 @@ impl Appearance {
         if changed.is_empty() {
             return None;
         }
-        changed.insert("version".into(), 1.into());
+        changed.insert("version".into(), 2.into());
         Some(Value::Object(changed).to_string())
     }
 

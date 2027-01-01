@@ -37,6 +37,8 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 
 ## Waits for the owner's pick
 
+- **Whether 2.0 and the phone begin with Leaf** ([the green look](decisions/green-look-and-wing.md)). It is one to choose until they say so. Whoever
+  changed the colors of their rows keeps those, so a new beginning would not reach them there: the owner's own are lime and blue.
 - **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in `native/src/sidebar/actions.rs`),
   and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another folder's chat".
 - **Folders in 1.x still go by the latest chat.** 2.0 and the phone keep them in place since 26 December 2026. Bring it to `development`
@@ -104,7 +106,10 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - What a CLI in WSL renews can be cut off: `Executable::renewal_lock` knows no lock there (`providers.rs`), so a login can end.
 - A Codex login of Windows that another account took the place of is still lent to WSL.
 - **Stop from another device reaches only replies asked for through the relay.** One that its computer sent itself, as every message that waited,
-  can't be ended from the phone, and the relay then names a wrong reason, that it "may have restarted" (`relay/server.ts`, `v1/jobs/<id>/cancel`).
+  can't be ended from the phone (`relay/server.ts`, `v1/jobs/<id>/cancel`). Its computer names it in every heartbeat, so the relay could hand that
+  one the Stop.
+- **While the relay is away 2.0 says of every other computer that it is offline** ("VPS is offline.", `native/src/composer/standing.rs`), also for the
+  minute in which the relay is updated, while the replies there run on. It is the relay that does not answer.
 - **A relay that gets another address is refused by every computer that knew it** (`bind_workspace` in `relay.rs`), so the server can't move to
   another name.
 - Anybody can keep everybody from signing in to a relay behind a proxy: ten attempts a minute are counted by the address of the connection, which is
@@ -164,6 +169,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   reader hears only "This computer" of them. On a Mac Usage → Computer says "Reads this computer…" for good.
 - **A step that uses a screen of a computer that is off fails its run,** where every other step waits: the relay answers `host_offline`
   (`relay/server.ts`).
+- **A workflow's command fails its step where the app that runs it quits or is updated** ("Its command was stopped."), as the server's is with each
+  release, while after a crash it runs again. `Jobs::shutdown` in `screens/jobs.rs` leaves it as the user's own Stop does.
 - A chat whose worktree did not fit keeps the disk it began on. The refusal names Settings → Worktrees, but another folder there helps new chats
   alone.
 - Where the clocks change before a weekly limit resets, what is expected of it steps up an hour early or late until then: its days are counted as 24
@@ -194,6 +201,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - Somebody who had the font "System" in 1.x may get another one in 2.0 (`taken_over` keeps the word as if it were a family). A theme of one's own that
   is deleted in 2.0 gives way to Graphite or Paper, in 1.x to the one it began as. A color that would not be readable shows as another in 2.0 without
   a word.
+- In a theme of one's own whose text is a middle grey, whose page is white and whose list is almost black, the quieter words of the list cannot be read
+  (`secondary` and `muted` in both `themeLook`s are worked out for the page and the list at once).
 - `ScreenView.svelte` has a function that is never called where an `$effect` was meant, so the sidebar never hears of a screen's running jobs (1.x and
   the phone).
 
@@ -221,6 +230,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - An account that shares with another one whose `autoMemoryDirectory` begins with `~/` gets no context from it, but an error (`shared_context.rs`).
 - What a release that failed on the VPS had written stays there for good, as large as all chats each time. No backup of the relay's data leaves the
   VPS.
+- An updater of the VPS that ends in the twenty seconds in which it watches the host it went back to starts that host again, whatever replies there by
+  then (`activateHost` in `scripts/vps/update.ts`, step `back`). It could watch the one that runs, as it does with a new one.
 - `look::crosses_since` always answers None, so `motion::crossing` never runs: both can go, or a theme fades over again as in 1.x. 2.0's waves of the
   last ten minutes draw a line across the time in which the window was hidden (`wave` in `native/src/resources/page.rs`).
 - Both import dialogs can still say that they list the 5,000 most recent chats of each place. The core has no such cut any more, so the words and
@@ -241,6 +252,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - `tests/screens.spec.ts`: a click that misses once in 300, in WebKit.
 - `tests/appearance.spec.ts`, the window that opens in its theme before the app has loaded: in WebKit it fails each time over the built page, whose
   scripts come from the browser's cache past the test that holds them back. Over the development server it passes.
+- `no_program_stays_raised_once_nobody_looks` and `what_chats_run_gives_way_to_the_user_s_own_programs` (`reservations/ceiling/tests.rs`) ask for normal
+  priority, which the app lets nothing have that a chat runs while another window is in front: run there they fail each time.
 - `a_command_past_its_time_is_stopped_with_what_it_printed` (`screens/run.rs`) gives PowerShell two seconds to start, which it does not keep beside
   hundreds of tests. Count from its first output.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card. On a full computer a

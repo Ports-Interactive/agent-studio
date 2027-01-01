@@ -25,6 +25,8 @@ pub(crate) use presence::ask;
 #[cfg(test)]
 mod differential_tests;
 #[cfg(test)]
+mod restart_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::{
@@ -78,6 +80,9 @@ struct State {
     awaiting: BTreeSet<String>,
     /// How the relay knew the other devices at the last heartbeat, and when.
     peers: Option<(Instant, Vec<Value>)>,
+    /// The requests of this computer it follows on others, and whether each was asked to stop
+    /// (routed.rs).
+    following: HashMap<String, bool>,
 }
 
 /// A request of another device under way here.
@@ -92,6 +97,9 @@ pub struct Work {
     /// Whether it keeps this computer from leaving the relay: all but reads, whose late answers
     /// nobody misses.
     pub holds: bool,
+    /// It is done, and only the relay has yet to hear so, which may be away for long.
+    #[serde(skip)]
+    over: bool,
 }
 
 /// What an interface hears of the other devices: how the relay knows each, and the requests under
@@ -118,14 +126,16 @@ impl Devices {
 
     /// The requests under way here.
     pub fn work(&self) -> Vec<Work> {
-        let mut work: Vec<Work> = self.lock().work.values().cloned().collect();
+        let state = self.lock();
+        let under_way = state.work.values().filter(|work| !work.over);
+        let mut work: Vec<Work> = under_way.cloned().collect();
         work.sort_by(|a, b| a.id.cmp(&b.id));
         work
     }
 
     /// Whether this computer runs this request, or is about to.
     pub fn holds(&self, id: &str) -> bool {
-        self.lock().work.contains_key(id)
+        self.lock().work.get(id).is_some_and(|work| !work.over)
     }
 }
 

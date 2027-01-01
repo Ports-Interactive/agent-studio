@@ -248,6 +248,7 @@ import {
   initialWorkspace,
   providerIds,
   restoreWorkspace,
+  unreachedError,
   type ProviderStatus,
   type ProviderId,
   type RunEvent,
@@ -1873,7 +1874,13 @@ async function relayRaw(
       status: response.status,
       body: response.headers.get('content-type')?.includes('application/json')
         ? await answer(response, () => allow(30_000))
-        : { error: 'Open the PWA on your Agent Studio server.' },
+        : {
+            // While the relay starts again what stands before it answers, without a word of its own.
+            error:
+              response.status >= 500
+                ? 'The server does not answer.'
+                : 'Open the PWA on your Agent Studio server.',
+          },
     };
   } finally {
     clearTimeout(stalled);
@@ -1917,6 +1924,17 @@ class RelayResponseError extends Error {
     super(message);
   }
 }
+/**
+ * Whether nobody answered a request, or the relay can do nothing now, rather than refuse it: the network
+ * is gone, or what stands before the relay answered in its place. Whether the relay got it is not known.
+ */
+const relayIsAway = (error: unknown) =>
+  error instanceof RelayResponseError
+    ? error.status >= 500
+    : error instanceof TypeError ||
+      error instanceof SyntaxError ||
+      error instanceof DOMException ||
+      (typeof error === 'string' && /^(the )?relay /i.test(error));
 export type PushStatus = {
   publicKey: string;
   enabled: boolean;
@@ -3547,8 +3565,11 @@ const heardDevicesSchema = z.object({
   peers: z.array(z.custom<Presence>((peer) => typeof peer === 'object' && !!peer)),
   work: z.array(deviceWorkSchema),
 });
+/** How the relay knew the computers at the last heartbeat, and when that was. */
+let peersHeard: { at: number; peers: Presence[] } = { at: 0, peers: [] };
 /** The live account readings the other computers' heartbeats brought. */
 function hearPeers(presence: Presence[]) {
+  peersHeard = { at: Date.now(), peers: presence };
   for (const peer of presence) {
     if (!peer.online || peer.environmentId === runtime?.installation.id) continue;
     for (const update of peer.accountUpdates ?? [])
@@ -3747,6 +3768,44 @@ async function localCall(
   };
   return invoke(commands[method], args);
 }
+// How often a request is asked how it goes, and how often at least while the relay is away.
+const lookEvery = 700;
+const lookAtLeast = 5_000;
+// How long the relay may stay away from a request it did not confirm: it may have come there all the same.
+const unconfirmed = 5_000;
+// How long the relay hears nothing of a computer before nobody waits for that one any more, as it counts
+// itself (`expire` in relay/server.ts).
+const silentFor = 45_000;
+// How long a computer takes at most to tell a relay that started again what it was asked.
+const toldAnew = 5_000;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * A request the relay does not know any more, and which its computer, which is there, does not run: it
+ * ended meanwhile, or never came there. `taken`: that computer had it before.
+ */
+export class LostRequestError extends Error {
+  constructor(readonly taken: boolean) {
+    super(
+      taken
+        ? 'The relay started again meanwhile, and what became of this is not known. Look on the other computer before you try again.'
+        : unreachedError,
+    );
+  }
+}
+// The requests of this device whose Stop the relay took, which it may forget before their computer hears.
+const stoppedRuns = new Set<string>();
+/** Whether a computer names this among what it runs, as the relay last heard. */
+const runsElsewhere = (id: string) =>
+  peersHeard.peers.some((peer) => peer.online && peer.running.includes(id));
+/**
+ * Asks the computer that has the account or the folder for something, and follows that until it ends.
+ *
+ * Only that computer says how it ended (src-tauri/core/src/devices/routed.rs, whose rules these are). The
+ * relay keeps requests in memory alone, so one that starts again, as each of its updates has it do, knows
+ * none of them, and a phone loses its network all the time. While nobody answers nothing is known of a
+ * request, which is looked for until the relay is back. What that does not know then the other computer
+ * says: it names all it runs in each heartbeat, and tells the relay anew what it was asked.
+ */
 async function routed<T>(
   method: RelayJob['method'],
   args: Record<string, unknown>,
@@ -3790,20 +3849,76 @@ async function routed<T>(
       await pollRelay(appSyncs);
     }
     currentSession();
-    await relayApi('POST', 'v1/jobs', {
-      id,
-      source: runtime.installation.id,
-      target,
-      method,
-      args,
-    });
+    const began = Date.now();
+    // Whether the relay said that it has the request, and that its computer took it.
+    let confirmed = false;
+    let taken = false;
+    try {
+      const source = runtime.installation.id;
+      await relayApi('POST', 'v1/jobs', { id, source, target, method, args });
+      confirmed = true;
+    } catch (error) {
+      // It may have come there all the same, which shows below.
+      if (!relayIsAway(error)) throw error;
+    }
     let previous: string[] = [];
-    // A request lasts as long as its computer keeps reporting it, however long that is: the relay
-    // ends one whose computer stops.
+    // Since when the relay answers without a break, and how long until it is asked again.
+    let there = Date.now();
+    let wait = lookEvery;
+    // Since when it does not know the request, and the last heartbeat of its computer since that did not
+    // name it, of how many.
+    let unknown: { since: number; beat: number; without: number } | undefined;
     for (;;) {
       currentSession();
-      const job = await relayApi<RelayJob>('GET', `v1/jobs/${id}`);
+      let job: RelayJob | undefined;
+      try {
+        job = await relayApi<RelayJob>('GET', `v1/jobs/${id}`);
+      } catch (error) {
+        currentSession();
+        if (relayIsAway(error)) {
+          if (!confirmed && Date.now() - began >= unconfirmed) throw error;
+          await pause(wait);
+          wait = Math.min(wait * 2, lookAtLeast);
+          there = Date.now();
+          unknown = undefined;
+          continue;
+        }
+        if (!(error instanceof RelayResponseError) || error.status !== 404) throw error;
+        if (!confirmed) throw new LostRequestError(taken);
+      }
       currentSession();
+      confirmed = true;
+      wait = lookEvery;
+      // The relay does not know it, or gave it up for its computer, which it did not hear for a while: it
+      // may itself have been what was away.
+      if (!job || job.silent) {
+        unknown ??= { since: Date.now(), beat: 0, without: 0 };
+        const heard = peersHeard.at >= unknown.since;
+        const peer = heard
+          ? peersHeard.peers.find((p) => p.environmentId === target && p.online)
+          : undefined;
+        if (peer?.running.includes(id)) {
+          taken = true;
+          unknown.without = 0;
+        } else {
+          if (peer && peer.seenAt !== unknown.beat) {
+            unknown.beat = peer.seenAt;
+            // One heartbeat may have been written just before the request came there.
+            if (++unknown.without > 1) throw new LostRequestError(taken);
+          }
+          // A relay that gave it up waited as long already, unless it was away from here too.
+          const since = heard && !peer && job ? there : unknown.since;
+          if (Date.now() - since >= silentFor)
+            throw new Error(
+              job?.error ??
+                'The other computer has not been heard of since the relay started again.',
+            );
+        }
+        beat();
+        await pause(lookEvery);
+        continue;
+      }
+      unknown = undefined;
       job.events.forEach((event, index) => {
         const json = JSON.stringify(event);
         if (previous[index] !== json) onEvent?.(event as RunEvent);
@@ -3812,10 +3927,14 @@ async function routed<T>(
       if (job.status === 'error') throw new Error(job.error ?? 'Remote request failed.');
       if (job.status === 'cancelled') return 'cancelled' as T;
       if (job.status === 'complete') return job.result as T;
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      taken ||= job.status === 'running';
+      if (stoppedRuns.has(id) && !job.cancel)
+        await relayApi('POST', `v1/jobs/${id}/cancel`).catch(() => {});
+      await pause(lookEvery);
     }
   } finally {
     remoteRuns.delete(id);
+    stoppedRuns.delete(id);
   }
 }
 /** Events someone waits on, which a job sends at once rather than with the next batch. */
@@ -5570,7 +5689,19 @@ export async function cancelRun(runId: string, connectionId?: string, waitForCom
         throw new Error('The private workspace connection changed. Cancellation was not replayed.');
     };
     currentSession();
-    await relayApi('POST', `v1/jobs/${runId}/cancel`);
+    for (const began = Date.now(); ; await pause(lookEvery)) {
+      currentSession();
+      try {
+        await relayApi('POST', `v1/jobs/${runId}/cancel`);
+        break;
+      } catch (error) {
+        // A relay that started again hears of it from its computer within a moment, unless an earlier
+        // release runs there or nobody asked that one for it.
+        const unknown = error instanceof RelayResponseError && error.status === 404;
+        if (!unknown || !runsElsewhere(runId) || Date.now() - began >= toldAnew) throw error;
+      }
+    }
+    if (remoteRuns.has(runId)) stoppedRuns.add(runId);
     currentSession();
     if (waitForCompletion) {
       const deadline = Date.now() + 20_000;

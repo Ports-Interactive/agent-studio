@@ -259,6 +259,7 @@ const failures: Partial<Message>[] = [
   { status: 'error', error: 'This response was interrupted when the app closed.' },
   { status: 'error', error: 'This response is no longer running.' },
   { status: 'error', error: 'The relay request expired.' },
+  { status: 'error', error: 'It never reached the other computer. Try again.' },
   { status: 'error', error: 'API Error: 429 rate limit' },
   { status: 'error', usageLimit: { text: "You've hit your session limit", revision: 1 } },
   { status: 'cancelled' },

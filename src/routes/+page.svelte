@@ -60,6 +60,8 @@
   import { restartBlocked } from '$lib/app-updates';
   import { newlyUpdated } from '$lib/cli-updates';
   import { modelMark } from '$lib/model-marks';
+  import { placesNames } from '$lib/name-places';
+  import { slants } from '$lib/row-ways';
   import {
     ArrowUp,
     ArrowDown,
@@ -247,6 +249,7 @@
     watchBrowserSession,
     workspaceStorageScope,
     BrowserWorkspaceStorageError,
+    LostRequestError,
     OfflineHostError,
     browserExport,
     exportSaved,
@@ -3425,6 +3428,7 @@
       monitored.keeps,
     );
   }
+  const namesSlant = $derived(slants(appearance.settings.rows));
   /** How a row looks that stands so since then: whether it is marked, and its classes. */
   function rowLook(stand: RowStand | undefined, since: number | undefined) {
     const marked = rowMarked(stand, since, appearance.settings.rows);
@@ -10680,6 +10684,8 @@
       resume ? Math.max(0, Date.now() - Date.parse(resume.createdAt)) : performance.now() - started;
     // Events of a take-over wait for the host to confirm it.
     const early: RunEvent[] = [];
+    // Its computer runs on with it, or ended it, and this page no longer follows it: its chat says which.
+    let left = false;
     try {
       const sent = asks
         ? await askToSend([...(unsent ? [unsent.id] : []), assistantId], {
@@ -10826,8 +10832,15 @@
           notice = String(e).replace(/^Error: /, '');
         return;
       }
+      if (e instanceof LostRequestError) {
+        // One that computer took right before the relay went is in its chat by now.
+        if (!e.taken) await syncNow(true);
+        if (session !== workspaceSession) return;
+        left = e.taken || message().status !== 'running' || message().blocks.length > 0;
+        if (left) return;
+      }
       message().status = 'error';
-      message().error = String(e);
+      message().error = e instanceof LostRequestError ? e.message : String(e);
       if (String(e).includes('login needs attention')) {
         const s = responseSettings.connectionId
           ? connectionStatuses[responseSettings.connectionId]
@@ -10843,7 +10856,15 @@
         if (s) s.auth = 'unknown';
       }
     } finally {
-      if (session === workspaceSession && joined) {
+      if (session === workspaceSession && left) {
+        delete heardWaits[runId];
+        delete questionDrafts[runId];
+        if (runs[conversation.id] === runId) {
+          delete runs[conversation.id];
+          delete stopping[conversation.id];
+        }
+        void syncNow(true);
+      } else if (session === workspaceSession && joined) {
         message().durationMs = message().accountUsage?.runDurationMs ?? elapsed();
         if (publishes) planContinue(conversation, message());
         delete message().backgroundWait;
@@ -12359,7 +12380,7 @@
         >{#if screensChecked}<span class="conversation-tab-count">{screenCount}</span>{/if}</button
       >
     </div>
-    <div class="conversation-list">
+    <div class="conversation-list" {@attach namesSlant && placesNames}>
       {#each conversationGroups as group}
         <div
           id={`conversation-panel-${group.id}`}

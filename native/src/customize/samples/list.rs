@@ -48,10 +48,10 @@ impl Rows {
 
     fn put(&mut self, line: Line) {
         self.y += std::mem::take(&mut self.room);
-        let (y, high) = (self.y, line.high);
+        let (y, high, at) = (self.y, line.high, self.lines.len());
         let place = || {
             el("div").style(format!(
-                "position:absolute;left:0;right:0;top:{y}px;height:{high}px"
+                "position:absolute;left:0;right:0;top:{y}px;height:{high}px;--place:{at}"
             ))
         };
         self.lights

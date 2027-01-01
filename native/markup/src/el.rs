@@ -252,6 +252,10 @@ impl El {
         self
     }
 
+    pub fn has_class(&self, class: &str) -> bool {
+        self.sign.classes.contains(&Name::of(class))
+    }
+
     /// Has `class` while `on`.
     pub fn class_if(self, on: bool, class: &str) -> Self {
         match on {

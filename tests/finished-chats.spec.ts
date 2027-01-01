@@ -220,7 +220,7 @@ test('a chat steps back while it works, and stands out once it is your turn @web
   const saved = () =>
     page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.rows') ?? 'null'));
   await expect.poll(saved).toEqual({
-    version: 1,
+    version: 2,
     ...{ work: ['white', 'sweep'], mark: ['tag'], read: ['time'], light: [] },
   });
   // A whole row at once, back to what they made themselves, and then as it was.
@@ -247,4 +247,93 @@ test('a chat steps back while it works, and stands out once it is your turn @web
   await page.getByRole('button', { name: 'Reset chats in the list', exact: true }).click();
   await expect.poll(() => stands(page, 'Goes on task')).toEqual(atWork);
   await expect.poll(() => stands(page, 'Fails task')).toEqual(failed);
+});
+
+test('names at work in full color keep it, and their light goes down the list at a slant @webkit', async ({
+  page,
+}) => {
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  const starts = async (task: string, others: number) => {
+    if (others) await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await chooseTestFolder(page);
+    await composer.fill(task);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect.poll(() => heldRuns(page).then((held) => held.length)).toBe(others + 1);
+  };
+  const tasks = ['First task', 'Second task', 'Open task'];
+  for (const [at, task] of tasks.entries()) await starts(task, at);
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  const ways = page.getByRole('group', { name: 'Chats in the list', exact: true });
+  await ways.getByRole('combobox', { name: 'Template', exact: true }).click();
+  await page.getByRole('option', { name: 'Leaf', exact: true }).click();
+  // The open one has it too, on its own ground.
+  for (const task of tasks) {
+    const name = row(page, task).locator('.row-title');
+    await expect(name).toHaveCSS('color', 'rgb(172, 253, 209)');
+    await expect(name.locator('.row-sweep')).toHaveCSS('color', 'rgb(119, 232, 220)');
+  }
+  // By how much later than to the one above the light comes to each name, and whether both parts of it go together.
+  const list = page.locator('.conversation-list:not(.sample)');
+  const later = () =>
+    list.locator('.row-sweep').evaluateAll((lights) => {
+      const all = lights.map((light) => {
+        const [own, back] = light.getAnimations({ subtree: true });
+        const [delay, other] = [own, back].map((one) => Number(one.effect!.getTiming().delay));
+        return { delay, together: delay === other && own.startTime === 0 };
+      });
+      return all.map(({ delay, together }, at) => ({
+        later: at ? Math.round(delay - all[at - 1].delay) : 0,
+        together,
+      }));
+    });
+  const slanted = [0, 140, 140].map((later) => ({ later, together: true }));
+  await expect.poll(later).toEqual(slanted);
+  // It goes by their order alone: neither by how high each row is, nor by how far the list is scrolled.
+  await page.addStyleTag({
+    content: `.conversation-list:not(.sample) { max-height: 90px; }
+      .conversation-list:not(.sample) .conversation-entry:nth-child(2) .conversation-row { height: 71px; }`,
+  });
+  await list.evaluate((own) => own.scrollTo(0, 60));
+  await expect.poll(() => list.evaluate((own) => own.scrollTop)).toBe(60);
+  // One that comes above them has its turn in the first frame it shows in, and so have those below it.
+  const came = page.waitForFunction(() => {
+    const lights = document.querySelectorAll('.conversation-list:not(.sample) .row-sweep');
+    const each = [...lights].map((light) => light.getAnimations()[0]?.effect?.getTiming().delay);
+    return each.length === 4 && each.map((delay) => Math.round(Number(delay)));
+  });
+  await starts('Newest task', tasks.length);
+  const places = (first: number) => [0, 1, 2, 3].map((at) => 140 * (first + at) - 4200);
+  expect(await (await came).jsonValue()).toEqual(places(0));
+  // In however long a list none waits until its turn comes.
+  const delays = await list.evaluate(async (own) => {
+    const names = Array.from({ length: 30_010 }, () => {
+      const name = document.createElement('span');
+      name.className = 'row-title';
+      return name;
+    });
+    own.prepend(...names);
+    await Promise.resolve();
+    const lights = [...own.querySelectorAll('.row-sweep')];
+    const each = lights.map((light) => light.getAnimations()[0].effect!.getTiming().delay!);
+    for (const name of names) name.remove();
+    return each.map(Math.round);
+  });
+  expect(delays).toEqual(places(10));
+  await settings.click();
+  // The color of names, and that of the light, are theirs to choose where the rows show them.
+  await ways.getByText('Each color', { exact: true }).click();
+  const names = ways.getByRole('combobox', { name: 'Name at work', exact: true });
+  await names.click();
+  await page.getByRole('option', { name: 'Pink', exact: true }).click();
+  await expect(row(page, 'First task').locator('.row-title')).toHaveCSS(
+    'color',
+    'rgb(247, 156, 208)',
+  );
+  const works = ways.getByRole('group', { name: 'At work', exact: true });
+  await works.getByRole('button', { name: 'In full color', exact: true }).click();
+  await expect(names).toHaveCount(0);
+  await expect(ways.getByRole('combobox', { name: 'Moving light', exact: true })).toBeVisible();
 });

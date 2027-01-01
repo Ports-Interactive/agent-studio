@@ -110,6 +110,13 @@
       ],
     },
     {
+      name: 'Time of a reply',
+      colors: [
+        ['model', 'Model'],
+        ['commands', 'Commands'],
+      ],
+    },
+    {
       name: 'Code',
       colors: [
         ['keyword', 'Keywords'],

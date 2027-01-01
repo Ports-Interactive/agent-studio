@@ -30,6 +30,9 @@ pub struct Options<'a> {
     /// Whether this computer's copy of a chat holds only what it received, as only the Viewer
     /// knows: the relay's copy then stands.
     pub received: Option<Received<'a>>,
+    /// Whether this app records the reply of a run in a chat, or did since it started: what this copy says
+    /// of how that goes, or how it ended, then stands. The page has no such question, since it runs none.
+    pub own_run: Option<OwnRun<'a>>,
     /// Whether the other side is what a sync merged, over what changed here since (`merge_since`).
     pub newer_here: bool,
 }
@@ -37,6 +40,8 @@ pub struct Options<'a> {
 pub type DeadRun<'a> = &'a (dyn Fn(&Value, &Value) -> bool + Sync);
 /// Whether this device holds a chat only as it received it (`Options::received`).
 pub type Received<'a> = &'a (dyn Fn(&str) -> bool + Sync);
+/// Whether this app records, in this chat, the reply of this run (`Options::own_run`).
+pub type OwnRun<'a> = &'a (dyn Fn(&str, &str) -> bool + Sync);
 
 type Copy<'a> = Option<Cow<'a, Value>>;
 
@@ -622,6 +627,38 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
     with_messages(selected, changed)
 }
 
+/// A chat with each reply this app records as its own copy `left` has it: a device that lost touch with
+/// the relay may have taken it for ended while it runs on (devices/routed.rs), and that copy won, since an
+/// error counts for more than a reply that runs.
+fn with_own_replies(
+    chat: Value,
+    left: Option<&Value>,
+    right: Option<&Value>,
+    options: &Options,
+) -> Value {
+    let (Some(own), Some(left), Some(right)) = (options.own_run, left, right) else {
+        return chat;
+    };
+    let key = id(&chat).unwrap_or_default();
+    let mut changed = Vec::new();
+    for (index, merged) in messages(&chat).iter().enumerate() {
+        let Some(run) = run_id(merged).filter(|run| own(key, run)) else {
+            continue;
+        };
+        let copy = |chat: &'_ Value| -> Option<Value> {
+            let mut replies = messages(chat).iter();
+            replies.find(|reply| run_id(reply) == Some(run)).cloned()
+        };
+        let (Some(a), Some(b)) = (copy(left), copy(right)) else {
+            continue;
+        };
+        if status(merged) != status(&a) || text(merged, "error") != text(&a, "error") {
+            changed.push((index, merged_step(&a, &b, true, a.clone())));
+        }
+    }
+    with_messages(Cow::Owned(chat), changed)
+}
+
 /// A chat with these messages in place of those it has there.
 fn with_messages(chat: Cow<'_, Value>, changed: Vec<(usize, Value)>) -> Value {
     if changed.is_empty() {
@@ -1176,8 +1213,14 @@ pub fn merge(
             result.push(conflict_copy(left));
         }
     }
+    let own = |chat: Value| {
+        let key = id(&chat).map(str::to_owned).unwrap_or_default();
+        let (left, right) = (l.get(&key), r.get(&key));
+        let (left, right) = (left.map(|&at| local[at]), right.map(|&at| remote[at]));
+        with_own_replies(chat, left, right, options)
+    };
     // Whichever side a conversation came from, a reply that ran no longer reads as ended.
-    result.into_iter().map(settled).collect()
+    result.into_iter().map(own).map(settled).collect()
 }
 
 /// `onlyRepliesMoved`: whether `after` is `before` with only its replies further along, which a

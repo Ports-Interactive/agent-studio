@@ -225,6 +225,7 @@ fn cut_off(reply: &Value) -> bool {
         "interrupted when the app closed",
         "no longer running",
         "went on in the original",
+        "never reached the other computer",
     ]
     .iter()
     .any(|words| error.contains(words))

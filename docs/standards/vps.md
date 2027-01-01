@@ -52,9 +52,10 @@ ssh agent-studio-vps bash -s < <file>.sh
   (`waiting`), and what went wrong (`error`) or had to be done (`note`).
 - **What did it do?** `journalctl -u agent-studio-update`. A check that found nothing says nothing of its own. The relay's log is `-u agent-studio`,
   that of a release being tried `-u agent-studio-trial`, and the host's `-u agent-studio-host`.
-- **What is normal.** A release is found within five minutes and built and tested in two or three. Then the relay waits for replies, and after it the
-  host does so again: 2.0.4 had its host two hours after its relay. With 2.8 GB of chats (December 2026) the new relay read a copy of them in 31
-  seconds, and all devices were cut off for 39. One that takes minutes to read its chats is not broken.
+- **What is normal.** A release is found within five minutes and built and tested in two or three. Then the relay waits for the replies of all
+  computers, two hours at most. After it the host waits until none runs on the server itself, for days if it has to, and says so once in the journal,
+  also where it cannot tell. With 2.8 GB of chats (December 2026) the new relay read a copy of them in 31 seconds, and all devices were cut off for
+  39. One that takes minutes to read its chats is not broken.
 - **What it can't see.** The trial shows that the new relay reads the chats and answers, and nothing a signed-in device does. The host counts as
   running once it stays up for 20 seconds: whether it reached the relay shows in its log (`Connected to its relay`), and in the app, where the
   computer is else offline.
@@ -74,25 +75,26 @@ With `update="/opt/agent-studio/runtimes/node-v24.20.0-linux-x64/bin/node /opt/a
 - **Without the host:** `Environment=AGENT_STUDIO_UPDATE_HOST=off` in `/etc/systemd/system/agent-studio-update.service.d/host.conf` and
   `systemctl daemon-reload`, so that no release starts it again, and `systemctl disable --now agent-studio-host`, which ends it and the replies it
   runs.
-- **A restart by hand waits for nobody.** The relay's takes away the live view of a reply that another device asked for, the host's ends the replies
-  it runs. Look before whether any run, and do it at the owner's word.
-- **A reply that watches an update is what the update waits for.** End it, and look afterwards.
+- **A restart by hand waits for nobody.** The relay's cuts every device off for about a minute, in which replies go on. The host's ends the replies it
+  runs. Look before whether any run, and do it at the owner's word.
+- **A reply on the server that watches an update is what the host waits for,** for good. End it, and look afterwards.
 
 Whatever changes the state or puts something in holds `/opt/agent-studio/.deploy.lock`. `retry` and `channel` wait for it, and a check that finds it
 held leaves that run out.
 
 ### Not waiting for the replies
 
-It goes on at once, although replies run. One that another device asked for loses its live view, and one on the host ends. The host waits for itself,
-after the relay: run it again for that. As a script:
+It goes on at once, although replies run. Those go on while the relay restarts, and the ones on the server end as the host does. The host waits for
+itself, after the relay: run it again for that. As a script:
 
 ```bash
 flock /opt/agent-studio/.deploy.lock /opt/agent-studio/runtimes/node-v24.20.0-linux-x64/bin/node --input-type=module -e '
   const { readConfig, createSystem } = await import("/opt/agent-studio/updater/vps/update.ts");
   const system = createSystem(readConfig());
   const state = system.readState();
-  for (const part of [state.release, state.host])
-    if (part?.phase === "staged") part.staged = new Date(Date.parse(part.staged) - 2 * 60 * 60 * 1000).toISOString();
+  const { release, host } = state;
+  if (release?.phase === "staged") release.staged = new Date(Date.parse(release.staged) - 2 * 60 * 60 * 1000).toISOString();
+  if (host?.phase === "staged") host.now = true;
   system.writeState(state);
 '
 systemctl start --no-block agent-studio-update
@@ -108,6 +110,10 @@ systemctl start --no-block agent-studio-update
 - **A check that hangs** ends by itself after some twenty minutes, and the next goes on where it stood. `systemctl stop agent-studio-update` does so
   at once.
 - **The host shows as offline** though it runs: its log. A second one on the same data refuses to start.
+- **The host waits, and no reply runs there.** One that nobody runs any more ends within half a minute while the host reaches the relay. Look for a
+  chat of the server that shows as running, and stop it there, or [don't wait](#not-waiting-for-the-replies). `host.said` in `state.json` has what it
+  waits for. Where that says it cannot tell, the updater does not see what the app keeps in the home of `claude`: its unit has to show it that
+  (`ProtectHome=read-only`), so [install the updater](#the-updater) again.
 - What a release that failed had written stays in `/var/lib/.agent-studio-failed-<commit>-<time>`. Nothing removes it: look at the room on the disk.
 
 ### Back to the data before a release
@@ -154,6 +160,9 @@ git -c core.autocrlf=false archive --format=tar HEAD scripts src-tauri/tauri.con
 - **Try every change to it first:** `node scripts/vps/smoke.mjs`, half an hour, on the VPS itself beside the real relay, which it must leave as it
   was. It packs the commit (`HEAD`) and prints only at its end. `scripts/vps/smoke-halves.mjs` makes two halves of it that run at once in 20 minutes,
   and `--server <file>` has the first release run a real build of the server for Linux.
+- **What a run by hand as root shows is no proof.** The updater runs in its unit, which keeps folders from it. On 31 December 2026 a new one saw no
+  reply there that such a run had seen, and would have ended it. Try a part of it with the unit's own lines:
+  `systemd-run --wait --pipe -p ProtectHome=read-only -p PrivateTmp=yes …`.
 - **Another Node:** unpack it first on the VPS under `/opt/agent-studio/runtimes`, checked against its published SHA-256, and leave the old one there.
   Then change `install.sh`, `setup.sh` (with the SHA-256), `smoke.mjs`, `scripts/release/linux-page.sh`, both unit files and this page, install the
   updater, and change the relay's unit on the VPS by hand, which no installation writes over.

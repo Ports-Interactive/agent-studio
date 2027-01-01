@@ -11,7 +11,7 @@ use crate::{
     look::{
         self,
         arranged::{Arranged, Edge},
-        ways::{Hue, Hues, LIT, Mark, Read, SETS, Way},
+        ways::{AtWork, Hue, Hues, LIT, Mark, Read, SETS, Way},
     },
     sidebar::{Shape, Sizes},
 };
@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 
 /// How large a row is drawn beside the way it shows, of what it is.
 const TIMES: f32 = 0.7;
+/// What the color of the names of chats at work is called.
+const NAMES: &str = "Name at work";
 
 /// The chats that show the ways of a state.
 fn shown(of: Of) -> &'static [&'static str] {
@@ -171,7 +173,8 @@ impl Bench {
     pub(super) fn states(cx: &mut Context<Self>) -> Vec<El> {
         let own = look::chosen(cx);
         let mode = own.theme(look::mode(cx), &look::themes(cx)).look().base;
-        let colors = own.row.way.colors;
+        let way = &own.row.way;
+        let colors = way.colors;
         let set = |hues: Hues| {
             move |cx: &mut gpui_kit::App| {
                 look::change(cx, |own| own.row.way.colors = hues);
@@ -195,8 +198,14 @@ impl Bench {
                 .press(move |_, _, cx| put(cx))
         });
         type Puts = fn(&mut Hues, Hue);
-        let states: [(&'static str, Hue, Puts); 6] = [
+        let states: [(&'static str, Hue, Puts); 8] = [
             ("Working", colors.work, |own, hue| own.work = hue),
+            (NAMES, colors.name(), |own, hue| {
+                own.name = (hue != own.work).then_some(hue);
+            }),
+            (AtWork::Sweep.name(), colors.sweep(), |own, hue| {
+                own.sweep = (hue != own.work).then_some(hue);
+            }),
             ("Waiting", colors.wait, |own, hue| own.wait = hue),
             ("Finished", colors.done, |own, hue| own.done = hue),
             ("Read", colors.read(), |own, hue| {
@@ -205,6 +214,11 @@ impl Bench {
             ("Question", colors.asks, |own, hue| own.asks = hue),
             ("Failed", colors.bad, |own, hue| own.bad = hue),
         ];
+        // Nothing shows the color of names, or of the light over them, where the look has neither.
+        let is_off = |state: &str| match state {
+            NAMES => !way.works(AtWork::Tint) && !way.works(AtWork::Full),
+            state => state == AtWork::Sweep.name() && !way.works(AtWork::Sweep),
+        };
         let rows = states.map(|(state, now, puts)| {
             let hues = Hue::ALL.iter().map(|hue| {
                 let mut to = colors;
@@ -220,6 +234,7 @@ impl Bench {
                     .press(move |_, _, cx| put(cx))
             });
             el("div")
+                .class_if(is_off(state), "is-off")
                 .role("group")
                 .says(state)
                 .child(el("span").child(state))

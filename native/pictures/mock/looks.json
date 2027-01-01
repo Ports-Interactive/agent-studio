@@ -1,5 +1,7 @@
 {
   "paper": { "mode": "light" },
+  "leaf": { "dark": { "theme": "leaf-dark" }, "light": { "theme": "leaf-light" }, "row": { "way": { "work": ["full", "sweep"], "colors": { "work": "green", "name": "mint", "sweep": "aqua", "done": "blue" } } } },
+  "leaf-light": { "mode": "light", "dark": { "theme": "leaf-dark" }, "light": { "theme": "leaf-light" }, "row": { "way": { "work": ["full", "sweep"], "colors": { "work": "green", "name": "mint", "sweep": "aqua", "done": "blue" } } } },
   "focus": { "side": { "kind": "rail" }, "top": { "tabs": false }, "panel": { "open": false }, "limits": "ring", "chat": { "width": "narrow", "work": "line", "live": "line", "thoughts": "hidden", "strip": false }, "chatText": 15, "chatFont": "Source Serif 4", "lines": "none" },
   "control": { "dark": { "theme": "midnight" }, "density": "compact", "row": { "lines": 2 }, "side": { "width": 310, "group": "state" }, "limits": "bars", "frame": "full", "corners": "subtle", "lines": "strong", "chat": { "work": "all" } },
   "pixels": { "game": 1 },

@@ -7,6 +7,10 @@
 //! and each answer says whether the device that asked cancelled it. A reply is run as any other of
 //! this computer's (sends.rs): the app records it in its chat, which that device published before
 //! it asked, and a window follows it, so it ends here whatever becomes of the device or the relay.
+//!
+//! The relay keeps requests in memory alone, so one that started again knows none. The computer that
+//! does a request tells it anew what was asked and by whom, with how it goes: whoever asked hears of its
+//! end, and can stop it, as if nothing had happened (devices/routed.rs).
 use super::{checks, events, presence, Devices, Work, SOURCES};
 use crate::{
     background_work::tells,
@@ -45,8 +49,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// How long a reply waits for the sync to bring its chat, which the device that asked published
 /// first.
 const CHAT_WAIT: Duration = Duration::from_secs(10);
-/// How often the end of a request is sent again while the relay cannot be reached.
-const END_TRIES: usize = 8;
+/// How long at most until the end of a request is sent again while the relay is away.
+const END_AGAIN: Duration = Duration::from_secs(10);
 
 const NOT_HERE: &str = "Remote requests must select a connection owned by this environment.";
 const SIGN_IN_ENDED: &str = "This sign-in has ended. Open sign-in to start again.";
@@ -56,9 +60,25 @@ const UNSYNCED: &str = "Its computer could not sync with the relay. Try again.";
 #[derive(Deserialize)]
 struct Asked {
     id: String,
+    /// The device that asked.
+    #[serde(default)]
+    source: String,
     method: String,
     #[serde(default)]
     args: Map<String, Value>,
+}
+
+impl Asked {
+    /// The request as a relay that does not know it hears of it, but for a chat's messages, which the
+    /// relay has of the chat itself.
+    fn anew(&self) -> Value {
+        let mut args = self.args.clone();
+        if let Some(Value::Object(request)) = args.get_mut("request") {
+            request.remove("messages");
+            request.remove("takeOver");
+        }
+        json!({"source": self.source, "method": self.method, "args": args})
+    }
 }
 
 /// Whether a request keeps this computer from leaving the relay (`workspaceNoticeRead`): a read's
@@ -101,6 +121,7 @@ pub(super) fn begin(app: &App, link: u64, work: Vec<Value>) {
                     method: asked.method.clone(),
                     conversation_id: chat.map(str::to_owned),
                     holds: holds(&asked),
+                    over: false,
                 });
             }
         }
@@ -114,6 +135,9 @@ async fn perform(app: App, link: u64, asked: Asked) {
     let telling = crate::runtime::spawn(request.clone().tell());
     // A panic ends this request alone, with its error (panics.rs).
     let end = panics::caught(answer(&app, &request, asked)).await;
+    if let Some(work) = app.state::<Devices>().lock().work.get_mut(&request.id) {
+        work.over = true;
+    }
     request.over.cancel();
     // The update under way goes first, so the end is the last the relay hears.
     let _ = telling.await;
@@ -128,6 +152,8 @@ struct Request {
     link: u64,
     id: String,
     method: String,
+    /// What was asked, for a relay that does not know it.
+    anew: Value,
     /// The chat whose title it writes.
     titles: Option<String>,
     told: Mutex<Told>,
@@ -136,7 +162,7 @@ struct Request {
     over: CancellationToken,
     /// The device that asked cancelled it.
     cancelled: CancellationToken,
-    /// The relay no longer holds it, as after a restart.
+    /// The relay does not know it, and does not take it anew, as one of an earlier release.
     gone: AtomicBool,
     /// The sign-in it follows.
     signs_in: OnceLock<String>,
@@ -164,6 +190,7 @@ impl Request {
             link,
             id: asked.id.clone(),
             method: asked.method.clone(),
+            anew: asked.anew(),
             titles: asked
                 .args
                 .get("conversationId")
@@ -245,8 +272,9 @@ impl Request {
             (!std::mem::replace(&mut told.sent, true))
                 .then(|| json!({"status": "running", "events": told.events}))
         };
-        let answer = match &news {
-            Some(news) => self.ask("PUT", Some(news)).await,
+        let told = news.is_some();
+        let answer = match news {
+            Some(news) => self.tells(news).await,
             None => self.ask("GET", None).await,
         };
         match answer {
@@ -255,20 +283,37 @@ impl Request {
                     self.cancelled.cancel();
                     self.stop();
                 }
-                // The relay gave it up meanwhile, having heard nothing of this computer.
+                // The relay gave it up meanwhile, having heard nothing of this computer: it hears all
+                // of it again.
                 if !matches!(text(&held, "status"), Some("running" | "queued")) {
-                    self.gone.store(true, Ordering::SeqCst);
+                    self.told().sent = false;
                 }
             }
             Err(refused) => {
-                if news.is_some() {
-                    self.told().sent = false;
-                }
-                if refused.status == Some(404) {
+                let unknown = refused.status == Some(404);
+                if told && unknown {
                     self.gone.store(true, Ordering::SeqCst);
+                }
+                if told || unknown {
+                    self.told().sent = false;
                 }
             }
         }
+    }
+
+    /// Tells the relay how the request goes, with what was asked where the relay does not know that. A
+    /// 404 is one that does not take it anew.
+    async fn tells(&self, mut how: Value) -> Result<Value, Refused> {
+        let told = self.ask("PUT", Some(&how)).await;
+        if !matches!(&told, Err(refused) if refused.status == Some(404)) {
+            return told;
+        }
+        how["request"] = self.anew.clone();
+        let told = self.ask("PUT", Some(&how)).await;
+        told.map_err(|refused| Refused {
+            status: refused.status.map(|_| 404),
+            ..refused
+        })
     }
 
     /// Stops the work the device cancelled, each time the relay says so: a reply may not have begun
@@ -305,8 +350,8 @@ impl Request {
         }
     }
 
-    /// Tells the relay how it ended, again while the relay cannot be reached: the heartbeats name
-    /// it meanwhile, so the relay waits. A result the relay refuses is named so, rather than leave
+    /// Tells the relay how it ended, again for as long as the relay is away: the heartbeats name it
+    /// meanwhile, so whoever asked waits. A result the relay refuses is named so, rather than leave
     /// the device to think that this computer went; a reply ends with its chat instead.
     async fn end(&self, end: Result<Value, String>) {
         let mut end = match end {
@@ -315,10 +360,7 @@ impl Request {
             Err(error) => ("error", None, Some(error)),
         };
         let mut wait = Duration::from_secs(1);
-        for _ in 0..END_TRIES {
-            if self.unheard() {
-                return;
-            }
+        while !self.unheard() {
             let (status, result, error) = &end;
             let mut body = json!({"status": status, "events": self.told().events});
             if let Some(result) = result {
@@ -331,7 +373,7 @@ impl Request {
             if let Some(cut_off) = self.cut_off.get() {
                 body["cutOff"] = cut_off.clone();
             }
-            match self.ask("PUT", Some(&body)).await {
+            match self.tells(body).await {
                 Ok(_) => return,
                 Err(Refused {
                     status: Some(404), ..
@@ -352,7 +394,7 @@ impl Request {
                 }
                 Err(Refused { status: None, .. }) => {
                     tokio::time::sleep(wait).await;
-                    wait = (wait * 2).min(Duration::from_secs(10));
+                    wait = (wait * 2).min(END_AGAIN);
                 }
             }
         }

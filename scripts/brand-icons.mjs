@@ -1,33 +1,32 @@
-// Regenerates every app icon from the Agent A mark: the SVG sources in static/,
-// web and PWA PNGs, and the Tauri icon set (with hand-tuned 16–32px Windows icons).
+// Regenerates every app icon from the mark, Wing: the SVG sources in static/, web and PWA PNGs, and
+// the Tauri icon set (with Windows icons drawn for their sizes).
 // Usage from the repository root: node scripts/brand-icons.mjs
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 
 const ink = '#ededf0';
-const accent = '#c4e88c';
+const accent = '#7cdd93';
 
-// The mark on a 64-unit grid. Smaller icons use heavier variants: the crossbar
-// is dropped at 16px, where it would merge with the frame.
-const marks = {
-  regular: `<path d="M12 56 L32 25 L52 56" fill="none" stroke="${ink}" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="10.5" r="7" fill="${accent}"/><path d="M23.5 45 H40.5" fill="none" stroke="${accent}" stroke-width="5.5" stroke-linecap="round"/>`,
-  small: `<path d="M11.5 57 L32 28.5 L52.5 57" fill="none" stroke="${ink}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="11" r="8.5" fill="${accent}"/><path d="M24.5 47.5 H39.5" fill="none" stroke="${accent}" stroke-width="7" stroke-linecap="round"/>`,
-  tiny: `<path d="M11.5 57 L32 28.5 L52.5 57" fill="none" stroke="${ink}" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="11" r="9.5" fill="${accent}"/>`,
-};
+// The mark on a 64-unit grid, a kite over two wings that read as an A, and how much of a tile of 512
+// it takes. Smaller icons have wider gaps and heavier wings, so that the three stay apart at 16px too.
+// The page and 2.0's window draw it by the same file.
+const marks = JSON.parse(readFileSync('src/lib/brand-marks.json', 'utf8'));
+const sized = (size) =>
+  size < 24 ? 'tiny' : size < 36 ? 'small' : size < 48 ? 'medium' : 'regular';
 
 const defs = `<defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#202025"/><stop offset="1" stop-color="#0c0c0e"/></linearGradient><radialGradient id="glow" cx="0.5" cy="0.3" r="0.75"><stop offset="0" stop-color="${accent}" stop-opacity="0.13"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></radialGradient></defs>`;
 
-// A rounded tile for desktop icons and favicons, or a full-bleed square that phone
-// launchers mask themselves. The regular mark stays inside the maskable safe zone.
-function icon({ mark = 'regular', rounded = true } = {}) {
+// A rounded tile for desktop icons and favicons, or a full-bleed square that phones round
+// themselves. One that a launcher may cut to a circle has the mark within that (`span`).
+function icon({ mark = 'regular', rounded = true, span = marks[mark].span } = {}) {
   const radius = rounded ? 116 : 0;
-  const span = mark === 'regular' ? 300 : 390;
   const offset = (512 - span) / 2;
+  const { kite, wings } = marks[mark];
   const edge = rounded
     ? '<rect x="2" y="2" width="508" height="508" rx="114" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="4"/>'
     : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">${defs}<rect width="512" height="512" rx="${radius}" fill="url(#tile)"/><rect width="512" height="512" rx="${radius}" fill="url(#glow)"/>${edge}<g transform="translate(${offset} ${offset}) scale(${span / 64})">${marks[mark]}</g></svg>\n`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">${defs}<rect width="512" height="512" rx="${radius}" fill="url(#tile)"/><rect width="512" height="512" rx="${radius}" fill="url(#glow)"/>${edge}<g transform="translate(${offset} ${offset}) scale(${span / 64})"><path d="${kite}" fill="${accent}"/><path d="${wings}" fill="${ink}"/></g></svg>\n`;
 }
 
 // An ICO file with PNG entries, in the order Tauri writes them.
@@ -53,7 +52,9 @@ function ico(entries) {
 writeFileSync('static/agent-studio.svg', icon());
 writeFileSync('static/favicon.svg', icon({ mark: 'small' }));
 
-const browser = await chromium.launch({ channel: 'msedge' });
+// The graphics card would draw every edge in a few steps alone.
+const args = ['--disable-gpu', '--force-color-profile=srgb'];
+const browser = await chromium.launch({ channel: 'msedge', args });
 const page = await browser.newPage({ deviceScaleFactor: 1 });
 async function render(svg, size) {
   await page.setViewportSize({ width: size, height: size });
@@ -67,25 +68,23 @@ async function render(svg, size) {
 }
 
 writeFileSync('static/favicon.png', await render(icon({ mark: 'small' }), 128));
-for (const [file, size] of [
+for (const [file, size, span] of [
   ['static/icons/icon-192.png', 192],
   ['static/icons/icon-512.png', 512],
+  ['static/icons/icon-512-maskable.png', 512, 288],
   ['static/icons/apple-touch-icon.png', 180],
 ])
-  writeFileSync(file, await render(icon({ rounded: false }), size));
+  writeFileSync(file, await render(icon({ rounded: false, span }), size));
 
 const master = 'artifacts/brand/master-1024.png';
 mkdirSync('artifacts/brand', { recursive: true });
 writeFileSync(master, await render(icon(), 1024));
-const windowsIcon = ico([
-  { size: 32, png: await render(icon({ mark: 'small' }), 32) },
-  { size: 16, png: await render(icon({ mark: 'tiny' }), 16) },
-  { size: 24, png: await render(icon({ mark: 'small' }), 24) },
-  { size: 48, png: await render(icon(), 48) },
-  { size: 64, png: await render(icon(), 64) },
-  { size: 256, png: await render(icon(), 256) },
-]);
-const small32 = await render(icon({ mark: 'small' }), 32);
+// Windows shows a window's icon at 16 and in its taskbar at 24, each times the display's scale.
+const entries = [];
+for (const size of [32, 16, 20, 24, 30, 36, 40, 48, 64, 256])
+  entries.push({ size, png: await render(icon({ mark: sized(size) }), size) });
+const windowsIcon = ico(entries);
+const small32 = entries[0].png;
 await browser.close();
 
 // Tauri writes the desktop, Windows Store, macOS, iOS and Android icons from the

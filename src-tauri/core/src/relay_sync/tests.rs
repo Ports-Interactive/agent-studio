@@ -35,6 +35,12 @@ pub(crate) struct Held {
     pub told: BTreeMap<String, (usize, usize)>,
     /// The relay answers nobody, as while the network is gone.
     pub down: bool,
+    /// What stands before it answers in its place, as Caddy does while the relay starts again.
+    pub away: bool,
+    /// Its release takes no request anew that it does not know.
+    pub older: bool,
+    /// The computers whose network is gone: they get no answer, and count as offline.
+    pub unheard: HashSet<String>,
     /// It takes a while to answer what changed.
     pub slow: bool,
     /// Heartbeats with readings of accounts are refused, as of an account it does not know yet.
@@ -167,6 +173,12 @@ impl Relay {
                     if state.lock().unwrap().down {
                         return;
                     }
+                    if state.lock().unwrap().away {
+                        let nobody = b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                        let _ = stream.write_all(nobody).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
                     while path == "/v1/state/revision" && state.lock().unwrap().slow {
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                     }
@@ -174,6 +186,9 @@ impl Relay {
                         .lines()
                         .find_map(|line| line.strip_prefix("x-environment-id: "))
                         .unwrap_or_default();
+                    if state.lock().unwrap().unheard.contains(actor) {
+                        return;
+                    }
                     let routed = workflows(&state, method, path, &body)
                         .or_else(|| devices(&state, actor, method, path, &body));
                     let (status, answer) = match routed {
@@ -221,6 +236,13 @@ impl Relay {
     }
     pub fn job(&self, id: &str) -> Value {
         self.held.lock().unwrap().jobs[id].clone()
+    }
+    /// The relay started again: it has the chats, and none of what it kept in memory.
+    pub fn starts_again(&self) {
+        let mut held = self.held.lock().unwrap();
+        held.jobs.clear();
+        held.peers.clear();
+        held.away = false;
     }
 }
 
@@ -292,10 +314,10 @@ fn devices(
             }
             let beats = held.peers.get(actor).map_or(0, |(_, beats)| *beats);
             held.peers.insert(actor.into(), (body.clone(), beats + 1));
-            let peers = held.peers.values().map(|(peer, _)| {
+            let peers = held.peers.iter().map(|(id, (peer, beats))| {
                 let mut peer = peer.clone();
-                peer["online"] = true.into();
-                peer["seenAt"] = 1.into();
+                peer["online"] = (!held.unheard.contains(id)).into();
+                peer["seenAt"] = (*beats).into();
                 peer
             });
             (200, peers.collect())
@@ -332,7 +354,16 @@ fn devices(
                 None => (path, false),
             };
             if !held.jobs.contains_key(id) {
-                return Some((404, json!({"error": "Request is no longer available."})));
+                let anew = body
+                    .get("request")
+                    .filter(|_| method == "PUT" && !held.older);
+                let Some(mut job) = anew.cloned() else {
+                    return Some((404, json!({"error": "Request is no longer available."})));
+                };
+                assert!(job["args"]["request"].get("messages").is_none());
+                (job["id"], job["target"], job["cancel"]) = (id.into(), actor.into(), false.into());
+                (job["status"], job["events"]) = ("running".into(), json!([]));
+                held.jobs.insert(id.into(), job);
             }
             let refuses = held.refuses;
             if held.jobs[id]["target"] == actor {
@@ -649,6 +680,82 @@ fn chat(id: &str, title: &str, messages: Vec<Value>) -> Value {
 
 const ASK: &str = "b0000000-0000-4000-8000-000000000001";
 const REPLY: &str = "b0000000-0000-4000-8000-000000000002";
+
+/// What the app that runs a reply says of it stands, however another device has it, and what that one
+/// changed in the chat otherwise stays.
+#[test]
+fn a_reply_another_device_took_for_ended_is_as_its_own_computer_has_it() {
+    let copy = |status: &str, error: Option<&str>, steps: usize| {
+        let mut reply = message("reply", "assistant", "", status);
+        let step = |at: usize| {
+            let progress = json!({"id": at.to_string(), "revision": 1});
+            json!({"type": "activity", "text": "", "progress": progress})
+        };
+        reply["blocks"] = (0..steps).map(step).collect();
+        reply["runId"] = "run".into();
+        if let Some(error) = error {
+            reply["error"] = error.into();
+        }
+        let asked = message("asked", "user", "Go", "complete");
+        chat(
+            "a0000000-0000-4000-8000-000000000001",
+            "A chat",
+            vec![asked, reply],
+        )
+    };
+    let own = |_: &str, run: &str| run == "run";
+    let merged = |base: &Value, local: &Value, remote: &Value, runs_here: bool| {
+        let options = chats::Options {
+            own_run: runs_here.then_some(&own as chats::OwnRun),
+            ..Default::default()
+        };
+        let mut merged = chats::merge(&[base], &[local], &[remote], &options);
+        assert_eq!(merged.len(), 1);
+        let title = merged[0]["title"].as_str().unwrap().to_owned();
+        let reply = merged[0]["messages"][1].take();
+        let steps = reply["blocks"].as_array().unwrap().len();
+        let error = reply["error"].as_str().unwrap_or("-");
+        format!(
+            "{} {error} {steps} {title}",
+            reply["status"].as_str().unwrap()
+        )
+    };
+    let base = copy("running", None, 1);
+    let mut lost = copy("error", Some("The relay does not answer."), 1);
+    lost["title"] = "Renamed there".into();
+    // It says nothing new meanwhile, or goes on, or ends: stopped, failed for a reason of its own, or done.
+    let lost_with = |steps: usize| format!("error The relay does not answer. {steps}");
+    for (local, here, elsewhere) in [
+        (copy("running", None, 1), "running - 1", lost_with(1)),
+        (copy("running", None, 2), "running - 2", lost_with(2)),
+        (copy("cancelled", None, 2), "cancelled - 2", lost_with(2)),
+        (
+            copy("error", Some("Overloaded"), 2),
+            "error Overloaded 2",
+            "error Overloaded 2".into(),
+        ),
+        (
+            copy("complete", None, 2),
+            "complete - 2",
+            "complete - 2".into(),
+        ),
+    ] {
+        // One side changed the title, and that one alone where the other changed nothing.
+        let title = if local == base {
+            "Renamed there"
+        } else {
+            "A chat"
+        };
+        assert_eq!(
+            merged(&base, &local, &lost, true),
+            format!("{here} {title}")
+        );
+        assert_eq!(
+            merged(&base, &local, &lost, false),
+            format!("{elsewhere} {title}")
+        );
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_sync_between_two_computers_without_a_window() {
@@ -1928,13 +2035,13 @@ async fn a_change_merged_with_the_sync_s_is_not_lost_with_a_save_that_fails() {
 /// The relay itself (relay/server.ts), started with node from the repository's root for a test.
 pub(crate) struct RealRelay {
     pub url: String,
+    pub port: u16,
     child: std::process::Child,
-    _data: tempfile::TempDir,
+    data: tempfile::TempDir,
 }
 
 impl RealRelay {
     pub fn start() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let data = tempfile::tempdir().unwrap();
         // The Viewer it serves, which these tests never open.
         let web = data.path().join("web");
@@ -1945,13 +2052,22 @@ impl RealRelay {
             .local_addr()
             .unwrap()
             .port();
+        Self {
+            url: format!("http://127.0.0.1:{port}/"),
+            port,
+            child: Self::run(data.path(), port),
+            data,
+        }
+    }
+    fn run(data: &Path, port: u16) -> std::process::Child {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut child = std::process::Command::new("node")
             .arg("relay/start.ts")
             .current_dir(&root)
             .env("AGENT_STUDIO_RELAY_TOKEN", TOKEN)
             .env("AGENT_STUDIO_RELAY_PORT", port.to_string())
-            .env("AGENT_STUDIO_RELAY_DATA", data.path().join("relay"))
-            .env("AGENT_STUDIO_WEB_DIR", &web)
+            .env("AGENT_STUDIO_RELAY_DATA", data.join("relay"))
+            .env("AGENT_STUDIO_WEB_DIR", data.join("web"))
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("node, to run the relay");
@@ -1962,11 +2078,16 @@ impl RealRelay {
             line.contains("listening"),
             "the relay did not start: {line}"
         );
-        Self {
-            url: format!("http://127.0.0.1:{port}/"),
-            child,
-            _data: data,
-        }
+        child
+    }
+    /// Ends the relay, as an update of its server does.
+    pub fn stop(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+    /// Starts it over the same data, where it stood before.
+    pub fn start_again(&mut self) {
+        self.child = Self::run(self.data.path(), self.port);
     }
 }
 

@@ -35,6 +35,7 @@ in it: what they liked, what they turned down, and what they never want again.
 - Keep the app's own names: "keep the name worktree". Never say mission of a workflow.
 - Color belongs to the word that failed, "no icon or extra message".
 - One mark that lies is noticed: "one time the message icon stayed there forever".
+- A number stands beside what it should be: "everywhere it clearly shows the current expected pace (not just the usage)", of an account's limits.
 
 ## Shape
 

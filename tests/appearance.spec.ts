@@ -111,7 +111,8 @@ test('a theme shows at once, and a color changed in it makes a theme of your own
   // A reload right after the change still keeps it.
   await page.reload();
   await expect.poll(() => background(page)).toBe('rgb(46, 52, 64)');
-  expect(await token(page, '--accent')).toBe('#ff9e64');
+  // The ground is there before the app, which brings the rest.
+  await expect.poll(() => token(page, '--accent')).toBe('#ff9e64');
   await page.getByLabel('Message', { exact: true }).fill('Hello');
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toHaveCSS(
     'background-color',

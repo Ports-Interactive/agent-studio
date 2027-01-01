@@ -491,24 +491,34 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     let warning = status("warning", "--warning");
     let danger = status("danger", "--danger");
     let info = status("info", "--info");
+    // A limit's pace has the colors of the statuses. It is told in small words too, so they read as
+    // well as any text does, also in the row one points at.
+    let lit = overlay.mix(text, line(step.active));
+    let [one, two, three, four] = grounds;
+    let under_words = [one, two, three, four, lit];
+    for (name, (color, changed)) in [
+        ("--pace-good", success),
+        ("--pace-steady", info),
+        ("--pace-watch", warning),
+        ("--pace-danger", danger),
+    ] {
+        let usual = base_color(name);
+        let color = readable(if changed { color } else { usual }, &under_words, 4.5);
+        if color.hex() != usual.hex() {
+            set(name, color.hex());
+        }
+    }
     if let (color, true) = success {
         set("--success", color.hex());
         set("--success-soft", color.with_alpha(either(0.12, 0.1)));
         set("--diff-add-bg", color.with_alpha(0.1));
         let added = color.mix(text, either(0.48, 0.36));
         set("--diff-add-text", readable(added, &[code], 4.5).hex());
-        set("--pace-good", color.hex());
-        set(
-            "--quota-guide",
-            background.mix(color, either(0.5, 0.4)).hex(),
-        );
     }
     if let (color, true) = warning {
         set("--warning", color.hex());
         set("--warning-soft", color.with_alpha(either(0.12, 0.1)));
         set("--warning-border", color.with_alpha(either(0.3, 0.32)));
-        set("--pace-watch", color.hex());
-        set("--quota-guide-over", color.hex());
     }
     // What Ctrl+F finds in a chat, and the match its reader is at, under text that stays readable.
     let found = match warning {
@@ -539,8 +549,6 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         let removed = color.mix(text, either(0.5, 0.3));
         set("--diff-remove-text", readable(removed, &[code], 4.5).hex());
         set("--syntax-deletion", readable(color, &[code], 3.0).hex());
-        set("--pace-danger", color.hex());
-        set("--quota-excess", color.hex());
     }
     if let (color, true) = info {
         set("--info", color.hex());
@@ -548,7 +556,6 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         set("--diff-hunk-bg", color.with_alpha(either(0.08, 0.07)));
         let hunk = color.mix(text, 0.3);
         set("--diff-hunk-text", readable(hunk, &[code], 4.5).hex());
-        set("--pace-steady", color.hex());
     }
 
     set(

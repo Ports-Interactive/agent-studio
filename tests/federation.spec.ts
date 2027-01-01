@@ -1,7 +1,7 @@
 import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { chooseTestFolder } from './folder-helper';
 import { signInPwa } from './pwa-helper';
-import { expectVisibleQuotaComparison } from './quota-helper';
+import { expectGap } from './quota-helper';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -641,25 +641,29 @@ test('Connections shows separate account quotas, refresh progress, and retained 
   const resetDate = await page.evaluate((id) => {
     const reset = (window as any).usageReadings[id].windows[1].resetsAt;
     const date = new Date(reset * 1000);
-    const weekday = date.toLocaleDateString([], { weekday: 'long' });
+    const weekday = date.toLocaleDateString([], { weekday: 'short' });
     const clock = date.toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
     });
-    return `${weekday}, ${clock}`;
+    return `${weekday} ${clock}`;
   }, ids['Second Claude']);
   await expect(usage('Second Claude')).toContainText(`Resets ${resetDate}`);
-  await expect(usage('Second Claude').locator('.limit-advice')).toHaveCount(0);
-  await expect(usage('Second Claude').locator('[title*="less until reset"]')).toHaveCount(0);
-  await expect(usage('Second Claude').getByRole('img', { name: 'Ahead of pace' })).toBeVisible();
-  await expect(usage('Claude CLI login').getByRole('img', { name: 'Below pace' })).toBeVisible();
+  // Halfway through both limits half of the 5-hour one is expected, and four of a week's days.
+  const words = (name: string) => usage(name).locator('.pace-words');
+  await expect(words('Second Claude')).toHaveText(['30% over', '57% under']);
+  await expect(words('Claude CLI login')).toHaveText(['25% under', '3% over']);
+  await expect(usage('Claude CLI login').locator('.named small')).toHaveText([
+    '50% expected',
+    '57% expected',
+  ]);
   await expect(usage('Gemini CLI login')).toContainText('No limits reported.');
   await expect(usage('Gemini CLI login').getByRole('progressbar')).toHaveCount(0);
   await expect(usage('Gemini CLI login')).not.toContainText('0%');
   await expect(usage('Claude CLI login')).not.toContainText('Context');
-  await expectVisibleQuotaComparison(meter('Second Claude'), true);
-  await expectVisibleQuotaComparison(meter('Claude CLI login'), false);
+  await expectGap(meter('Second Claude'), { used: 80, expected: 50, tone: 'watch' });
+  await expectGap(meter('Claude CLI login'), { used: 25, expected: 50, tone: 'good' });
   const computer = page.getByRole('article', { name: 'Desktop computer', exact: true });
   const boxes = await computer.locator('.provider-group').evaluateAll((cards) =>
     cards.map((card) => {
@@ -692,7 +696,8 @@ test('Connections shows separate account quotas, refresh progress, and retained 
   }, ids['Second Claude']);
   await expect(usage('Second Claude')).toContainText('Last reported');
   await expect(usage('Second Claude')).toContainText('Usage check failed for this account.');
-  await expect(usage('Second Claude').locator('.recommended-fill')).toHaveCount(0);
+  await expect(usage('Second Claude').locator('.limit-bar :is(.over, .room)')).toHaveCount(0);
+  await expect(words('Second Claude')).toHaveText(['', '']);
   await expect(usage('Second Claude')).not.toContainText('Budget');
   await expect(meter('Second Claude')).toHaveAttribute('aria-valuenow', '80');
   await expect(usage('Claude CLI login')).not.toContainText('Last reported');
@@ -1457,7 +1462,7 @@ test('a remote computer reaches a WSL account through the paired Windows host', 
     await expect(
       account.getByRole('progressbar', { name: '5-hour limit used', exact: true }),
     ).toHaveAttribute('aria-valuenow', '42');
-    await expect(account.locator('.recommended-fill')).toHaveCount(0);
+    await expect(account.locator('.limit-bar :is(.over, .room)')).toHaveCount(0);
     await windows.evaluate(() =>
       (window as any).pendingNoticeReads.forEach((resolve: () => void) => resolve()),
     );

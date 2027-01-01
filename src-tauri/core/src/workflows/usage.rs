@@ -29,18 +29,23 @@ pub fn report(reading: Option<&Reading>, provider: &str, model: &str, now: i64) 
     }))
 }
 
-/// How a limit's share used compares with even use at its reading (`quotaPace`), or none for a
-/// reading that can no longer tell.
+/// How a limit's share used compares with what is expected of it at its reading (`quotaPace`), or
+/// none for a reading that can no longer tell.
 fn pace(window: &LimitWindow, read_at: u64, now: i64) -> Option<&'static str> {
     let now = now as f64;
     let used = window.used_percent.filter(|used| used.is_finite())?;
     let measured = window.checked_at.unwrap_or(read_at) as f64 * 1000.0;
-    let reset = reset_time(&window.resets_at)? as f64;
-    let duration = window.window_minutes.unwrap_or(0) as f64 * 60_000.0;
+    let reset = reset_time(&window.resets_at).map(|at| at as f64);
     // More than three minutes old, or read before a reset that passed.
-    if now - measured > 180_000.0 || now >= reset {
+    if now - measured > 180_000.0 || reset.is_some_and(|reset| now >= reset && measured < reset) {
         return None;
     }
+    // Nothing left until its reset is used up, also where nobody can tell what is expected.
+    if used >= 100.0 && reset.is_none_or(|reset| now < reset) {
+        return Some("Used up");
+    }
+    let reset = reset?;
+    let duration = window.window_minutes.unwrap_or(0) as f64 * 60_000.0;
     if duration <= 0.0
         || measured > now + 60_000.0
         || measured < reset - duration
@@ -51,21 +56,22 @@ fn pace(window: &LimitWindow, read_at: u64, now: i64) -> Option<&'static str> {
     }
     let start = reset - duration;
     let share = |time: f64| (time - start) / duration * 100.0;
-    let (margin, from, to) = if duration > DAY {
-        // The days until the reset, today's included, each ending at the reset's time of day.
+    let (over, under) = if duration > DAY {
+        // The days until the reset, today's included, each ending at the reset's time of day. The
+        // whole numbers one reads decide: 29% used where 29% is expected is neither.
         let until = reset - (days_until(reset, measured) - 1.0) * DAY;
-        (0.0, share(start.max(until - DAY)), share(until))
+        let (from, to) = (share(start.max(until - DAY)), share(until));
+        (used.round() > to.round(), used.round() < from.round())
     } else {
-        (5.0, share(measured), share(measured))
+        let off = used - share(measured);
+        (off > 5.0 + 1e-6, off < -5.0 - 1e-6)
     };
-    Some(if used >= 100.0 {
-        "Limit reached"
-    } else if used - to > margin + 1e-6 {
-        "Ahead of pace"
-    } else if from - used > margin + 1e-6 {
-        "Below pace"
+    Some(if over {
+        "Over pace"
+    } else if under {
+        "Under pace"
     } else {
-        "On track"
+        "On pace"
     })
 }
 
@@ -368,8 +374,8 @@ mod tests {
         assert_eq!(
             report,
             json!([
-                {"limit": "5-hour", "usedPercent": 90, "resetsAt": js::iso(NOW + 7_200_000), "pace": "Ahead of pace"},
-                {"limit": "Weekly", "usedPercent": 10, "resetsAt": js::iso(NOW + 86_400_000), "pace": "Below pace"},
+                {"limit": "5-hour", "usedPercent": 90, "resetsAt": js::iso(NOW + 7_200_000), "pace": "Over pace"},
+                {"limit": "Weekly", "usedPercent": 10, "resetsAt": js::iso(NOW + 86_400_000), "pace": "Under pace"},
             ])
         );
         // A reading more than three minutes old says nothing of the pace.

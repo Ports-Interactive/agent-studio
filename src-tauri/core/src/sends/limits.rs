@@ -115,8 +115,9 @@ impl Reading {
         (until > now).then_some(until)
     }
 
-    /// The limits that bind a chat of this agent and model: its account's 5-hour and weekly ones,
-    /// and Fable's weekly one for a Fable model, each as its reading reports it.
+    /// The limits that bind a chat of this agent and model: its account's 5-hour and weekly ones, or
+    /// one of another length in the place of either, as the 30 days of an account without a
+    /// subscription, and Fable's weekly one for a Fable model, each as its reading reports it.
     pub fn limits(&self, provider: &str, model: &str) -> Vec<&LimitWindow> {
         let mut windows: Vec<&LimitWindow> = self.windows.iter().collect();
         if provider == "codex" {
@@ -141,22 +142,25 @@ impl Reading {
             model
         };
         let fable = provider == "claude" && runs.to_lowercase().contains("fable");
+        const DAY: u64 = 24 * 60;
         [(300, false), (10_080, false), (10_080, true)]
             .into_iter()
             .filter(|(_, scoped)| !scoped || fable)
             .filter_map(|(minutes, scoped)| {
-                windows.iter().copied().find(|window| {
+                let mut own = windows.iter().copied().filter(|window| {
+                    let model = window.model.as_deref();
                     window.used_percent.is_some()
-                        && window.window_minutes == Some(minutes)
-                        && if scoped {
-                            window
-                                .model
-                                .as_deref()
-                                .is_some_and(|model| model.eq_ignore_ascii_case("fable"))
-                        } else {
-                            window.model.as_deref().is_none_or(str::is_empty) || provider == "codex"
+                        && match scoped {
+                            true => model.is_some_and(|model| model.eq_ignore_ascii_case("fable")),
+                            false => model.is_none_or(str::is_empty) || provider == "codex",
                         }
-                })
+                });
+                let usual = own
+                    .clone()
+                    .find(|window| window.window_minutes == Some(minutes));
+                // One of hours stands for one of hours, and one of days for one of days.
+                let alike = |long: u64| !scoped && long > 0 && (long <= DAY) == (minutes <= DAY);
+                usual.or_else(|| own.find(|window| window.window_minutes.is_some_and(alike)))
             })
             .collect()
     }
@@ -870,6 +874,13 @@ mod tests {
             ..Reading::default()
         };
         assert_eq!(codex.exhausted_until("codex", "gpt-6-codex", now), None);
+        // An account whose only limit is of 30 days waits for that one.
+        let month = Reading {
+            windows: vec![window("codex-primary", 43_200, None, "codex", 100.0)],
+            ..codex.clone()
+        };
+        let until = month.exhausted_until("codex", "gpt-6-codex", now);
+        assert_eq!(until, Some(reset()));
         assert_eq!(
             codex.exhausted_until("codex", "gpt-6-codex-spark", now),
             Some(reset())

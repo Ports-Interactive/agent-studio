@@ -166,6 +166,12 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   (`relay/server.ts`).
 - A chat whose worktree did not fit keeps the disk it began on. The refusal names Settings → Worktrees, but another folder there helps new chats
   alone.
+- Where the clocks change before a weekly limit resets, what is expected of it steps up an hour early or late until then: its days are counted as 24
+  hours each (`pace.ts`, `pace.rs`, `workflows/usage.rs`).
+- Usage's table in 2.0 has columns for 5 hours, a week and 30 days: a limit of any other length shows there only once its account is opened, and one of
+  28 days stands under 30 (`Kind` in `native/src/usage/page/limits.rs`). No provider has one today.
+- In 2.0 the accounts under More room on this computer, and those of Usage by Least used first, change places as readings come while one looks at them
+  (`native/src/usage/panel/limits.rs` and `page/limits.rs`).
 
 ### Measurements and builds
 
@@ -233,6 +239,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - `tests/model-viewer.spec.ts`, a double click that flies there, in WebKit with four workers: one in four.
 - `tests/compare-files.spec.ts` reads two panes across a jump: the file viewer draws its content for two frames before its heading is measured.
 - `tests/screens.spec.ts`: a click that misses once in 300, in WebKit.
+- `tests/appearance.spec.ts`, the window that opens in its theme before the app has loaded: in WebKit it fails each time over the built page, whose
+  scripts come from the browser's cache past the test that holds them back. Over the development server it passes.
 - `a_command_past_its_time_is_stopped_with_what_it_printed` (`screens/run.rs`) gives PowerShell two seconds to start, which it does not keep beside
   hundreds of tests. Count from its first output.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card. On a full computer a
@@ -386,6 +394,7 @@ They hold until the owner says otherwise. Ask before you take one for their wish
 - **New chats on the account with the most room:** 30 points of the 5-hour limit count as room on a week's last day, and accounts within 5 points of
   each other take turns.
 - **After a limit:** a minute past the reset, and twice as long each time it comes to nothing, to 32 minutes.
+- **What is expected of a limit:** whole numbers decide of one shared out by days, so 29% used where 29% is expected is on pace, though it were 29.4%.
 - **Time and costs:** what comes first where several things hold a reply up at once: its user, a compaction, the model, hooks, calls and sub-agents,
   background work. Hours against normal are read with 100 points of normal use beside each.
 - **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, only games and editors wait once

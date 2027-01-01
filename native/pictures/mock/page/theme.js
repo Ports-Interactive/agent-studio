@@ -523,6 +523,10 @@ const baseColors = {
         '--warning': '#f2bd6b',
         '--danger': '#f4877d',
         '--info': '#8ebdf5',
+        '--pace-good': '#9bdc86',
+        '--pace-steady': '#8ec8fb',
+        '--pace-watch': '#f5c877',
+        '--pace-danger': '#f89f95',
         '--syntax-keyword': '#d0a8f0',
         '--syntax-string': '#b9df86',
         '--syntax-number': '#f0b77e',
@@ -540,6 +544,10 @@ const baseColors = {
         '--warning': '#b35d05',
         '--danger': '#cf3a31',
         '--info': '#2764c9',
+        '--pace-good': '#007c3f',
+        '--pace-steady': '#2764c9',
+        '--pace-watch': '#a75600',
+        '--pace-danger': '#c8332b',
         '--syntax-keyword': '#8a3fd1',
         '--syntax-string': '#3d7d19',
         '--syntax-number': '#b4570d',
@@ -665,18 +673,27 @@ function themeLook(theme) {
     const warning = status('warning', '--warning');
     const danger = status('danger', '--danger');
     const info = status('info', '--info');
+    // A limit's pace has the colors of the statuses. It is told in small words too, so they read as well
+    // as any text does, also in the row one points at.
+    const lit = mix(overlay, text, line(step.active));
+    const pace = (name, status) => {
+        const usual = status.changed ? status.color : rgb(defaults[name]);
+        const color = readable(usual, [...grounds, lit], 4.5);
+        if (toHex(color) !== defaults[name])
+            set(name, color);
+    };
+    pace('--pace-good', success);
+    pace('--pace-steady', info);
+    pace('--pace-watch', warning);
+    pace('--pace-danger', danger);
     if (success.changed) {
         tokens['--success-soft'] = withAlpha(success.color, dark ? 0.12 : 0.1);
         tokens['--diff-add-bg'] = withAlpha(success.color, 0.1);
         set('--diff-add-text', readable(mix(success.color, text, dark ? 0.48 : 0.36), [code], 4.5));
-        set('--pace-good', success.color);
-        set('--quota-guide', mix(background, success.color, dark ? 0.5 : 0.4));
     }
     if (warning.changed) {
         tokens['--warning-soft'] = withAlpha(warning.color, dark ? 0.12 : 0.1);
         tokens['--warning-border'] = withAlpha(warning.color, dark ? 0.3 : 0.32);
-        set('--pace-watch', warning.color);
-        set('--quota-guide-over', warning.color);
     }
     if (danger.changed) {
         tokens['--danger-soft'] = withAlpha(danger.color, dark ? 0.11 : 0.08);
@@ -689,14 +706,11 @@ function themeLook(theme) {
         tokens['--diff-remove-bg'] = withAlpha(danger.color, dark ? 0.1 : 0.08);
         set('--diff-remove-text', readable(mix(danger.color, text, dark ? 0.5 : 0.3), [code], 4.5));
         set('--syntax-deletion', readable(danger.color, [code], 3));
-        set('--pace-danger', danger.color);
-        set('--quota-excess', danger.color);
     }
     if (info.changed) {
         tokens['--info-soft'] = withAlpha(info.color, dark ? 0.12 : 0.1);
         tokens['--diff-hunk-bg'] = withAlpha(info.color, dark ? 0.08 : 0.07);
         set('--diff-hunk-text', readable(mix(info.color, text, 0.3), [code], 4.5));
-        set('--pace-steady', info.color);
     }
     set('--pace-muted', readable(over(level(step.paceMuted)), [background], 3));
     tokens['--meter-track'] = wash(step.track);
@@ -832,9 +846,6 @@ const base = {
   "--pace-muted": "#9d9da6",
   "--meter-track": "rgb(255 255 255 / 0.08)",
   "--meter-unmeasured": "rgb(255 255 255 / 0.1)",
-  "--quota-guide": "#5b7845",
-  "--quota-guide-over": "#eeb168",
-  "--quota-excess": "#ee8276",
   "--quota-share-stripe": "rgb(14 14 16 / 0.6)",
   "--time-model": "#3987e5",
   "--time-work": "#199e70",
@@ -965,16 +976,13 @@ const base = {
   "--info": "#2764c9",
   "--info-soft": "rgb(39 100 201 / 0.1)",
   "--notification": "#e5484d",
-  "--pace-good": "#3d9a33",
-  "--pace-steady": "#2c7fd6",
-  "--pace-watch": "#c9820d",
-  "--pace-danger": "#d8483d",
+  "--pace-good": "#007c3f",
+  "--pace-steady": "#2764c9",
+  "--pace-watch": "#a75600",
+  "--pace-danger": "#c8332b",
   "--pace-muted": "#8d8d97",
   "--meter-track": "rgb(0 0 0 / 0.08)",
   "--meter-unmeasured": "rgb(0 0 0 / 0.12)",
-  "--quota-guide": "#b5d49a",
-  "--quota-guide-over": "#f1ad5c",
-  "--quota-excess": "#e9695e",
   "--quota-share-stripe": "rgb(255 255 255 / 0.68)",
   "--time-model": "#2a78d6",
   "--time-work": "#1baf7a",

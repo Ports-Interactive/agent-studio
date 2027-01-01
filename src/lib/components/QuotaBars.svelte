@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import { appearance } from '$lib/appearance.svelte';
 
-  /** The width of a bar's column, which holds its label, value and pace arrow on one line. */
+  /** The width of a bar's column, which holds its label, its share and how far off that is on one line. */
   const quotaColumn = () => Math.round(154 * appearance.textScale);
   /** The gap between columns, as `.quota-bars` draws it. */
   const quotaGap = 12;
@@ -13,17 +13,15 @@
 <script lang="ts">
   import type { ProviderId } from '$lib/domain';
   import { clock } from '$lib/clock';
-  import { quotaPace } from '$lib/pace';
+  import { limitTitle, paceWords, quotaPace, wholeShare } from '$lib/pace';
   import {
     isStale,
     limitSlot,
-    percentage,
-    resetLabel,
     visibleLimits,
     type LimitSlot,
     type UsageSnapshot,
   } from '$lib/usage';
-  import PaceIndicator from './PaceIndicator.svelte';
+  import LimitBar from './LimitBar.svelte';
 
   // An account's 5-hour and weekly limits as the compact bars below the composer draw them,
   // for a list of accounts such as the Agent picker: only those its reading reports, waiting as
@@ -67,17 +65,11 @@
         ...window,
         slot: limitSlot(window),
         pace,
-        // A limit without a share used only waits for the account's first reading.
-        value: window.usedPercent == null ? 'Checking…' : `${percentage(window.usedPercent)} used`,
-        title:
-          window.usedPercent == null
-            ? undefined
-            : `${stale ? 'Last reported. ' : ''}${resetLabel(window.resetsAt, now)}. ${pace.label}.${pace.advice ? ` ${pace.advice}` : ''}`,
+        title: window.usedPercent == null ? undefined : limitTitle(window, pace, now, stale),
       };
     });
   });
   const slots = $derived(columns ?? limits.map((window) => window.slot));
-  const clamp = (value: number) => Math.max(0, Math.min(100, value));
   // Without a limit to show it draws nothing, so the option keeps no room for one.
 </script>
 
@@ -87,42 +79,22 @@
       <span
         class="quota-bar"
         class:weekly={window.slot === 'weekly'}
-        class:usage-warning={window.pace.tone === 'watch' || window.pace.tone === 'danger'}
         data-slot={window.slot}
         style:grid-column={slots.indexOf(window.slot) + 1 || undefined}
         title={window.title}
       >
         <span class="usage-bar-heading"
           ><span class="quota-label">{window.label}</span><span class="usage-bar-value"
-            ><strong>{window.value}</strong>{#if window.pace.state !== 'unknown'}<PaceIndicator
-                label={window.pace.label}
-                tone={window.pace.tone}
-                direction={window.pace.state === 'below'
-                  ? 'down'
-                  : window.pace.state === 'on-track'
-                    ? 'right'
-                    : 'up'}
-                description={`${window.pace.detail} ${window.pace.advice}`}
-              />{/if}</span
+            ><!-- A limit without a share used only waits for the account's first reading. -->{#if window.usedPercent == null}<strong
+                >Checking…</strong
+              >{:else}<strong
+                >{wholeShare(window.usedPercent)}%<span class="read-aloud">{' used'}</span></strong
+              ><em class={`pace-words tone-${window.pace.tone}`}
+                >{paceWords(window.usedPercent, window.pace)}</em
+              >{/if}</span
           ></span
         >
-        <span
-          class="usage-meter compact-meter"
-          class:unmeasured={window.usedPercent == null}
-          class:over-guide={window.pace.expectedPercent != null &&
-            window.usedPercent != null &&
-            window.usedPercent > window.pace.expectedPercent}
-          aria-hidden="true"
-        >
-          {#if window.usedPercent != null}<i
-              class={`quota-fill tone-${window.pace.tone}`}
-              style:width={`${clamp(window.usedPercent)}%`}
-            ></i>{/if}
-          {#if window.pace.expectedPercent != null}<span
-              class="recommended-fill"
-              style:width={`${clamp(window.pace.expectedPercent)}%`}
-            ></span>{/if}
-        </span>
+        <LimitBar used={window.usedPercent} pace={window.pace} aria-hidden="true" />
       </span>
     {/each}
   </span>
@@ -130,7 +102,7 @@
 
 <style>
   /* One row, never more: columns as wide as a bar's line needs, narrower only when the list
-     itself is, where the label gives way first. */
+     itself is. Then its name goes over its share, as in the strip under the message (styles.css). */
   .quota-bars {
     display: grid;
     grid-template-columns: repeat(var(--columns), minmax(0, var(--column)));
@@ -163,8 +135,5 @@
     color: var(--text-secondary);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-  }
-  .quota-bar.usage-warning strong {
-    color: var(--warning);
   }
 </style>

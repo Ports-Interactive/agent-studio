@@ -1,11 +1,12 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
-import { expectVisibleQuotaComparison } from './quota-helper';
+import { expectGap } from './quota-helper';
 
-// The fixture's `usage-pace` readings are halfway through their windows: 5-hour 70% used is
-// ahead of the even-use guide and Weekly 25% below it. A test can give an account percentages
-// of its own, leave limits out of its readings (`omit`), and hold a provider's readings until it
+// The fixture's `usage-pace` readings are halfway through their windows: of the 5-hour limit 50% is
+// expected and 70% used, of the weekly one 57% expected, today's share included, and 25% used.
+const halfway = ['5-hour70% used20% over', 'Weekly25% used32% under'];
+// A test can give an account percentages of its own, leave limits out of its readings (`omit`), and hold a provider's readings until it
 // releases them.
 async function prepare(page: Page) {
   await mockDesktop(page, 'usage-pace');
@@ -90,21 +91,25 @@ test('the Agent picker shows each account’s 5-hour and weekly usage as bars', 
   const other = page.getByRole('option', { name: 'Claude · Second Claude', exact: true });
   const codex = page.getByRole('option', { name: 'Codex', exact: true });
   // Each account's own reading, drawn and described as the bars below the composer.
-  await expect(other.locator('.quota-bar')).toHaveText(['5-hour96% used', 'Weekly64% used']);
-  await expect(login.locator('.quota-bar')).toHaveText(['5-hour70% used', 'Weekly25% used']);
-  await expect(codex.locator('.quota-bar')).toHaveText(['5-hour70% used', 'Weekly25% used']);
+  await expect(other.locator('.quota-bar')).toHaveText([
+    '5-hour96% used46% over',
+    'Weekly64% used7% over',
+  ]);
+  await expect(login.locator('.quota-bar')).toHaveText(halfway);
+  await expect(codex.locator('.quota-bar')).toHaveText(halfway);
   await expect(login).toHaveAccessibleDescription(
-    '5-hour 70% used Ahead of pace Weekly 25% used Below pace',
+    '5-hour 70% used 20% over Weekly 25% used 32% under',
   );
-  await expect(other.locator('.quota-bar.usage-warning')).toHaveCount(2);
-  await expect(login.locator('.quota-bar.usage-warning')).toHaveCount(1);
+  await expect(other.locator('.pace-words.tone-watch')).toHaveCount(2);
+  await expect(login.locator('.pace-words.tone-watch')).toHaveCount(1);
   await expect(login.locator('.quota-bar').first()).toHaveAttribute(
     'title',
-    /^Resets .+\. Ahead of pace\.$/,
+    /^70% used, 50% expected by now, 20% over pace\. Resets .+\.$/,
   );
-  await expectVisibleQuotaComparison(login.locator('.usage-meter').first(), true);
-  await expectVisibleQuotaComparison(login.locator('.usage-meter').last(), false);
-  await expect(other.locator('.quota-fill').first()).toHaveAttribute('style', /width: 96%/);
+  const bar = (option: Locator, at: number) => option.locator('.limit-bar').nth(at);
+  await expectGap(bar(login, 0), { used: 70, expected: 50, tone: 'watch' });
+  await expectGap(bar(login, 1), { used: 25, expected: 400 / 7, tone: 'good' });
+  await expectGap(bar(other, 0), { used: 96, expected: 50, tone: 'watch' });
 
   // Opening the picker read every account it lists, not only its Claude ones.
   const requests: { provider: string; connectionId: string }[] = await page.evaluate(() =>
@@ -159,12 +164,13 @@ test('each account’s bars stay on one line, lined up with the other accounts�
   const agent = page.getByRole('combobox', { name: 'Agent', exact: true });
   await agent.click();
   const other = page.getByRole('option', { name: 'Claude · Second Claude', exact: true });
+  // A limit is told as used up only once all of it is.
   await expect(other.locator('.quota-bar')).toHaveText([
-    'Weekly100% used',
-    'Fable weekly99.5% used',
+    'Weekly100% usedused up',
+    'Fable weekly99% used42% over',
   ]);
   // Every account's bars sit in one row beside its name, each kind of limit in its own column,
-  // and each bar's label, value and arrow on one line, whole.
+  // and each bar's label, share and pace on one line, whole.
   const rows = await page.getByRole('option').evaluateAll((options) =>
     options.map((option) => {
       const box = (selector: string) => option.querySelector(selector)!.getBoundingClientRect();
@@ -214,6 +220,65 @@ test('each account’s bars stay on one line, lined up with the other accounts�
   );
 });
 
+for (const [text, widths] of [
+  [13, [390, 360, 330]],
+  [20, [390]],
+] as const)
+  test(`three limits of an account stay readable on a phone, in text of ${text} pixels`, async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      (look) => localStorage.setItem('agent-studio.appearance', JSON.stringify(look)),
+      { sizes: { interface: text } },
+    );
+    await prepare(page);
+    await page.goto('/');
+    const second = await addAccount(page, 'Second Claude');
+    await page.evaluate(
+      (id) =>
+        localStorage.setItem(
+          `test-usage-percent-${id}`,
+          JSON.stringify({ '5-hour': 82, 'Fable weekly': 34, model: 'claude-fable-5-2' }),
+        ),
+      second,
+    );
+    await page.getByRole('button', { name: 'Connections', exact: true }).click();
+    await chooseTestFolder(page);
+    const agent = page.getByRole('combobox', { name: 'Agent', exact: true });
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 844 });
+      await agent.click();
+      const option = page.getByRole('option', { name: 'Claude · Second Claude', exact: true });
+      await expect(option.locator('.quota-bar')).toHaveText([
+        '5-hour82% used32% over',
+        'Weekly25% used32% under',
+        'Fable weekly34% used23% under',
+      ]);
+      // Its name over its share, each as much as fits, and nothing over anything else.
+      const bars = await option.locator('.quota-bar').evaluateAll((bars) =>
+        bars.map((bar) => {
+          const box = (of: string) => bar.querySelector(of)!.getBoundingClientRect();
+          const [own, name, share, words, line] = [
+            bar.getBoundingClientRect(),
+            ...['.quota-label', '.usage-bar-value strong', '.pace-words', '.limit-bar'].map(box),
+          ];
+          return {
+            names: name.width > 24 && name.right <= own.right + 0.5,
+            share: share.width > 0 && share.right <= own.right + 0.5,
+            under: share.top >= name.bottom - 1 && line.top >= share.bottom - 1,
+            words:
+              words.width === 0 || (words.left >= share.right && words.right <= own.right + 0.5),
+          };
+        }),
+      );
+      expect(bars).toEqual(
+        bars.map(() => ({ names: true, share: true, under: true, words: true })),
+      );
+      await page.screenshot({ path: `artifacts/agent-usage-phone-${text}-${width}.png` });
+      await agent.press('Escape');
+    }
+  });
+
 test('picker usage waits for its first reading and leaves out accounts to sign in to', async ({
   page,
 }) => {
@@ -228,13 +293,13 @@ test('picker usage waits for its first reading and leaves out accounts to sign i
   // Until it is read, an account's limits wait in their places, whatever its provider.
   await expect(codex.locator('.quota-bar')).toHaveText(['5-hourChecking…', 'WeeklyChecking…']);
   await expect(codex.locator('.quota-bar.weekly')).toHaveCount(1);
-  await expect(codex.locator('.usage-meter.unmeasured')).toHaveCount(2);
+  await expect(codex.locator('.limit-bar.unmeasured')).toHaveCount(2);
   await page.evaluate(() => {
     const state = window as any;
     state.holdUsage = [];
     for (const release of state.heldUsage.splice(0)) release();
   });
-  await expect(codex.locator('.quota-bar')).toHaveText(['5-hour70% used', 'Weekly25% used']);
+  await expect(codex.locator('.quota-bar')).toHaveText(halfway);
   await agent.press('Escape');
 
   // An account that needs signing in shows that alone.
@@ -270,7 +335,7 @@ test('an account whose check finishes while the picker is open gets its bars', a
     state.holdCli = [];
     for (const request of state.pendingCli.splice(0)) request.resolve();
   });
-  await expect(claude.locator('.quota-bar')).toHaveText(['5-hour70% used', 'Weekly25% used']);
+  await expect(claude.locator('.quota-bar')).toHaveText(halfway);
 });
 
 test('the Agent picker keeps its width while it reads its accounts', async ({ page }) => {
@@ -316,10 +381,10 @@ test('the Agent picker keeps its width while it reads its accounts', async ({ pa
   await agent.click();
   await expect(
     page.getByRole('option', { name: 'Claude · Second Claude', exact: true }).locator('.quota-bar'),
-  ).toHaveText(['Weekly25% used', 'Fable weekly50% used']);
+  ).toHaveText(['Weekly25% used32% under', 'Fable weekly50% usedon pace']);
   await expect(
     page.getByRole('option', { name: 'Codex', exact: true }).locator('.quota-bar'),
-  ).toHaveText(['Weekly25% used']);
+  ).toHaveText(['Weekly25% used32% under']);
   await expect.poll(values).not.toContain('Checking…');
   const read = await layout();
   expect(new Set(read.bars.map((bar) => bar.slot))).toEqual(new Set(['weekly', 'fable-weekly']));
@@ -366,7 +431,7 @@ test('a narrow Agent picker puts each account’s bars below its name', async ({
   await chooseTestFolder(page);
   await page.getByRole('combobox', { name: 'Agent', exact: true }).click();
   const claude = page.getByRole('option', { name: 'Claude', exact: true });
-  await expect(claude.locator('.quota-bar')).toHaveText(['5-hour70% used', 'Weekly25% used']);
+  await expect(claude.locator('.quota-bar')).toHaveText(halfway);
   const name = (await claude.locator('.option-name').boundingBox())!;
   const bars = (await claude.locator('.quota-bars').boundingBox())!;
   const list = (await page.getByRole('listbox').boundingBox())!;
@@ -403,13 +468,13 @@ test('limits an account’s reading leaves out show nowhere', async ({ page }) =
   const cli = page.getByRole('option', { name: 'Claude · Claude CLI login', exact: true });
   const codex = page.getByRole('option', { name: 'Codex', exact: true });
   const gemini = page.getByRole('option', { name: 'Gemini', exact: true });
-  await expect(other.locator('.quota-bar')).toHaveText(['Weekly40% used']);
-  await expect(cli.locator('.quota-bar')).toHaveText(['5-hour70% used']);
-  await expect(gemini.locator('.quota-bar')).toHaveText(['5-hour70% used', 'Weekly25% used']);
+  await expect(other.locator('.quota-bar')).toHaveText(['Weekly40% used17% under']);
+  await expect(cli.locator('.quota-bar')).toHaveText(['5-hour70% used20% over']);
+  await expect(gemini.locator('.quota-bar')).toHaveText(halfway);
   await expect(codex.locator('.quota-bars')).toHaveCount(0);
   await expect(codex.locator('.option-aside')).toBeHidden();
   await expect(page.getByRole('listbox')).not.toContainText('Not reported');
-  await expect(other).toHaveAccessibleDescription('Weekly 40% used Below pace');
+  await expect(other).toHaveAccessibleDescription('Weekly 40% used 17% under');
   // Weekly keeps its column, so the accounts still line up.
   const weeklyX = async (option: typeof other) =>
     Math.round((await option.locator('.quota-bar.weekly').boundingBox())!.x);

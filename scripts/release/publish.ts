@@ -2,8 +2,9 @@
 //
 // Publishes the beta this checkout is at, from the packages that checks.sh built of that very commit on this computer (`package` and
 // `linux_server`): signs and checks them, makes the release on GitHub, has the Beta feed name it, and pushes the commit to `beta`,
-// where the workflow finds the version published and builds nothing. Installed apps fetch what this makes, and nothing takes it back
-// from them. Without --publish it ends once all of it stands in artifacts/release/packages/release, and nothing goes out.
+// where the workflow finds the version published and builds the Mac's package alone, which joins it later. Installed apps fetch what
+// this makes, and nothing takes it back from them. Without --publish it ends once all of it stands in
+// artifacts/release/packages/release, and nothing goes out.
 //
 // It deletes nothing on GitHub: whether what stands there is its own is not always to be known. Where it was cut off, it goes on as
 // it is run again. A push of the commit to `beta` alone has GitHub build and publish it instead. See docs/standards/releases.md.
@@ -108,7 +109,7 @@ export function publish(options: {
     const notes = updateNotes(changelog, version, undefined, manifestNotesLimit);
     // Each signature is checked here by the key that installed apps have.
     const packed = { input: signed, output: release, repo, version, publicKey: pubkey };
-    stageAssets({ ...packed, notes, systems });
+    stageAssets({ ...packed, notes, systems, only: ['nsis', 'msi', 'server'] });
     const written = join(packages, 'notes.md');
     writeFileSync(written, notes);
     const files = readdirSync(release).map((name) => join(release, name));

@@ -33,3 +33,5 @@ owner: "Is there a way in the future to skip the github build and build locally 
 - The publishing script puts nothing out unless it is told to, and deletes nothing on GitHub: a draft or a tag there may be somebody else's. What was
   cut off goes on as it is run again.
 - What a beta needs of a computer is on the owner's: Windows, WSL with bubblewrap, and `gh` signed in there. Another one has GitHub build it.
+- A Mac's package can only be made on a Mac. GitHub builds and signs it from the push to `beta`, and adds it to the beta that is out by then ([why it
+  comes later](betas-beside-stable.md)). The owner's MacBook would be quicker, but it is often shut, and has no key.

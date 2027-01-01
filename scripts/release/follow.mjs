@@ -2,8 +2,8 @@
 // node scripts/release/follow.mjs main <full sha> <version> [check]
 //
 // Follows the Desktop builds run of a commit pushed to `beta` or `main` through GitHub's public API, then checks what it
-// published: a stable release reaches every copy, a beta of 2.0 the Windows copies on the Beta channel and the VPS
-// alone. With "check", only checks. Ends with 1 when something is not as it should be.
+// published: a stable release reaches every copy, a beta of 2.0 the Windows and Mac copies on the Beta channel and the
+// VPS alone. With "check", only checks. Ends with 1 when something is not as it should be.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -126,14 +126,20 @@ async function check() {
   const tag = await api(`commits/v${version}`);
   expect('its tag is the pushed commit', tag?.sha === head, tag?.sha);
   const names = (release?.assets ?? []).map((asset) => asset.name).sort();
+  // GitHub builds the Mac's package once a beta is out, and adds it an hour or more later.
+  const mac = !beta || names.some((name) => name.endsWith('_universal.app.tar.gz'));
+  if (!mac && only === 'check') say('        the Mac’s package is yet to come, which GitHub adds');
+  else if (!mac) expect('it has the Mac’s package', false);
   const signed = [
     'x64-setup.exe',
     'x64_en-US.msi',
-    ...(beta ? [] : ['amd64.AppImage', 'universal.app.tar.gz']),
+    ...(mac ? ['universal.app.tar.gz'] : []),
+    ...(beta ? [] : ['amd64.AppImage']),
   ];
   const wanted = [
     ...signed.flatMap((name) => [name, `${name}.sig`]),
-    ...(beta ? [] : ['amd64.deb', 'universal.dmg']),
+    ...(mac ? ['universal.dmg'] : []),
+    ...(beta ? [] : ['amd64.deb']),
   ];
   const server = `Agent-Studio-Server_${version}_amd64`;
   const files = [
@@ -162,15 +168,23 @@ async function check() {
   else say(`        the Beta feed announces ${feed?.version}`);
   const targets = Object.entries((beta ? feed : old)?.platforms ?? {});
   if (beta) {
-    const setup = `Agent-Studio_${version}_x64-setup.exe`;
+    const [setup, app] = ['x64-setup.exe', 'universal.app.tar.gz'].map(
+      (name) => `Agent-Studio_${version}_${name}`,
+    );
     const all = {
+      ...(mac && {
+        'darwin-aarch64': app,
+        'darwin-aarch64-app': app,
+        'darwin-x86_64': app,
+        'darwin-x86_64-app': app,
+      }),
       'windows-x86_64': setup,
       'windows-x86_64-msi': `Agent-Studio_${version}_x64_en-US.msi`,
       'windows-x86_64-nsis': setup,
     };
     const found = targets.map(([target, { url }]) => [target, url.split('/').at(-1)]).sort();
     expect(
-      'for Windows alone, each target with its own installer',
+      `for ${mac ? 'Windows and macOS' : 'Windows'} alone, each target with its own package`,
       JSON.stringify(found) === JSON.stringify(Object.entries(all)),
       found.map(([target]) => target).join(', '),
     );

@@ -2,14 +2,16 @@ name: Desktop builds
 
 # Hosted runs only package and publish releases and run no tests; the local pipeline documented
 # in docs/standards/development.md verifies every push. A beta is published from the owner's computer
-# (scripts/release/publish.ts), which pushes beta once it is out: this then only looks after the
-# beta feed. A push of a version that is not out publishes it as a beta from here, a pre-release that
-# only copies on the Beta channel install, and the VPS, which follows it.
-# This is the workflow of 2.0, whose native window (native/) has releases for Windows alone so far,
-# beside the server the VPS runs: they are betas, and a push of them to main publishes nothing
+# (scripts/release/publish.ts), which pushes beta once it is out: this then builds the Mac's package
+# alone, which no Windows computer can, and adds it. A push of a version that is not out publishes it
+# as a beta from here, a pre-release that only copies on the Beta channel install, and the VPS, which
+# follows it.
+# This is the workflow of 2.0, whose native window (native/) has releases for Windows and macOS so
+# far, beside the server the VPS runs: they are betas, and a push of them to main publishes nothing
 # (scripts/release.ts, `systems`). 1.x's stable releases come from its own workflow, which main
-# holds. Run by hand on another branch, it builds what a beta would and checks the signatures, and
-# publishes and keeps nothing. See docs/standards/releases.md.
+# holds. Run by hand on another branch, it builds what a beta would and checks the signatures. It
+# publishes nothing then, and keeps nothing but the two halves of the Mac's program and how it
+# looked, for a week. See docs/standards/releases.md.
 on:
   push:
     branches: [main, beta]
@@ -18,8 +20,10 @@ on:
 permissions:
   contents: read
 
+# What a push to main or beta publishes takes turns below. Its builds wait for no other push's, whose
+# Mac may take hours.
 concurrency:
-  group: desktop-build-${{ github.workflow }}-${{ github.ref }}
+  group: desktop-build-${{ github.workflow }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && github.sha }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/beta' }}
 
 jobs:
@@ -30,6 +34,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       action: ${{ steps.plan.outputs.action }}
+      mac: ${{ steps.plan.outputs.mac }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -96,6 +101,96 @@ jobs:
           retention-days: 30
           compression-level: 0
 
+  mac-program:
+    name: Build for ${{ matrix.name }}
+    # One package serves both kinds of Mac. A half takes GitHub's Macs up to 70 minutes, so each has
+    # one of its own.
+    needs: [plan]
+    if: needs.plan.outputs.mac == 'true'
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Macs with Apple silicon
+            target: aarch64-apple-darwin
+          - name: Macs with Intel processors
+            target: x86_64-apple-darwin
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install the Rust version native/rust-toolchain.toml names
+        working-directory: native
+        run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: native -> target
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - run: npm ci
+      - name: Build the program
+        run: node scripts/native-package.mjs --program --target ${{ matrix.target }}
+      - name: Hand it to the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: program-${{ matrix.target }}
+          path: native/target/${{ matrix.target }}/release/agent-studio
+          if-no-files-found: error
+          retention-days: 7
+
+  mac:
+    name: Build macOS universal
+    needs: [plan, mac-program]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: program-*
+          path: programs
+      - name: Build the app and its disk image
+        env:
+          # Signs updater packages; installed apps accept only this key's signatures.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/native-package.mjs --bundles app,dmg --target universal-apple-darwin --programs programs
+      - name: Verify the signature
+        run: node scripts/release.ts assets --only app,dmg --input native/target/universal-apple-darwin/release/bundle --output checked --repo "$GITHUB_REPOSITORY"
+      # One that did not start could not update itself again either.
+      - name: Start it as its user does
+        timeout-minutes: 12
+        run: node scripts/native-package-starts.mjs checked started
+      - name: Keep how it looked
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: started-on-a-mac
+          path: started
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload the app
+        if: needs.plan.outputs.action != 'try'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: agent-studio-universal-apple-darwin-${{ github.sha }}
+          path: |
+            native/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            native/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            native/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
   server:
     name: Build the VPS's server
     # The server built without a webview (src-tauri/server), which the VPS runs as its host. It
@@ -142,7 +237,7 @@ jobs:
   release:
     name: Publish release
     # Publish only after both builds succeed. The production VPS then installs it by itself; see
-    # docs/standards/vps.md.
+    # docs/standards/vps.md. The Mac's package comes after it (below).
     needs: [plan, build, server]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.action != 'try' && needs.build.result != 'failure' && needs.server.result != 'failure' }}
     runs-on: ubuntu-latest
@@ -169,7 +264,7 @@ jobs:
         if: steps.plan.outputs.action == 'publish'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: agent-studio-*-${{ github.sha }}
+          pattern: agent-studio-x86_64-*-${{ github.sha }}
           path: packages
       - name: Verify signatures and stage assets
         if: steps.plan.outputs.action == 'publish'
@@ -179,7 +274,7 @@ jobs:
           # The version's CHANGELOG.md section, also shown in Settings → About; a stable release
           # adds the sections of the versions since the stable release before it.
           node scripts/release.ts notes ${SINCE:+--since "$SINCE"} > notes.md
-          node scripts/release.ts assets --input packages --output release --repo "$GITHUB_REPOSITORY" --notes notes.md
+          node scripts/release.ts assets --only nsis,msi,server --input packages --output release --repo "$GITHUB_REPOSITORY" --notes notes.md
       - name: Publish release
         if: steps.plan.outputs.action == 'publish'
         env:
@@ -209,3 +304,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release.ts feed --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+
+  mac-release:
+    name: Add the Mac's package
+    # To the beta that is out: GitHub's Macs are slow, and at times there is none for hours, which no
+    # other copy waits for. Until then a Mac on the Beta channel stays with the version it has. Where
+    # it never came, this workflow started by hand on beta makes up for it.
+    needs: [plan, release, mac]
+    # For a beta that is out the job before only looks after the feed, which this does as well.
+    if: ${{ !cancelled() && needs.plan.outputs.action != 'try' && (needs.release.result == 'success' || needs.plan.outputs.action == 'none') && needs.mac.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Download the app
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: agent-studio-universal-apple-darwin-${{ github.sha }}
+          path: packages
+      - name: Verify the signature, add it and update the beta feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release/add-mac.sh

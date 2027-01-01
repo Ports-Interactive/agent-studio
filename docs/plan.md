@@ -9,15 +9,16 @@ its day, or every older reply is priced anew.
 
 ## 2.0 becomes the stable release
 
-2.0 goes out on the Beta channel since 24 December 2026, for Windows, while 1.x is the stable release. A push of `2.0` to `main` publishes nothing
-until `systems` in `scripts/release.ts` says `all`. Before that:
+2.0 goes out on the Beta channel since 24 December 2026, for Windows, while 1.x is the stable release. The next beta is the first that Macs take too:
+its notes have to say so. A push of `2.0` to `main` publishes nothing until `systems` in `scripts/release.ts` names Linux as well. Before that:
 
-- **The packages for macOS and Linux** come back into the workflow of the releases. A package for a Mac was made and updated itself on 29 December
-  2026. The window has never run on Linux, where it has no icon in the tray yet (`native/src/tray.rs`), so closing it quits.
+- **The packages for Linux** come back into the workflow of the releases. The window has never run there, where it has no icon in the tray yet
+  (`native/src/tray.rs`), so closing it quits. A stable release then has to wait for all packages, the Mac's too, which a beta does not
+  ([releases.md](standards/releases.md)).
 - **An AppImage of 2.0 has to update itself.** `native/src/updates/bundle.rs` takes it for a package of a distribution, so one that came from 1.x
   would stay where it is for good.
-- **The relay's key has to be kept on a Mac and on Linux.** It is saved on Windows alone (`src-tauri/core/src/relay/credentials.rs`), so the app
-  forgets its relay each time it closes there, and no phone reaches that computer until the key is entered again.
+- **The relay's key has to be kept on Linux,** as it is on Windows and on a Mac (`src-tauri/core/src/relay/credentials.rs`). There the app forgets its
+  relay each time it closes, and no phone reaches that computer until the key is entered again.
 - **Web content on Linux.** GPUI has no views for it there: until it has, web content opens in windows of its own, or Linux stays on 1.x.
 - **The owner has worked in it for a while,** and every check passes on the commit that goes out. 1.x stays there to download, and can read the chats.
 - **A person offers GPUI's makers what the fork changed,** if anybody does: they want to talk with one before any code (`native/FORK.md`).
@@ -288,6 +289,10 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 
 Rare, mostly older than the change whose review found them, and here so that the next review need not find them again.
 
+- **Macs and the releases:** a keychain that takes another relay key and then does not give it back has that one at the next start, though the app says
+  that nothing was changed. Whoever goes back to 1.5.11 on a Mac, and pairs with a relay and leaves it there, finds the one of 2.0 again afterwards.
+  On GitHub a third job that waits for the turn to publish takes the place of the second, which is then started again by hand. No check sees what a
+  library outside macOS's frameworks lacks on an older macOS.
 - **Sync and the relay:** 64 chats that wait for an image nobody here has, or one above 48 MB, hold back what else would be sent; settings changed
   during a first sync wait for its end; a chat deleted here as a sync reads it ends that sync with an error, and the next one goes on. An app that is
   ended by force, or a phone's page that is closed, in the moment between saving what came and noting that it came, some milliseconds, takes it for
@@ -348,7 +353,9 @@ Rare, mostly older than the change whose review found them, and here so that the
   in the app and as they came in the page. Two whose triggers each take what the other one does set each other off without end.
 - **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own; what the pointer lit in a page stays lit beneath a
   menu that a key opened, until the pointer moves; Escape that closes a dialog of claude.ai's own closes with it the page that fills the window, since
-  WebKit hands that key back as one nobody used; a development build ends on macOS 11 as it opens its first page.
+  WebKit hands that key back as one nobody used; a development build ends on macOS 11 as it opens its first page; Settings says that this computer
+  syncs with none while macOS asks for the password of a locked keychain. With a mouse the scroll bars stay in sight: that of a dark page which does not
+  say that it is dark is white, and on macOS 15 a second thumb lies beside the first, as in Safari.
 - The core's own tests do not build on Linux (`wsl.rs`). Emphasis in Geist shows upright in 1.x and on the phone, which load the font without its
   italics.
 - A chat's context (`context_history`): a record whose earlier lines were changed by hand is not read again until the app starts; two scripts of Codex
@@ -366,9 +373,10 @@ Rare, mostly older than the change whose review found them, and here so that the
 
 What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing at hand looks at it there once.
 
-- **A Mac:** 2.0 ran there first on 29 December 2026, on one MacBook with macOS 26. Never tried on it: alerts, a real reply from the check's own
-  login, a real touchpad, Split View, sleep, 2.0 installed over 1.x, an Intel Mac, an older macOS, chats of Claude and Codex that measure and build
-  side by side, a sign-in on claude.ai and a file saved from there.
+- **A Mac:** 2.0 ran there first on 29 December 2026, on one MacBook with macOS 26, and since then on GitHub's, with macOS 15, 26 and 27 and with both
+  kinds of processor. Never tried: macOS 11 to 14, what a page paints on macOS 27 (GitHub's paints none, in no app), alerts, a real reply from the
+  check's own login, a real touchpad, Split View, sleep, chats of Claude and Codex that measure and build side by side, a sign-in on claude.ai and a
+  file saved from there.
 - **2.0 on Linux;** on Windows a touchpad, a touch screen, a real screen reader, a second taskbar.
 - **Worktrees by turns** on a disk without folder links, as one with exFAT or a share of another computer, and on a Mac. The core's own tests of them
   ran on Linux itself on 31 December 2026.
@@ -472,6 +480,10 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   account; a reply that nothing runs is ended after two looks 20 seconds apart.
 - **The server:** it is published as a lone program outside `latest.json`, and a first one that does not stay up is stopped.
 - **Previews built for the owner** alert nobody either, until that is turned on in them.
+- **On a Mac:** Apple's `security` keeps the relay's key in the keychain, so any program of the user can ask for it there, as on Windows; the app and
+  its agents look for programs where the user's own terminal said at the start before; a chime counts as played while the lid is closed, where macOS
+  plays none.
+- **Betas for a Mac** come out without waiting for one: the Mac's package joins them later.
 - **Web content on a Mac:** two fingers that pinch zoom a 3D model, as on Windows; a page's menu is WebKit's without what means nothing here, such as
   Reload; what a claude.ai page saves goes to Downloads, and a line says so; before macOS 14 that page opens in the browser.
 - **Escape in a page that fills the window** closes it, on every system, unless something came of the key in the page itself.

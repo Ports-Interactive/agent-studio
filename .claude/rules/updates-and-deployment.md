@@ -29,7 +29,7 @@ docs/standards/releases.md has how a release or a beta is made, docs/standards/v
 - What goes out is built of the commit alone, in a copy of its own, never carries a path of whoever builds, and is signed only as it is published: nothing a build runs has the key.
 - `2.0` goes to `beta`, `development` to `main`. A push without a new version publishes nothing, but for a beta that becomes stable as it is.
 - **A published release is never replaced.** A broken one gets a new version after it.
-- 2.0 publishes nothing on `main` while it leaves out macOS and Linux: a stable release updates every one of those copies. A copy on Beta that the newest beta has no package for follows Stable.
+- 2.0 publishes nothing on `main` while it leaves out Linux: a stable release updates every one of those copies too. A copy on Beta that the newest beta has no package for follows Stable.
 - The signing key is in no repository, and a new one would cut every installed app off from updates. The public one and the feed stand in `src-tauri/tauri.conf.json` and `native/tauri.conf.json`, always the same.
 - Never create a repository or a fork at `simpx-tech/agent-studio`: copies up to 1.4.8 still ask that address, and GitHub leads them on only while nothing is there.
 

@@ -19,6 +19,9 @@
 //                                                   hand on another branch, nothing is published.
 //   node scripts/release.ts promote --manifest <file> --repo <owner/name> --notes <file>
 //                                                   Give a beta's latest.json its stable notes.
+//   node scripts/release.ts join --manifest <file> --with <file> --repo <owner/name>
+//                                                   Add the packages of another latest.json to that
+//                                                   of a beta that is out.
 //   node scripts/release.ts feed --repo <owner/name> --target <commit>
 //                                                   Have the beta feed serve the newest published
 //                                                   version, betas included (uses gh).
@@ -207,19 +210,22 @@ export function verifySignature(
 export const serverAsset = (version: string) => `Agent-Studio-Server_${version}_amd64`;
 
 type Kind = 'nsis' | 'msi' | 'appimage' | 'deb' | 'dmg' | 'app' | 'server';
-/** Which desktops a release has packages for. Each has the server the VPS runs. */
-export type Systems = 'all' | 'windows';
+/** A desktop with packages of its own, and how a message names it. */
+const desktops = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+export type System = keyof typeof desktops;
+const everyDesktop = Object.keys(desktops) as System[];
 /**
  * Which desktops the releases of this tree have packages for: the workflow builds these, and a
- * release holds nothing else. 2.0's native window was only used on Windows so far, so its releases
- * are betas for Windows, none of which becomes the stable release (docs/standards/releases.md).
+ * release holds nothing else but the server the VPS runs. 2.0's native window has never run on
+ * Linux, so none of its releases becomes the stable one (docs/standards/releases.md).
  */
-export const systems: Systems = 'windows';
-const forWindows = new Set<Kind>(['nsis', 'msi', 'server']);
+export const systems: System[] = ['windows', 'macos'];
 // Built package names and the updater manifest keys each one serves. A package with targets, or
 // marked signed, is published with its signature for its version.
 const kinds: {
   kind: Kind;
+  /** Whose it is. None for the server, which every release holds. */
+  system?: System;
   pattern: RegExp;
   asset: (v: string) => string;
   targets: string[];
@@ -227,12 +233,14 @@ const kinds: {
 }[] = [
   {
     kind: 'nsis',
+    system: 'windows',
     pattern: /_x64-setup\.exe$/,
     asset: (v) => `Agent-Studio_${v}_x64-setup.exe`,
     targets: ['windows-x86_64', 'windows-x86_64-nsis'],
   },
   {
     kind: 'msi',
+    system: 'windows',
     pattern: /_x64_en-US\.msi$/,
     asset: (v) => `Agent-Studio_${v}_x64_en-US.msi`,
     targets: ['windows-x86_64-msi'],
@@ -240,18 +248,21 @@ const kinds: {
   {
     // Distribution packages cannot replace themselves, so only the AppImage updates on Linux.
     kind: 'appimage',
+    system: 'linux',
     pattern: /_amd64\.AppImage$/,
     asset: (v) => `Agent-Studio_${v}_amd64.AppImage`,
     targets: ['linux-x86_64-appimage'],
   },
   {
     kind: 'deb',
+    system: 'linux',
     pattern: /_amd64\.deb$/,
     asset: (v) => `Agent-Studio_${v}_amd64.deb`,
     targets: [],
   },
   {
     kind: 'dmg',
+    system: 'macos',
     pattern: /_universal\.dmg$/,
     asset: (v) => `Agent-Studio_${v}_universal.dmg`,
     targets: [],
@@ -259,6 +270,7 @@ const kinds: {
   {
     // The universal archive serves both Mac architectures.
     kind: 'app',
+    system: 'macos',
     pattern: /\.app\.tar\.gz$/,
     asset: (v) => `Agent-Studio_${v}_universal.app.tar.gz`,
     targets: ['darwin-x86_64', 'darwin-x86_64-app', 'darwin-aarch64', 'darwin-aarch64-app'],
@@ -299,9 +311,9 @@ function checkRepo(repo: string): void {
 
 /**
  * Finds each platform package under `input`, verifies updater signatures and their signed
- * version, and copies the release assets and latest.json into `output`. `systems` says which
- * packages have to be there: all of them, unless it names fewer. A job that built some of them
- * checks its own with `only`.
+ * version, and copies the release assets and latest.json into `output`. Every package of the
+ * desktops in `systems` has to be there, and those of all of them where that is left out. A job
+ * that built some of them checks its own with `only`.
  */
 export function stageAssets(options: {
   input: string;
@@ -311,10 +323,10 @@ export function stageAssets(options: {
   publicKey: string;
   notes: string;
   date?: Date;
-  systems?: Systems;
+  systems?: System[];
   only?: string[];
 }): Manifest {
-  const { input, output, repo, version, publicKey, systems = 'all', only } = options;
+  const { input, output, repo, version, publicKey, systems = everyDesktop, only } = options;
   checkRepo(repo);
   if (!validVersion(version)) throw new Error(`Invalid version ${version}.`);
   const found = files(input);
@@ -325,7 +337,7 @@ export function stageAssets(options: {
     platforms: {},
   };
   const staged: [string, string][] = [];
-  const held = kinds.filter(({ kind }) => systems === 'all' || forWindows.has(kind));
+  const held = kinds.filter(({ system }) => !system || systems.includes(system));
   const expected = only ? held.filter(({ kind }) => only.includes(kind)) : held;
   if (only && (!only.length || expected.length !== only.length))
     throw new Error(`A release holds ${held.map(({ kind }) => kind).join(', ')}, not ${only}.`);
@@ -362,6 +374,11 @@ export function promotedManifest(
 ): Manifest {
   const { version, repo } = options;
   checkRepo(repo);
+  return { ...served(value, version, repo), notes: manifestNotes(options.notes) };
+}
+
+/** A latest.json that serves packages of this very version, from its own release. */
+function served(value: unknown, version: string, repo: string): Manifest {
   const manifest = value as Partial<Manifest> | null;
   if (manifest?.version !== version)
     throw new Error(`The manifest announces ${String(manifest?.version)}, not ${version}.`);
@@ -378,7 +395,30 @@ export function promotedManifest(
     )
   )
     throw new Error(`The manifest does not serve the packages of v${version}.`);
-  return { ...(manifest as Manifest), notes: manifestNotes(options.notes) };
+  return manifest as Manifest;
+}
+
+/**
+ * A beta's latest.json with packages that were built after it came out, as a Mac's are. What it
+ * serves already stays as it is, since installed apps may have it: only the very same may come again.
+ */
+export function joinedManifest(
+  published: unknown,
+  added: unknown,
+  options: { version: string; repo: string },
+): Manifest {
+  const { version, repo } = options;
+  checkRepo(repo);
+  const out = served(published, version, repo);
+  const more = served(added, version, repo);
+  for (const [target, { signature, url }] of Object.entries(more.platforms)) {
+    const there = out.platforms[target];
+    if (there && (there.signature !== signature || there.url !== url))
+      throw new Error(
+        `v${version} serves ${target} already, and no package that is out is replaced.`,
+      );
+  }
+  return { ...out, platforms: { ...out.platforms, ...more.platforms } };
 }
 
 /** A GitHub release as the release workflow reads it. */
@@ -423,19 +463,20 @@ const bump = 'Bump the version with npm run release:version -- patch to publish 
  * pre-release, which only the Beta channel installs, unless it is out already. Main publishes a new stable release or,
  * when `version` is already a beta and `sameFiles` says this commit holds its files, makes that
  * beta the stable release as it is, without building again. Versions only go up: a beta must be
- * newer than every release, and a stable release newer than the last stable one. A version whose
- * `systems` are not all is never the stable release, which updates every copy. Run by hand
- * (`manual`) on another branch, its packages are built and checked, and nothing is published.
+ * newer than every release, and a stable release newer than the last stable one. A version that
+ * lacks a desktop's packages (`systems`) is never the stable release, which updates every copy.
+ * Run by hand (`manual`) on another branch, its packages are built and checked, and nothing is
+ * published.
  */
 export function releasePlan(facts: {
   branch: string;
   version: string;
   releases: PublishedRelease[];
   sameFiles?: boolean;
-  systems?: Systems;
+  systems?: System[];
   manual?: boolean;
 }): ReleasePlan {
-  const { branch, version, releases, systems = 'all' } = facts;
+  const { branch, version, releases, systems = everyDesktop } = facts;
   const tag = `v${version}`;
   const existing = releases.find((release) => release.tag === tag);
   const stable = newestStable(releases);
@@ -444,10 +485,11 @@ export function releasePlan(facts: {
     return facts.manual
       ? { action: 'try' }
       : { action: 'none', reason: 'Only main and beta publish releases.' };
-  if (branch === 'main' && systems !== 'all')
+  const without = everyDesktop.filter((system) => !systems.includes(system));
+  if (branch === 'main' && without.length)
     return {
       action: 'none',
-      reason: `${version} has no packages for macOS and Linux desktops, so it can only be a beta: a stable release updates every copy. Push it to beta.`,
+      reason: `${version} has no packages for ${without.map((system) => desktops[system]).join(' and ')} desktops, so it can only be a beta: a stable release updates every copy. Push it to beta.`,
     };
   if (existing?.draft)
     return { action: 'none', reason: `${tag} is a draft on GitHub. Publish or delete it first.` };
@@ -481,6 +523,29 @@ export function releasePlan(facts: {
   if (stable && !since)
     return { action: 'none', reason: `${version} is not newer than the stable ${stable}. ${bump}` };
   return { action: 'publish', channel: 'stable', since };
+}
+
+/**
+ * Whether the Mac's package is to be built: with a version that comes out or is tried, and for a
+ * beta of this very commit that is out and lacks it, as when GitHub had no Mac for days. `serves`
+ * are the targets of that beta's latest.json, or none where it cannot be read.
+ */
+export function macIsDue(facts: {
+  plan: ReleasePlan;
+  branch: string;
+  published?: { prerelease: boolean; draft: boolean; sameCommit: boolean; serves: string[] };
+  systems: System[];
+}): boolean {
+  const { plan, branch, published, systems } = facts;
+  if (!systems.includes('macos')) return false;
+  if (plan.action !== 'none') return plan.action !== 'promote';
+  return (
+    branch === 'beta' &&
+    !!published?.prerelease &&
+    !published.draft &&
+    published.sameCommit &&
+    !published.serves.some((target) => target.startsWith('darwin'))
+  );
 }
 
 // The VPS updater installs this file without the app's source, so only the commands that use
@@ -538,10 +603,22 @@ export function publishedReleases(gh: GitHub, repo: string): PublishedRelease[] 
     });
 }
 
+/** The targets a release's latest.json names, or none where there is no such file. */
+function servedTargets(gh: GitHub, repo: string, version: string): string[] {
+  const args = ['--repo', repo, '--pattern', 'latest.json', '--output', '-'];
+  try {
+    const manifest = JSON.parse(gh.run('release', 'download', `v${version}`, ...args));
+    return Object.keys((manifest as Manifest).platforms);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Has the beta feed serve the newest release, beta or stable, and answers its version. Copies on the
  * Beta channel read that from the latest.json of one fixed pre-release, the only thing published that
- * is ever replaced. Its tag is never `beta`, the branch's name, or Git could not tell the two apart.
+ * is ever replaced, but for a beta's own one as its Mac's package joins it. Its tag is never `beta`,
+ * the branch's name, or Git could not tell the two apart.
  * It takes that release's own latest.json, whoever published it. `target` is where the fixed one is
  * tagged should it not be there.
  */
@@ -585,9 +662,10 @@ export function serveNewest(gh: GitHub, repo: string, target: string): string {
         rmSync(folder, { recursive: true, force: true });
       }
     }
-    // Another may have published and served a newer one meanwhile, which this took the place of.
+    // Another may have served a newer one meanwhile, or this one with its Mac's package, which this
+    // took the place of.
     const now = newest().version;
-    if (now === version) return version;
+    if (now === version && manifest(`v${version}`).equals(wanted)) return version;
     version = now;
   }
 }
@@ -661,8 +739,16 @@ async function main(argv: string[]) {
       betaFiles() === run(root, 'git', 'rev-parse', 'HEAD^{tree}');
     const { branch, manual } = values;
     const plan = releasePlan({ branch, version, releases, sameFiles, systems, manual });
+    const commit = () => gh.run('api', `repos/${values.repo}/commits/v${version}`, '--jq', '.sha');
+    const published = existing && {
+      ...existing,
+      sameCommit: commit() === run(root, 'git', 'rev-parse', 'HEAD'),
+      serves: servedTargets(gh, values.repo, version),
+    };
+    const mac = macIsDue({ plan, branch, published, systems });
     const outputs = {
       action: plan.action,
+      mac: String(mac),
       version,
       channel: plan.action === 'publish' ? plan.channel : plan.action === 'promote' ? 'stable' : '',
       since: 'since' in plan ? (plan.since ?? '') : '',
@@ -674,6 +760,8 @@ async function main(argv: string[]) {
           .map(([key, value]) => `${key}=${value}\n`)
           .join(''),
       );
+    if (plan.action === 'none' && mac)
+      return console.log(`Add the Mac's package to the ${version} beta, which lacks it.`);
     if (plan.action === 'none')
       return console.log(plan.done ? plan.reason : `::warning::${plan.reason}`);
     if (plan.action === 'try')
@@ -713,6 +801,25 @@ async function main(argv: string[]) {
     writeFileSync(values.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
     return console.log(`Gave the ${manifest.version} manifest its stable notes.`);
   }
+  if (command === 'join') {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        manifest: { type: 'string' },
+        with: { type: 'string' },
+        repo: { type: 'string' },
+      },
+    });
+    if (!values.manifest || !values.with || !values.repo)
+      throw new Error('Pass --manifest, --with, and --repo.');
+    const [published, added] = [values.manifest, values.with].map((file) =>
+      JSON.parse(readFileSync(file, 'utf8')),
+    );
+    const version = currentVersion(root);
+    const manifest = joinedManifest(published, added, { version, repo: values.repo });
+    writeFileSync(values.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
+    return console.log(`${version} serves ${Object.keys(manifest.platforms).join(', ')}.`);
+  }
   if (command === 'assets') {
     const { values } = parseArgs({
       args: rest,
@@ -740,7 +847,7 @@ async function main(argv: string[]) {
     return console.log(`Staged ${Object.keys(manifest.platforms).length} updater targets.`);
   }
   throw new Error(
-    'Usage: node scripts/release.ts version [x.y.z|patch|minor|major] | notes | assets | plan | promote | feed …',
+    'Usage: node scripts/release.ts version [x.y.z|patch|minor|major] | notes | assets | plan | promote | join | feed …',
   );
 }
 

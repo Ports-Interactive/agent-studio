@@ -97,6 +97,16 @@ describe('the beta feed', () => {
     expect(gh.of('beta-channel')?.latest).toBe('latest of 2.7.5');
   });
 
+  it('ends at a beta with its Mac’s package, whoever adds that at the same moment', () => {
+    const gh = new GitHub();
+    gh.releases.push({ ...beta('v2.7.4'), latest: 'for Windows' });
+    gh.meanwhile = () => {
+      gh.of('v2.7.4')!.latest = gh.of('beta-channel')!.latest = 'for Windows and macOS';
+    };
+    expect(serveNewest(gh, 'owner/repo', 'abc')).toBe('2.7.4');
+    expect(gh.of('beta-channel')?.latest).toBe('for Windows and macOS');
+  });
+
   it('is left as it is where GitHub does not say what it serves', () => {
     const gh = new GitHub();
     gh.releases.push({ ...beta('v2.0.0'), latest: 'latest of 2.0.0' });

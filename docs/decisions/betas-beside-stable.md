@@ -20,7 +20,11 @@ betas while 1.x stays the stable release.
 **What follows.**
 
 - The Beta channel is 2.0's from its first beta on: a 1.x has a lower number, and nothing ever goes back by itself.
-- 2.0 has packages for Windows alone so far. A stable release reaches every copy, so 2.0 publishes nothing on `main` until it has them for macOS and
-  Linux.
+- 2.0 has packages for Windows and macOS, and none for Linux yet. A stable release reaches every copy, so 2.0 publishes nothing on `main` until it has
+  them all.
 - A copy on Beta that the newest beta has nothing for goes on with the stable releases, or it would get none at all.
-- One fixed pre-release, `beta-channel`, tells the copies which release is newest. It is the only thing published that is ever replaced.
+- The Mac's package joins a beta that is out (30 December 2026). GitHub's Macs took 18 to 71 minutes for each half of it, where Windows took half an
+  hour for all, and many times that day there was none within a quarter of an hour. Nobody else is to wait for that. A stable release has to hold all
+  of them as it comes out, since the copies on Stable have no other to go on with.
+- One fixed pre-release, `beta-channel`, tells the copies which release is newest. It is the only thing published that is ever replaced, but for a
+  beta's own list of its packages as the Mac's joins it.

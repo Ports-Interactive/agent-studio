@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   currentVersion,
+  joinedManifest,
+  macIsDue,
   newestRelease,
   newestStable,
   nextVersion,
@@ -282,11 +284,16 @@ describe('updater signatures', () => {
     expect(stage).toThrow(/Expected one nsis package, found 2/);
   });
 
-  it('stages the Windows packages alone for a version of 2.0', () => {
+  it('stages the packages of Windows and macOS alone for a version of 2.0', () => {
     const [input, output] = [directory(), directory()];
     const { key, signData } = signer();
-    const installers = ['Agent Studio_2.0.0_x64-setup.exe', 'Agent Studio_2.0.0_x64_en-US.msi'];
-    for (const name of [...installers, 'agent-studio-server']) {
+    const signed = [
+      'Agent Studio_2.0.0_x64-setup.exe',
+      'Agent Studio_2.0.0_x64_en-US.msi',
+      'Agent Studio.app.tar.gz',
+      'agent-studio-server',
+    ];
+    for (const name of signed) {
       const data = Buffer.from(`package ${name}`);
       writeFileSync(join(input, name), data);
       writeFileSync(
@@ -294,37 +301,54 @@ describe('updater signatures', () => {
         signData(data, `timestamp:1\tfile:${name}\tversion:2.0.0`),
       );
     }
+    writeFileSync(join(input, 'Agent Studio_2.0.0_universal.dmg'), 'a disk image');
     const options = {
       ...{ input, output, version: '2.0.0', publicKey: key, notes: 'A native window' },
       repo: 'Ports-Interactive/agent-studio',
     };
     expect(() => stageAssets(options)).toThrow(/Expected one appimage package, found 0/);
-    const manifest = stageAssets({ ...options, systems: 'windows' });
+    const beta = { ...options, systems };
+    const manifest = stageAssets(beta);
+    // Both kinds of Mac take the same package.
     expect(Object.keys(manifest.platforms).sort()).toEqual([
+      'darwin-aarch64',
+      'darwin-aarch64-app',
+      'darwin-x86_64',
+      'darwin-x86_64-app',
       'windows-x86_64',
       'windows-x86_64-msi',
       'windows-x86_64-nsis',
     ]);
+    const macos = [
+      'Agent-Studio_2.0.0_universal.app.tar.gz',
+      'Agent-Studio_2.0.0_universal.app.tar.gz.sig',
+      'Agent-Studio_2.0.0_universal.dmg',
+    ];
     const windows = [
       'Agent-Studio_2.0.0_x64-setup.exe',
       'Agent-Studio_2.0.0_x64-setup.exe.sig',
       'Agent-Studio_2.0.0_x64_en-US.msi',
       'Agent-Studio_2.0.0_x64_en-US.msi.sig',
-      'latest.json',
     ];
     const vps = ['Agent-Studio-Server_2.0.0_amd64', 'Agent-Studio-Server_2.0.0_amd64.sig'];
-    expect(readdirSync(output).sort()).toEqual([...vps, ...windows]);
+    expect(readdirSync(output).sort()).toEqual([...vps, ...macos, ...windows, 'latest.json']);
 
     // A job checks what it built, and a release needs all of it.
-    rmSync(output, { recursive: true });
     rmSync(join(input, 'agent-studio-server'));
-    const beta = { ...options, systems: 'windows' as const };
-    stageAssets({ ...beta, only: ['nsis', 'msi'] });
-    expect(readdirSync(output).sort()).toEqual(windows);
+    for (const [only, files] of [
+      [['nsis', 'msi'], windows],
+      [['app', 'dmg'], macos],
+    ]) {
+      rmSync(output, { recursive: true });
+      stageAssets({ ...beta, only });
+      expect(readdirSync(output).sort()).toEqual([...files, 'latest.json']);
+    }
     expect(() => stageAssets(beta)).toThrow(/Expected one server package, found 0/);
     expect(() => stageAssets({ ...beta, only: ['server'] })).toThrow(/Expected one server package/);
     for (const only of [['deb'], ['nsis', 'windows'], []])
-      expect(() => stageAssets({ ...beta, only })).toThrow(/holds nsis, msi, server, not/);
+      expect(() => stageAssets({ ...beta, only })).toThrow(
+        /holds nsis, msi, dmg, app, server, not/,
+      );
   });
 });
 
@@ -410,9 +434,62 @@ describe('beta and stable releases', () => {
     });
   });
 
-  it('publishes betas of 2.0 for Windows beside stable releases of 1.x', () => {
+  it('adds packages to a beta that is out, and replaces none', () => {
+    const version = '2.0.5';
+    const repo = 'Ports-Interactive/agent-studio';
+    const base = `https://github.com/${repo}/releases/download/v${version}/`;
+    const of = (version: string, ...targets: string[]) => ({
+      ...{ version, notes: 'What is new', pub_date: '2026-12-31T12:00:00Z' },
+      platforms: Object.fromEntries(
+        targets.map((target) => [target, { signature: `of ${target}`, url: `${base}${target}` }]),
+      ),
+    });
+    const out = of(version, 'windows-x86_64');
+    const joined = joinedManifest(out, of(version, 'darwin-aarch64', 'darwin-x86_64'), {
+      ...{ version, repo },
+    });
+    expect(joined).toEqual(of(version, 'windows-x86_64', 'darwin-aarch64', 'darwin-x86_64'));
+    const join = (added: unknown) => () => joinedManifest(out, added, { version, repo });
+    const another = of(version, 'darwin-aarch64', 'windows-x86_64');
+    another.platforms['windows-x86_64'].signature = 'of another build';
+    expect(join(another)).toThrow(/serves windows-x86_64 already/);
+    expect(join(of('2.0.6', 'darwin-aarch64'))).toThrow(/announces 2\.0\.6/);
+    expect(join({ ...of(version), platforms: {} })).toThrow(/does not serve/);
+    // Begun again after it broke off, the very same comes a second time, and nothing but that.
+    const mac = of(version, 'darwin-aarch64', 'darwin-x86_64');
+    expect(joinedManifest(joined, mac, { version, repo })).toEqual(joined);
+    mac.platforms['darwin-aarch64'].signature = 'of another build';
+    expect(() => joinedManifest(joined, mac, { version, repo })).toThrow(/already/);
+  });
+
+  it('builds the Mac’s package with a beta, and for one of its commit that came out without', () => {
+    const out = { prerelease: true, draft: false, sameCommit: true, serves: ['windows-x86_64'] };
+    const none = { action: 'none', reason: 'v2.0.5 is already published.' } as const;
+    const facts = { branch: 'beta', systems, plan: none, published: out };
+    expect(macIsDue(facts)).toBe(true);
+    // What cannot be read of it counts as missing: to add the same once more changes nothing.
+    expect(macIsDue({ ...facts, published: { ...out, serves: [] } })).toBe(true);
+    for (const published of [
+      undefined,
+      { ...out, serves: ['windows-x86_64', 'darwin-aarch64'] },
+      { ...out, sameCommit: false },
+      { ...out, prerelease: false },
+      { ...out, draft: true },
+    ])
+      expect(macIsDue({ ...facts, published })).toBe(false);
+    expect(macIsDue({ ...facts, branch: 'main' })).toBe(false);
+    for (const [plan, due] of [
+      [{ action: 'publish', channel: 'beta' }, true],
+      [{ action: 'try' }, true],
+      [{ action: 'promote', since: '1.5.11' }, false],
+    ] as const)
+      expect(macIsDue({ ...facts, plan, published: undefined })).toBe(due);
+    expect(macIsDue({ ...facts, systems: ['windows'] })).toBe(false);
+  });
+
+  it('publishes betas of 2.0 beside stable releases of 1.x', () => {
     const both = [release('v1.5.10'), release('v2.0.0', true), release('beta-channel', true)];
-    const next = { version: '2.0.1', releases: both, systems: 'windows' as const };
+    const next = { version: '2.0.1', releases: both, systems };
     expect(releasePlan({ ...next, branch: 'beta' })).toEqual({
       action: 'publish',
       channel: 'beta',
@@ -430,13 +507,17 @@ describe('beta and stable releases', () => {
       action: 'none',
       reason: expect.stringContaining('not newer than 2.0.0'),
     });
-    // A version without packages for every desktop never becomes the stable release, which the Macs
-    // and the Linux copies install too: neither built for it nor as the beta it is.
+    // A version without packages for every desktop never becomes the stable release, which the
+    // copies on those install too: neither built for it nor as the beta it is.
     for (const facts of [next, { ...next, version: '2.0.0', sameFiles: true }])
       expect(releasePlan({ ...facts, branch: 'main' })).toMatchObject({
         action: 'none',
-        reason: expect.stringContaining('no packages for macOS and Linux desktops'),
+        reason: expect.stringContaining('no packages for Linux desktops'),
       });
+    expect(releasePlan({ ...next, branch: 'main', systems: ['windows'] })).toMatchObject({
+      action: 'none',
+      reason: expect.stringContaining('no packages for macOS and Linux desktops'),
+    });
   });
 
   it('builds a branch by hand without publishing it', () => {
@@ -452,18 +533,37 @@ describe('beta and stable releases', () => {
   // What the workflow builds is what a release has to hold.
   it('has the workflow build what this tree releases', () => {
     const workflow = readFileSync('.github/workflows/desktop-build.yml', 'utf8');
-    expect(systems).toBe('windows');
-    expect(workflow.match(/runs-on: .*/g)).toEqual([
-      'runs-on: ubuntu-latest',
-      'runs-on: windows-latest',
-      'runs-on: ubuntu-22.04',
-      'runs-on: ubuntu-latest',
+    const given = (name: string) =>
+      [...workflow.matchAll(new RegExp(`^ +${name}: (.*)$`, 'gm'))].map(([, value]) => value);
+    expect(systems).toEqual(['windows', 'macos']);
+    expect(given('runs-on')).toEqual([
+      'ubuntu-latest',
+      'windows-latest',
+      'macos-latest',
+      'macos-latest',
+      'ubuntu-22.04',
+      'ubuntu-latest',
+      'ubuntu-latest',
     ]);
-    expect(workflow).toContain('node scripts/native-package.mjs --bundles nsis,msi');
+    // Both kinds of Mac, whose copies take the same package.
+    expect(given('target')).toEqual(['aarch64-apple-darwin', 'x86_64-apple-darwin']);
+    for (const packed of [
+      'nsis,msi',
+      'app,dmg --target universal-apple-darwin --programs programs',
+    ])
+      expect(workflow).toContain(`node scripts/native-package.mjs --bundles ${packed}`);
     expect(workflow).not.toContain('tauri -- build');
     // The server the VPS runs, without which its host would stay on the release before.
     expect(workflow).toContain('--release --locked -p agent-studio-server');
+    // Windows and the server wait for no Mac, whose package joins the release that is out. All of
+    // them together are what this tree releases.
     expect(workflow).toContain('needs: [plan, build, server]');
+    expect(workflow).toContain('needs: [plan, release, mac]');
+    // Nor does one that is out and lacks it need the job that publishes, or a feed that broke off held it up.
+    expect(workflow).toContain("|| needs.plan.outputs.action == 'none') && needs.mac.result");
+    const added = readFileSync('scripts/release/add-mac.sh', 'utf8');
+    const staged = [...(workflow + added).matchAll(/assets --only (\S+) --input packages/g)];
+    expect(staged.map(([, only]) => only)).toEqual(['nsis,msi,server', 'app,dmg']);
   });
 
   it('publishes nothing over a draft or from another branch', () => {

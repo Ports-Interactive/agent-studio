@@ -35,6 +35,15 @@ export function exhaustedUntil(
   return until > now ? until : null;
 }
 
+/** How a limit's pace is told to the agents of a workflow, as the core tells it. */
+const paceNames = {
+  under: 'Under pace',
+  'on-pace': 'On pace',
+  over: 'Over pace',
+  'used-up': 'Used up',
+  unknown: null,
+};
+
 export type UsageReport = {
   limit: string;
   usedPercent: number | null;
@@ -54,7 +63,7 @@ export function usageReport(
       limit: window.label,
       usedPercent: window.usedPercent,
       resetsAt: reset ? new Date(reset).toISOString() : null,
-      pace: pace.state === 'unknown' ? null : pace.label,
+      pace: paceNames[pace.state],
     };
   });
 }

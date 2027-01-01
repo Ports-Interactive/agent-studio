@@ -11,6 +11,7 @@ import {
   resetLabel,
   resetTime,
   snapshotFor,
+  limitSlot,
   visibleLimits,
   type LimitWindow,
   type UsageSnapshot,
@@ -281,6 +282,36 @@ describe('usage and context semantics', () => {
     const none = { ...snapshot, windows: [] };
     expect(visibleLimits(none, sonnet, true)).toEqual([]);
     expect(accountLimits(none, 'claude', true)).toEqual([]);
+  });
+  it('shows a limit of another length by its own name, in the place of the usual one', () => {
+    const of = (windowMinutes: number | null, label: string): LimitWindow => ({
+      ...snapshot.windows[0],
+      id: label,
+      label,
+      windowMinutes,
+      model: null,
+      bucket: 'codex',
+    });
+    const shown = (...windows: LimitWindow[]) =>
+      visibleLimits({ ...snapshot, provider: 'codex', windows }, settings).map((window) => [
+        window.label,
+        limitSlot(window),
+      ]);
+    // An account without a subscription, whose 30 days are all it has.
+    const month = of(43_200, '30-day');
+    expect(shown(month)).toEqual([['30-day', 'weekly']]);
+    expect(shown(month, of(300, '5-hour'))).toEqual([
+      ['5-hour', 'five-hour'],
+      ['30-day', 'weekly'],
+    ]);
+    expect(shown(of(180, '3-hour'), month, of(10_080, 'Weekly'))).toEqual([
+      ['3-hour', 'five-hour'],
+      ['Weekly', 'weekly'],
+    ]);
+    // One whose length nobody told stands for neither.
+    expect(shown(of(null, 'Usage window'), of(0, '0-minute'), of(180, '3-hour'))).toEqual([
+      ['3-hour', 'five-hour'],
+    ]);
   });
   it('lets limits wait only for a first reading, which live updates alone do not replace', () => {
     const sonnet = { ...settings, provider: 'claude' as const, model: 'sonnet' };

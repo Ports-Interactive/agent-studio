@@ -198,19 +198,24 @@ export function resetTime(value: LimitWindow['resetsAt']): number | null {
   const time = typeof value === 'number' ? value * 1000 : value ? Date.parse(value) : NaN;
   return Number.isFinite(time) && time > 0 ? time : null;
 }
-export function resetLabel(value: LimitWindow['resetsAt'], now: number): string {
-  const time = resetTime(value);
-  if (!time) return 'Reset time not reported';
-  if (time <= now) return 'Reset due · awaiting update';
+/** A moment in a few letters: its time today, its weekday too within the week, else its day. */
+export function soon(time: number, now: number): string {
   const date = new Date(time);
   const clock = date.toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
   });
-  if (date.toDateString() === new Date(now).toDateString()) return `Resets ${clock}`;
-  const weekday = date.toLocaleDateString([], { weekday: 'long' });
-  return `Resets ${weekday}, ${clock}`;
+  const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+  const days = Math.abs(Math.round((midnight(time) - midnight(now)) / 86_400_000));
+  if (days === 0) return clock;
+  if (days < 7) return `${date.toLocaleDateString([], { weekday: 'short' })} ${clock}`;
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+export function resetLabel(value: LimitWindow['resetsAt'], now: number): string {
+  const time = resetTime(value);
+  if (!time) return 'Reset time not reported';
+  return time <= now ? 'Reset due · awaiting update' : `Resets ${soon(time, now)}`;
 }
 export function isFable(settings: ChatSettings, snapshot?: UsageSnapshot) {
   return (
@@ -220,9 +225,13 @@ export function isFable(settings: ChatSettings, snapshot?: UsageSnapshot) {
 }
 /** Whether a reading reports a limit, with the share of it used. */
 const reported = (window: LimitWindow) => window.usedPercent != null;
+/** Whether a limit of so many minutes is one of hours, rather than one of days. */
+const ofHours = (minutes: number) => minutes <= 1440;
 /**
  * The limits a chat's usage bars show: its account's 5-hour and weekly limits, and Fable weekly
- * for a Fable model, each only as the account's reading reports it. A limit the reading leaves
+ * for a Fable model, each only as the account's reading reports it. An account without one of the
+ * first two shows its limit of another length in that one's place, by its own name: that of a Codex
+ * account without a subscription is of 30 days, and it is all there is. A limit the reading leaves
  * out, or names without a share used, is not shown, whatever the provider and window: Claude
  * dropped the 5-hour limit from some plans, and most Codex accounts report none. Only while a
  * first reading of the account is under way or due (`checking`), and none it has lists all its
@@ -263,12 +272,15 @@ export function visibleLimits(
   const waiting = checking && (!snapshot || !!snapshot.partial);
   return kinds.flatMap((e): LimitWindow[] => {
     if (e.id === 'fable-weekly' && !fable) return [];
-    const window = windows.find(
+    const own = windows.filter(
       (w) =>
         reported(w) &&
-        w.windowMinutes === e.minutes &&
         (e.model ? w.model?.toLowerCase() === e.model : !w.model || settings.provider === 'codex'),
     );
+    // One of hours stands for one of hours, and one of days for one of days.
+    const alike = ({ windowMinutes }: LimitWindow) =>
+      !e.model && !!windowMinutes && ofHours(windowMinutes) === ofHours(e.minutes);
+    const window = own.find((w) => w.windowMinutes === e.minutes) ?? own.find(alike);
     if (window) return [window];
     return waiting && (!expected || expected.includes(e.id))
       ? [
@@ -290,7 +302,7 @@ export const limitSlots = ['five-hour', 'weekly', 'fable-weekly'] as const;
 export type LimitSlot = (typeof limitSlots)[number];
 /** The kind of limit a window `visibleLimits` returned is. */
 export const limitSlot = (window: LimitWindow): LimitSlot =>
-  window.windowMinutes === 300
+  window.windowMinutes != null && ofHours(window.windowMinutes)
     ? 'five-hour'
     : window.model?.toLowerCase() === 'fable'
       ? 'fable-weekly'

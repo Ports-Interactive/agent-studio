@@ -1,14 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { X } from '@lucide/svelte';
-  import PaceIndicator from './PaceIndicator.svelte';
+  import LimitBar from './LimitBar.svelte';
   import CreditUsage from './CreditUsage.svelte';
   import AccountControls from './AccountControls.svelte';
   import ChatSpend from './ChatSpend.svelte';
   import CompactionControls from './CompactionControls.svelte';
   import { providers, type ChatSettings, type Conversation } from '$lib/domain';
   import type { ModelInfo } from '$lib/models';
-  import { contextPace, quotaPace, recommendation, recommendationTitle } from '$lib/pace';
+  import {
+    contextPace,
+    limitTitle,
+    paceSentence,
+    paceWords,
+    quotaPace,
+    wholeShare,
+  } from '$lib/pace';
   import { limitTotals, shareLabel, windowShare, type LimitUse } from '$lib/limit-use';
   import { cacheLabel, chatCache, clockTime, idleCompactPlan } from '$lib/idle-compact';
   import type { OwnTurns } from '$lib/background-work';
@@ -84,20 +91,28 @@
   const credits = $derived(creditReading(settings.provider, snapshot));
   // Only the limits a reading reports, which wait as Checking… while a first one loads.
   const limits = $derived(
-    visibleLimits(snapshot, settings, loading).map((window) => ({
-      ...window,
-      pace: quotaPace(window, snapshot, now, !!error, renewing),
-      old: !!error || isStale(snapshot, window, now, renewing),
+    visibleLimits(snapshot, settings, loading).map((window) => {
+      const pace = quotaPace(window, snapshot, now, !!error, renewing);
+      const old = !!error || isStale(snapshot, window, now, renewing);
       // The chat's part of the window the bar shows, within what the bar shows used.
-      share:
+      const share =
         window.usedPercent == null || !limitAccount
           ? 0
-          : Math.min(window.usedPercent, windowShare(chatLimitUse, limitAccount, window)),
-    })),
+          : Math.min(window.usedPercent, windowShare(chatLimitUse, limitAccount, window));
+      const says = `${limitTitle(window, pace, now, old)}${share > 0 ? ` This chat: ${shareLabel(share)}.` : ''}`;
+      return { ...window, pace, old, share, says };
+    }),
   );
   const chatLimits = $derived(limitTotals(chatLimitUse));
-  const chatShare = (share: number) => (share > 0 ? ` This chat: ${shareLabel(share)}.` : '');
   const contextHealth = $derived(contextPace(conversation, settings, context));
+  // Its bar is that of a limit of which nothing is expected: gray, until it warns.
+  const contextBar = $derived({
+    tone:
+      contextHealth.tone === 'watch' || contextHealth.tone === 'danger'
+        ? contextHealth.tone
+        : ('muted' as const),
+    expectedPercent: null,
+  });
   // How long the provider keeps the chat's prompt cache, and when this computer compacts the chat
   // before it lapses, should nothing else happen first.
   const cache = $derived(chatCache(conversation, ownTurns));
@@ -113,14 +128,6 @@
         contextHealth.repliesToWarning > 0 &&
         contextHealth.repliesToWarning <= 20),
   );
-  const quotaDirection = (state: string) =>
-    state === 'below'
-      ? 'down'
-      : state === 'on-track'
-        ? 'right'
-        : state === 'unknown'
-          ? 'unknown'
-          : 'up';
   const stale = $derived(!!snapshot && (!!error || limits.some((w) => w.old)));
   const contextValue = $derived(
     context.reported == null
@@ -132,44 +139,20 @@
   const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
 </script>
 
-{#snippet quotaBar(window: (typeof limits)[number], compact = false)}
-  <span
-    class="usage-meter"
-    class:compact-meter={compact}
-    class:unmeasured={window.usedPercent == null}
-    class:paired-meter={window.pace.expectedPercent != null}
-    class:over-guide={window.pace.expectedPercent != null &&
-      window.usedPercent != null &&
-      window.usedPercent > window.pace.expectedPercent}
-    title={window.usedPercent == null
-      ? undefined
-      : `${recommendationTitle(window.usedPercent, window.pace, now)}${chatShare(window.share)}`}
+{#snippet limitBar(window: (typeof limits)[number], compact = false)}
+  <LimitBar
+    used={window.usedPercent}
+    pace={window.pace}
+    share={window.share}
+    named={!compact}
+    title={window.usedPercent == null ? undefined : window.says}
     role={compact ? 'progressbar' : 'meter'}
     aria-label={`${window.label} limit used`}
-    aria-valuemin="0"
-    aria-valuemax="100"
+    aria-valuemin={0}
+    aria-valuemax={100}
     aria-valuenow={window.usedPercent == null ? undefined : clampPercent(window.usedPercent)}
-    aria-valuetext={window.usedPercent == null
-      ? 'Checking usage'
-      : `${percentage(window.usedPercent)} used${window.pace.expectedPercent == null ? '' : `, ${recommendation(window.pace, now)}`}${window.share > 0 ? `, this chat ${shareLabel(window.share)}` : ''}${window.old ? ', last reported' : ''}`}
-  >
-    {#if window.usedPercent != null}<i
-        class={`quota-fill tone-${window.pace.tone}`}
-        style:width={`${clampPercent(window.usedPercent)}%`}
-      ></i>{/if}
-    {#if window.pace.expectedPercent != null}<span
-        class="recommended-fill"
-        style:width={`${clampPercent(window.pace.expectedPercent)}%`}
-        aria-hidden="true"
-      ></span>{/if}
-    <!-- The chat's part of what the bar shows used, a pattern over the end of the fill. -->
-    {#if window.share > 0}<span
-        class="chat-share"
-        style:left={`${clampPercent(window.usedPercent! - window.share)}%`}
-        style:width={`${clampPercent(window.share)}%`}
-        aria-hidden="true"
-      ></span>{/if}
-  </span>
+    aria-valuetext={window.says}
+  />
 {/snippet}
 
 <svelte:window
@@ -194,53 +177,39 @@
       aria-label={`Show context usage details. ${contextHealth.state !== 'unknown' ? contextHealth.label : context.unavailableReason}`}
     >
       <span class="usage-bar-heading"><span>Context</span><strong>{contextValue}</strong></span>
-      <span
-        class="usage-meter compact-meter"
-        class:unmeasured={context.percent == null}
+      <LimitBar
+        used={context.percent}
+        pace={contextBar}
         role="progressbar"
         aria-label="Context used"
-        aria-valuemin="0"
-        aria-valuemax="100"
+        aria-valuemin={0}
+        aria-valuemax={100}
         aria-valuenow={context.percent == null ? undefined : clampPercent(context.percent)}
         aria-valuetext={context.reported == null
           ? 'Not measured yet'
           : `${context.reported.toLocaleString()} tokens${context.percent == null ? ', capacity unknown' : `, ${percentage(context.percent)} used`}`}
-      >
-        {#if context.percent != null}<i
-            class:high={contextHealth.tone === 'watch'}
-            class:critical={contextHealth.tone === 'danger'}
-            style:width={`${clampPercent(context.percent)}%`}
-          ></i>{/if}
-      </span>
+      />
     </button>
     {#each limits as window (window.id)}
       <button
         class="usage-chip"
-        class:usage-warning={window.pace.tone === 'watch' || window.pace.tone === 'danger'}
         onclick={() => (expanded = !expanded)}
-        title={window.usedPercent == null
-          ? undefined
-          : `${window.old ? 'Last reported. ' : ''}${resetLabel(window.resetsAt, now)}. ${window.pace.label}. ${window.pace.advice}${chatShare(window.share)}`}
+        title={window.usedPercent == null ? undefined : window.says}
         aria-expanded={expanded}
         aria-controls="usage-details"
-        aria-label={`Show ${window.label} usage details. ${window.pace.label}`}
+        aria-label={`Show ${window.label} usage details. ${window.says}`}
       >
         <span class="usage-bar-heading"
           ><span>{window.label}</span><span class="usage-bar-value"
-            ><strong
-              >{window.usedPercent == null
-                ? 'Checking…'
-                : `${percentage(window.usedPercent)} used`}</strong
-            >
-            {#if window.pace.state !== 'unknown'}<PaceIndicator
-                label={window.pace.label}
-                tone={window.pace.tone}
-                direction={quotaDirection(window.pace.state)}
-                description={`${window.pace.detail} ${window.pace.advice}`}
-              />{/if}</span
+            >{#if window.usedPercent == null}<strong>Checking…</strong>{:else}<strong
+                >{wholeShare(window.usedPercent)}%</strong
+              >
+              <em class={`pace-words tone-${window.pace.tone}`}
+                >{paceWords(window.usedPercent, window.pace)}</em
+              >{/if}</span
           ></span
         >
-        {@render quotaBar(window, true)}
+        {@render limitBar(window, true)}
       </button>
     {/each}
   </div>
@@ -274,21 +243,17 @@
                 >/ {context.capacity ? compactTokens(context.capacity) : 'unknown capacity'}</small
               >{/if}</strong
           >
-          {#if context.percent != null}<div
-              class="usage-meter"
+          {#if context.percent != null}<LimitBar
+              used={context.percent}
+              pace={contextBar}
+              large
               role="meter"
               aria-label="Reported context used"
-              aria-valuemin="0"
-              aria-valuemax="100"
+              aria-valuemin={0}
+              aria-valuemax={100}
               aria-valuenow={Math.min(100, context.percent)}
               aria-valuetext={`${context.reported!.toLocaleString()} tokens, ${percentage(context.percent)} used at the last API request`}
-            >
-              <i
-                class:high={contextHealth.tone === 'watch'}
-                class:critical={contextHealth.tone === 'danger'}
-                style:width={`${Math.min(100, context.percent)}%`}
-              ></i>
-            </div>{/if}
+            />{/if}
           <p title={context.reported == null ? context.unavailableReason : undefined}>
             {context.reported == null
               ? 'Awaiting a provider reading'
@@ -343,11 +308,15 @@
                 >{/if}
             </div>
             <strong
-              >{window.usedPercent == null ? 'Checking…' : percentage(window.usedPercent)}<small
+              >{window.usedPercent == null
+                ? 'Checking…'
+                : `${wholeShare(window.usedPercent)}%`}<small
                 >{window.usedPercent != null ? ' used' : ''}</small
               ></strong
             >
-            {#if window.usedPercent != null}{@render quotaBar(window)}
+            {#if window.usedPercent != null}<em class={`pace-words tone-${window.pace.tone}`}
+                >{paceSentence(window.usedPercent, window.pace)}</em
+              >{@render limitBar(window)}
               <p
                 title={resetTime(window.resetsAt)
                   ? new Date(resetTime(window.resetsAt)!).toLocaleString()
@@ -360,24 +329,13 @@
                     window.share,
                   )}
                 </p>{/if}
-            {/if}
-            <div class="pace-details" data-testid="quota-pace">
-              <PaceIndicator
-                label={window.pace.label}
-                tone={window.pace.tone}
-                direction={quotaDirection(window.pace.state)}
-                description={window.pace.detail}
-              />
-              {#if window.pace.allowance != null && window.pace.state !== 'exhausted'}<p
+              {#if window.pace.allowance != null && window.pace.state !== 'used-up'}<p
                   class="pace-budget"
                   title="Remaining share of the full limit available per hour or day until reset."
                 >
                   Budget: {percentage(window.pace.allowance)}/{window.pace.allowanceUnit}
                 </p>{/if}
-              {#if window.pace.state === 'exhausted'}<p class="pace-advice">
-                  {window.pace.advice}
-                </p>{/if}
-            </div>
+            {/if}
           </div>
         {/each}
       </div>

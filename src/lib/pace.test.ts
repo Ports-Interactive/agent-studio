@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   contextPace,
+  expectedBy,
   forecastWarning,
+  limitTitle,
+  paceSentence,
+  paceWords,
   quotaPace,
-  recommendation,
-  recommendationTitle,
+  wholeShare,
 } from './pace';
 import { contextFor, type LimitWindow, type UsageSnapshot } from './usage';
 import { initialWorkspace, settingsFor, type Conversation } from './domain';
@@ -60,24 +63,25 @@ const health = (c: Conversation, draft = '') =>
   contextPace(c, settings, contextFor(c, settings, draft, automaticModel));
 
 describe('quota pace', () => {
-  it('classifies pace around an even-use guide and calculates a remaining allowance', () => {
-    for (const [used, state] of [
-      [30, 'below'],
-      [45, 'on-track'],
-      [55, 'on-track'],
-      [56, 'ahead'],
-      [100, 'exhausted'],
-    ] as const)
-      expect(quotaPace({ ...window, usedPercent: used }, snapshot, now).state).toBe(state);
+  it('compares what is used with what is expected by now and says what is left', () => {
+    for (const [used, state, words] of [
+      [30, 'under', '20% under'],
+      [45, 'on-pace', 'on pace'],
+      [55, 'on-pace', 'on pace'],
+      [56, 'over', '6% over'],
+      [100, 'used-up', 'used up'],
+    ] as const) {
+      const pace = quotaPace({ ...window, usedPercent: used }, snapshot, now);
+      expect(pace.state).toBe(state);
+      expect(paceWords(used, pace)).toBe(words);
+    }
     expect(quotaPace(window, snapshot, now)).toMatchObject({
-      state: 'ahead',
+      state: 'over',
       expectedPercent: 50,
-      projectedPercent: 140,
       allowance: 12,
       allowanceUnit: 'hour',
       tone: 'watch',
     });
-    expect(quotaPace(window, snapshot, now).advice).toBe('');
     const week = {
       ...window,
       model: 'fable',
@@ -86,11 +90,10 @@ describe('quota pace', () => {
       resetsAt: new Date(now + 5 * 86_400_000).toISOString(),
     };
     expect(quotaPace(week, snapshot, now)).toMatchObject({
-      state: 'ahead',
+      state: 'over',
       allowance: 10,
       allowanceUnit: 'day',
     });
-    expect(quotaPace(week, snapshot, now).projectedPercent).toBeCloseTo(175, 8);
   });
   it('shares a limit longer than a day out by day, each ending at its reset’s time of day', () => {
     const day = 86_400_000;
@@ -106,80 +109,132 @@ describe('quota pace', () => {
     });
     const pace = quotaPace(week(50), snapshot, now);
     expect(pace).toMatchObject({
-      state: 'on-track',
+      state: 'on-pace',
       guide: { daily: true, until: now + 12 * 3_600_000 },
       allowance: 12.5,
       allowanceUnit: 'day',
-      detail: "Within today's share.",
     });
     expect(pace.guide!.from).toBeCloseTo(300 / 7, 8);
     expect(pace.expectedPercent).toBeCloseTo(400 / 7, 8);
-    // Anywhere between the earlier days' shares and today's is on track, however little or much
-    // of today has passed.
+    // Anywhere between the earlier days' shares and today's is on pace, however little or much of
+    // today has passed, by the whole numbers one reads.
     for (const [used, state] of [
-      [42.8, 'below'],
-      [43, 'on-track'],
-      [57, 'on-track'],
-      [57.2, 'ahead'],
-      [100, 'exhausted'],
+      [42.4, 'under'],
+      [42.8, 'on-pace'],
+      [43, 'on-pace'],
+      [57, 'on-pace'],
+      [57.4, 'on-pace'],
+      [58, 'over'],
+      [100, 'used-up'],
     ] as const)
       expect(quotaPace(week(used), snapshot, now).state).toBe(state);
     // A night without use costs nothing: ten hours later the same reading still stands where the
-    // day left it, where an even-use guide that never sleeps would have moved 6 points on.
+    // day left it, where a clock that never sleeps would have expected 6 points more.
     const later = now + 10 * 3_600_000;
     const night = quotaPace(week(57), { ...snapshot, checkedAt: later / 1000 }, later);
-    expect(night.state).toBe('on-track');
+    expect(night.state).toBe('on-pace');
     expect(night.expectedPercent).toBeCloseTo(400 / 7, 8);
-    expect(quotaPace(week(60), snapshot, now).detail).toBe(
-      "2.9 percentage points past today's share.",
-    );
+    expect(paceSentence(60, quotaPace(week(60), snapshot, now))).toBe('3% over pace');
     // The report of 2026-11-28: 75% used with less than a day to go is short of the earlier
     // days' shares, and all that is left is today's.
     const last = quotaPace(week(75, 20 * 3_600_000), snapshot, now);
     expect(last).toMatchObject({
-      state: 'below',
+      state: 'under',
       expectedPercent: 100,
       allowance: 25,
       allowanceUnit: 'day',
-      detail: "10.7 percentage points of earlier days' shares unused.",
       guide: { until: now + 20 * 3_600_000 },
     });
+    expect(paceWords(75, last)).toBe('25% under');
     // The first day of a week, from its very start.
     expect(quotaPace(week(10, 7 * day), snapshot, now)).toMatchObject({
-      state: 'on-track',
+      state: 'on-pace',
       guide: { from: 0 },
       allowance: 90 / 7,
     });
-    expect(quotaPace(week(15, 7 * day), snapshot, now).state).toBe('ahead');
-    // The bars name when today's share ends, and a shorter limit keeps the reading's guide.
-    const until = pace.guide!.until!;
-    expect(recommendation(pace, until)).toMatch(/^recommended 57\.1% by [^,]+$/);
-    expect(recommendation(last, last.guide!.until! - 2 * day)).toMatch(
-      /^recommended 100% by \S+, \S/,
-    );
-    expect(recommendationTitle(50, pace, now)).toMatch(/^50% used; recommended 57\.1% by .+\.$/);
-    expect(recommendationTitle(70, quotaPace(window, snapshot, now), now)).toBe(
-      '70% used; recommended 50% at the time of this reading.',
-    );
+    expect(quotaPace(week(15, 7 * day), snapshot, now).state).toBe('over');
   });
-  it('aligns the comparison to the reading and withholds unstable early projections', () => {
+  it('never says of two numbers that read alike that one is over or under the other', () => {
+    // A seventh of a week is no whole number, and a provider reports whole ones.
+    const day = 86_400_000;
+    for (let left = 1; left <= 7; left++)
+      for (let used = 0; used < 100; used++) {
+        const limit = {
+          ...window,
+          windowMinutes: 10080,
+          usedPercent: used,
+          resetsAt: (now + (left - 0.5) * day) / 1000,
+        };
+        const pace = quotaPace(limit, snapshot, now);
+        const [from, to] = [pace.guide!.from, pace.guide!.to].map(Math.round);
+        expect([left, used, pace.state]).toEqual([
+          left,
+          used,
+          used > to ? 'over' : used < from ? 'under' : 'on-pace',
+        ]);
+        if (pace.state !== 'on-pace')
+          expect(paceWords(used, pace)).toBe(`${Math.abs(used - to)}% ${pace.state}`);
+      }
+    expect([99.4, 99.7, 100, 0.4].map(wholeShare)).toEqual([99, 99, 100, 0]);
+  });
+  it('says as one points at it what is used, what is expected and by when, and the reset', () => {
+    const day = 86_400_000;
+    const week = { ...window, windowMinutes: 10080, resetsAt: (now + 3.5 * day) / 1000 };
+    const title = (used: number, old = false) => {
+      const limit = { ...week, usedPercent: used };
+      return limitTitle(limit, quotaPace(limit, snapshot, now), now, old);
+    };
+    expect(title(63)).toMatch(
+      /^63% used, 57% expected by [^,]+, 6% over pace\. Resets \S+ \d\d:\d\d\.$/,
+    );
+    expect(title(50)).toMatch(/^50% used, 57% expected by .+, on pace\. Resets /);
+    expect(title(100)).toMatch(/^100% used, 57% expected by [^,]+, used up\. Resets /);
+    expect(title(63, true)).toMatch(/^Last reported 63% used\. Resets /);
+    // One used up as it was read last is only what it was, as any other.
+    expect(title(100, true)).toMatch(/^Last reported 100% used\. Resets /);
+    // Whatever the language, the sentence ends once: a month's short name can end with a dot.
+    const month = { usedPercent: 63, resetsAt: new Date(now + 20 * 86_400_000).toISOString() };
+    const shown = vi
+      .spyOn(Date.prototype, 'toLocaleDateString')
+      .mockImplementation(() => '2 de jan.');
+    expect(limitTitle(month, quotaPace({ ...week, ...month }, snapshot, now), now)).toBe(
+      '63% used. Resets 2 de jan.',
+    );
+    shown.mockRestore();
+    expect(limitTitle(window, quotaPace(window, snapshot, now), now)).toMatch(
+      /^70% used, 50% expected by now, 20% over pace\. Resets /,
+    );
+    expect(limitTitle({ ...window, resetsAt: null }, quotaPace(window, undefined, now), now)).toBe(
+      '70% used. Reset time not reported.',
+    );
+    expect(
+      limitTitle({ ...window, usedPercent: null }, quotaPace(window, undefined, now), now),
+    ).toBe('Checking usage');
+    // The end of today's share is named by its time today, else by its day too.
+    const { guide } = quotaPace({ ...week, usedPercent: 50 }, snapshot, now);
+    expect(expectedBy({ guide }, guide!.until!)).toMatch(/^by \d\d:\d\d$/);
+    expect(expectedBy({ guide }, guide!.until! - 2 * day)).toMatch(/^by \S+ \d\d:\d\d$/);
+  });
+  it('aligns the comparison to the reading', () => {
     expect(quotaPace(window, snapshot, now + 120000).expectedPercent).toBe(50);
     const early = { ...window, usedPercent: 20, resetsAt: (now + 4.9 * 3_600_000) / 1000 };
-    expect(quotaPace(early, snapshot, now)).toMatchObject({
-      state: 'ahead',
-      projectedPercent: null,
-    });
+    expect(quotaPace(early, snapshot, now).state).toBe('over');
     const first = { ...window, usedPercent: 0, resetsAt: (now + 5 * 3_600_000) / 1000 };
-    expect(quotaPace(first, snapshot, now)).toMatchObject({
-      state: 'on-track',
-      projectedPercent: null,
-      allowance: 20,
-    });
+    expect(quotaPace(first, snapshot, now)).toMatchObject({ state: 'on-pace', allowance: 20 });
   });
   it('never gives a reassuring pace for missing, stale, failed, or invalid readings', () => {
     expect(quotaPace(window, undefined, now).state).toBe('unknown');
     expect(quotaPace(window, snapshot, now, true).state).toBe('unknown');
     expect(quotaPace(window, snapshot, now + 180001).state).toBe('unknown');
+    // Nothing left is used up, whatever is known of its reset.
+    const spent = { ...window, usedPercent: 100, resetsAt: null };
+    const without = quotaPace(spent, snapshot, now);
+    expect(without).toMatchObject({ state: 'used-up', tone: 'danger', expectedPercent: null });
+    expect(limitTitle(spent, without, now)).toBe('100% used, used up. Reset time not reported.');
+    expect(quotaPace(spent, snapshot, now + 180001).state).toBe('unknown');
+    // Once its reset is due, a reading taken since that still has it tells nothing.
+    const due = { ...spent, resetsAt: now / 1000 - 10, checkedAt: now / 1000 - 5 };
+    expect(quotaPace(due, snapshot, now).state).toBe('unknown');
     for (const changed of [
       { ...window, usedPercent: null },
       { ...window, usedPercent: NaN },
@@ -198,7 +253,7 @@ describe('quota pace', () => {
     const later = now + 3_600_000;
     expect(quotaPace(window, snapshot, later).state).toBe('unknown');
     expect(quotaPace(window, snapshot, later, false, true)).toMatchObject({
-      state: 'ahead',
+      state: 'over',
       expectedPercent: 50,
     });
     // Not past its reset, which a reading from before it cannot tell, nor once reading it failed.

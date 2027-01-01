@@ -386,7 +386,7 @@ test('a weekly limit that resets soon takes new chats, and comes first on its la
   await agent(page).click();
   await expect(
     page.getByRole('option', { name: 'Codex · Codex CLI login', exact: true }),
-  ).toHaveAccessibleDescription('Weekly 75% used Below pace');
+  ).toHaveAccessibleDescription('Weekly 75% used 25% under');
   await page.keyboard.press('Escape');
   // Nearly used up hours before its reset, it leaves new chats to the other.
   await setUsage(page, login, { '5-hour': null, Weekly: 98, resets: { Weekly: 3 } });
@@ -592,30 +592,29 @@ test('Settings shows what the accounts balanced on a computer used together', as
   await option.setChecked(true);
   await expect(option).toBeEnabled();
 
-  // Each limit the accounts report, as their average against the average of their guides.
+  // Each limit the accounts report, as their average beside the average of what is expected.
   const used = (label: string) =>
     accountsOn(page).getByRole('progressbar', { name: `${label} limit used`, exact: true });
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '80% used, recommended 80%, average of 3 accounts',
+    'Average of 3 accounts: 80% used, 80% expected, on pace',
   );
   await expect(used('Weekly')).toHaveAttribute(
     'aria-valuetext',
-    '30% used, recommended 100%, average of 3 accounts',
+    'Average of 3 accounts: 30% used, 100% expected, 70% under pace',
   );
-  await expect(accountsOn(page).getByRole('img', { name: 'On track' })).toBeVisible();
-  await expect(accountsOn(page).getByRole('img', { name: 'Below pace' })).toBeVisible();
+  await expect(accountsOn(page).locator('.pace-words')).toHaveText(['on pace', '70% under']);
 
-  // An account left out no longer counts: the two left used more than their guides.
+  // An account left out no longer counts: the two left used more than is expected of them.
   await include(page, 'Third Claude', false);
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '90% used, recommended 80%, average of 2 accounts',
+    'Average of 2 accounts: 90% used, 80% expected, 10% over pace',
   );
-  await expect(accountsOn(page).getByRole('img', { name: 'Ahead of pace' })).toBeVisible();
+  await expect(accountsOn(page).locator('.pace-words').first()).toHaveText('10% over');
   await expect(accountsOn(page).locator('.pool-limit').first()).toHaveAttribute(
     'title',
-    'Average of 2 accounts: 90% used, recommended 80%. Ahead of pace.',
+    'Average of 2 accounts: 90% used, 80% expected, 10% over pace',
   );
   await page
     .locator('section[aria-labelledby="new-chats-heading"]')
@@ -633,7 +632,7 @@ test('Settings shows what the accounts balanced on a computer used together', as
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(used('Weekly')).toHaveAttribute(
     'aria-valuetext',
-    '50% used, recommended 100%, average of 1 account',
+    'Average of 1 account: 50% used, 100% expected, 50% under pace',
   );
 });
 
@@ -641,7 +640,7 @@ test('Connections shows what an agent’s accounts on a computer used together',
   await prepare(page);
   const second = await addAccount(page, 'Claude', 'Second Claude');
   const login = await connectionOf(page, 'Claude CLI login');
-  // An hour before every reset, as above: the 5-hour guide is 80% and the weekly one 100%.
+  // An hour before every reset, as above: 80% of a 5-hour limit is expected and 100% of a weekly one.
   await setUsage(page, login, { '5-hour': 95, Weekly: 50 });
   await setUsage(page, second, { '5-hour': 85, Weekly: 30 });
   // Opened again, Connections reads its accounts again.
@@ -657,14 +656,13 @@ test('Connections shows what an agent’s accounts on a computer used together',
   // As Settings shows it for the accounts balanced there.
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '90% used, recommended 80%, average of 2 accounts',
+    'Average of 2 accounts: 90% used, 80% expected, 10% over pace',
   );
   await expect(used('Weekly')).toHaveAttribute(
     'aria-valuetext',
-    '40% used, recommended 100%, average of 2 accounts',
+    'Average of 2 accounts: 40% used, 100% expected, 60% under pace',
   );
-  await expect(overall.getByRole('img', { name: 'Ahead of pace' })).toBeVisible();
-  await expect(overall.getByRole('img', { name: 'Below pace' })).toBeVisible();
+  await expect(overall.locator('.pace-words')).toHaveText(['10% over', '60% under']);
   // An agent with a single account there has nothing to add up.
   await expect(card('Codex').getByRole('region', { name: 'Overall usage' })).toHaveCount(0);
   // Its bars line up with each account's own below.
@@ -719,7 +717,7 @@ test('Connections shows what an agent’s accounts on a computer used together',
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '95% used, recommended 80%, average of 1 account',
+    'Average of 1 account: 95% used, 80% expected, 15% over pace',
   );
 });
 
@@ -743,7 +741,7 @@ test('the next start shows the accounts’ last usage until it has read them all
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '90% used, recommended 80%, average of 2 accounts',
+    'Average of 2 accounts: 90% used, 80% expected, 10% over pace',
   );
   // This device keeps the readings it took.
   await expect
@@ -787,7 +785,7 @@ test('the next start shows the accounts’ last usage until it has read them all
   const strip = page.locator('.composer-area .usage-strip');
   await expect(strip.getByRole('progressbar', { name: '5-hour limit used' })).toHaveAttribute(
     'aria-valuetext',
-    '95% used, recommended 80%',
+    /^95% used, 80% expected by now, 15% over pace\. Resets /,
   );
   await expect(strip).not.toContainText('Checking…');
   await page.locator('.composer-area').screenshot({ path: 'artifacts/usage-kept-composer.png' });
@@ -796,11 +794,11 @@ test('the next start shows the accounts’ last usage until it has read them all
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await expect(own('Claude CLI login')).toHaveAttribute(
     'aria-valuetext',
-    '95% used, recommended 80%',
+    /^95% used, 80% expected by now, 15% over pace\. Resets /,
   );
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '90% used, recommended 80%, average of 2 accounts',
+    'Average of 2 accounts: 90% used, 80% expected, 10% over pace',
   );
   await overall.evaluate((region) => {
     const seen: string[] = ((window as any).overallSeen = []);
@@ -816,20 +814,20 @@ test('the next start shows the accounts’ last usage until it has read them all
   await release(ids.login);
   await expect(own('Claude CLI login')).toHaveAttribute(
     'aria-valuetext',
-    '55% used, recommended 80%',
+    /^55% used, 80% expected by now, 25% under pace\. Resets /,
   );
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '90% used, recommended 80%, average of 2 accounts',
+    'Average of 2 accounts: 90% used, 80% expected, 10% over pace',
   );
   await release(ids.second);
   await expect(used('5-hour')).toHaveAttribute(
     'aria-valuetext',
-    '70% used, recommended 80%, average of 2 accounts',
+    'Average of 2 accounts: 70% used, 80% expected, 10% under pace',
   );
   // It changed once.
   expect(await page.evaluate(() => (window as any).overallSeen)).toEqual([
-    '90% used, recommended 80%, average of 2 accounts',
-    '70% used, recommended 80%, average of 2 accounts',
+    'Average of 2 accounts: 90% used, 80% expected, 10% over pace',
+    'Average of 2 accounts: 70% used, 80% expected, 10% under pace',
   ]);
 });

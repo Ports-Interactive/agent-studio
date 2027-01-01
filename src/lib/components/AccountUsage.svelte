@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import Spinner from './Spinner.svelte';
   import type { ProviderId } from '$lib/domain';
-  import { quotaPace, recommendation, recommendationTitle } from '$lib/pace';
+  import { limitTitle, paceWords, quotaPace, wholeShare } from '$lib/pace';
   import {
     accountLimits,
     checkedLabel,
@@ -12,7 +12,7 @@
     resetTime,
     type UsageSnapshot,
   } from '$lib/usage';
-  import PaceIndicator from './PaceIndicator.svelte';
+  import LimitBar from './LimitBar.svelte';
   import CreditUsage from './CreditUsage.svelte';
   import AccountControls from './AccountControls.svelte';
 
@@ -51,15 +51,14 @@
   const failed = $derived(!!error || (!!unavailable && !renewing));
   const limits = $derived(
     accountLimits(snapshot, provider, !error && (loading || (!snapshot && !unavailable))).map(
-      (window) => ({
-        ...window,
-        pace: quotaPace(window, snapshot, now, failed, renewing),
-      }),
+      (window) => {
+        const pace = quotaPace(window, snapshot, now, failed, renewing);
+        const old = !!snapshot && (failed || isStale(snapshot, window, now, renewing));
+        return { ...window, pace, old, says: limitTitle(window, pace, now, old) };
+      },
     ),
   );
-  const stale = $derived(
-    !!snapshot && (failed || limits.some((w) => isStale(snapshot, w, now, renewing))),
-  );
+  const stale = $derived(!!snapshot && (failed || limits.some((window) => window.old)));
   const checked = $derived(snapshot ? new Date(snapshot.checkedAt * 1000) : null);
   const clamp = (value: number) => Math.max(0, Math.min(100, value));
 </script>
@@ -80,66 +79,35 @@
         <div class="account-limit" aria-label={`${window.label} usage`}>
           <div class="limit-heading">
             <span>{window.label}</span>
-            <strong
-              >{window.usedPercent == null
-                ? 'Checking…'
-                : `${percentage(window.usedPercent)} used`}</strong
-            >
-            <PaceIndicator
-              label={window.pace.label}
-              tone={window.pace.tone}
-              direction={window.pace.state === 'below'
-                ? 'down'
-                : window.pace.state === 'on-track'
-                  ? 'right'
-                  : window.pace.state === 'unknown'
-                    ? 'unknown'
-                    : 'up'}
-              description={`${window.pace.detail} ${window.pace.advice}`}
-            />
+            {#if window.usedPercent == null}<strong>Checking…</strong>{:else}<strong
+                >{wholeShare(window.usedPercent)}%</strong
+              ><em class={`pace-words tone-${window.pace.tone}`}
+                >{paceWords(window.usedPercent, window.pace)}</em
+              >{/if}
           </div>
-          <div
-            class="usage-meter compact-meter"
-            class:unmeasured={window.usedPercent == null}
-            class:over-guide={window.pace.expectedPercent != null &&
-              window.usedPercent != null &&
-              window.usedPercent > window.pace.expectedPercent}
+          <LimitBar
+            used={window.usedPercent}
+            pace={window.pace}
+            named={window.usedPercent != null}
             role="progressbar"
             aria-label={`${window.label} limit used`}
-            aria-valuemin="0"
-            aria-valuemax="100"
+            aria-valuemin={0}
+            aria-valuemax={100}
             aria-valuenow={window.usedPercent == null ? undefined : clamp(window.usedPercent)}
-            aria-valuetext={window.usedPercent == null
-              ? 'Checking usage'
-              : `${percentage(window.usedPercent)} used${window.pace.expectedPercent == null ? '' : `, ${recommendation(window.pace, now)}`}${stale ? ', last reported' : ''}`}
-            title={window.usedPercent == null
-              ? undefined
-              : recommendationTitle(window.usedPercent, window.pace, now)}
-          >
-            {#if window.usedPercent != null}<i
-                class={`quota-fill tone-${window.pace.tone}`}
-                style:width={`${clamp(window.usedPercent)}%`}
-              ></i>{/if}
-            {#if window.pace.expectedPercent != null}<span
-                class="recommended-fill"
-                style:width={`${clamp(window.pace.expectedPercent)}%`}
-                aria-hidden="true"
-              ></span>{/if}
-          </div>
+            aria-valuetext={window.says}
+            title={window.usedPercent == null ? undefined : window.says}
+          />
           {#if window.usedPercent != null}<div class="limit-meta">
               <span
                 title={resetTime(window.resetsAt)
                   ? new Date(resetTime(window.resetsAt)!).toLocaleString()
                   : undefined}>{resetLabel(window.resetsAt, now)}</span
               >
-              {#if window.pace.allowance != null && window.pace.state !== 'exhausted'}<span
+              {#if window.pace.allowance != null && window.pace.state !== 'used-up'}<span
                   title="Remaining share of the full limit available per hour or day until reset."
                   >Budget {percentage(window.pace.allowance)}/{window.pace.allowanceUnit}</span
                 >{/if}
             </div>{/if}
-          {#if window.pace.state === 'exhausted'}<p class={`limit-advice tone-${window.pace.tone}`}>
-              {window.pace.advice}
-            </p>{/if}
         </div>
       {/each}
       <CreditUsage {provider} {snapshot} {loading} {stale} />
@@ -213,17 +181,11 @@
     font-size: var(--text-xs);
     line-height: var(--leading-snug);
   }
-  .usage-note,
-  .limit-advice {
+  .usage-note {
+    margin: 8px 0 0;
+    color: var(--text-muted);
     font-size: var(--text-xs);
     line-height: var(--leading-normal);
-    margin: 8px 0 0;
-  }
-  .limit-advice {
-    color: var(--pace-ink);
-  }
-  .usage-note {
-    color: var(--text-muted);
     overflow-wrap: anywhere;
   }
   @container (max-width: 32.2em) {

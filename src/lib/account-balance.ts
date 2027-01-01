@@ -37,7 +37,7 @@ import {
 
 /**
  * Accounts whose room differs by no more than this many percentage points of share left count
- * as level, as the 5-hour limit's pace counts 5 points either side of even use as on track.
+ * as level, as the 5-hour limit's pace counts 5 points either side of what is expected as on pace.
  * Level accounts take turns, so chats started together spread over them before their readings
  * show any of it.
  */
@@ -265,12 +265,13 @@ export type PoolReading = {
 
 /**
  * One kind of limit as the accounts balanced on a computer used it together: the average share
- * used of the accounts whose current reading reports it, beside the average of their even-use
- * guides, each at the time of its own reading. Every account counts the same, since a reading
+ * used of the accounts whose current reading reports it, beside the average of what is expected of
+ * them, each at the time of its own reading. Every account counts the same, since a reading
  * reports a share of the account's limit, not an amount.
  */
 export type PoolLimit = {
-  id: LimitSlot;
+  /** Its kind, or its name where it is of another length than others of its kind. */
+  id: string;
   label: string;
   /** The accounts the averages count: those whose current reading reports this limit. */
   counted: number;
@@ -278,12 +279,8 @@ export type PoolLimit = {
   unread: number;
   /** The average share used, or null while no account has a reading yet. */
   usedPercent: number | null;
-  /**
-   * The average share that using each account evenly would have used: by the end of today's
-   * share for a limit shared out by day, by the reading for a shorter one.
-   */
-  expectedPercent: number | null;
-  pace: Pick<QuotaPace, 'state' | 'label' | 'tone' | 'detail' | 'advice'>;
+  /** Against the average of what is expected of each account by now. */
+  pace: Pick<QuotaPace, 'state' | 'tone' | 'expectedPercent'>;
 };
 
 const poolLabels: Record<LimitSlot, string> = {
@@ -295,8 +292,8 @@ const poolLabels: Record<LimitSlot, string> = {
 /**
  * What the accounts balanced on a computer used together, limit by limit, as each account's bars
  * show its own (requested 2026-11-10): whether, all accounts taken together, more was used than
- * even use of each account would have used by now. Only current readings count, as only they
- * have a guide: the last reading of an account that can be read, however old, until a newer one
+ * is expected of them by now. Only current readings count, as only of them it is known what is
+ * expected: the last reading of an account that can be read, however old, until a newer one
  * replaces it, so readings this device kept from an earlier start count from the start
  * (requested 2026-12-03). An account that cannot be read, whose limit reset since its reading, or
  * whose reading lists only some of its limits, is `unread` in every limit it may have. Until the
@@ -310,20 +307,32 @@ export function poolUsage(
   now: number,
 ): PoolLimit[] {
   const settings: ChatSettings = { provider, model: '', reasoning: '', instructions: '' };
-  const tallies = new Map<
-    LimitSlot,
-    { used: number[]; from: number[]; to: number[]; daily: boolean; unread: number }
-  >();
+  type Tally = {
+    slot: LimitSlot;
+    label: string;
+    used: number[];
+    from: number[];
+    to: number[];
+    daily: boolean;
+    unread: number;
+  };
+  // Only limits of one length are compared: the 30 days of an account stand by themselves.
+  const tallies = new Map<string, Tally>();
   // The limits each account whose reading may leave some out reported.
-  const incomplete: Set<LimitSlot>[] = [];
+  const incomplete: Set<string>[] = [];
   for (const { snapshot, failed } of readings) {
-    const reported = new Set<LimitSlot>();
+    const reported = new Set<string>();
     for (const window of visibleLimits(snapshot, settings)) {
       const slot = limitSlot(window);
-      reported.add(slot);
-      let tally = tallies.get(slot);
-      if (!tally)
-        tallies.set(slot, (tally = { used: [], from: [], to: [], daily: false, unread: 0 }));
+      const usual = window.windowMinutes === (slot === 'five-hour' ? 300 : 10080);
+      const id = usual ? slot : window.label;
+      reported.add(id);
+      let tally = tallies.get(id);
+      if (!tally) {
+        const label = usual ? poolLabels[slot] : window.label;
+        tally = { slot, label, used: [], from: [], to: [], daily: false, unread: 0 };
+        tallies.set(id, tally);
+      }
       const pace = quotaPace(window, snapshot, now, failed, !failed);
       if (pace.state === 'unknown' || window.usedPercent == null || !pace.guide) tally.unread++;
       else {
@@ -338,20 +347,21 @@ export function poolUsage(
   }
   const average = (values: number[]) =>
     values.reduce((sum, value) => sum + value, 0) / values.length;
-  const limits = limitSlots.flatMap((slot): PoolLimit[] => {
-    const tally = tallies.get(slot);
-    if (!tally?.used.length) return [];
+  const place = ([id, { slot }]: [string, Tally]) =>
+    limitSlots.indexOf(slot) * 2 + (id === slot ? 0 : 1);
+  const all = [...tallies].sort((one, other) => place(one) - place(other));
+  const limits = all.flatMap(([id, tally]): PoolLimit[] => {
+    if (!tally.used.length) return [];
     const usedPercent = average(tally.used);
     const guide = { daily: tally.daily, from: average(tally.from), to: average(tally.to) };
     return [
       {
-        id: slot,
-        label: poolLabels[slot],
+        id,
+        label: tally.label,
         counted: tally.used.length,
-        unread: tally.unread + incomplete.filter((reported) => !reported.has(slot)).length,
+        unread: tally.unread + incomplete.filter((reported) => !reported.has(id)).length,
         usedPercent,
-        expectedPercent: guide.to,
-        pace: guidePace(usedPercent, guide),
+        pace: { ...guidePace(usedPercent, guide), expectedPercent: guide.to },
       },
     ];
   });
@@ -366,8 +376,7 @@ export function poolUsage(
     counted: 0,
     unread: readings.length,
     usedPercent: null,
-    expectedPercent: null,
-    pace: { state: 'unknown', label: 'Pace unavailable', tone: 'muted', detail: '', advice: '' },
+    pace: { state: 'unknown', tone: 'muted', expectedPercent: null },
   }));
 }
 

@@ -17,7 +17,8 @@ const lines = (page: Page) =>
 const area = (page: Page) => page.locator('.composer-area');
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const picker = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true });
-const bars = (page: Page) => area(page).locator('.usage-strip .usage-meter');
+const barsOf = '.usage-strip .limit-bar';
+const bars = (page: Page) => area(page).locator(barsOf);
 const answer = (page: Page) => page.locator('.message:not(.user) .prose').last();
 const sent = (page: Page) =>
   page.evaluate(() =>
@@ -44,17 +45,17 @@ async function expectOpen(page: Page) {
 // Where the bars are, and across the composer the start of the field's text and the send button,
 // which opening it leaves there.
 const places = (page: Page) =>
-  area(page).evaluate((area) => {
+  area(page).evaluate((area, barsOf) => {
     const input = area.querySelector('textarea')!;
     const start =
       input.getBoundingClientRect().left + parseFloat(getComputedStyle(input).paddingLeft);
-    const bars = [...area.querySelectorAll('.usage-strip .usage-meter')].map((bar) => {
+    const bars = [...area.querySelectorAll(barsOf)].map((bar) => {
       const { x, y, width } = bar.getBoundingClientRect();
       return [x, y, width].map(Math.round);
     });
     const button = Math.round(area.querySelector('.send-button')!.getBoundingClientRect().x);
     return { start: Math.round(start), button, bars };
-  });
+  }, barsOf);
 
 async function open(page: Page) {
   await mockDesktop(page, 'capabilities');

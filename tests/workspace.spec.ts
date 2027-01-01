@@ -1,6 +1,6 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { chooseTestFolder } from './folder-helper';
-import { expectVisibleQuotaComparison } from './quota-helper';
+import { expectGap } from './quota-helper';
 import { mockDesktop } from './desktop-helper';
 import { chooseReasoning, reasoningLevels } from './reasoning-helper';
 import { createHash } from 'node:crypto';
@@ -769,10 +769,14 @@ test('subscription windows include resets and Fable is shown only for Fable', as
   await expect(page.getByTestId('limit-weekly')).toContainText('31%');
   const resetDate = await page.evaluate(() => {
     const date = new Date('2026-09-19T13:00:00Z');
-    const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const clock = date.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
     if (date.toDateString() === new Date().toDateString()) return clock;
-    const weekday = date.toLocaleDateString([], { weekday: 'long' });
-    return `${weekday}, ${clock}`;
+    const weekday = date.toLocaleDateString([], { weekday: 'short' });
+    return `${weekday} ${clock}`;
   });
   await expect(page.getByTestId('limit-weekly')).toContainText(`Resets ${resetDate}`);
   await expect(page.getByTestId('limit-fable-weekly')).toHaveCount(0);
@@ -782,7 +786,7 @@ test('subscription windows include resets and Fable is shown only for Fable', as
   await expect(strip.getByRole('progressbar')).toHaveCount(4);
   const fableChip = strip.getByRole('button', { name: /^Show Fable weekly usage details/ });
   await expect(fableChip.locator('.usage-bar-heading > span').first()).toHaveText('Fable weekly');
-  await expect(fableChip.locator('strong')).toHaveText('62% used');
+  await expect(fableChip.locator('strong')).toHaveText('62%');
   await expect(
     fableChip.getByRole('progressbar', { name: 'Fable weekly limit used', exact: true }),
   ).toHaveAttribute('aria-valuenow', '62');
@@ -807,7 +811,7 @@ test('subscription windows include resets and Fable is shown only for Fable', as
   expect(await page.evaluate(() => localStorage.getItem('test-last-request'))).toBeNull();
 });
 
-test('quota pace explains ahead, below, and on-track budgets and withdraws guidance on failure', async ({
+test('a limit shows what is expected by now and how far off its use is, until it cannot be read', async ({
   page,
 }) => {
   await mockDesktop(page, 'usage-pace');
@@ -816,96 +820,88 @@ test('quota pace explains ahead, below, and on-track budgets and withdraws guida
   await pick(page, 'Agent', 'Claude');
   await pick(page, 'Model', 'Fable');
   await page.locator('.context-chip').click();
-  const short = page.getByTestId('limit-5-hour').getByTestId('quota-pace');
-  const week = page.getByTestId('limit-weekly').getByTestId('quota-pace');
-  const fable = page.getByTestId('limit-fable-weekly').getByTestId('quota-pace');
-  await expect(short.getByRole('img', { name: 'Ahead of pace' })).toHaveAttribute(
-    'title',
-    /Ahead of pace/,
-  );
-  await expect(short.locator('.pace-indicator')).toHaveText('');
-  await expect(short.locator('.pace-advice')).toHaveCount(0);
-  await expect(page.locator('[title*="less until reset"]')).toHaveCount(0);
-  await expect(short).toContainText('Budget: 12%/hour');
-  await expect(short.locator('.pace-indicator')).toHaveClass(/tone-watch/);
-  await expect(week.getByRole('img', { name: 'Below pace' })).toBeVisible();
-  await expect(fable.getByRole('img', { name: 'On track' })).toBeVisible();
-  const belowColor = await week
-    .locator('.pace-indicator')
-    .evaluate((node) => getComputedStyle(node).color);
-  const steadyColor = await fable
-    .locator('.pace-indicator')
-    .evaluate((node) => getComputedStyle(node).color);
-  expect(belowColor).not.toBe(steadyColor);
-  await expect(page.getByTestId('limit-weekly').locator('.quota-fill')).toHaveCSS(
-    'background-color',
-    belowColor,
-  );
-  await expect(page.getByTestId('limit-fable-weekly').locator('.quota-fill')).toHaveCSS(
-    'background-color',
-    steadyColor,
-  );
-  // Halfway through each window: the 5-hour guide is 50%, and a week, shared out by day, has the
-  // fourth of its seven days' shares, up to 57.1%, until 12 hours from now.
-  for (const [label, current, recommended] of [
-    ['5-hour', 70, 0.5],
-    ['weekly', 25, 4 / 7],
-    ['fable-weekly', 50, 4 / 7],
-  ] as const) {
+  await expect(page.getByTestId('limit-5-hour')).toContainText('Budget: 12%/hour');
+  // Halfway through each window: half of the 5-hour limit is expected, and of a week, shared out by
+  // day, the fourth of its seven days' shares, up to 57%, until 12 hours from now.
+  for (const [at, [label, used, expected, words, tone]] of (
+    [
+      ['5-hour', 70, 50, '20% over', 'watch'],
+      ['weekly', 25, 400 / 7, '32% under', 'good'],
+      ['fable-weekly', 50, 400 / 7, 'on pace', 'steady'],
+    ] as const
+  ).entries()) {
     const card = page.getByTestId(`limit-${label}`);
-    await expect(card).not.toContainText(/Recommended|Guide unavailable/);
+    await expect(card.locator('.pace-words')).toHaveText(
+      words === 'on pace' ? words : `${words} pace`,
+    );
+    await expect(card.locator('.named small')).toHaveText(`${Math.round(expected)}% expected`);
     await expect(card.getByRole('meter')).toHaveAttribute(
       'aria-valuetext',
-      label === '5-hour'
-        ? `${current}% used, recommended 50%`
-        : new RegExp(`^${current}% used, recommended 57\\.1% by \\S`),
+      new RegExp(
+        `^${used}% used, ${Math.round(expected)}% expected by ${label === '5-hour' ? 'now' : '.+'}, ${words}( pace)?\\. Resets `,
+      ),
     );
-    const bars = await card.locator('.usage-meter').evaluate((el) => {
-      const actual = el.querySelector('.quota-fill')!.getBoundingClientRect();
-      const recommended = el.querySelector('.recommended-fill')!.getBoundingClientRect();
-      return {
-        actual: actual.width / el.clientWidth,
-        recommended: recommended.width / el.clientWidth,
-        aligned: Math.abs(actual.left - recommended.left) < 1,
-        sameTrack:
-          Math.abs(actual.top - recommended.top) < 1 &&
-          Math.abs(actual.bottom - recommended.bottom) < 1,
-      };
-    });
-    expect(bars.actual).toBeCloseTo(current / 100, 2);
-    expect(bars.recommended).toBeCloseTo(recommended, 2);
-    expect(bars.aligned && bars.sameTrack).toBe(true);
-    await expectVisibleQuotaComparison(card.getByRole('meter'), current / 100 > recommended);
+    await expectGap(card.getByRole('meter'), { used, expected, tone });
+    // Below the composer the same, in a word less.
+    const chip = page.locator('.usage-strip .usage-chip').nth(at + 1);
+    await expect(chip.locator('.pace-words')).toHaveText(words);
+    await expect(chip.locator('.pace-words')).toHaveClass(new RegExp(`tone-${tone}`));
   }
-  await expect(page.locator('.usage-strip .recommended-fill')).toHaveCount(3);
-  await expect(page.locator('.usage-strip')).not.toContainText(/Recommended|Guide unavailable/);
-  await expect(page.locator('.context-chip .recommended-fill')).toHaveCount(0);
+  await expect(page.locator('.context-chip .pace-words')).toHaveCount(0);
   await expect(page.locator('.usage-extra, .usage-totals')).toHaveCount(0);
   await expect(page.getByTestId('context-estimate')).toHaveCount(0);
   await page.screenshot({ path: 'artifacts/pace-browser.png', fullPage: true });
   await page.setViewportSize({ width: 880, height: 720 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // Fable weekly's heading can wrap at this width; its arrow must stay beside the value.
-  await expect(page.locator('.usage-strip .usage-bar-value .pace-indicator')).toHaveCount(3);
-  expect(
-    await page.locator('.usage-strip .usage-bar-value').evaluateAll((values) =>
-      values.every((value) => {
-        const text = value.querySelector('strong')!.getBoundingClientRect();
-        const arrow = value.querySelector('.pace-indicator')!.getBoundingClientRect();
-        const middle = arrow.top + arrow.height / 2;
-        return middle > text.top && middle < text.bottom;
+  // A chip too narrow for its name beside them has them under it, the pace beside the share, and
+  // the chips stay alike. Still narrower, the words go, and the share stays.
+  const chips = () =>
+    page.locator('.usage-strip .usage-chip').evaluateAll((chips) =>
+      chips.map((chip) => {
+        const own = chip.getBoundingClientRect();
+        const box = (selector: string) => chip.querySelector(selector)?.getBoundingClientRect();
+        const [name, share, words] = [box('span span'), box('strong')!, box('.pace-words')];
+        const inside = (part?: DOMRect) =>
+          !part?.width || (part.left >= own.left - 0.5 && part.right <= own.right + 0.5);
+        return {
+          height: Math.round(own.height),
+          stacked: share.top >= name!.bottom - 1,
+          words: !!words?.width,
+          beside: !words?.width || Math.abs(words.top - share.top) < 2,
+          whole: [name, share, words].every(inside),
+        };
       }),
-    ),
-  ).toBe(true);
+    );
+  for (const [width, words] of [
+    [1380, true],
+    [880, true],
+    [390, true],
+    [330, false],
+  ] as const) {
+    await page.setViewportSize({ width, height: 720 });
+    const seen = await chips();
+    expect(new Set(seen.map((chip) => `${chip.height} ${chip.stacked}`)).size, `${width}`).toBe(1);
+    const sound = seen.every((chip) => chip.whole && chip.beside);
+    expect(sound, `${width}`).toBe(true);
+    const say = seen.map((chip) => chip.words);
+    expect(say, `${width}`).toEqual([false, words, words, words]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  }
+  await page.setViewportSize({ width: 880, height: 720 });
   await page.screenshot({ path: 'artifacts/pace-compact.png', fullPage: true });
   await page.evaluate(() => localStorage.setItem('test-usage-error', '1'));
   await returnAfterUsageCacheExpires(page);
-  await expect(short.getByRole('img', { name: 'Pace unavailable' })).toBeVisible();
-  await expect(week.getByRole('img', { name: 'Pace unavailable' })).toBeVisible();
-  await expect(fable.getByRole('img', { name: 'Pace unavailable' })).toBeVisible();
-  await expect(page.locator('.usage-strip .pace-indicator')).toHaveCount(0);
-  await expect(page.locator('.recommended-fill')).toHaveCount(0);
+  // What was read last stays, gray and without a pace, and says that it is old.
+  await expect(page.locator('.usage-panel .limit-bar :is(.over, .room)')).toHaveCount(0);
+  await expect(page.locator('.usage-panel .pace-words')).toHaveText(['', '', '', '', '', '']);
+  await expect(page.locator('.usage-panel .named small')).toHaveCount(0);
   await expect(page.getByTestId('limit-5-hour')).toContainText('70%');
+  await expect(page.getByTestId('limit-5-hour').getByRole('meter')).toHaveAttribute(
+    'aria-valuetext',
+    /^Last reported 70% used\. /,
+  );
 });
 
 test('context growth indicators survive reload and stay independent of drafts', async ({
@@ -1014,7 +1010,6 @@ test('context growth indicators survive reload and stay independent of drafts', 
   await expect(guidance).toHaveCount(0);
   await expect(meter).toHaveAttribute('aria-valuenow', '6');
   await pick(page, 'Model', 'Opus');
-  await expect(guidance.locator('.pace-indicator')).toHaveCount(0);
   await expect(page.getByTestId('reported-context')).toContainText('Not measured yet');
   await expect(meter).toHaveCount(0);
 });
@@ -1087,8 +1082,26 @@ test('Claude context counts against the window Claude Code compacts in', async (
     '300,000 of 400,000 tokens used (75%); compacts at 367,000. Watch context. Claude compacts this chat soon.',
   );
   await expect(chip).toHaveClass(/usage-warning/);
+  // Its bar is the one of the limits beside it, all of it in the color of what it warns of.
+  const ink = (of: Locator) =>
+    of.evaluate((part) => {
+      const { backgroundColor } = getComputedStyle(part);
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--pace-watch)';
+      const warns = getComputedStyle(probe).color;
+      probe.remove();
+      return backgroundColor === warns;
+    });
+  const heights = page.locator('.usage-strip .limit-bar');
+  const high = await heights.evaluateAll((bars) =>
+    bars.map((bar) => bar.getBoundingClientRect().height),
+  );
+  expect(new Set(high)).toEqual(new Set([5]));
+  expect(await ink(chip.locator('.limit-bar .used'))).toBe(true);
   await chip.click();
   const card = page.getByTestId('reported-context');
+  const large = await card.locator('.limit-bar').boundingBox();
+  expect(large!.height).toBe(8);
   await expect(card).toContainText('67K tokens until compaction');
   await expect(page.getByTestId('context-pace')).toContainText(
     '~3 similar exchanges to compaction',
@@ -1292,9 +1305,7 @@ test('missing and failed quota readings never show fabricated zero usage', async
   await expect(page.getByTestId('limit-5-hour')).toHaveCount(0);
   await expect(page.getByRole('progressbar', { name: '5-hour limit used' })).toHaveCount(0);
   await expect(page.locator('.usage-strip .usage-chip')).toHaveCount(2);
-  await expect(page.locator('#usage-details .credit-usage')).toContainText(
-    'Not reported',
-  );
+  await expect(page.locator('#usage-details .credit-usage')).toContainText('Not reported');
   await expect(page.getByTestId('limit-weekly')).toContainText('26%');
   await page.evaluate(() => localStorage.setItem('test-usage-error', '1'));
   await returnAfterUsageCacheExpires(page);
@@ -1307,7 +1318,7 @@ test('missing and failed quota readings never show fabricated zero usage', async
   );
   await expect(page.getByRole('progressbar', { name: 'Weekly limit used' })).toHaveAttribute(
     'aria-valuetext',
-    /last reported/,
+    /^Last reported 26% used\. /,
   );
 });
 
@@ -2554,7 +2565,8 @@ test('a WSL folder chosen on Desktop runs inside its distribution, and older Des
   // A chat an earlier release ran from Desktop in that folder keeps Desktop and its Windows CLI.
   const windowsCodex = saved.fleet.connections.find(
     (c: any) =>
-      c.environmentId === '11111111-1111-4111-8111-111111111111' && provider(c.accountId) === 'codex',
+      c.environmentId === '11111111-1111-4111-8111-111111111111' &&
+      provider(c.accountId) === 'codex',
   );
   await page.evaluate((connectionId) => {
     const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
@@ -3498,9 +3510,7 @@ test('an existing chat can switch to another account of the same agent between r
   );
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect(page.locator('[data-testid="message"][data-status="complete"]')).toHaveCount(4);
-  const second = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('test-last-request')!),
-  );
+  const second = await page.evaluate(() => JSON.parse(localStorage.getItem('test-last-request')!));
   expect(second.accountSwitch).toBe(true);
   expect(second.agent.provider).toBe('claude');
   expect(second.agent.connectionId).not.toBe(first.agent.connectionId);

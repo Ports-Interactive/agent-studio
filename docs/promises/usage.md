@@ -34,10 +34,13 @@ unless the owner asked for it. **1.x**, **2.0** and **the phone** say where a li
 
 ## How far it should be by now
 
-- Each limit stands beside even use of it. A weekly one is shared out by days that end at the hour of its reset, so a night's sleep costs nothing, and
-  anything within today's share is on track. A 5-hour one goes by the time that is gone, with 5 points to either side.
+- **Wherever a limit shows, it says how far what is used is off what is expected by now:** "6% over", "23% under", "on pace" or "used up", with that
+  distance in color on its bar. Pointing at it says the rest: how much is expected, by when, and when the limit resets.
+- Of a weekly one that is shared out by days that end at the hour of its reset, so a night's sleep costs nothing, and anything within today's share is
+  on pace. A 5-hour one goes by the time that is gone, with 5 points to either side.
 - It says how much is left for each day until the reset, or for each hour of a 5-hour limit.
-- It goes by the moment of the reading. An old one never looks better because time went by, and one that cannot be renewed has no pace at all.
+- It goes by the moment of the reading. An old one never looks better because time went by, and one that cannot be renewed has no pace at all: it is
+  gray, and says that it was reported last.
 - It is advice. The app holds nothing back for it.
 
 ## When a limit stops a chat
@@ -76,7 +79,7 @@ unless the owner asked for it. **1.x**, **2.0** and **the phone** say where a li
 - **The account never changes under what somebody wrote,** nor while the list of accounts is open. One chosen by hand stays for that chat.
 - An account the app chose is never remembered as its user's choice.
 - Chats that exist, their queued messages, retries and forks keep their account.
-- It shows what the checked accounts used together, each counting the same, beside even use of them, and changes that once all of them have answered.
+- It shows what the checked accounts used together, each counting the same, beside what is expected of them, and changes that once all have answered.
   **1.x** and **the phone** have it in Connections and in Settings for each computer, **2.0** in Usage for one computer or all.
 ## What a reply, a chat and everything cost
 

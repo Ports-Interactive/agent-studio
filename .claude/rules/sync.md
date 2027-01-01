@@ -22,7 +22,7 @@ paths:
 - What a client may see follows from its key or session, never from a workspace id it names. Chat, job and device calls stay inside one workspace for the admin too.
 - There is exactly one enabled admin. Giving the role to another takes it from the first in one step, and roles nobody can read are refused.
 - A key is shown once and stands in no log and no saved data. Pairing with another workspace is refused before anything local is published or replaced. Revoking keeps the data.
-- HTTPS, except on this computer itself. No provider credential ever goes through the relay. The pairing lies in Windows' Credential Manager; other systems keep it in memory.
+- HTTPS, except on this computer itself. No provider credential ever goes through the relay. The pairing lies in Windows' Credential Manager or the Mac's keychain (`src-tauri/core/src/relay/credentials.rs`); Linux keeps it in memory.
 
 **What a merge promises.**
 

@@ -64,6 +64,7 @@ async fn relay_disconnect(app: App, _call: Call) -> Result<Answer, String> {
             &state,
             &app.config().identifier,
             &profiles::installation(&app)?.id,
+            &data(&app)?,
         )
         .await,
     )

@@ -19,6 +19,10 @@ use std::time::Duration;
 /// What the sync says of settings that were changed on both sides (`FLEET_CONFLICT` in the core).
 const CONFLICT: &str = "changed on both devices";
 
+/// What the core says where the system has the relay's key no longer or does not give it out
+/// (`relay/credentials.rs`): no relay is looked for then.
+const NO_KEY: &str = "set up sync again";
+
 /// How often the page asks again who is signed in.
 const AGAIN: Duration = Duration::from_secs(60);
 
@@ -232,11 +236,15 @@ impl Render for Sync {
         let others = self.others(cx);
         let counts = (all.len(), others.len());
         all.extend(others);
-        let stands = match (&error, paired) {
-            (Some(_), _) => "Looks for the relay again".to_owned(),
-            _ => synced(link, counts.0, counts.1),
+        let says = |what: &str| {
+            let error = error.as_ref();
+            error.is_some_and(|error| error.to_lowercase().contains(what))
         };
-        let conflicts = error.as_ref().is_some_and(|error| error.contains(CONFLICT));
+        let stands = match error.is_some() && !says(NO_KEY) {
+            true => "Looks for the relay again".to_owned(),
+            false => synced(link, counts.0, counts.1),
+        };
+        let conflicts = says(CONFLICT);
         let sets_up = || {
             go("Set up")
                 .key("set-up-sync")

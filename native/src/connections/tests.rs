@@ -846,6 +846,28 @@ fn the_relay_is_joined_and_left(cx: &mut TestAppContext) {
     assert!(page.has("set-up-sync"));
 }
 
+/// Where the system has lost the relay's key, or does not give it out, nothing looks for the relay.
+#[gpui_kit::test]
+fn a_computer_without_its_key_looks_for_no_relay(cx: &mut TestAppContext) {
+    let lost = "The relay's key was not found in this Mac's keychain. Set up sync again.";
+    let mut page = open(
+        desktop(json!({ "answers": { "relay_resume": { "$fails": lost } } })),
+        cx,
+    );
+    page.does(|cx| frame::go_setting("data", cx));
+    page.is_read(lost);
+    page.is_read("Only on this computer");
+    page.is_not_read("Looks for the relay again");
+    assert!(page.has("leave") && page.has("set-up-sync"));
+    page.staged
+        .answers("relay_resume", |_| Err("Server unavailable".into()));
+    page.does(|cx| {
+        let link = cx.model().link.clone();
+        link.update(cx, |link, cx| link.poll(false, cx)).detach();
+    });
+    page.is_read("Looks for the relay again");
+}
+
 #[gpui_kit::test]
 fn settings_changed_on_both_devices_are_taken_from_the_relay(cx: &mut TestAppContext) {
     let conflict = "Computer or account settings changed on both devices. Export this workspace \

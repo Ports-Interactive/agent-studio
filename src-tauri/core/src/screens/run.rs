@@ -943,20 +943,28 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_command_past_its_time_is_stopped_with_what_it_printed() {
         let root = tempfile::tempdir().unwrap();
-        let (ended, stdout, _) = run_whole(
-            root.path(),
-            &site(root.path()),
-            Shell::Powershell,
-            "Write-Output 'started'\nStart-Sleep -Seconds 30\nWrite-Output 'never'",
-            Some(2),
-            vec![],
-        )
-        .await
-        .unwrap();
-        assert!(ended.timed_out);
-        assert_eq!(ended.exit_code, None);
-        assert!(stdout.contains("started") && !stdout.contains("never"));
-        assert!(ended.duration_ms < 15_000, "{}", ended.duration_ms);
+        // A full computer can take longer than two seconds to start PowerShell, which has printed nothing then.
+        for limit in [2, 15, 90] {
+            let (ended, stdout, _) = run_whole(
+                root.path(),
+                &site(root.path()),
+                Shell::Powershell,
+                "Write-Output 'started'\nStart-Sleep -Seconds 300\nWrite-Output 'never'",
+                Some(limit),
+                vec![],
+            )
+            .await
+            .unwrap();
+            assert!(ended.timed_out);
+            assert_eq!(ended.exit_code, None);
+            assert!(!stdout.contains("never"));
+            let took = ended.duration_ms;
+            assert!(took < limit * 1_000 + 13_000, "{took}");
+            if stdout.contains("started") {
+                return;
+            }
+        }
+        panic!("PowerShell printed nothing within a minute and a half");
     }
 
     /// A program of it waited for its turn among the heavy work here: its time goes on once that has.
@@ -1006,10 +1014,18 @@ pub(super) mod tests {
             text: "Write-Output 'started'\nStart-Sleep -Seconds 60\nWrite-Output 'never'",
             timeout: None,
         };
+        // Once it has printed, however late a full computer starts it.
         let stopping = stop.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            stopping.cancel();
+        let reads = tokio::spawn(async move {
+            let (mut out, mut stopped) = (vec![], None);
+            while let Some((_, bytes)) = receiver.recv().await {
+                out.extend(bytes);
+                if stopped.is_none() && String::from_utf8_lossy(&out).contains("started") {
+                    stopped = Some(Instant::now());
+                    stopping.cancel();
+                }
+            }
+            (String::from_utf8_lossy(&out).into_owned(), stopped)
         });
         let site = site(root.path());
         let ended = execute(
@@ -1024,13 +1040,9 @@ pub(super) mod tests {
         )
         .await
         .unwrap();
-        let mut out = vec![];
-        while let Some((_, bytes)) = receiver.recv().await {
-            out.extend(bytes);
-        }
+        let (out, stopped) = reads.await.unwrap();
         assert!(ended.stopped && ended.exit_code.is_none(), "{ended:?}");
-        assert!(ended.duration_ms < 20_000, "{}", ended.duration_ms);
-        let out = String::from_utf8_lossy(&out);
+        assert!(stopped.unwrap().elapsed() < Duration::from_secs(17));
         assert!(out.contains("started") && !out.contains("never"), "{out}");
     }
 

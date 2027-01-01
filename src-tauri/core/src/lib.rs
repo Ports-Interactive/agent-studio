@@ -308,6 +308,14 @@ pub fn reservations_broker(app: &App) -> std::sync::Arc<reservations::Broker> {
         let app = pool.clone();
         Box::pin(async move { app.state::<pool::Pool>().release(&conversation).await })
     }));
+    // The window hears at once that a chat waits for another's answer, and that one goes on with what its
+    // reply left (started_chats/rest.rs).
+    let asking = app.clone();
+    broker.set_asked(Box::new(move || {
+        if let Some(flows) = asking.try_state::<workflows::Workflows>() {
+            flows.wake();
+        }
+    }));
     broker
 }
 

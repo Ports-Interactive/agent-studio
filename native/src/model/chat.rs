@@ -144,11 +144,44 @@ pub struct Row {
     asked: Option<Arc<Message>>,
     /// The reply that made the plan its latest one goes on with, that one or one before it, without its work.
     planned: Option<Arc<Message>>,
+    /// Its latest reply that its user hears of.
+    told: Option<Told>,
     /// The sub-agents at work for its running reply.
     agents: Arc<[WorkingAgent]>,
     said: Arc<Said>,
     /// What each of its replies used and when, which usage is worked out from.
     pub spent: Records,
+}
+
+/// The latest reply of a chat that its user hears of (`toldMessages` in src/lib/started-chats.ts): what it
+/// answers another chat's agent is that one's news, and leaves the chat as its user had it. That one may ask
+/// the moment the reply before it ended.
+#[derive(Clone, Debug)]
+struct Told {
+    reply: Arc<Message>,
+    /// It works for the chat that started this one, and is that one's to tell.
+    for_starter: bool,
+}
+
+/// Which reply of a chat that is, of those up to the one at `latest`, with the message it answers. `asks` says
+/// of a message by which somebody asks for something whether an agent does that needs the answer itself.
+fn told(
+    latest: usize,
+    is_reply: impl Fn(usize) -> bool,
+    asks: impl Fn(usize) -> Option<bool>,
+) -> Option<(usize, Option<usize>)> {
+    let mut last = None;
+    for at in (0..=latest).rev() {
+        if is_reply(at) {
+            last.get_or_insert(at);
+        } else if let Some(for_agent) = asks(at) {
+            match last {
+                Some(reply) if !for_agent => return Some((reply, Some(at))),
+                _ => last = None,
+            }
+        }
+    }
+    last.map(|reply| (reply, None))
 }
 
 /// What a chat's latest reply said beside its answer, for an alert about it.
@@ -214,6 +247,12 @@ struct Glance {
     #[serde(default, deserialize_with = "read::each")]
     senders: Vec<message::Sender>,
     #[serde(default)]
+    answer_to: Option<IgnoredAny>,
+    #[serde(default)]
+    goes_on_with: Option<IgnoredAny>,
+    #[serde(default)]
+    asked_for: Option<IgnoredAny>,
+    #[serde(default)]
     plan: Option<IgnoredAny>,
     #[serde(default)]
     workflow: Option<IgnoredAny>,
@@ -233,7 +272,7 @@ enum Turn {
     /// It tells of a plan.
     Plans,
     /// The agent goes on with the one it has, by itself or as its app has it: what it left running reports,
-    /// chats it started end, another chat writes to it, its limit resets, or it is compacted.
+    /// chats it started end, another chat writes to it or answers it, its limit resets, or it is compacted.
     GoesOn,
 }
 
@@ -242,12 +281,13 @@ impl Turn {
     fn of(
         asks: bool,
         reports: bool,
-        senders: &[message::Sender],
+        writers: started::Writers,
         starter: Option<&SharedString>,
         plans: bool,
     ) -> Self {
         let starter = starter.map(|starter| &**starter);
-        match asks && !reports && !started::wakes(senders, starter) {
+        let brings = writers.brings || started::wakes(writers, starter);
+        match asks && !reports && !brings {
             true => Self::Asks,
             false if plans => Self::Plans,
             false => Self::GoesOn,
@@ -257,13 +297,21 @@ impl Turn {
 
 impl Glance {
     fn turn(&self, starter: Option<&SharedString>) -> Turn {
+        let others = self.answer_to.is_some();
         Turn::of(
             self.asks(),
-            self.from_work.is_some() || self.from_chat.is_some(),
-            &self.senders,
+            self.from_work.is_some() || self.from_chat.is_some() || others,
+            self.writers(),
             starter,
             self.plan.is_some() || self.workflow.is_some(),
         )
+    }
+
+    fn writers(&self) -> started::Writers<'_> {
+        started::Writers {
+            senders: &self.senders,
+            brings: self.goes_on_with.is_some() || self.asked_for.is_some(),
+        }
     }
 
     fn asks(&self) -> bool {
@@ -331,9 +379,25 @@ impl Row {
             known(at).map_or(Turn::GoesOn, |glance| glance.turn(starter))
         };
         let planned = reply.and_then(|reply| planned(reply, turn));
-        let planned = planned.and_then(|at| match known(at).filter(|_| from <= at) {
+        let of_tail = |at: usize| match known(at).filter(|_| from <= at) {
             Some(glance) => tail.iter().find(|own| own.id == glance.id).cloned(),
             None => whole(at).map(held),
+        };
+        let planned = planned.and_then(of_tail);
+        let is_reply = |at: usize| {
+            known(at).is_some_and(|glance| glance.role == Role::Assistant && !glance.idle_compact)
+        };
+        let asks = |at: usize| {
+            let glance = known(at).filter(|glance| glance.asks())?;
+            Some(glance.answer_to.is_some())
+        };
+        let told = reply.and_then(|reply| told(reply, is_reply, asks));
+        let told = told.and_then(|(reply, asked)| {
+            let writers = asked.and_then(known).map(Glance::writers);
+            Some(Told {
+                reply: of_tail(reply)?,
+                for_starter: writers.is_some_and(|by| started::by_starter(&row, by)),
+            })
         });
         Self {
             messages: count,
@@ -341,6 +405,7 @@ impl Row {
             spent: records::of_saved(&row.id, &row.settings, &saved.messages),
             asked: asked.and_then(whole).map(held),
             planned,
+            told,
             agents: agents.into(),
             said,
             tail,
@@ -364,6 +429,7 @@ impl Row {
             tail: self.tail.clone(),
             asked: self.asked.clone(),
             planned: self.planned.clone(),
+            told: self.told.clone(),
             agents: self.agents.clone(),
             said: self.said.clone(),
             spent: self.spent.clone(),
@@ -408,6 +474,7 @@ impl Row {
             ("tail", tail),
             ("asked", either(&self.asked, &other.asked)),
             ("planned", either(&self.planned, &other.planned)),
+            ("told", self.tells_as(other, alike)),
             ("agents", self.agents == other.agents),
             ("spent", self.spent == other.spent),
         ];
@@ -442,8 +509,19 @@ impl Row {
             && self.tail.iter().zip(&other.tail).all(|(a, b)| alike(a, b))
             && either(&self.asked, &other.asked)
             && either(&self.planned, &other.planned)
+            && self.tells_as(other, alike)
             && self.agents == other.agents
             && self.spent == other.spent
+    }
+
+    /// Whether its user hears of the same reply in two rows, by what makes two messages `alike` there.
+    fn tells_as(&self, other: &Self, alike: impl Fn(&Arc<Message>, &Arc<Message>) -> bool) -> bool {
+        match (&self.told, &other.told) {
+            (Some(one), Some(two)) => {
+                one.for_starter == two.for_starter && alike(&one.reply, &two.reply)
+            }
+            (one, two) => one.is_none() && two.is_none(),
+        }
     }
 
     /// Takes what its latest reply said beside its answer from `whole`, the same row of the chat read
@@ -507,8 +585,19 @@ impl Row {
         messages.find(|message| message.is_reply() && !message.idle_compact)
     }
 
-    /// Since when it stands as it does with its last reply: since that asks its user something, since a stop cut it off,
-    /// or since it ended. Nothing where nobody noted that.
+    /// Its latest reply that its user hears of, but for what it did for the chat that started it: what it
+    /// answers another chat's agent is that one's news, and leaves the chat as its user had it.
+    pub fn told_reply(&self) -> Option<&Message> {
+        self.told.as_ref().map(|told| &*told.reply)
+    }
+
+    /// Whether that reply is another chat's to tell, which started this one and has it work.
+    pub fn is_told_by_starter(&self) -> bool {
+        self.told.as_ref().is_some_and(|told| told.for_starter)
+    }
+
+    /// Since when it stands as it does with its last reply that its user hears of: since that asks them something,
+    /// since a stop cut it off, or since it ended. Nothing where nobody noted that.
     pub fn stands_since(&self) -> Option<Millis> {
         if let Some(asks) = self.running().filter(|reply| reply.awaits_answer()) {
             return asks.asks_since();
@@ -521,9 +610,12 @@ impl Row {
                 None => format::parse(&cut.at),
             };
         }
-        let began = format::parse(&reply.created_at)?;
-        match reply.duration_ms {
+        // What it answered other chats' agents since leaves it as its user had it.
+        let told = self.told_reply().unwrap_or(reply);
+        let began = format::parse(&told.created_at)?;
+        match told.duration_ms {
             Some(took) => Some(began + took as Millis),
+            None if told.id != reply.id => None,
             // One that was cut off has nobody who noted when: its chat was changed last then.
             None => format::parse(&self.updated_at)
                 .filter(|at| *at >= began)
@@ -558,13 +650,21 @@ impl Message {
     }
 
     fn turn(&self, starter: Option<&SharedString>) -> Turn {
+        let others = self.answer_to.is_some();
         Turn::of(
             self.asks_its_chat(),
-            self.from_work.is_some() || self.from_chat.is_some(),
-            &self.senders,
+            self.from_work.is_some() || self.from_chat.is_some() || others,
+            self.writers(),
             starter,
             self.plan.is_some() || self.workflow.is_some(),
         )
+    }
+
+    pub fn writers(&self) -> started::Writers<'_> {
+        started::Writers {
+            senders: &self.senders,
+            brings: self.goes_on_with.is_some() || self.asked_for,
+        }
     }
 }
 
@@ -927,9 +1027,26 @@ impl Chat {
         let said = Arc::new(said(tail));
         let tail: Vec<Arc<Message>> = tail.iter().map(held).collect();
         let planned = reply.and_then(|reply| self.planned_at(reply));
-        let planned = planned.map(|at| match at.checked_sub(from) {
+        let of_tail = |at: usize| match at.checked_sub(from) {
             Some(at) => tail[at].clone(),
             None => held(&before[at]),
+        };
+        let planned = planned.map(of_tail);
+        let is_reply = |at: usize| {
+            let message = &self.messages[at];
+            message.is_reply() && !message.idle_compact
+        };
+        let asks = |at: usize| {
+            let message = Some(&self.messages[at]).filter(|message| message.asks_its_chat())?;
+            Some(message.answer_to.is_some())
+        };
+        let told = reply.and_then(|reply| told(reply, is_reply, asks));
+        let told = told.map(|(reply, asked)| {
+            let writers = asked.map(|at| self.messages[at].writers());
+            Told {
+                reply: of_tail(reply),
+                for_starter: writers.is_some_and(|by| started::by_starter(&self.head, by)),
+            }
         });
         Row {
             raw: Arc::new(self.raw.clone()),
@@ -939,6 +1056,7 @@ impl Chat {
             tail,
             asked: asked.map(held),
             planned,
+            told,
             agents: agents.into(),
             said,
             spent: self.spent(),
@@ -1116,6 +1234,9 @@ fn without_work(message: &Message) -> Message {
         from_chat: message.from_chat.clone(),
         from_work: message.from_work.clone(),
         senders: message.senders.clone(),
+        answer_to: message.answer_to.clone(),
+        goes_on_with: message.goes_on_with.clone(),
+        asked_for: message.asked_for,
         changes: message.changes,
         read_as: None,
         time_told: None,
@@ -1226,6 +1347,101 @@ mod tests {
         assert_eq!(compacted.last().unwrap().id, "a2");
     }
 
+    /// Its user hears of a chat what answered them, whichever agents of others asked it something since. A row
+    /// says so read from a saved chat and made of one held whole.
+    #[test]
+    fn its_user_hears_of_the_last_reply_that_was_for_them() {
+        let told = |fields: Value, messages: &[Value]| {
+            let mut chat = json!({ "id": "chat", "title": "A chat", "messages": messages });
+            chat.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().cloned().unwrap());
+            let copy = saved(chat);
+            let mut whole = Chat::default();
+            whole.take(copy.clone().into(), |_| false);
+            let (read, own) = (Row::read(copy), whole.row());
+            assert_eq!(read.unlike(&own), [""; 0]);
+            assert!(read.is_like(&own));
+            let id = |row: &Row| row.told_reply().map(|reply| reply.id.to_string());
+            assert_eq!(id(&read), id(&own));
+            assert_eq!(read.is_told_by_starter(), own.is_told_by_starter());
+            (id(&read), read.is_told_by_starter())
+        };
+        let user = |id: &str, more: Value| message(id, "user", more);
+        let reply = |id: &str| message(id, "assistant", json!({ "runId": id }));
+        let by = |chat: &str| json!([{ "chatId": chat, "name": chat }]);
+        let asked = |id: &str| user(id, json!({ "senders": by("asker"), "answerTo": "asker" }));
+        let none = json!({});
+        let own = [user("u1", none.clone()), reply("a1")];
+        let is = |id: &str| (Some(id.to_owned()), false);
+        assert_eq!(told(none.clone(), &own), is("a1"));
+        let quiet = [own.to_vec(), vec![asked("u2"), reply("a2")]].concat();
+        assert_eq!(told(none.clone(), &quiet), is("a1"));
+        let limit = user("l", json!({ "sentBy": "limit" }));
+        let more = [
+            quiet.clone(),
+            vec![limit, reply("a3"), asked("u4"), reply("a4")],
+        ]
+        .concat();
+        assert_eq!(told(none.clone(), &more), is("a1"));
+        // One an agent has yet to be answered in, and one that only agents asked.
+        assert_eq!(told(none.clone(), &more[..more.len() - 1]), is("a1"));
+        assert_eq!(told(none.clone(), &quiet[2..]), (None, false));
+        assert_eq!(told(none.clone(), &[]), (None, false));
+        // What its user asks after that is theirs again, and a compaction tells nothing.
+        let compacts = message("c", "assistant", json!({ "idleCompact": true }));
+        let theirs = [more, vec![user("u5", none.clone()), reply("a5"), compacts]].concat();
+        assert_eq!(told(none.clone(), &theirs), is("a5"));
+        // One that a started chat does for its starter is that one's to tell.
+        let started = json!({ "startedBy": { "chatId": "starter" } });
+        let task = user("u1", json!({ "senders": by("starter") }));
+        let work = [vec![task, reply("a1")], quiet[2..].to_vec()].concat();
+        assert_eq!(told(started.clone(), &work), (Some("a1".into()), true));
+        assert_eq!(told(started.clone(), &quiet), is("a1"));
+        // What that one brought it back is for its own user, who had it ask that.
+        let back = user(
+            "u6",
+            json!({ "senders": by("starter"), "goesOnWith": "u1" }),
+        );
+        let work = [own.to_vec(), vec![back, reply("a6")]].concat();
+        assert_eq!(told(started, &work), is("a6"));
+    }
+
+    /// Since when a chat stands so goes by the reply its user hears of, whatever it answered an agent since.
+    #[test]
+    fn a_chat_stands_so_since_its_last_reply_for_its_user() {
+        let since = |messages: &[Value]| {
+            let chat = json!({ "id": "chat", "title": "A chat", "messages": messages,
+                "updatedAt": "2026-12-20T12:30:00.000Z" });
+            Row::read(saved(chat)).stands_since()
+        };
+        let at = |minute: u32| format!("2026-12-20T12:{minute:02}:00.000Z");
+        let time = |minute: u32| format::parse(&at(minute));
+        let reply = |id: &str, minute: u32, more: Value| {
+            let mut fields = json!({ "createdAt": at(minute) });
+            fields
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().cloned().unwrap());
+            message(id, "assistant", fields)
+        };
+        let user = message("u1", "user", json!({}));
+        let asked = message("u2", "user", json!({ "answerTo": "asker" }));
+        let took = json!({ "durationMs": 60_000 });
+        let (own, answer) = (reply("a1", 10, took.clone()), reply("a2", 20, took));
+        let whole = [user.clone(), own, asked.clone(), answer.clone()];
+        assert_eq!(since(&whole[..2]), time(11));
+        assert_eq!(since(&whole), time(11));
+        assert_eq!(since(&whole[2..]), time(21), "only agents asked it");
+        // Of one that nobody noted the end of, the chat's last change tells nothing any more.
+        let stopped = reply("a1", 10, json!({ "status": "cancelled" }));
+        assert_eq!(since(&[user.clone(), stopped.clone()]), time(30));
+        assert_eq!(since(&[user, stopped, asked, answer]), None);
+        let cut = json!({ "status": "cancelled", "cutOff": { "at": at(22), "by": "app" } });
+        let cut = [&whole[..3], &[reply("a2", 20, cut)]].concat();
+        assert_eq!(since(&cut), time(22));
+    }
+
     /// A plan is gone through until somebody asks for something new, whichever of the agent's own turns come
     /// meanwhile. A row says so read from a saved chat and made of one held whole.
     #[test]
@@ -1272,6 +1488,8 @@ mod tests {
         for more in [
             json!({ "fromWork": { "kind": "monitor" } }),
             json!({ "fromChat": { "name": "Another" } }),
+            json!({ "senders": [{ "chatId": "asker", "name": "Asker" }], "answerTo": "asker" }),
+            json!({ "senders": [{ "chatId": "asked", "name": "Asked" }], "askedFor": true }),
             json!({ "senders": [{ "chatId": "review", "name": "Review", "result": "complete" }] }),
             json!({ "sentBy": "limit" }),
         ] {

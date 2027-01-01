@@ -841,6 +841,31 @@ describe('real HTTP relay', () => {
     expect(kept.title).toBe('Moves the store to the other disk');
     expect(kept.messages.at(-1).afterStop).toEqual({ by: 'computer' });
   });
+  it('knows which chat’s agent needs an answer through an app that does not', async () => {
+    const f = await fixture();
+    const chat: Conversation = conversation('Moves the updates');
+    const asker = crypto.randomUUID();
+    chat.messages.push({
+      id: crypto.randomUUID(),
+      role: 'user',
+      status: 'complete',
+      createdAt: '2026-12-29T20:46:00.000Z',
+      senders: [{ chatId: asker, name: 'Fixes the scrollbar' }],
+      answerTo: asker,
+      askedFor: true,
+      blocks: [{ type: 'markdown', text: 'Did it fail there too?' }],
+    });
+    const workspace = { ...emptyShared(), conversations: [chat] };
+    expect((await f.call('PUT', 'state', { revision: 0, workspace })).status).toBe(200);
+    const older = structuredClone(workspace);
+    delete older.conversations[0].messages.at(-1)!.answerTo;
+    delete older.conversations[0].messages.at(-1)!.askedFor;
+    older.conversations[0].title = 'Moves the updates to About';
+    expect((await f.call('PUT', 'state', { revision: 1, workspace: older })).status).toBe(200);
+    const [kept] = (await f.call('GET', 'state')).body.workspace.conversations;
+    expect(kept.title).toBe('Moves the updates to About');
+    expect(kept.messages.at(-1)).toMatchObject({ answerTo: asker, askedFor: true });
+  });
   it('keeps the messages devices queue and says which computers send them', async () => {
     const f = await fixture();
     const peers = await f.call(

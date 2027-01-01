@@ -248,7 +248,7 @@ impl Watch {
         self.is_unread(&chat.id)
             && !started::at_work(chat)
             && !limits::at_limit(chat, now)
-            && !started::works_for_starter(chat, None)
+            && !chat.is_told_by_starter()
     }
 
     /// The chats a Monitor, or a chat they started, keeps at work though their reply ended.
@@ -453,11 +453,11 @@ impl Watch {
         if notice.kind == Kind::Attention {
             return true;
         }
-        // A chat that did its work for the chat whose agent started it is that chat's news, and the
-        // runs of a comparison end quietly but for the last.
-        let for_starter = find(chat).is_some_and(|row| started::works_for_starter(row, None));
+        // A chat that did its work for another chat's agent is that chat's news, and the runs of a
+        // comparison end quietly but for the last.
+        let for_agent = find(chat).is_some_and(|chat| started::works_for_agent(chat, &notice.run));
         let quiet = compared.quiet(chat, |run| monitored.contains(run), find);
-        !for_starter && !quiet
+        !for_agent && !quiet
     }
 
     /// The app saved these chats otherwise than this app held them, as a sync does. One whose reply
@@ -622,8 +622,8 @@ fn on_screen(chat: Option<&SharedString>, cx: &App) -> Vec<SharedString> {
 }
 
 /// The chats something keeps at work though their reply ended: a Monitor of theirs, here or on their
-/// own computer, or a chat their agent started that works for them or ended a moment ago
-/// (`awaitingStarted`).
+/// own computer, or a chat their agent started, or asked for something, that works for them or ended a
+/// moment ago (`awaitingStarted`).
 fn kept_at_work(cx: &App) -> HashSet<SharedString> {
     let model = cx.model();
     let workspace = model.workspace.read(cx);
@@ -637,13 +637,45 @@ fn kept_at_work(cx: &App) -> HashSet<SharedString> {
             kept.insert(starter.clone());
         }
     }
+    for (chat, others) in workflows::asked(cx) {
+        let mut others = others.iter().filter_map(|id| workspace.row(id));
+        if !kept.contains(chat)
+            && others.any(answers)
+            && workspace.row(chat).is_some_and(|row| may_wake(row, cx))
+        {
+            kept.insert(chat.clone());
+        }
+    }
     kept
+}
+
+/// Whether what a chat that was asked for something came to is told to who asked it: one its user stopped
+/// brings nobody back.
+fn answers(row: &Row) -> bool {
+    !matches!(started::standing(row), Standing::Idle | Standing::Cancelled)
+}
+
+/// The chats with whose replies the agents of `chats` go on by themselves: those they started, and those they
+/// asked for something.
+pub(super) fn awaited<'a>(chats: &[SharedString], cx: &'a App) -> Vec<&'a Row> {
+    let workspace = cx.model().workspace.read(cx);
+    let of_it = |row: &&Row| started::starter(row).is_some_and(|by| chats.contains(by));
+    let started = workspace.all().started().filter(of_it);
+    let mut awaited: Vec<&Row> = started.filter(|row| reports(row, cx)).collect();
+    let asked = workflows::asked(cx);
+    let asked = chats.iter().filter_map(|chat| asked.get(chat)).flatten();
+    for row in asked.filter_map(|id| workspace.row(id)) {
+        if answers(row) && !awaited.iter().any(|own| own.id == row.id) {
+            awaited.push(row);
+        }
+    }
+    awaited
 }
 
 /// Whether the chat that started `row` is told of it by itself: of one at work for it, and of one that
 /// ended until its agent has heard so (`ChatCalls.reports`). Nobody goes on over a chat the user
 /// stopped.
-pub(super) fn reports(row: &Row, cx: &App) -> bool {
+fn reports(row: &Row, cx: &App) -> bool {
     match started::standing(row) {
         Standing::Working | Standing::Asking => started::works_for_starter(row, None),
         Standing::Complete | Standing::Error | Standing::Limited => {

@@ -1,6 +1,7 @@
 import type { Conversation, Message } from './domain';
 import { awaitingAnswer } from './notifications';
 import type { RowWays } from './row-ways';
+import { toldReply } from './started-chats';
 
 /** What a chat in use, or a run beside it, does and holds for its user, as its row tells it. */
 export type RowState = {
@@ -89,6 +90,10 @@ type Replies = Pick<Conversation, 'id' | 'updatedAt'> & {
     | 'questions'
     | 'elicitations'
     | 'cutOff'
+    | 'sentBy'
+    | 'afterStop'
+    | 'senders'
+    | 'answerTo'
   >[];
 };
 
@@ -110,22 +115,25 @@ function asksSince(asked: readonly ({ status: string; askedAt?: string } | undef
 }
 
 /**
- * Since when a chat stands as it does with its last reply: since it asks its user something, since
- * a stop cut it off, or since it ended. Nothing where nobody noted that.
+ * Since when a chat stands as it does with its last reply that its user hears of: since it asks them
+ * something, since a stop cut it off, or since it ended. Nothing where nobody noted that.
  */
 export function standsSince(chat: Replies): number | undefined {
   const last = chat.messages.findLast((m) => m.role === 'assistant');
   if (last?.status === 'running' && awaitingAnswer(last))
     return asksSince([...(last.questions ?? []), ...(last.elicitations ?? [])]);
   const reply = chat.messages.findLast((m) => m.role === 'assistant' && !m.idleCompact);
-  const began = timeOf(reply?.createdAt);
-  if (!reply || began === undefined) return undefined;
+  // What it answered other chats' agents since leaves it as its user had it.
+  const told = toldReply(chat.messages) ?? reply;
+  const began = timeOf(told?.createdAt);
+  if (!reply || !told || began === undefined) return undefined;
   if (reply.cutOff && reply.status !== 'running') {
     // It asks still what it had asked by then, but for a plan, which it shows again.
     const asked = reply.questions?.filter((q) => q.status === 'pending' && !q.planApproval);
     return asked?.length ? asksSince(asked) : timeOf(reply.cutOff.at);
   }
-  if (reply.durationMs !== undefined) return began + reply.durationMs;
+  if (told.durationMs !== undefined) return began + told.durationMs;
+  if (told !== reply) return undefined;
   // One that was cut off has nobody who noted when: its chat was changed last then.
   const changed = timeOf(chat.updatedAt) ?? began;
   return Math.max(changed, began);

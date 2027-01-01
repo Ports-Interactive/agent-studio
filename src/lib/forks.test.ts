@@ -96,6 +96,22 @@ describe('conversation forks', () => {
     original.messages[1].tookOver = crypto.randomUUID();
     expect(forkConversation(original).messages[1]).not.toHaveProperty('tookOver');
   });
+  it('answers nobody that had asked its source', () => {
+    const original = source();
+    const asker = crypto.randomUUID();
+    Object.assign(original.messages[2], {
+      senders: [{ chatId: asker, name: 'It' }],
+      answerTo: asker,
+      neededFor: crypto.randomUUID(),
+      goesOnWith: original.messages[0].id,
+      askedThrough: [asker],
+    });
+    expect(conversationSchema.parse(original).messages[2]).toEqual(original.messages[2]);
+    const copy = forkConversation(original).messages[2];
+    for (const mark of ['answerTo', 'neededFor', 'goesOnWith', 'askedThrough'])
+      expect(copy).not.toHaveProperty(mark);
+    expect(copy.senders).toEqual(original.messages[2].senders);
+  });
   it('leaves the prompt cache to its source, whose CLI holds it', () => {
     const original = source();
     const cache = { at: '2026-09-19T12:00:00.000Z', ttl: 3600 };

@@ -5,22 +5,20 @@
 //   node scripts/reply-record-cases.mjs <cases.jsonl>
 //   REPLY_RECORD_CASES=<cases.jsonl> cargo test -p agent-studio-core reply_record::differential -- --ignored
 //
-// It wraps `applyRunEvent` in src/lib/activity.ts while `vitest run src/lib` runs, so each call
-// writes the message as it was, the event, what the call answered and the message it left, and
-// puts the file back as it was however the run ends. A call on a message of more than `LARGEST`
-// characters is counted and left out, since the tests that build replies of thousands of calls
-// would write each of their steps whole.
-import { execFileSync } from 'node:child_process';
-import { createReadStream, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// It wraps `applyRunEvent` in the src/lib/activity.ts the unit tests read (recorded-tests.mjs), so each
+// call writes the message as it was, the event, what the call answered and the message it left. A call
+// on a message of more than `LARGEST` characters is counted and left out, since the tests that build
+// replies of thousands of calls would write each of their steps whole.
+import { createReadStream, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { testsRead } from './recorded-tests.mjs';
 
 const LARGEST = 200_000;
 const out = resolve(process.argv[2] ?? '');
 if (!process.argv[2]) throw new Error('Name the file the cases go to.');
 const file = 'src/lib/activity.ts';
-const original = readFileSync(file);
-const text = original.toString('utf8');
+const text = readFileSync(file, 'utf8');
 const head = 'export function applyRunEvent(';
 if (!text.includes(head)) throw new Error('applyRunEvent is not where it was.');
 const wrapped = `import { appendFileSync as __record } from 'node:fs';\n${text.replace(head, 'function applyRunEventRecorded(')}
@@ -39,14 +37,7 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
 }
 `;
 rmSync(out, { force: true });
-writeFileSync(file, wrapped);
-try {
-  execFileSync('npx', ['vitest', 'run', 'src/lib'], { stdio: 'inherit', shell: true });
-} catch {
-  // Failing tests still recorded what they applied.
-} finally {
-  writeFileSync(file, original);
-}
+testsRead([[file, wrapped]]);
 // Counted a line at a time: the cases run to more than a gigabyte.
 let recorded = 0;
 let skipped = 0;

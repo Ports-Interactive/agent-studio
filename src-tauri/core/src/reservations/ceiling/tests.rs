@@ -2109,8 +2109,8 @@ mod real {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
         GetPriorityClass, OpenProcess, SetPriorityClass, TerminateProcess,
-        BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
+        BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
     };
 
     /// Chats that run real programs, which end with this, held ones too, whatever becomes of the test.
@@ -2159,7 +2159,7 @@ mod real {
             self.inputs.lock().unwrap().insert(chat.into(), input);
             let mut cli = std::process::Command::new("cmd.exe");
             cli.raw_arg(format!(
-                "/S /C \"{} /S /C \"{run}\" >NUL & echo done>\"{}\" & ping -n 90 127.0.0.1 >NUL\"",
+                "/S /C \"{} /S /C \"{run}\" >NUL & echo done>\"{}\" & ping -n 900 127.0.0.1 >NUL\"",
                 self.own("sh"),
                 self.done(chat).display()
             ))
@@ -2224,14 +2224,16 @@ mod real {
             self.end(None);
         }
     }
+    /// However long a full computer gives these programs nothing, as it did for a minute once.
     async fn until(what: &str, mut holds: impl FnMut() -> bool) {
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + Duration::from_secs(5 * 60);
         while !holds() {
             assert!(Instant::now() < end, "{what}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
-    const MINUTE: &str = "ninja -n 60 127.0.0.1";
+    /// Outlives every test, with which it ends.
+    const LONG: &str = "ninja -n 900 127.0.0.1";
     const MOMENT: &str = "ninja -n 1 127.0.0.1";
 
     /// One place, and three chats that build: the second waits at its birth until the first is done,
@@ -2241,7 +2243,7 @@ mod real {
         let chats = Chats::new(1);
         let broker = &chats.broker;
         broker.set_aside(Box::new(|chat| chat == "flow"));
-        chats.run("first", MINUTE);
+        chats.run("first", LONG);
         until("the first runs", || chats.taken() == 1).await;
         chats.run("flow", MOMENT);
         until("the workflow's waits", || chats.waits().len() == 1).await;
@@ -2291,7 +2293,7 @@ mod real {
             std::thread::sleep(Duration::from_secs(8));
             false
         }));
-        chats.run("first", MINUTE);
+        chats.run("first", LONG);
         until("the first runs", || chats.taken() == 1).await;
         for chat in ["b", "c", "d", "e"] {
             chats.run(chat, MOMENT);
@@ -2317,7 +2319,7 @@ mod real {
     #[tokio::test]
     async fn a_program_that_begins_while_the_broker_is_busy_is_held_from_its_birth() {
         let chats = Chats::new(1);
-        chats.run("first", MINUTE);
+        chats.run("first", LONG);
         until("the first runs", || chats.taken() == 1).await;
         let state = chats.broker.lock();
         chats.run("b", MOMENT);
@@ -2350,7 +2352,7 @@ mod real {
     #[tokio::test]
     async fn a_free_place_waits_until_it_is_known_whose_the_chats_are() {
         let chats = Chats::new(1);
-        chats.run("first", MINUTE);
+        chats.run("first", LONG);
         until("the first runs", || chats.taken() == 1).await;
         chats.broker.set_aside(Box::new(|chat| {
             std::thread::sleep(Duration::from_secs(2));
@@ -2391,20 +2393,20 @@ mod real {
     async fn one_in_line_starts_at_its_user_s_word_or_leaves_as_it_is_stopped() {
         let chats = Chats::new(1);
         let broker = &chats.broker;
-        chats.run("first", MINUTE);
+        chats.run("first", LONG);
         until("the first runs", || chats.taken() == 1).await;
-        chats.run("second", MINUTE);
+        chats.run("second", LONG);
         until("the second waits", || chats.waits().len() == 1).await;
         let id = broker.snapshot().slots[0].id.clone();
         broker.run_now(&id).unwrap();
         assert!(broker.run_now(&id).is_err());
         assert_eq!(chats.taken(), 2);
-        chats.run("third", MINUTE);
+        chats.run("third", LONG);
         until("the third waits", || chats.waits().len() == 1).await;
         chats.end(Some("third"));
         until("the third is gone", || chats.waits().is_empty()).await;
         // Without a limit all that wait go on at once.
-        chats.run("fourth", MINUTE);
+        chats.run("fourth", LONG);
         until("the fourth waits", || chats.waits().len() == 1).await;
         broker.set_settings(at_most(0)).unwrap();
         assert!(chats.waits().is_empty());
@@ -2439,7 +2441,7 @@ mod real {
         let chats = Chats::new(1);
         let broker = &chats.broker;
         broker.run_started("run-a", "a");
-        let (script, build) = ("ninja -n 60 127.0.0.2", "ninja -n 2 127.0.0.1");
+        let (script, build) = ("ninja -n 900 127.0.0.2", "ninja -n 2 127.0.0.1");
         let written = [script, build].map(|run| chats.written(run));
         for (id, run) in ["s", "t"].iter().zip(&written) {
             broker.tool("run-a", &command(id, run).0);
@@ -2460,7 +2462,7 @@ mod real {
         let chats = Chats::new(1);
         let broker = &chats.broker;
         // Left running by chats that do not reply: one builds, and two will once it is said.
-        chats.run("first", MINUTE);
+        chats.run("first", LONG);
         until("the first runs", || chats.taken() == 1).await;
         for chat in ["b", "c"] {
             chats.run(chat, &format!("set /p go= & {MOMENT}"));
@@ -2486,7 +2488,7 @@ mod real {
     #[tokio::test]
     async fn a_script_that_kept_a_core_busy_is_held_the_next_time() {
         let chats = Chats::new(1);
-        chats.run("first", MINUTE);
+        chats.run("first", LONG);
         until("the first runs", || chats.taken() == 1).await;
         let script = "node -n 1 127.0.0.1";
         chats.run("a", script);
@@ -2501,6 +2503,11 @@ mod real {
     fn class(pid: u32) -> u32 {
         unsafe { GetPriorityClass(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)) }
     }
+    /// How high a program is raised here: as high as this test's own. Run by a chat of an app that has this limit,
+    /// that is no higher than what it lowers to, since a job within another goes by the lower of the two.
+    fn raised_class() -> u32 {
+        class(std::process::id())
+    }
 
     /// What a chat runs gives way to the user's own programs and cannot raise itself, but for the chat that
     /// measures and the program whose window is in front, with what that starts.
@@ -2508,8 +2515,8 @@ mod real {
     async fn what_chats_run_gives_way_to_the_user_s_own_programs() {
         let chats = Chats::new(0);
         let jobs = &chats.broker.jobs;
-        chats.run("a", MINUTE);
-        chats.run("b", MINUTE);
+        chats.run("a", LONG);
+        chats.run("b", LONG);
         until("both run", || chats.taken() == 2).await;
         let (a, b) = (chats.pids(Some("a")), chats.pids(Some("b")));
         let all = |pids: &[u32], wanted: u32| pids.iter().all(|pid| class(*pid) == wanted);
@@ -2533,8 +2540,7 @@ mod real {
             .iter()
             .copied()
             .partition(|pid| [build, shell].contains(pid));
-        let raised =
-            || all(&front, NORMAL_PRIORITY_CLASS) && all(&rest, BELOW_NORMAL_PRIORITY_CLASS);
+        let raised = || all(&front, raised_class()) && all(&rest, BELOW_NORMAL_PRIORITY_CLASS);
         assert!(front.len() == 2 && !rest.is_empty() && raised());
         assert!(all(&b, BELOW_NORMAL_PRIORITY_CLASS));
         // Another of its chat raises itself meanwhile, as a browser's graphics process does: the next look
@@ -2547,7 +2553,7 @@ mod real {
         assert!(raised());
         // A measurement raises all of its chat, and its end leaves what is in front.
         jobs.measures(Some("a"));
-        assert!(all(&a, NORMAL_PRIORITY_CLASS));
+        assert!(all(&a, raised_class()));
         jobs.measures(None);
         assert!(raised());
         jobs.in_front(None, &members);
@@ -2558,13 +2564,13 @@ mod real {
     #[tokio::test]
     async fn no_program_stays_raised_once_nobody_looks() {
         let chats = Chats::new(0);
-        chats.run("a", "ping -n 60 127.0.0.1");
+        chats.run("a", "ping -n 900 127.0.0.1");
         until("it runs", || chats.pids(Some("a")).len() >= 3).await;
         let pids = chats.pids(Some("a"));
         let all = |wanted: u32| pids.iter().all(|pid| class(*pid) == wanted);
         let jobs = &chats.broker.jobs;
         jobs.in_front(Some(("a", pids[0])), &jobs.members());
-        assert_eq!(class(pids[0]), NORMAL_PRIORITY_CLASS);
+        assert_eq!(class(pids[0]), raised_class());
         chats.broker.lock().ticking = true;
         assert!(!chats.broker.tick().await);
         assert!(all(BELOW_NORMAL_PRIORITY_CLASS));

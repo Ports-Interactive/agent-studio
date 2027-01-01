@@ -56,6 +56,9 @@ pub struct State {
     pub own: Vec<SharedString>,
     /// The chats agents started whose starters have yet to hear from them, with their reply's run.
     pub unheard: HashMap<SharedString, SharedString>,
+    /// The chats whose agents asked others they did not start for something and have yet to hear it, each
+    /// with those.
+    pub asked: HashMap<SharedString, Vec<SharedString>>,
 }
 
 /// What changed in the store since a revision of it.

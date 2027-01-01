@@ -1463,6 +1463,16 @@ pub struct Message {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub senders: Vec<Sender>,
+    /// The chat among them whose agent needs this chat's answer, though it did not start it: the answer
+    /// goes back to it and is nobody else's news.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_to: Option<SharedString>,
+    /// The message of its chat with whose request that goes on by this one, for whoever had asked it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_on_with: Option<SharedString>,
+    /// It is what this chat's agent had asked another chat's for, with which it goes on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked_for: bool,
     /// How often this window changed it, which tells what is drawn of it that it is out of date.
     /// Never saved.
     #[serde(skip)]

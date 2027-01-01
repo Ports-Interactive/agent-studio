@@ -75,21 +75,39 @@ export function mergeCutOff(
 }
 
 /**
- * Copies of one chat, each with what any of them says of the stop a message goes on after
- * (`afterStop`), which never changes, and which a version that knows nothing of it leaves out of what
- * it saves: the words Agent Studio wrote would read as the user's from then on.
+ * What a message says of itself that never changes, and that a version which knows nothing of it leaves
+ * out of what it saves: the stop it goes on after, without which the words Agent Studio wrote would read
+ * as the user's from then on, the chat whose agent needs its answer, which would hear nothing of it
+ * while the user was told instead, what that agent needs it for and which message it goes on with, or it
+ * would go on for somebody else, that its agent had asked for it, or it would read as the user's wish,
+ * or through whose agents it came, or a workflow would be set off by what it had done itself.
  */
-export function sameStops<C extends Pick<Conversation, 'messages' | 'rewind'>>(
+const marks = [
+  'afterStop',
+  'answerTo',
+  'askedFor',
+  'neededFor',
+  'goesOnWith',
+  'askedThrough',
+] as const;
+/** Copies of one chat, each with those marks of its messages that any of them has. */
+export function sameMarks<C extends Pick<Conversation, 'messages' | 'rewind'>>(
   copies: (C | undefined)[],
 ): (C | undefined)[] {
+  const has = (message: Message) => marks.filter((mark) => message[mark]).length;
+  // Of each message the copy that says most of it.
   const known = new Map<string, Message>();
   for (const copy of copies)
-    for (const message of [...(copy?.messages ?? []), ...(copy?.rewind?.removed ?? [])])
-      if (message.afterStop && !known.has(message.id)) known.set(message.id, message);
+    for (const message of [...(copy?.messages ?? []), ...(copy?.rewind?.removed ?? [])]) {
+      const most = known.get(message.id);
+      if (has(message) > (most ? has(most) : 0)) known.set(message.id, message);
+    }
   if (!known.size) return copies;
   const filled = (message: Message): Message => {
-    const told = message.afterStop ? undefined : known.get(message.id);
-    return told ? { ...message, afterStop: told.afterStop } : message;
+    const told = known.get(message.id);
+    const lacks = told ? marks.filter((mark) => told[mark] && !message[mark]) : [];
+    if (!told || !lacks.length) return message;
+    return { ...message, ...Object.fromEntries(lacks.map((mark) => [mark, told[mark]])) };
   };
   const all = (messages: Message[]) => {
     const next = messages.map(filled);

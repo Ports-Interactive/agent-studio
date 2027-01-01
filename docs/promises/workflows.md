@@ -47,8 +47,8 @@ A static workflow is a graph of steps. A dynamic one gives an agent, its orchest
   already waited its turn.
 - While the last run of a trigger still goes on, another event begins one beside it. You can have it begin none instead, or wait until that run has
   ended, in order. For a list this goes by each entry.
-- A chat that a workflow or another chat's agent started sets off no chat trigger unless you ask for that, and a workflow sets off itself only where
-  its trigger names it.
+- A chat that a workflow or another chat's agent started, and in **2.0** one that answers such an agent, sets off no chat trigger unless you ask for
+  that. A workflow sets off itself only where its trigger names it: in **2.0** what its own runs had a chat do never does.
 - **A list** is only remembered at its first look, unless you want runs for what stands there already. After that each entry that is new or changed
   starts one run. A look that failed forgets nothing, and what changed while the computer was off is found at the next one.
 

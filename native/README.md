@@ -162,6 +162,7 @@ node scripts/native-stops-smoke.mjs               # a real Claude (Haiku): chats
 node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works on while somebody clicks in its chat, which follows its end
 node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
 node scripts/native-messages-smoke.mjs            # a real Claude (Haiku) writes to the chat of another, which answers by itself
+node scripts/native-any-chat-smoke.mjs [--codex]  # real agents (Haiku, or GPT-6 Luna) ask, tell and answer chats they did not start
 node scripts/native-sub-agents-smoke.mjs          # a sub-agent of a real Claude (Haiku) hears its user, is woken through its chat and stopped
 node scripts/native-heavy-smoke.mjs               # builds that the scripts of a real Claude (Haiku) start wait for a place, below the user's own programs
 node scripts/native-memory-smoke.mjs              # a real Claude (Haiku) uses a skill and writes memories, which the window changes and forgets

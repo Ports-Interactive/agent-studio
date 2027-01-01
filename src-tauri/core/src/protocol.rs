@@ -108,6 +108,12 @@ pub fn follow_cost(last: &mut Option<f64>, result: &Value) -> Option<f64> {
     *last = Some(total);
     began
 }
+/// The chats a reply waits for, by their ids: none once it waits for none. The later `revision` of it holds.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Awaits {
+    pub revision: u64,
+    pub chats: Vec<String>,
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RunEvent {
@@ -220,6 +226,11 @@ pub enum RunEvent {
     /// message may take over the reply. `None` once a turn has started again.
     BackgroundWait {
         wait: Option<u64>,
+    },
+    /// For which chats this reply waits in chat_wait from now on: the computers that run those know by it that it does
+    /// (`StartedChats::holds`).
+    Awaits {
+        awaits: Awaits,
     },
     /// This reply took over the process, and the wait, of the reply it continues.
     TakeOver,

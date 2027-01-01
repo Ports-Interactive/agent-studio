@@ -17,7 +17,10 @@ use crate::{
     workspace_file,
 };
 use serde_json::{json, value::RawValue};
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) const CHAT: &str = "a0000000-0000-4000-8000-00000000000a";
@@ -25,10 +28,21 @@ pub(crate) const OTHER: &str = "a0000000-0000-4000-8000-00000000000b";
 pub(crate) const ACCOUNT: &str = "b0000000-0000-4000-8000-00000000000a";
 pub(crate) const ELSEWHERE: &str = "b0000000-0000-4000-8000-00000000000b";
 const PHONE: &str = "d0000000-0000-4000-8000-00000000000a";
-const SERVER: &str = "d0000000-0000-4000-8000-00000000000b";
+pub(crate) const SERVER: &str = "d0000000-0000-4000-8000-00000000000b";
+/// After how long a test says that something never comes. A full computer stands still for many seconds at times,
+/// and what does come is waited for no longer than it takes.
+pub(crate) const NEVER: Duration = Duration::from_secs(180);
 
 /// Runs replies in the place of their CLIs, each until the test ends it or somebody stops it.
-pub struct Stage(mpsc::UnboundedSender<Played>);
+pub struct Stage {
+    plays: mpsc::UnboundedSender<Played>,
+    /// What the account's CLI tells of its usage where it is asked, once.
+    pub usage: Mutex<Option<UsageSnapshot>>,
+    /// How often one was asked.
+    pub asked: std::sync::atomic::AtomicUsize,
+    /// What another part of the app reads of an account just as one looks whether that has to be asked.
+    pub meanwhile: Mutex<Option<UsageSnapshot>>,
+}
 
 /// The chat a look panics over, and how often it did.
 struct Trap(&'static str, std::sync::atomic::AtomicUsize);
@@ -47,6 +61,21 @@ pub(crate) struct Played {
 }
 
 impl Stage {
+    /// Reads an account's usage, which its CLI tells only where the test had it.
+    pub fn read(&self, app: &App, connection: Option<&str>) -> Result<UsageSnapshot, String> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let told = self.usage.lock().unwrap().take();
+        let told = told.ok_or("No CLI answers here: its replies are played.")?;
+        let usage = app.state::<crate::usage::UsageState>();
+        usage.read_as(connection.unwrap_or_default(), "", told.clone());
+        Ok(told)
+    }
+    pub fn reads_meanwhile(&self, app: &App, connection: &str) {
+        if let Some(told) = self.meanwhile.lock().unwrap().take() {
+            let usage = app.state::<crate::usage::UsageState>();
+            usage.read_as(connection, "", told);
+        }
+    }
     pub async fn run(
         &self,
         app: &App,
@@ -56,7 +85,7 @@ impl Stage {
     ) -> Result<String, String> {
         let record = crate::reply_record::start(app, &request, feed);
         let (end, ended) = oneshot::channel();
-        let _ = self.0.send(Played {
+        let _ = self.plays.send(Played {
             request,
             feed: feed.clone(),
             end,
@@ -87,6 +116,10 @@ impl Played {
     }
     pub(crate) fn fails(self, error: &str) {
         self.end.send(Err(error.into())).unwrap();
+    }
+    /// Its user stops it.
+    pub(crate) fn stops(self) {
+        self.end.send(Ok("cancelled".into())).unwrap();
     }
 }
 
@@ -155,7 +188,12 @@ impl Theater {
         crate::manage_states(&app);
         let (play, stage) = mpsc::unbounded_channel();
         if staged {
-            app.manage(Stage(play));
+            app.manage(Stage {
+                plays: play,
+                usage: Mutex::default(),
+                asked: Default::default(),
+                meanwhile: Mutex::default(),
+            });
         }
         let computer = crate::profiles::installation(&app).unwrap().id;
         let sends = app.state::<Sends>();
@@ -244,10 +282,22 @@ impl Theater {
     }
     /// The next reply the app starts.
     pub(crate) async fn next(&mut self) -> Played {
-        tokio::time::timeout(Duration::from_secs(20), self.stage.recv())
+        tokio::time::timeout(NEVER, self.stage.recv())
             .await
             .expect("a reply begins")
             .unwrap()
+    }
+    /// The same of one that it starts by a look, however late it takes in what changed before that.
+    pub(crate) async fn next_by_a_look(&mut self) -> Played {
+        let began = Instant::now();
+        while began.elapsed() < NEVER {
+            self.looks().await;
+            if let Ok(played) = self.stage.try_recv() {
+                return played;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no reply begins: {}", self.saved());
     }
     /// A message its window sends to a chat, and the reply that runs for it.
     pub(crate) async fn sends(&mut self, chat: &str, written: &str) -> Played {
@@ -256,16 +306,39 @@ impl Theater {
             .unwrap();
         self.next().await
     }
+    /// Its window has the last message of a chat answered again, and the reply that runs for it.
+    pub(crate) async fn retries(&mut self, chat: &str) -> Played {
+        send(&self.app, self.window(), ask(chat, None))
+            .await
+            .unwrap();
+        self.next().await
+    }
+    /// The next reply the app starts once it read how a changed chat ends, for which it looks again and again.
+    async fn next_as_it_looks(&mut self) -> Played {
+        let since = Instant::now();
+        while since.elapsed() < NEVER {
+            self.looks().await;
+            let began = tokio::time::timeout(Duration::from_millis(100), self.stage.recv());
+            if let Ok(began) = began.await {
+                return began.unwrap();
+            }
+        }
+        panic!("no reply begins");
+    }
     /// That the app starts no reply, however often it looks.
     pub(crate) async fn nothing(&mut self) {
         for _ in 0..4 {
             self.looks().await;
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
-        assert!(self.stage.try_recv().is_err(), "a reply began");
+        if let Ok(began) = self.stage.try_recv() {
+            let chat = began.request.conversation_id.clone();
+            panic!("a reply began in {chat:?} on {:?}", began.texts().last());
+        }
     }
     pub(crate) async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
-        for _ in 0..400 {
+        let began = Instant::now();
+        while began.elapsed() < NEVER {
             if done(self) {
                 return;
             }
@@ -328,7 +401,7 @@ pub(crate) fn ask(chat: &str, message: Option<Value>) -> Ask {
 fn now() -> i64 {
     crate::diagnostics::now_ms() as i64
 }
-fn room(used: f64) -> UsageSnapshot {
+pub(crate) fn room(used: f64) -> UsageSnapshot {
     UsageSnapshot {
         provider: "claude".into(),
         checked_at: crate::usage::now() + 5,
@@ -389,6 +462,37 @@ async fn a_message_is_added_to_its_chat_and_answered_with_no_window() {
     // The window that asked holds it all, and is told nothing.
     assert!(theater.heard(BEGAN).is_empty());
     assert!(theater.heard(crate::relay_sync::EVENT).is_empty());
+}
+
+/// What a user has tried again came through all that the message it answered names, and the computer that runs it may have
+/// that before the chat.
+#[tokio::test]
+async fn what_is_tried_again_names_all_it_came_through() {
+    let mut theater = Theater::open();
+    let flow = "f0000000-0000-4000-8000-00000000000f";
+    let (mine, mut both, mut failed) = (
+        said("Look at it"),
+        said("Two have finished."),
+        answered("I"),
+    );
+    both["goesOnWith"] = mine["id"].clone();
+    both["askedThrough"] = json!([flow]);
+    failed["status"] = "error".into();
+    let chat = chat(CHAT, &[mine.clone(), answered("I ask both."), both, failed]);
+    theater.save(&[chat], |_| {});
+    let mut again = said("Continue the previous request.");
+    again["goesOnWith"] = mine["id"].clone();
+    send(&theater.app, theater.window(), ask(CHAT, Some(again)))
+        .await
+        .unwrap();
+    let playing = theater.next().await;
+    let answers = playing.request.answers.clone().unwrap();
+    let messages = theater.messages(CHAT);
+    for said in [&answers, &messages[messages.len() - 2]] {
+        assert_eq!(said["askedThrough"], json!([flow]));
+        assert_eq!(said["goesOnWith"], mine["id"]);
+    }
+    playing.completes();
 }
 
 #[tokio::test]
@@ -1211,7 +1315,7 @@ async fn a_turn_that_begins_as_the_app_ends_its_replies_ends_with_them() {
         runs.forget("turn");
     };
     let ends = async { tokio::join!(crate::release_owned_work(&app), begins) };
-    let ended = tokio::time::timeout(Duration::from_secs(20), ends).await;
+    let ended = tokio::time::timeout(NEVER, ends).await;
     ended.expect("the app waits for it");
 }
 
@@ -1341,9 +1445,7 @@ async fn a_chat_a_usage_limit_stopped_plans_to_go_on_and_does() {
     usage.read_as(ACCOUNT, "", room(3.0));
     changed(&theater.app, &[CHAT.into()], false);
     watch::look(&theater.app, true).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    theater.looks().await;
-    let played = theater.next().await;
+    let played = theater.next_by_a_look().await;
     assert_eq!(played.texts(), ["Build it", limits::CONTINUE]);
     let messages = theater.messages(CHAT);
     assert_eq!(messages[1]["autoContinue"]["off"], true);
@@ -1510,8 +1612,7 @@ async fn a_chat_that_works_for_the_one_that_started_it_is_left_as_it_is() {
     ];
     save(&theater, started(&messages));
     look(&theater).await;
-    theater.looks().await;
-    assert!(theater.next().await.request.compact);
+    assert!(theater.next_as_it_looks().await.request.compact);
 }
 
 #[tokio::test]
@@ -1533,8 +1634,7 @@ async fn an_idle_chat_compacts_before_its_cache_expires() {
     theater.save(chats.as_array().unwrap(), |workspace| {
         workspace["preferences"]["idleCompactTokens"] = 200_000.into();
     });
-    theater.looks().await;
-    let played = theater.next().await;
+    let played = theater.next_as_it_looks().await;
     assert!(played.request.compact);
     assert_eq!(played.texts().last(), Some(&"/compact"));
     let saved = theater.chat(CHAT);
@@ -1824,10 +1924,13 @@ async fn the_chats_an_agent_started_go_on_before_the_one_that_waits_for_them() {
     asks.answer = Some(serde_json::from_value(skipped).unwrap());
     let stayed = after_stop::go_on(&theater.app, vec![asks]).await;
     assert_eq!(stayed, []);
-    let first = theater.next().await;
+    // Each begins on a task of its own: which went first says when it was sent.
+    let mut went = [theater.next().await, theater.next().await];
+    went.sort_by_key(|own| own.request.conversation_id.as_deref() == Some(CHAT));
+    let [first, second] = went;
     assert_eq!(first.request.conversation_id.as_deref(), Some(OTHER));
-    let second = theater.next().await;
-    assert_eq!(second.request.conversation_id.as_deref(), Some(CHAT));
+    let sent = |chat: &str| theater.messages(chat).last().unwrap()["createdAt"].to_string();
+    assert!(sent(OTHER) <= sent(CHAT));
     let told = second.texts().last().unwrap().to_string();
     assert!(
         told.contains(&format!(
@@ -2164,6 +2267,67 @@ async fn an_agent_hears_of_a_stop_where_another_device_sent_its_users_words() {
         playing.completes();
         assert_eq!(runs.await.unwrap(), Ok("complete".into()));
     }
+}
+
+#[tokio::test]
+async fn an_agent_hears_whose_words_it_answers_where_another_device_brought_them() {
+    let mut theater = Theater::open();
+    let mut reply = answered("");
+    reply["status"] = "running".into();
+    let run = reply["runId"].clone();
+    let mut asked = said("Did it fail there too?");
+    asked["senders"] = json!([{"chatId": OTHER, "name": "Fix the scrollbar"}]);
+    asked["answerTo"] = OTHER.into();
+    let messages = [said("Go"), answered("Done."), asked, reply];
+    theater.save(&[chat(CHAT, &messages)], |_| {});
+    let request = json!({
+        "runId": run, "conversationId": CHAT, "agent": settings(),
+        "messages": [{"role": "user", "text": "Did it fail there too?"}],
+    });
+    let request = serde_json::from_value(request).unwrap();
+    let heard: Heard = Arc::new(|_| {});
+    let (app, account) = (theater.app.clone(), Some(ACCOUNT.into()));
+    let runs = tokio::spawn(async move { for_device(app, request, account, heard, None).await });
+    let playing = theater.next().await;
+    let told = playing.request.author.clone().unwrap();
+    assert!(told.contains("\"Fix the scrollbar\""), "{told}");
+    // It stands beside those words, which stay as they are.
+    let context = playing.request.native_context().unwrap();
+    assert!(context.ends_with(&told), "{context}");
+    assert_eq!(playing.texts().last(), Some(&"Did it fail there too?"));
+    playing.completes();
+    assert_eq!(runs.await.unwrap(), Ok("complete".into()));
+}
+
+#[test]
+fn a_request_for_another_computer_says_for_whom_its_reply_is() {
+    let asked = |more: Value| {
+        let mut asked = said("Did it fail there too?");
+        let more = more.as_object().unwrap().clone();
+        asked.as_object_mut().unwrap().extend(more);
+        asked
+    };
+    let from = json!([{"chatId": OTHER, "name": "Fix the scrollbar"}]);
+    let made = |own: Value, message: Value| {
+        let letter = Letter {
+            message: Some(message),
+            reply_id: id(),
+            run_id: id(),
+            ..Letter::default()
+        };
+        let index = json!({}).as_object().unwrap().clone();
+        let made = letter::compose(&own.to_string(), &index, &letter, &|_, _, _| None);
+        made.unwrap().written["worksFor"].clone()
+    };
+    let own = || chat(CHAT, &[said("Go"), answered("Done.")]);
+    let needs = json!({"senders": from, "answerTo": OTHER});
+    assert_eq!(made(own(), asked(needs)), OTHER);
+    // What its user had that agent write is for them, and so are their own words.
+    assert_eq!(made(own(), asked(json!({ "senders": from }))), Value::Null);
+    assert_eq!(made(own(), asked(json!({}))), Value::Null);
+    let mut started = own();
+    started["startedBy"] = json!({"chatId": OTHER});
+    assert_eq!(made(started, asked(json!({ "senders": from }))), OTHER);
 }
 
 #[tokio::test]

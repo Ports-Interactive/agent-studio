@@ -19,7 +19,9 @@ import { exhaustedUntil, usageReport } from './workflow-usage';
  * The tools an agent starts other chats with (src-tauri/core/src/providers/chat_calls.rs), as the
  * window of the computer running the agent answers them: which account, model, reasoning and folder
  * a chat starts with, what came of it, and what can be started (docs/promises/agents-and-chats.md).
- * Only the chats an agent started itself are its to read, message or stop.
+ * Only the chats an agent started itself are its to read, message or stop here: any other of the user's
+ * the app alone finds, reads and writes to (src-tauri/core/src/started_chats/), whose agents are the only
+ * ones offered it.
  */
 
 export const chatTools = [
@@ -99,7 +101,13 @@ export const inputs = {
     .strict(),
   chat_wait: z.object({ chats: z.array(z.string().min(1)).optional() }).strict(),
   chat_read: z
-    .object({ chat: z.string().optional(), count: z.number().int().positive().optional() })
+    .object({
+      chat: z.string().optional(),
+      count: z.number().int().positive().optional(),
+      // The user's chats rather than those the agent started.
+      list: z.enum(['chats', 'history']).optional(),
+      search: z.string().optional(),
+    })
     .strict(),
   chat_stop: z.object({ chat: z.string().min(1) }).strict(),
   chat_accounts: z.object({}).loose(),
@@ -109,6 +117,10 @@ export const inputs = {
       chat: z.string().min(1),
       message: z.string().optional(),
       text: z.string().optional(),
+      // Where what the chat answers goes, for one that the agent did not start.
+      answer_goes: z.enum(['here', 'there', 'nowhere']).optional(),
+      // The number of the message this answers, as that names it.
+      answers: z.number().int().positive().optional(),
       hand_over: z.boolean().optional(),
       account: z.string().optional(),
       model: z.string().optional(),

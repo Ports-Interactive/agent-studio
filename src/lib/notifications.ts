@@ -49,16 +49,15 @@ function standing(m: Message, runStatuses?: ReadonlyMap<string, string>) {
   return awaitingAnswer(m) ? 'waiting' : 'running';
 }
 /**
- * Whether a chat's latest reply failed, apart from compactions run while it was idle. Such a chat
- * needs you whatever its Monitors still do.
+ * Whether the latest reply of a chat failed that its user is told of (`toldReply` in started-chats.ts).
+ * Such a chat needs you whatever its Monitors still do.
  */
-export function failedLast(
-  messages: readonly { role: string; status: string; runId?: string; idleCompact?: boolean }[],
+export function failedReply(
+  reply: { status: string; runId?: string } | undefined,
   runStatuses?: ReadonlyMap<string, string>,
 ): boolean {
-  const last = messages.findLast((m) => m.role === 'assistant' && !m.idleCompact);
-  if (last?.status === 'running') return runStatuses?.get(last.runId ?? '') === 'error';
-  return last?.status === 'error';
+  if (reply?.status === 'running') return runStatuses?.get(reply.runId ?? '') === 'error';
+  return reply?.status === 'error';
 }
 // A running reply waits for the user while one of its questions or MCP forms is pending.
 // Here rather than in questions.ts, which re-exports it, so the service worker stays small.

@@ -39,6 +39,10 @@ fn copied(message: &Value, ids: &mut HashMap<String, String>) -> Value {
     fields.remove("autoContinue");
     // Nor does it wait to go on from where a stop cut its source off.
     fields.remove("cutOff");
+    // What other chats' agents had asked its source for they hear from that one.
+    for asked in ["answerTo", "neededFor", "goesOnWith", "askedThrough"] {
+        fields.remove(asked);
+    }
     // The prompt cache a reply left is its source's, whose CLI holds it.
     if let Some(usage) = fields.get_mut("usage").and_then(Value::as_object_mut) {
         usage.remove("cache");
@@ -124,7 +128,9 @@ mod tests {
                     "autoContinue": { "status": "waiting" },
                     "questions": [{ "id": "q", "status": "pending", "revision": 1, "response": {} }],
                     "elicitations": [{ "id": "e", "status": "pending", "revision": 4 }] },
-                { "id": "u2", "role": "user", "status": "complete" },
+                { "id": "u2", "role": "user", "status": "complete", "answerTo": "asks",
+                    "neededFor": "its", "goesOnWith": "u1", "askedThrough": ["asks"],
+                    "senders": [{ "chatId": "asks", "name": "A" }] },
                 { "id": "a2", "role": "assistant", "status": "cancelled", "tookOver": "a1" },
                 { "id": "u3", "role": "user", "status": "complete" },
                 { "id": "a3", "role": "assistant", "status": "running" },
@@ -159,6 +165,11 @@ mod tests {
         assert!(fork.get("rewind").is_none());
         // Nobody waits for its answer but the user.
         assert_eq!(fork["settings"]["instructions"], "");
+        let asked = &messages[2];
+        assert_eq!(asked["senders"][0]["chatId"], "asks");
+        for mark in ["answerTo", "neededFor", "goesOnWith", "askedThrough"] {
+            assert!(asked.get(mark).is_none(), "{mark}");
+        }
     }
 
     #[test]

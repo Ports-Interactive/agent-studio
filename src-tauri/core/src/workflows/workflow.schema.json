@@ -4233,6 +4233,16 @@
      "type": "integer",
      "exclusiveMinimum": 0,
      "maximum": 9007199254740991
+    },
+    "list": {
+     "type": "string",
+     "enum": [
+      "chats",
+      "history"
+     ]
+    },
+    "search": {
+     "type": "string"
     }
    },
    "additionalProperties": false
@@ -4267,6 +4277,19 @@
     },
     "text": {
      "type": "string"
+    },
+    "answer_goes": {
+     "type": "string",
+     "enum": [
+      "here",
+      "there",
+      "nowhere"
+     ]
+    },
+    "answers": {
+     "type": "integer",
+     "exclusiveMinimum": 0,
+     "maximum": 9007199254740991
     },
     "hand_over": {
      "type": "boolean"

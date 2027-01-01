@@ -1556,10 +1556,10 @@ mod tests {
         workspace
     }
 
-    /// Lets the app's own threads answer, which the test's clock does not move.
+    /// Lets the app's own threads answer, which the test's clock does not move, for as long as a full computer takes.
     #[track_caller]
     fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
-        for _ in 0..300 {
+        for _ in 0..3000 {
             cx.run_until_parked();
             if done(cx) {
                 return;

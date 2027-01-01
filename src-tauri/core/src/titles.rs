@@ -57,6 +57,7 @@ pub(crate) fn background_request(
         worktree: None,
         names: None,
         stopped: None,
+        author: None,
         own_worktree: None,
         workflow: None,
         mission: None,
@@ -76,6 +77,7 @@ pub(crate) fn background_request(
         goal: None,
         review: None,
         about: None,
+        answers: None,
         agent: Agent {
             fast_mode: None,
             fallback_model: None,

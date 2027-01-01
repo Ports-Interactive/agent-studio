@@ -51,6 +51,47 @@ it('marks each finished chat once, keeps the open one clear, and clears it when 
   expect(observe(chats, marks)).toEqual({ [second.id]: reply(second).runId });
 });
 
+it('tells the end its user waited for though another chat’s agent asked at once', () => {
+  const observe = createFinishedChatTracker(() => time);
+  const own = chat();
+  observe([own], {});
+  const ended = reply(own).runId!;
+  reply(own).status = 'complete';
+  const asker = crypto.randomUUID();
+  const [question, answer] = chat().messages;
+  Object.assign(question, { answerTo: asker, senders: [{ chatId: asker, name: 'Another' }] });
+  own.messages.push(question, answer);
+  const marks = observe([own], {});
+  expect(marks).toEqual({ [own.id]: ended });
+  answer.status = 'error';
+  expect(observe([own], marks)).toBe(marks);
+});
+
+it('leaves a chat as it was where it answered another chat’s agent', () => {
+  const observe = createFinishedChatTracker(() => time);
+  const [read, unread] = [chat(), chat()];
+  observe([read, unread], {});
+  reply(read).status = reply(unread).status = 'complete';
+  const marks = observe([read, unread], {}, read.id);
+  expect(marks).toEqual({ [unread.id]: reply(unread).runId });
+  const asked = chat();
+  const asker = crypto.randomUUID();
+  for (const own of [read, unread]) {
+    const [question, answer] = structuredClone(asked.messages);
+    Object.assign(question, { answerTo: asker, senders: [{ chatId: asker, name: 'Another' }] });
+    answer.runId = crypto.randomUUID();
+    own.messages.push(question, answer);
+  }
+  expect(observe([read, unread], marks)).toBe(marks);
+  for (const own of [read, unread]) own.messages[3].status = 'complete';
+  expect(observe([read, unread], marks)).toBe(marks);
+  // What its user is told next is news again.
+  read.messages.push(...chat().messages);
+  expect(observe([read, unread], marks)).toBe(marks);
+  read.messages[5].status = 'complete';
+  expect(observe([read, unread], marks)).toEqual({ ...marks, [read.id]: read.messages[5].runId });
+});
+
 it('marks no chat a stop cut off, or whose agent ended its reply for a restart', () => {
   const observe = createFinishedChatTracker(() => time);
   const [cut, saved] = [chat(), chat()];

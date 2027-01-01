@@ -18,6 +18,9 @@ export type { ResultKind, Sender, StartedBy } from './started-by.ts';
  * end alerts nobody, and it never counts as a chat that waits for the user but while it asks them
  * something (requested 2026-12-24: "sub-chats spawned by a parent chat shouldn't notify neither
  * count as pending chat"). The relay reads this too, for its alerts and the pending count they carry.
+ *
+ * An agent may also write to a chat it did not start (docs/promises/agents-and-chats.md), which stays
+ * the user's, in its place: what it answers that agent is that agent's news as well.
  */
 
 type Chat = Pick<Conversation, 'id' | 'startedBy'>;
@@ -98,14 +101,38 @@ export function startedRows(
  */
 const fromStarter = (message: Pick<Message, 'senders'>, starter: string) =>
   !!message.senders?.some((s) => s.chatId === starter);
-/** The chats whose ends a message of a chat tells, none for one of the chat that started it. */
+/**
+ * Whether a message brings its chat what came of something its own agent had asked others for, with
+ * which it goes on: none of these asks it for anything, whoever wrote it (`brings` in the app).
+ */
+const brings = (message: Pick<Message, 'goesOnWith' | 'askedFor'>) =>
+  !!message.goesOnWith || !!message.askedFor;
+/** The chats whose ends a message of a chat tells, none for what the chat that started it asks. */
 export const endedChats = (
-  message: Pick<Message, 'role' | 'senders'>,
+  message: Pick<Message, 'role' | 'senders' | 'goesOnWith' | 'askedFor'>,
   starter?: string,
 ): Sender[] =>
-  message.role !== 'user' || (starter && fromStarter(message, starter))
+  message.role !== 'user' || (starter && !brings(message) && fromStarter(message, starter))
     ? []
     : (message.senders?.filter((s) => s.result) ?? []);
+
+/** What tells whether somebody asks a chat for something by a message, and who. */
+type Asking = { role: string } & Partial<
+  Pick<Message, 'sentBy' | 'afterStop' | 'idleCompact' | 'senders' | 'answerTo'>
+>;
+/**
+ * Where the message stands that a reply answers, by where that stands among its chat's messages: the last
+ * one before it by which somebody asks for something, rather than the app has the chat go on or compacts
+ * it. Below zero where there is none.
+ */
+function askedAt(messages: readonly Asking[], reply: number): number {
+  let at = Math.min(reply, messages.length) - 1;
+  for (; at >= 0; at--) {
+    const m = messages[at];
+    if (m.role === 'user' && m.sentBy !== 'limit' && !m.afterStop && !m.idleCompact) break;
+  }
+  return at;
+}
 
 /**
  * Whether a reply of a started chat works for the chat that started it: it answers a message that
@@ -120,19 +147,131 @@ export function worksForStarter(
   const { startedBy, messages } = chat;
   if (!startedBy || startedBy.apart) return false;
   const at = replyId ? messages.findLastIndex((m) => m.id === replyId) : messages.length;
-  for (let index = at - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (
-      message.role !== 'user' ||
-      message.sentBy === 'limit' ||
-      message.afterStop ||
-      message.idleCompact
-    )
-      continue;
-    return fromStarter(message, startedBy.chatId);
-  }
-  return false;
+  const asked = messages[askedAt(messages, at)];
+  return !!asked && worksForBy(chat, asked) === startedBy.chatId;
 }
+
+/**
+ * Whether a reply, by where it stands among its chat's messages, answers an agent of another chat that
+ * wrote there because it needs that answer (`answerTo`; the user's pick on 2026-12-29: an agent may
+ * write to any chat of theirs at rest where it needs something from it). It leaves the chat as its user
+ * had it, with the mark of the reply before it.
+ */
+export const answersAgent = (messages: readonly Asking[], reply = messages.length): boolean =>
+  !!messages[askedAt(messages, reply)]?.answerTo;
+
+/**
+ * Where the messages of a chat end as far as its user is told of them: before what it answered other chats'
+ * agents since. Those can ask it something the moment its reply to the user ended, whose end is news all
+ * the same.
+ */
+export function toldEnd(messages: readonly Asking[]): number {
+  let end = messages.length;
+  let at = askedAt(messages, end);
+  while (at >= 0 && messages[at].answerTo) {
+    end = at;
+    at = askedAt(messages, end);
+  }
+  return end;
+}
+/**
+ * The latest reply of a chat that its user is told of, which its alert, its mark and whether it failed go
+ * by. A compaction Agent Studio ran while the chat was idle is none.
+ */
+export function toldReply<M extends Asking>(messages: readonly M[]): M | undefined {
+  for (let at = toldEnd(messages) - 1; at >= 0; at--)
+    if (messages[at].role === 'assistant' && !messages[at].idleCompact) return messages[at];
+  return undefined;
+}
+
+/**
+ * The chat whose agent hears what a reply of a chat came to, its latest one unless `run` names another, so
+ * that nobody else is told: the one that needs its answer, or the one that started this chat and has it
+ * work (`works_for` in the app).
+ */
+export function worksFor(
+  chat: Pick<Conversation, 'startedBy' | 'messages'>,
+  run?: string,
+): string | undefined {
+  const { messages } = chat;
+  const at = run ? messages.findLastIndex((m) => m.runId === run) : -1;
+  const asked = messages[askedAt(messages, at < 0 ? messages.length : at)];
+  return asked && worksForBy(chat, asked);
+}
+/** The chat whose agent hears what comes of a message of a chat: none where that is for the user. */
+const worksForBy = (
+  { startedBy }: Pick<Conversation, 'startedBy'>,
+  asked: Pick<Message, 'answerTo' | 'senders' | 'goesOnWith' | 'askedFor'>,
+): string | undefined =>
+  asked.answerTo ??
+  (startedBy && !startedBy.apart && !brings(asked) && fromStarter(asked, startedBy.chatId)
+    ? startedBy.chatId
+    : undefined);
+/**
+ * What a message says by which a chat goes on with what its reply was at work on, as Retry has it do: with the
+ * message that had asked for that, for whoever hears of it where that is an agent, and through whom it all came,
+ * of which that first message may say less.
+ */
+export function goesOnFor(
+  chat: Pick<Conversation, 'startedBy' | 'messages'>,
+  replyId: string,
+): Pick<Message, 'answerTo' | 'goesOnWith' | 'askedThrough'> {
+  const { messages } = chat;
+  const reply = messages.findLastIndex((m) => m.id === replyId);
+  const asked = messages[askedAt(messages, reply)];
+  if (!asked) return {};
+  const by = worksForBy(chat, asked);
+  const came = through(chat, replyId);
+  return {
+    goesOnWith: asked.goesOnWith ?? asked.id,
+    ...(by ? { answerTo: by } : {}),
+    ...(came.length ? { askedThrough: came } : {}),
+  };
+}
+/**
+ * The chats through whose agents a reply of one came to be, whoever it is for, and the workflow whose
+ * step asked for it, as the message it answers names them (`through` in the app): none where its user
+ * had it done. What a chat left running reports is part of what that was asked before.
+ */
+export function through(
+  { messages }: Pick<Conversation, 'messages'>,
+  replyId: string,
+): string[] {
+  let at = messages.findLastIndex((m) => m.id === replyId);
+  do at = askedAt(messages, at);
+  while (messages[at]?.fromWork);
+  const asked = messages[at];
+  if (!asked) return [];
+  // One that has a reply tried again says with what that goes on.
+  const first = asked.askedThrough ? undefined : messages.find((m) => m.id === asked.goesOnWith);
+  return cameThrough(first ?? asked);
+}
+/** The same of a message by itself. One of a version that did not say so names who wrote it. */
+const cameThrough = (message: Message): string[] =>
+  message.askedThrough ??
+  [
+    ...(brings(message) ? [] : (message.senders?.filter((s) => !s.result) ?? [])),
+    ...(message.fromChat ? [message.fromChat] : []),
+  ].flatMap(({ chatId }) => chatId ?? []);
+/**
+ * What the next reply of a chat answers, without its words, for the computer that runs it to know before
+ * its copy of the chat has that (`without_words` in the app).
+ */
+export function answeredNext(
+  chat: Pick<Conversation, 'startedBy' | 'messages'>,
+): Partial<Message> | undefined {
+  const asked = chat.messages[askedAt(chat.messages, chat.messages.length)];
+  if (!asked) return undefined;
+  const { id, role, senders, neededFor, goesOnWith, askedFor, askedThrough, fromChat } = asked;
+  const own = { id, role, senders, neededFor, goesOnWith, askedFor, askedThrough, fromChat };
+  // Whoever reads it may not know what started its chat.
+  return { ...own, answerTo: worksForBy(chat, asked) };
+}
+/** Whether it is another chat's news. */
+export const worksForAgent = (
+  chat: Pick<Conversation, 'startedBy' | 'messages'>,
+  run?: string,
+): boolean => !!worksFor(chat, run);
 
 /** The run of a started chat's reply that is at work for the chat that started it, if one is. */
 export function runForStarter(
@@ -180,7 +319,7 @@ type Told = Pick<Conversation, 'id' | 'title' | 'messages' | 'startedBy'> & {
  */
 function written({ messages, startedBy }: Told): string {
   const asked = messages.findLastIndex(
-    (m) => m.role === 'user' && !!startedBy && fromStarter(m, startedBy.chatId),
+    (m) => m.role === 'user' && !!startedBy && !brings(m) && fromStarter(m, startedBy.chatId),
   );
   const last = messages.findLastIndex((m) => m.role === 'assistant' && !m.idleCompact);
   const parts: string[] = [];
@@ -190,6 +329,7 @@ function written({ messages, startedBy }: Told): string {
     if (message.role === 'user') {
       const user =
         !message.sentBy &&
+        !message.goesOnWith &&
         !message.afterStop &&
         !message.senders &&
         !message.fromChat &&

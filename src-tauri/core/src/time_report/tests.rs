@@ -380,7 +380,7 @@ async fn a_call_of_an_agent_is_answered_by_the_app() {
         connection_id: Some(ACCOUNT.into()),
         mission: None,
         emit: Arc::new(move |call: &Call| crate::workflows::calls::answer(&app, call.clone())),
-        reads: None,
+        is_job: None,
     }));
     let input = json!({"chat": "Fix the build"});
     session.workflow.observe_claude(

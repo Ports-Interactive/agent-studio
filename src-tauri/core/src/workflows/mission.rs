@@ -413,7 +413,7 @@ fn start_agent(driver: &mut Driver, index: usize) {
     }
     let used = connection(&settings);
     let sent = match &existing {
-        Some(chat) => host.send(chat.id(), &pending.text),
+        Some(chat) => host.send(chat.id(), &pending.text, None),
         None => host.start_chat(NewChat {
             id: agent.conversation_id.clone(),
             title: format!("{} · {}", driver.run.title, agent.title),
@@ -679,7 +679,7 @@ fn orchestrator_failed(driver: &mut Driver, at: usize, chat: &Chat, error: &str,
 
 /// Sends the orchestrator its next message, and returns whether it went.
 fn send(driver: &mut Driver, at: usize, chat: &Chat, text: &str) -> bool {
-    let sent = driver.host.send(chat.id(), text);
+    let sent = driver.host.send(chat.id(), text, None);
     let later = js::iso(driver.now() + MINUTE);
     let session = &mut driver.run.sessions[at];
     match sent {

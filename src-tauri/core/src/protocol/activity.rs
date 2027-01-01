@@ -441,6 +441,8 @@ fn pc_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
         }
         if input["hand_over"] == true {
             fact(tool, "Asks", "To hand over what it holds");
+        } else if input["answer_goes"] == "here" {
+            fact(tool, "Asks", "For its answer");
         }
     }
 }
@@ -489,7 +491,7 @@ fn workflow_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
         );
     }
 }
-/// A chat's wait for chats its agent started.
+/// A chat's wait for chats its agent had do something.
 const CHAT_WAIT: &str = "chatWait";
 /// A tool a chat's agent starts other chats with (`providers::chat_calls`), by its name without
 /// Claude's server prefix.
@@ -508,8 +510,14 @@ fn chat_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
         chats::WAIT => "Wait for chats",
         chats::STOP => "Stop a chat",
         chats::ACCOUNTS => "List accounts and models",
-        _ if field(input, "chat").is_none() => "List started chats",
-        _ => "Read a chat",
+        _ if field(input, "chat").is_some() => "Read a chat",
+        _ if ["list", "search"]
+            .iter()
+            .any(|key| field(input, key).is_some()) =>
+        {
+            "List chats"
+        }
+        _ => "List started chats",
     }
     .into();
     tool.operation = Some(
@@ -531,11 +539,15 @@ fn chat_tool(tool: &mut ToolActivity, name: &str, input: &Value) {
         ("computer", "Computer"),
         ("folder", "Folder"),
         ("chat", "Chat"),
+        ("search", "Text"),
         ("message", "Task"),
     ] {
         if let Some(value) = field(input, key) {
             fact(tool, label, value);
         }
+    }
+    if input["list"] == "history" {
+        fact(tool, "List", "History");
     }
     if let Some(ids) = input["chats"].as_array() {
         let ids: Vec<_> = ids.iter().filter_map(Value::as_str).collect();
@@ -2429,6 +2441,11 @@ mod tests {
             ("read", "mcp__agent_studio__chat_read", json!({"chat":"c1"})),
             ("stop", "mcp__agent_studio__chat_stop", json!({"chat":"c1"})),
             ("accounts", "mcp__agent_studio__chat_accounts", json!({})),
+            (
+                "find",
+                "mcp__agent_studio__chat_read",
+                json!({"list":"history","search":"login"}),
+            ),
         ] {
             d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}));
         }
@@ -2441,8 +2458,14 @@ mod tests {
                 "List started chats",
                 "Read a chat",
                 "Stop a chat",
-                "List accounts and models"
+                "List accounts and models",
+                "List chats"
             ]
+        );
+        let found = d.tools[6].facts.iter().map(|f| (&*f.label, &*f.value));
+        assert_eq!(
+            found.collect::<Vec<_>>(),
+            [("Text", "login"), ("List", "History")]
         );
         assert_eq!(d.tools[0].detail(), Some("Review of the diff"));
         for (label, value) in [

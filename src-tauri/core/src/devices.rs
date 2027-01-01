@@ -133,6 +133,13 @@ impl Devices {
         work
     }
 
+    /// How a test has the relay know the other devices, for as long as a full computer takes with it.
+    #[cfg(test)]
+    pub fn knows(&self, peers: Vec<Value>) {
+        let until = Instant::now() + Duration::from_secs(600);
+        self.lock().peers = Some((until, peers));
+    }
+
     /// Whether this computer runs this request, or is about to.
     pub fn holds(&self, id: &str) -> bool {
         self.lock().work.get(id).is_some_and(|work| !work.over)

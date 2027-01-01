@@ -1,10 +1,12 @@
 import { followReply, startedSince, type ReplyStanding } from './chat-finishes';
 import type { Conversation, Message } from './domain';
+import { toldReply } from './started-chats';
 
 type Reply = Pick<
   Message,
   'role' | 'status' | 'runId' | 'createdAt' | 'error' | 'idleCompact' | 'interim'
->;
+> &
+  Partial<Pick<Message, 'sentBy' | 'afterStop' | 'senders' | 'answerTo'>>;
 type Chat = Pick<Conversation, 'id' | 'archived' | 'updatedAt'> & { messages: readonly Reply[] };
 /** The run each chat has not been read since it finished, or told its reader something. */
 export type FinishedChats = Record<string, string>;
@@ -43,7 +45,8 @@ export function createFinishedChatTracker(now = Date.now) {
       const held = monitored(chat.id);
       if (held === undefined) continue;
       // A compaction Agent Studio ran while the chat was idle leaves the mark of the reply before.
-      const reply = chat.messages.findLast((m) => m.role === 'assistant' && !m.idleCompact);
+      // So does what it answered another chat's agent since, which is that one's news.
+      const reply = toldReply(chat.messages);
       const runId = reply?.runId;
       // Only a mark for the reply a reader would meet now survives.
       let unread = runId && marked[chat.id] === runId ? runId : undefined;
@@ -55,8 +58,8 @@ export function createFinishedChatTracker(now = Date.now) {
           fresh,
         });
         const sent = reply.interim?.length ?? 0;
-        const told = standing.state === 'runs' && sent > (last?.sent ?? (fresh ? 0 : sent));
-        if ((finishes || told) && chat.id !== open) unread = runId;
+        const tells = standing.state === 'runs' && sent > (last?.sent ?? (fresh ? 0 : sent));
+        if ((finishes || tells) && chat.id !== open) unread = runId;
         // Most recently seen last, so the runs of chats still present are the last to go.
         runs.delete(runId);
         runs.set(runId, { standing, sent });

@@ -257,7 +257,7 @@ mod tests {
         json!({
             "id": format!("reply-{run}"), "role": "assistant", "status": status, "runId": run,
             "settings": {"provider": "claude", "connectionId": connection},
-            "backgroundWait": {"runs": []}, "resting": true, "blocks": [],
+            "backgroundWait": {"runs": []}, "awaits": ["c"], "resting": true, "blocks": [],
         })
     }
 
@@ -289,7 +289,9 @@ mod tests {
         let ended = &here["messages"][0];
         assert_eq!(ended["status"], "cancelled");
         assert_eq!(ended["error"], INTERRUPTED);
-        assert!(ended.get("backgroundWait").is_none() && ended.get("resting").is_none());
+        for waited in ["backgroundWait", "awaits", "resting"] {
+            assert!(ended.get(waited).is_none(), "{waited}");
+        }
         // Its chat waits for its user to go on from there.
         assert_eq!(ended[cut_off::MARK], stop().mark(false));
         // A reply on another computer's account runs on there.

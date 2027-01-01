@@ -22,11 +22,6 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 - **The owner has worked in it for a while,** and every check passes on the commit that goes out. 1.x stays there to download, and can read the chats.
 - **A person offers GPUI's makers what the fork changed,** if anybody does: they want to talk with one before any code (`native/FORK.md`).
 
-## Picked by the owner, being built
-
-- **An agent writes to a chat at rest that it did not start** in 2.0 (picked on 29 December 2026): what needs something of that chat has it go on
-  (1E). A note that needs nothing is not sent at all, and the agent hears that.
-
 ## In the design of 2.0, and not built
 
 - **Of a workflow's settings:** the exit codes that count as done, a worktree for each step, limits of money and of time, "Reached when" and "Asks
@@ -135,8 +130,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   (`native/src/composer/engine/stairs.rs`).
 - What a chat had left running after its reply ended, such as a server its user tries or a Monitor, ends with a restart or a quit, and nothing says so
   afterwards. Restart to update ends it as well, and is open while it runs (`install_gate`).
-- What an agent has yet to hear of a chat it started is kept in memory alone (`unheard` in `started_chats.rs`): where that chat ended while the app
-  was closed, nothing wakes it.
+- What an agent has yet to hear of a chat it started or, in 2.0, asked something is kept in memory alone (`unheard` in `started_chats.rs`,
+  `questions` and `unread` in `reservations.rs`): where that chat ended while the app was closed, nothing wakes it.
 - A start of the app on one computer moves a chat to History in which another computer is just replying (`stays` in `native/src/sidebar/opening.rs`).
 - A message that begins with a path of one part, as `/tmp is full`, is taken for an unknown command and stays in the box (`token` in
   `native/src/composer/commands.rs`, `commandToken` in `src/lib/commands.ts`). A skill can't be steered into a Codex reply by the Steer button, though
@@ -249,16 +244,14 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 
 ### Tests that fail now and then, their cause not found
 
-- `tests/notifications.spec.ts`, an alert that is taken back on the phone: about one in six beside other work, in Edge.
+- `tests/notifications.spec.ts`, an alert that is taken back on the phone: about one in six beside other work, in Edge, and half of them on a full
+  computer. `showNotification` answers that it shows, and `getNotifications` right after has none, also of a message that the test hands the worker
+  itself: Edge or Windows loses it, more time changes nothing, and nothing of ours takes part.
 - `tests/model-viewer.spec.ts`, a double click that flies there, in WebKit with four workers: one in four.
 - `tests/compare-files.spec.ts` reads two panes across a jump: the file viewer draws its content for two frames before its heading is measured.
 - `tests/screens.spec.ts`: a click that misses once in 300, in WebKit.
 - `tests/appearance.spec.ts`, the window that opens in its theme before the app has loaded: in WebKit it fails each time over the built page, whose
   scripts come from the browser's cache past the test that holds them back. Over the development server it passes.
-- `no_program_stays_raised_once_nobody_looks` and `what_chats_run_gives_way_to_the_user_s_own_programs` (`reservations/ceiling/tests.rs`) ask for normal
-  priority, which the app lets nothing have that a chat runs while another window is in front: run there they fail each time.
-- `a_command_past_its_time_is_stopped_with_what_it_printed` (`screens/run.rs`) gives PowerShell two seconds to start, which it does not keep beside
-  hundreds of tests. Count from its first output.
 - `a_turn_a_parked_process_starts_by_itself_is_answered_as_a_reply_would` (`runner_claude_tests.rs`): once in nine runs its pretend CLI, in
   PowerShell, said nothing for 20 seconds beside 1,300 tests and other builds. Alone it takes 0.7.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card. On a full computer a
@@ -314,9 +307,15 @@ Rare, mostly older than the change whose review found them, and here so that the
   that chat; the badge is blurred on a second display of another scale until the next count.
 - **Usage:** an attempt at a reset credit whose outcome is unclear is known only while the app is open; only Codex says that another login took an
   account's place.
+- **Chats that write to each other in 2.0:** where the chat that asked and the one it asked run on two computers, an answer can come in two parts,
+  what that one wrote before a third one had answered it, and then the rest. Where the user moves the chat that asked to another computer in the
+  seconds in which the answer comes, both computers may tell it. What an account has left is asked before a chat goes on with what an agent wrote or
+  answered, by that agent's computer and not by the one that runs the chat. What was read of it within 20 seconds counts, and what was read before
+  where the new reading fails or takes more than 15. So a chat can begin on an account that another one used up since: it stops at its limit then, of
+  which whoever asked hears. One that is at its limit is asked again every five minutes while an answer waits for it.
 - **Reservations:** what a script starts inside WSL is not seen, and to Windows all of WSL has the priority of a program of the user's; a measurement
   can begin beside a build that gets no processor on a full computer; a Codex build whose question ran out of time holds no memory; what a sub-agent
-  sends to the background after a message took over its reply is followed by nobody; a message between chats that nobody read is lost without a word
+  sends to the background after a message took over its reply is followed by nobody; a note between chats that nobody read is lost without a word
   where its sender's reply has ended too; an agent whose own call hangs hears that its work may have stalled only once that call ends; the history
   keeps every merge train and every wait for a slot, and no window shows them. What a Mac and Linux lack stands in [the promises](promises/reservations.md#on-a-mac-and-on-linux).
 - **The limit for heavy work of 2.0:** where Windows does not say how much memory is free, heavy work starts all the same, and where it says nothing
@@ -328,7 +327,7 @@ Rare, mostly older than the change whose review found them, and here so that the
   what its commands say of themselves is all that counts; `pc_status` tells every agent the commands of the others as they were written, builds that
   wait among them, and a password may stand in one.
 - **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys sorted
-  in the app and as they came in the page.
+  in the app and as they came in the page. Two whose triggers each take what the other one does set each other off without end.
 - **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own; what the pointer lit in a page stays lit beneath a
   menu that a key opened, until the pointer moves; Escape that closes a dialog of claude.ai's own closes with it the page that fills the window, since
   WebKit hands that key back as one nobody used; a development build ends on macOS 11 as it opens its first page.
@@ -426,6 +425,12 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   each other take turns.
 - **After a limit:** a minute past the reset, and twice as long each time it comes to nothing, to 32 minutes.
 - **What is expected of a limit:** whole numbers decide of one shared out by days, so 29% used where 29% is expected is on pace, though it were 29.4%.
+- **Agents that write to other chats of 2.0:** one that needs something itself leaves alone a chat that was cut off, failed, stopped at its limit, was
+  just rewound or has a plan of Codex's to carry out. A chat that ended its reply without answering a question goes on with it. An answer waits for a
+  chat that was put away until it is back, and for one that was stopped until its next reply. One whose question its user took back is told nothing.
+  What its account has left is asked before such a message, and before a chat goes on with an answer, unless that was within 20 seconds: that takes 15
+  seconds at most. In Plan mode an agent has no chat go on, also none it started. A chat that answered an agent is compacted at rest as before, and a
+  list of chats has 40 lines unless more are asked for.
 - **Time and costs:** what comes first where several things hold a reply up at once: its user, a compaction, the model, hooks, calls and sub-agents,
   background work. Hours against normal are read with 100 points of normal use beside each.
 - **Waits on the computer:** a measurement holds the others after three minutes, short work is what ends within five, only games and editors wait once

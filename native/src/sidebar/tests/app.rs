@@ -242,6 +242,75 @@ fn a_chat_finishes_once_its_agent_heard_from_the_one_it_started(cx: &mut TestApp
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);
 }
 
+/// An agent wrote to a chat of the user's that it did not start: what it needs is its own news, with which it goes
+/// on, and what the user had it write there is theirs.
+#[gpui_kit::test]
+fn a_chat_that_answers_another_s_agent_says_nothing_to_its_user(cx: &mut TestAppContext) {
+    let first = running("first", "First task", "14:50", json!({}));
+    let asked = |id: &str, title: &str, more: Value| {
+        let mut own = running(id, title, "14:51", json!({}));
+        let sender = json!({ "senders": [{ "chatId": "first", "name": "First task" }] });
+        with(&mut own["messages"][0], sender);
+        with(&mut own["messages"][0], more);
+        own
+    };
+    let chats = vec![
+        first,
+        asked("needed", "Its helper", json!({ "answerTo": "first" })),
+        asked("wished", "Told to go on", json!({})),
+        chat("open", "Open task", "14:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    staged.answers("desktop_notification", |_| Ok(Value::Null));
+    let owes = |asked: Value, cx: &mut VisualTestContext| {
+        tell("studio-workflows", json!({ "asked": asked }), cx);
+        settle(cx);
+    };
+    owes(json!({ "first": ["needed"] }), cx);
+    staged.ends("first-run", "complete");
+    settle(cx);
+    assert_eq!(label("chat:first", cx), "First task, waits for Its helper");
+    staged.ends("needed-run", "complete");
+    settle(cx);
+    assert_eq!(label("chat:needed", cx), "Its helper");
+    assert_eq!(label("chat:first", cx), "First task, waits for Its helper");
+    assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
+    owes(json!({}), cx);
+    assert_eq!(label("chat:first", cx), "First task, new reply");
+    staged.ends("wished-run", "complete");
+    settle(cx);
+    assert_eq!(label("chat:wished", cx), "Told to go on, new reply");
+    let told = ["first", "wished"].map(|chat| ("complete".to_owned(), chat.to_owned()));
+    assert_eq!(alerts(&staged), told);
+}
+
+/// One that ended unread and then failed another chat's agent has done what its user asked, and says so.
+#[gpui_kit::test]
+fn a_chat_that_failed_another_s_agent_keeps_what_its_user_has_yet_to_read(cx: &mut TestAppContext) {
+    let mut own = running("own", "Moves the updates", "14:50", json!({}));
+    let mut answer = own["messages"][1].clone();
+    with(
+        &mut answer,
+        json!({ "id": "answer", "runId": "answer-run", "status": "error", "error": "Overloaded" }),
+    );
+    let asked = json!({ "id": "asked", "role": "user", "status": "complete", "createdAt": NOW,
+        "blocks": [], "senders": [{ "chatId": "open", "name": "Open task" }], "answerTo": "open" });
+    let chats = vec![own.clone(), chat("open", "Open task", "14:00", json!({}))];
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    staged.answers("desktop_notification", |_| Ok(Value::Null));
+    own["messages"][1]["status"] = "complete".into();
+    own["messages"]
+        .as_array_mut()
+        .unwrap()
+        .extend([asked, answer]);
+    staged.saves("own", own);
+    staged.ends("own-run", "complete");
+    tell("studio-sync", json!({ "chats": ["own"] }), cx);
+    settle(cx);
+    assert_eq!(label("chat:own", cx), "Moves the updates, new reply");
+    assert_eq!(alerts(&staged), [("complete".into(), "own".into())]);
+}
+
 #[gpui_kit::test]
 fn a_started_chat_ends_quietly_whatever_became_of_its_starter(cx: &mut TestAppContext) {
     let mut first = chat("first", "First task", "14:50", json!({}));

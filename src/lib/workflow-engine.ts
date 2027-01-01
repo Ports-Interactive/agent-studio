@@ -117,8 +117,15 @@ export interface WorkflowHost {
   conversations(): readonly Conversation[];
   /** Creates the chat and sends its first message, returning the reply's message id. */
   startChat(spec: ChatSpec): Promise<{ replyId: string }>;
-  /** Sends an idle chat its next message, returning the reply's message id. */
-  sendToChat(conversationId: string, text: string): Promise<{ replyId: string }>;
+  /**
+   * Sends an idle chat its next message, returning the reply's message id. A Message step's names
+   * its `workflow`, which what comes of it never sets off again (`didItself`, workflow-triggers.ts).
+   */
+  sendToChat(
+    conversationId: string,
+    text: string,
+    workflow?: string,
+  ): Promise<{ replyId: string }>;
   steerChat(conversationId: string, text: string): Promise<void>;
   stopChat(conversationId: string): Promise<void>;
   /**
@@ -1460,7 +1467,7 @@ export class RunDriver {
       return;
     }
     if (running) return this.wait(activation, 'chat', 'Waiting for its chat', this.now + 5_000);
-    const { replyId } = await this.host.sendToChat(conversation.id, text);
+    const { replyId } = await this.host.sendToChat(conversation.id, text, this.run.definition?.id);
     if (!config.wait) return this.finish(activation, { text: '' });
     this.update(activation, { conversationId: conversation.id, replyId });
   }

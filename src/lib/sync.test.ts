@@ -1199,6 +1199,7 @@ describe('workspace replication', () => {
       settings: conversation.settings,
       blocks: [{ type: 'markdown', text: 'Working' }],
       backgroundWait: 1,
+      awaits: { revision: 1, chats: [crypto.randomUUID()] },
     };
     conversation.messages.push(running);
     base.conversations.push(conversation);
@@ -1212,8 +1213,7 @@ describe('workspace replication', () => {
     expect(original.messages[0].status).toBe('running');
     expect(copy.id).not.toBe(conversation.id);
     expect(copy.title).toBe('Original (conflict copy)');
-    const { backgroundWait, ...stopped } = running;
-    expect(backgroundWait).toBe(1);
+    const { backgroundWait: _wait, awaits: _awaits, ...stopped } = running;
     expect(copy.messages).toEqual([{ ...stopped, status: 'cancelled', error: copiedReplyError }]);
     // So does a copy a rewind elsewhere leaves.
     const rewound = structuredClone(remote);
@@ -1222,6 +1222,39 @@ describe('workspace replication', () => {
     const kept = mergeShared(base, local, rewound).conversations;
     expect(kept.map((c) => c.messages[0].status)).toEqual(['running', 'cancelled']);
     expect(kept[1].messages[0].error).toBe(copiedReplyError);
+  });
+  it('keeps the later word of whom a reply waits for, whatever changed beside it', () => {
+    const base = emptyShared();
+    const conversation = chat();
+    const waits = (revision: number, chats = [crypto.randomUUID()]) => ({ revision, chats });
+    const reply = (awaits?: Message['awaits']): Message => ({
+      id: 'b0000000-0000-4000-8000-000000000001',
+      runId: 'b0000000-0000-4000-8000-000000000002',
+      role: 'assistant',
+      status: 'running',
+      createdAt: '2026-12-30T12:00:00.000Z',
+      settings: conversation.settings,
+      blocks: [{ type: 'markdown', text: 'I ask both.' }],
+      ...(awaits ? { awaits } : {}),
+    });
+    const [one, none] = [waits(1), waits(2, [])];
+    // It began to wait, or waits no more, as another device gave its chat another name.
+    for (const [before, after] of [[undefined, one], [one, none], [one, waits(2)]] as const)
+      for (const renamedHere of [false, true]) {
+        const with_ = (own: Message, title: string) => ({
+          ...base,
+          conversations: [{ ...structuredClone(conversation), title, messages: [own] }],
+        });
+        const [was, renamed] = [with_(reply(before), 'It'), with_(reply(before), 'The tides')];
+        const waited = with_(reply(after), 'It');
+        const [kept, ...more] = mergeShared(
+          was,
+          renamedHere ? renamed : waited,
+          renamedHere ? waited : renamed,
+        ).conversations;
+        expect(more).toEqual([]);
+        expect(kept.messages[0].awaits).toEqual(after);
+      }
   });
   it('leaves the prompt cache to the original, whose CLI holds it', () => {
     const base = emptyShared();

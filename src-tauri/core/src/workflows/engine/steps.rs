@@ -1448,7 +1448,7 @@ impl Driver {
                 agent.model = chat.setting("model").unwrap_or_default().into();
             });
         }
-        let reply = self.host.send(chat.id(), task)?;
+        let reply = self.host.send(chat.id(), task, None)?;
         self.update(id, |activation| {
             activation.conversation_id = Some(chat.id().into());
             activation.reply_id = Some(reply);
@@ -1498,7 +1498,8 @@ impl Driver {
             }
             return Ok(());
         }
-        let reply = self.host.send(chat.id(), &message)?;
+        let workflow = self.run.definition.as_ref().map(|made| made.id.as_str());
+        let reply = self.host.send(chat.id(), &message, workflow)?;
         follow(self, reply);
         Ok(())
     }

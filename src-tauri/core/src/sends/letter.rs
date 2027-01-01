@@ -20,9 +20,10 @@ use crate::{
         json::{text, truthy},
         schema,
     },
-    started_chats::from_starter,
+    started_chats,
 };
 use serde_json::{json, value::RawValue, Map, Value};
+use std::borrow::Cow;
 
 /// What a send is, beside the chat it goes to.
 #[derive(Clone, Default)]
@@ -55,6 +56,8 @@ pub struct Letter {
     /// window held them when the message was sent; none takes the chat's as they are saved. A choice
     /// made after the message, or not yet saved as it goes, changes only the next reply.
     pub settings: Option<Value>,
+    /// The settings its chat itself has from this message on, as the agent that started that chat chose them.
+    pub becomes: Option<Value>,
     /// What the user answers to what the chat's last reply had asked before a stop cut it off, which
     /// that reply keeps from then on (after_stop.rs).
     pub answer: Option<Answer>,
@@ -174,6 +177,23 @@ fn about(message: &RawValue) -> Result<Option<About>, String> {
     })
 }
 
+/// A message by which its user has a chat go on with what its last reply was at work on, with every chat through whose
+/// agents that had come to it, and the workflow (`requests::through`): the message that this one goes on with may say less,
+/// and whoever runs the reply may not have the chat.
+fn with_origins<'a>(message: &'a Value, before: &[&RawValue]) -> Cow<'a, Value> {
+    let says = |mark: &str| message.get(mark).is_some();
+    if !says(started_chats::GOES_ON_WITH) || says(started_chats::ASKED_THROUGH) {
+        return Cow::Borrowed(message);
+    }
+    let messages: Vec<Value> = before.iter().filter_map(|own| head(own)).collect();
+    let through = started_chats::through(&json!({ "messages": messages }), None);
+    let mut message = Cow::Borrowed(message);
+    if !through.is_empty() {
+        message.to_mut()[started_chats::ASKED_THROUGH] = through.into();
+    }
+    message
+}
+
 /// How many messages at a chat's end a send looks at for its own two, which a window that sent them
 /// with a change of its own put there.
 const END: usize = 4;
@@ -202,7 +222,8 @@ pub fn compose(
     }
     let message = match &letter.message {
         Some(message) => {
-            let message = schema::message(message).ok_or("This message could not be read.")?;
+            let message = with_origins(message, &messages);
+            let message = schema::message(&message).ok_or("This message could not be read.")?;
             if text(&message, "role") != Some("user") {
                 return Err("This message could not be read.".into());
             }
@@ -234,8 +255,12 @@ pub fn compose(
         .or_else(|| parsed(field("settings")))
         .filter(Value::is_object)
         .ok_or(UNREADABLE)?;
-    // An orchestrator's turns end, for its workflow to wake it with what happened.
-    if let (Some(_), Value::Object(settings)) = (&letter.mission, &mut settings) {
+    // What another chat's agent asks for ends with its answer, also where the app has the chat go on with it
+    // after a limit or a stop, as an orchestrator's turns end for its workflow to wake it with what happened.
+    let since = since_asked(&messages);
+    let asked = since.first();
+    let answers = asked.is_some_and(|asked| asked.get(started_chats::ANSWER_TO).is_some());
+    if let (true, Value::Object(settings)) = (letter.mission.is_some() || answers, &mut settings) {
         settings.remove("persistent");
     }
     let provider = text(&settings, "provider").unwrap_or_default().to_owned();
@@ -243,6 +268,10 @@ pub fn compose(
     let connection = text(&settings, "connectionId").map(str::to_owned);
     let ended = letter.takes_over.as_ref().map(|(reply, _)| reply.as_str());
     let stopped = stopped_before(&messages);
+    let author = author(&fields, &since);
+    let starter = starter(&fields);
+    let works_for = asked.and_then(|asked| started_chats::works_for(&starter, asked));
+    let works_for = works_for.map(str::to_owned);
     let earlier = request::earlier(&messages, connection.as_deref(), ended)?;
     let last = messages.last().filter(|_| !letter.compact);
     let about = last.map(|last| about(last)).transpose()?.flatten();
@@ -327,6 +356,9 @@ pub fn compose(
     if let Some(about) = &about {
         written["about"] = json!(about);
     }
+    if let Some(asked) = asked {
+        written["answers"] = started_chats::without_words(&starter, asked);
+    }
     let mut asked: RunRequest = serde_json::from_value(written.clone())
         .map_err(|error| format!("This chat's settings could not be read: {error}"))?;
     written["messages"] = json!(earlier.messages);
@@ -337,7 +369,15 @@ pub fn compose(
         }
         written["lastReply"] = reply;
     }
+    if let Some(author) = &author {
+        written["author"] = author.as_str().into();
+    }
+    // The relay alerts nobody over what another chat's agent hears, though this chat has yet to come there.
+    if let Some(hearer) = works_for {
+        written["worksFor"] = hearer.into();
+    }
     asked.stopped = stopped;
+    asked.author = author;
     asked.messages = earlier.messages;
     asked.last_reply = earlier.last_reply;
     asked.take_over = letter.takes_over.as_ref().map(|(_, target)| target.clone());
@@ -350,6 +390,31 @@ pub fn compose(
     })
 }
 
+/// A saved chat with the settings a letter gives it (`Letter::becomes`), which are chosen now: `index` is what the
+/// workspace holds beside its chats (`queue::choose`).
+pub fn becoming<'a>(
+    chat: &'a str,
+    letter: &Letter,
+    index: &Map<String, Value>,
+) -> Result<Cow<'a, str>, String> {
+    let Some(settings) = &letter.becomes else {
+        return Ok(chat.into());
+    };
+    let fields = light::fields(chat).ok_or(UNREADABLE)?;
+    let has = |name: &str| parsed(light::field(&fields, name)).unwrap_or_default();
+    let mut own = json!({"id": has("id"), "chosenAt": has("chosenAt")});
+    queue::choose(&mut own, settings.clone(), index);
+    let chosen = ["settings", "chosenAt"].map(|name| (name, own[name].to_string()));
+    let others = fields
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.get()));
+    let others = others.filter(|(name, _)| chosen.iter().all(|(own, _)| own != name));
+    let chosen = chosen.iter().map(|(name, value)| (*name, value.as_str()));
+    let mut out = String::with_capacity(chat.len() + 256);
+    light::object(&mut out, others.chain(chosen));
+    Ok(out.into())
+}
+
 /// What the agent that answers the last of these messages hears of a stop that cut off the reply before
 /// it, where its user goes on with words of their own: the app's own message says so itself.
 fn stopped_before(messages: &[&RawValue]) -> Option<String> {
@@ -360,6 +425,32 @@ fn stopped_before(messages: &[&RawValue]) -> Option<String> {
     }
 }
 
+/// The end of these messages from the last one on by which somebody asks for something, which the app may have
+/// the chat go on with after that.
+fn since_asked(messages: &[&RawValue]) -> Vec<Value> {
+    let mut end = Vec::new();
+    for message in messages.iter().rev().filter_map(|message| head(message)) {
+        let asks = started_chats::asks(&message);
+        end.push(message);
+        if asks {
+            break;
+        }
+    }
+    end.reverse();
+    end
+}
+
+/// What the agent that answers these messages, the end of its chat, hears of who wrote what they ask for, where
+/// another chat's agent did (started_chats/rest.rs). `fields` are those of its chat.
+fn author(fields: &light::Fields, since: &[Value]) -> Option<String> {
+    started_chats::rest::note(&starter(fields), since)
+}
+
+/// A chat of these fields, as far as tells what started it.
+fn starter(fields: &light::Fields) -> Value {
+    json!({"startedBy": parsed(light::field(fields, "startedBy"))})
+}
+
 /// The same of the reply these messages end in.
 fn stopped_at(messages: &[&RawValue]) -> Option<String> {
     cut_off::of(&head(messages.last()?)?)?;
@@ -367,19 +458,33 @@ fn stopped_at(messages: &[&RawValue]) -> Option<String> {
     super::after_stop::note(&messages)
 }
 
+/// What the agent of a reply hears beside the words it answers: of the stop that cut off the reply before it,
+/// and who wrote them.
+#[derive(Default)]
+pub struct Beside {
+    pub stopped: Option<String>,
+    pub author: Option<String>,
+}
+
 /// The same for the reply of `run`, which another device added to the chat with the message it answers and
 /// asks this computer for: only this one knows whether it had stopped. Where these have yet to come here,
 /// as they may while the relay is slow, they follow what the chat ends in.
-pub fn stopped_for(chat: &str, run: &str) -> Option<String> {
+pub fn beside_for(chat: &str, run: &str) -> Option<Beside> {
     let fields = light::fields(chat)?;
     let messages = request::messages(&fields).ok()?;
     let is_its = |message: &&RawValue| {
         head(message).is_some_and(|message| text(&message, "runId") == Some(run))
     };
-    match messages.iter().rposition(is_its) {
-        Some(at) => stopped_before(&messages[..at]),
-        None => stopped_at(&messages),
-    }
+    Some(match messages.iter().rposition(is_its) {
+        Some(at) => Beside {
+            stopped: stopped_before(&messages[..at]),
+            author: author(&fields, &since_asked(&messages[..at])),
+        },
+        None => Beside {
+            stopped: stopped_at(&messages),
+            author: None,
+        },
+    })
 }
 
 /// The name this model had in the chat's latest reply that ran it, which a catalog gave.
@@ -539,7 +644,7 @@ fn ending(
 }
 
 /// A message without the work it recorded, which a long reply holds thousands of.
-fn head(message: &RawValue) -> Option<Value> {
+pub(crate) fn head(message: &RawValue) -> Option<Value> {
     let fields = light::fields(message.get())?;
     Some(Value::Object(
         fields
@@ -580,9 +685,9 @@ pub struct Standing {
     pub running: bool,
     /// Any reply is in it.
     pub answered: bool,
-    /// It works for the chat whose agent started it: the last message written there is that
-    /// agent's, going on after a usage limit or a stop included (`worksForStarter` in
-    /// src/lib/started-chats.ts; change both together).
+    /// It works for the chat whose agent started it, which hears what comes of the last message written there, going
+    /// on after a usage limit or a stop included (`worksForStarter` in src/lib/started-chats.ts; change both
+    /// together).
     pub for_starter: bool,
 }
 
@@ -599,19 +704,13 @@ impl Standing {
             .filter_map(|message| head(message))
             .collect();
         let replies = |message: &Value| text(message, "role") == Some("assistant");
-        let starter = field("startedBy").filter(|by| !truthy(by.get("apart")));
-        let for_starter = starter.is_some_and(|by| {
-            let written = messages.iter().rev().filter_map(|message| head(message));
-            written
-                .filter(|message| text(message, "role") == Some("user"))
-                .find(|message| {
-                    text(message, "sentBy") != Some("limit")
-                        && !truthy(message.get(cut_off::MESSAGE))
-                        && !truthy(message.get("idleCompact"))
-                })
-                .zip(text(&by, "chatId"))
-                .is_some_and(|(message, starter)| from_starter(&message, starter))
-        });
+        let own = starter(&fields);
+        let by = &own["startedBy"];
+        let for_starter = by.is_object() && !truthy(by.get("apart")) && {
+            let mut written = messages.iter().rev().filter_map(|message| head(message));
+            let asked = written.find(started_chats::asks);
+            asked.is_some_and(|asked| started_chats::works_for(&own, &asked) == text(by, "chatId"))
+        };
         Some(Self {
             archived: truthy(field("archived").as_ref()),
             rewound: field("rewind").is_some(),
@@ -864,6 +963,50 @@ mod tests {
     }
 
     #[test]
+    fn what_another_chat_s_agent_asks_for_ends_with_its_answer_and_says_whose_words_it_is() {
+        let mut chat = chat(&[said(1, "Go"), answered(2, "Done.")]);
+        chat["settings"]["persistent"] = true.into();
+        let mut asked = said(3, "Did it fail there too?");
+        asked["senders"] = json!([{"chatId": OTHER, "name": "Fix the scrollbar"}]);
+        let wished = composed(&chat, &letter(Some(asked.clone())));
+        assert_eq!(wished.request.agent.persistent, Some(true));
+        assert!(wished
+            .request
+            .author
+            .unwrap()
+            .contains("the user told it to"));
+        assert!(wished.written["author"].is_string());
+        asked[started_chats::ANSWER_TO] = OTHER.into();
+        let needed = composed(&chat, &letter(Some(asked.clone())));
+        assert_eq!(needed.request.agent.persistent, None);
+        let told = needed.request.author.unwrap();
+        assert!(told.contains("goes back to that agent"), "{told}");
+        // Another computer that runs the reply reads it in the request, whatever it has of the chat.
+        let there: RunRequest = serde_json::from_value(needed.written).unwrap();
+        assert_eq!(there.author.as_deref(), Some(&*told));
+        // Also where the app has it go on with that after a limit.
+        let mut limited = answered(4, "Half of it.");
+        limited["status"] = "error".into();
+        let mut goes_on = said(5, "Continue where you left off.");
+        goes_on["sentBy"] = "limit".into();
+        let mut waits = chat.clone();
+        waits["messages"]
+            .as_array_mut()
+            .unwrap()
+            .extend([asked, limited]);
+        let later = composed(&waits, &letter(Some(goes_on)));
+        assert_eq!(later.request.agent.persistent, None);
+        assert_eq!(later.request.author, Some(told));
+        // The chat goes on in that mode with its user.
+        assert_eq!(chat["settings"]["persistent"], true);
+        let own = composed(&chat, &letter(Some(said(3, "And now?"))));
+        assert_eq!(
+            (own.request.author, own.request.agent.persistent),
+            (None, Some(true))
+        );
+    }
+
+    #[test]
     fn a_message_the_chat_holds_already_goes_once() {
         let message = said(3, "And test it");
         let mut reply = answered(90, "");
@@ -1055,6 +1198,36 @@ mod tests {
         assert_eq!(named(&sent), "Opus 5.5");
         let fresh = super::tests::chat(&[said(1, "Go")]);
         assert_eq!(composed(&fresh, &letter(None)).reply["modelName"], "Opus");
+    }
+
+    #[test]
+    fn a_started_chat_works_for_its_starter_where_that_hears_what_comes_of_it() {
+        let by = id(9);
+        let works = |apart: bool, messages: &[Value]| {
+            let mut own = chat(messages);
+            own["startedBy"] = json!({"chatId": by, "apart": apart});
+            Standing::of(&own.to_string()).unwrap().for_starter
+        };
+        let mut asked = said(1, "Review it");
+        asked["senders"] = json!([{"chatId": by, "name": "Its chat"}]);
+        let (reply, mine) = (answered(2, "Done."), said(3, "And now?"));
+        assert!(works(false, &[asked.clone(), reply.clone()]));
+        assert!(!works(true, &[asked.clone(), reply.clone()]));
+        let theirs = [asked.clone(), reply.clone(), mine.clone()];
+        assert!(!works(false, &theirs));
+        // It goes on for that one with what others did, and for its own user with what that one did.
+        let mut goes_on = said(4, "It has finished.");
+        goes_on["senders"] = json!([{"chatId": id(8), "name": "Another", "result": "complete"}]);
+        goes_on["goesOnWith"] = asked["id"].clone();
+        goes_on["answerTo"] = by.clone().into();
+        assert!(works(false, &[asked.clone(), reply, goes_on]));
+        let mut back = said(5, "Blue.");
+        back["senders"] = asked["senders"].clone();
+        back["goesOnWith"] = mine["id"].clone();
+        assert!(!works(
+            false,
+            &[&theirs[..], &[answered(4, "I ask."), back]].concat()
+        ));
     }
 
     #[test]

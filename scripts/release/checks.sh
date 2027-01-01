@@ -62,7 +62,7 @@ release_app() {
 dev_app() {
   export CARGO_TARGET_DIR=$W/app NATIVE_QA=dev
   local failed=0 built="" name
-  for name in window composer drafts reply follow started-chats messages sub-agents memory context stops worktree reused-worktrees; do
+  for name in window composer drafts reply follow started-chats messages any-chat sub-agents memory context stops worktree reused-worktrees; do
     echo "== native-$name-smoke"
     node scripts/native-$name-smoke.mjs $built || { echo "FAILED: native-$name-smoke"; failed=1; }
     [ -f "$W/app/debug/agent-studio.exe" ] && built=--built

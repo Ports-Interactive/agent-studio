@@ -11,6 +11,7 @@ import {
   toolActivitySchema,
   toolElapsed,
   type ToolActivity,
+  savesAtOnce,
 } from './activity';
 import {
   initialWorkspace,
@@ -78,6 +79,48 @@ describe('structured tool activity', () => {
     });
     expect(sharedWorkspace(workspace).conversations[0].messages[0].backgroundWait).toBe(4);
     expect(restoreWorkspace(workspace).conversations[0].messages[0].backgroundWait).toBeUndefined();
+  });
+  it('says which chats a reply waits for, by the later word of that', () => {
+    const m = message();
+    const [one, other] = [crypto.randomUUID(), crypto.randomUUID()];
+    const says = (revision: number, chats: string[]) =>
+      applyRunEvent(m, { kind: 'awaits', awaits: { revision, chats } });
+    says(3, [one, other]);
+    expect(m.awaits).toEqual({ revision: 3, chats: [one, other] });
+    says(5, [other]);
+    says(4, [one]);
+    says(5, []);
+    expect(m.awaits).toEqual({ revision: 5, chats: [other] });
+    applyRunEvent(m, { kind: 'awaits' });
+    says(6, ['x']);
+    expect(m.awaits?.revision).toBe(5);
+    says(7, []);
+    expect(m.awaits).toEqual({ revision: 7, chats: [] });
+    const user = { ...message(), role: 'user' as const };
+    applyRunEvent(user, { kind: 'awaits', awaits: { revision: 1, chats: [one] } });
+    expect(user).not.toHaveProperty('awaits');
+    // A relay job keeps the later word too, whichever came last.
+    const events: RunEvent[] = [];
+    const word = (revision: number): RunEvent => ({
+      kind: 'awaits',
+      awaits: { revision, chats: [one] },
+    });
+    for (const event of [word(2), word(3), word(1), { kind: 'awaits' as const }])
+      retainRunEvent(events, event);
+    expect(events).toEqual([word(3)]);
+    // Another computer reads it in the saved chat, and nothing waits once a stop ended the reply.
+    expect(savesAtOnce({ kind: 'awaits' })).toBe(true);
+    const workspace = initialWorkspace();
+    workspace.conversations.push({
+      id: crypto.randomUUID(),
+      settings: settingsFor(workspace.preferences, 'claude'),
+      title: 'Waiting',
+      createdAt: '',
+      updatedAt: '',
+      messages: [m],
+    });
+    expect(sharedWorkspace(workspace).conversations[0].messages[0].awaits).toEqual(m.awaits);
+    expect(restoreWorkspace(workspace).conversations[0].messages[0]).not.toHaveProperty('awaits');
   });
   it('retains child messages through revision merge, relay and export without prompt replay', () => {
     const m = message();

@@ -782,6 +782,7 @@ const namedForms: Record<string, Forms> = {
   'Start a chat': ['Starting the chat', 'Started the chat', 'Start of the chat'],
   'Wait for chats': ['Waiting for its chats', 'Waited for its chats', 'Wait for its chats'],
   'List started chats': ['Listing its chats', 'Listed its chats', 'List of its chats'],
+  'List chats': ['Listing your chats', 'Listed your chats', 'List of your chats'],
   'Read a chat': ['Reading a chat', 'Read a chat', 'Read of a chat'],
   'Stop a chat': ['Stopping a chat', 'Stopped a chat', 'Stop of a chat'],
   'List accounts and models': [

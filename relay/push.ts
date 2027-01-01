@@ -20,6 +20,7 @@ import {
   type StaleAlert,
 } from '../src/lib/notifications.ts';
 import { MonitorReports, putAway } from '../src/lib/monitored-chats.ts';
+import { toldEnd } from '../src/lib/started-chats.ts';
 import { questionRequestSchema, type QuestionRequest } from '../src/lib/questions.ts';
 import { elicitationReceiptSchema, type ElicitationReceipt } from '../src/lib/elicitations.ts';
 import { proposedPlanSchema, type ProposedPlan } from '../src/lib/proposed-plans.ts';
@@ -252,8 +253,9 @@ export function pushService({
   conversationTitle?: (conversationId: string) => string | undefined;
   // An alert held for a chat deleted meanwhile is dropped.
   conversationExists?: (conversationId: string) => boolean;
-  // A workflow's chat, whose end its workflow reports instead (docs/promises/workflows.md).
-  quiet?: (conversationId: string) => boolean;
+  // Whether the end of a run of a chat, its latest unless one is named, tells nobody: a workflow reports it
+  // instead (docs/promises/workflows.md), or the chat's agent it was for goes on with it.
+  quiet?: (conversationId: string, run?: string) => boolean;
   // A chat that belongs to a workflow run, whose questions its run reports too.
   isolated?: (conversationId: string) => boolean;
   // The chats each computer's Monitors keep at work, as its heartbeats say.
@@ -329,7 +331,7 @@ export function pushService({
       if (!item.monitor || !chat) return [item];
       const word = monitors.word(item.monitor, now(), item.start);
       if (word === 'awaited') return [item];
-      if (passed(chat, announced(item)) || quiet(chat)) return [];
+      if (passed(chat, announced(item)) || quiet(chat, announced(item))) return [];
       if (word !== 'said' && covered(item))
         return word === 'silent' && item.expires > now() ? [item] : [];
       if (viewing(item.notice)) return [];
@@ -601,64 +603,68 @@ export function pushService({
           next.pending = next.pending.filter(
             (p) => p.notice.conversationId !== conversation.id || !(p.monitor || p.waited),
           );
-        const message = conversation.messages.at(-1);
-        // A compaction a computer ran while the chat was idle is no news (src/lib/idle-compact.ts).
-        if (!message || message.role !== 'assistant' || !message.runId || message.idleCompact)
-          continue;
-        // A conflict copy's reply, or one its computer found abandoned, ended without its run.
-        // Its run's own end alerts once, under the receipt a copy's would have taken.
-        if (endedWithoutRun(message)) continue;
-        const old = previous?.messages.find((m) => m.id === message.id);
-        // Ignore imported history and old checkpoint replays, but include fast
-        // replies that finish between two relay syncs.
-        const created = Date.parse(message.createdAt);
-        if (
-          !old &&
-          (!Number.isFinite(created) || created < now() - 300_000 || created > now() + 60_000)
-        )
-          continue;
-        const base = { conversationId: conversation.id, tag: `studio-${message.runId}` };
-        const status = message.status;
-        if (isolated(conversation.id)) continue;
-        // One a stop cut off waits for its user to go on. A stop of their own doing is no news to them.
-        const cut = status === 'running' ? undefined : message.cutOff;
-        if (cut && ownStop(cut)) {
-          // Nor is the end of the request that ran it, which may have come first.
-          next.pending = next.pending.filter((p) => p.receipt !== `${message.runId}:terminal`);
-          continue;
-        }
-        if (cut && (!old || old.status === 'running')) {
-          if (quiet(conversation.id)) continue;
-          enqueue(next, `${message.runId}:terminal`, () => ({
-            ...base,
-            kind: 'attention',
-            title: notificationLine(conversation.title, noticeTitleLimit),
-            body: `Cut off as ${stopCause(cut)}`,
-          }));
-        } else if (status !== 'running' && (!old || old.status === 'running')) {
-          // One its Monitors keep at work is judged when it finishes.
-          if (!keeper(status, conversation.id) && quiet(conversation.id)) continue;
-          enqueue(next, `${message.runId}:terminal`, () => ({
-            ...base,
-            kind: status,
-            ...chatNotification(status, conversation, message),
-          }));
-        } else if (status === 'running') {
-          // Keys already announced still refresh an alert that is being held.
-          for (const key of attentionKeys(message))
-            enqueue(next, `${message.runId}:${key}`, () => ({
+        // What it answers another chat's agent is that one's news, but for what it asks the user meanwhile, and
+        // leaves the reply before it the last they hear of.
+        const { messages } = conversation;
+        for (const message of new Set([messages[toldEnd(messages) - 1], messages.at(-1)])) {
+          // A compaction a computer ran while the chat was idle is no news (src/lib/idle-compact.ts).
+          if (!message || message.role !== 'assistant' || !message.runId || message.idleCompact)
+            continue;
+          // A conflict copy's reply, or one its computer found abandoned, ended without its run.
+          // Its run's own end alerts once, under the receipt a copy's would have taken.
+          if (endedWithoutRun(message)) continue;
+          const old = previous?.messages.find((m) => m.id === message.id);
+          // Ignore imported history and old checkpoint replays, but include fast
+          // replies that finish between two relay syncs.
+          const created = Date.parse(message.createdAt);
+          if (
+            !old &&
+            (!Number.isFinite(created) || created < now() - 300_000 || created > now() + 60_000)
+          )
+            continue;
+          const base = { conversationId: conversation.id, tag: `studio-${message.runId}` };
+          const status = message.status;
+          if (isolated(conversation.id)) continue;
+          // One a stop cut off waits for its user to go on. A stop of their own doing is no news to them.
+          const cut = status === 'running' ? undefined : message.cutOff;
+          if (cut && ownStop(cut)) {
+            // Nor is the end of the request that ran it, which may have come first.
+            next.pending = next.pending.filter((p) => p.receipt !== `${message.runId}:terminal`);
+            continue;
+          }
+          if (cut && (!old || old.status === 'running')) {
+            if (quiet(conversation.id, message.runId)) continue;
+            enqueue(next, `${message.runId}:terminal`, () => ({
               ...base,
               kind: 'attention',
-              ...chatNotification('attention', conversation, message, key),
+              title: notificationLine(conversation.title, noticeTitleLimit),
+              body: `Cut off as ${stopCause(cut)}`,
             }));
-          // What its agent tells the user while the reply goes on, perhaps for days.
-          if (message.interim?.length && !quiet(conversation.id))
-            for (const key of messageKeys(message, now()))
+          } else if (status !== 'running' && (!old || old.status === 'running')) {
+            // One its Monitors keep at work is judged when it finishes.
+            if (!keeper(status, conversation.id) && quiet(conversation.id, message.runId)) continue;
+            enqueue(next, `${message.runId}:terminal`, () => ({
+              ...base,
+              kind: status,
+              ...chatNotification(status, conversation, message),
+            }));
+          } else if (status === 'running') {
+            // Keys already announced still refresh an alert that is being held.
+            for (const key of attentionKeys(message))
               enqueue(next, `${message.runId}:${key}`, () => ({
                 ...base,
-                kind: 'complete',
-                ...chatNotification('complete', conversation, message, key),
+                kind: 'attention',
+                ...chatNotification('attention', conversation, message, key),
               }));
+            // What its agent tells the user while the reply goes on, perhaps for days.
+            if (message.interim?.length && !quiet(conversation.id, message.runId))
+              for (const key of messageKeys(message, now()))
+                enqueue(next, `${message.runId}:${key}`, () => ({
+                  ...base,
+                  kind: 'complete',
+                  ...chatNotification('complete', conversation, message, key),
+                }));
+          }
         }
       }
       // A deleted chat's alerts lead nowhere.
@@ -734,7 +740,12 @@ export function pushService({
     jobUpdated(job: RelayJob) {
       if (job.method !== 'run') return;
       const request = z
-        .object({ runId: z.string().uuid(), conversationId: z.string().uuid() })
+        .object({
+          runId: z.string().uuid(),
+          conversationId: z.string().uuid(),
+          // The chat whose agent hears what comes of it, of which its own chat may have yet to tell here.
+          worksFor: z.string().uuid().optional(),
+        })
         .safeParse(job.args.request);
       if (!request.success || request.data.runId !== job.id) return;
       const { questions, elicitations } = jobRequests(job);
@@ -756,16 +767,20 @@ export function pushService({
           ? 'attention'
           : undefined;
       const chat = request.data.conversationId;
+      const endsQuietly = () => !!request.data.worksFor || quiet(chat, job.id);
       // What its agent told the user while the reply goes on.
       const told =
-        job.status === 'running' && !quiet(chat)
+        job.status === 'running' && !endsQuietly()
           ? messageKeys({ interim: jobInterim(job) }, now())
           : [];
       if ((!kind && !told.length) || isolated(chat)) return;
-      if (kind && kind !== 'attention' && !keeper(kind, chat) && quiet(chat)) return;
+      // One its Monitors keep at work is judged when it finishes, but for what an agent hears, which stays that
+      // one's.
+      const judged = !request.data.worksFor && !!kind && !!keeper(kind, chat);
+      if (kind && kind !== 'attention' && !judged && endsQuietly()) return;
       // As `changed` tells of the chat itself, which may come after its request ended.
       const cut = job.status === 'running' ? undefined : job.cutOff;
-      if (cut && (ownStop(cut) || quiet(chat))) return;
+      if (cut && (ownStop(cut) || endsQuietly())) return;
       try {
         const next = pruned();
         // Built at most once per update, and only for an alert that goes out or is refreshed.

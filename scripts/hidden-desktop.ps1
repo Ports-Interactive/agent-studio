@@ -104,6 +104,16 @@ public static class HiddenDesktop {
     CloseHandle(started.Process);
     return started.ProcessId;
   }
+  // Whether a program holds the mutex of this name, which one that was ended no longer does.
+  public static bool Held(string mutex) {
+    Mutex found;
+    if (!Mutex.TryOpenExisting(mutex, out found)) return false;
+    using (found) {
+      try { if (!found.WaitOne(0)) return true; } catch (AbandonedMutexException) { }
+      found.ReleaseMutex();
+      return false;
+    }
+  }
   static Hashtable Describe(IntPtr window) {
     StringBuilder kind = new StringBuilder(256), title = new StringBuilder(256);
     GetClassName(window, kind, kind.Capacity);
@@ -387,6 +397,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $window = [IntPtr][long]$request.window
     $result = switch ($request.action) {
       'start' { [HiddenDesktop]::Start($request.program, $request.arguments, $request.folder) }
+      'held' { [HiddenDesktop]::Held($request.mutex) }
       'windows' { , @([HiddenDesktop]::Windows($request.process)) }
       'children' { , @([HiddenDesktop]::Children($window)) }
       'focused' { , @([HiddenDesktop]::Focused($window)) }

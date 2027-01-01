@@ -12,7 +12,10 @@ use super::{
         TriggerKind, UsageTrigger, WorkflowTrigger,
     },
 };
-use crate::relay_sync::json::{message_text, text};
+use crate::{
+    relay_sync::json::{message_text, text},
+    started_chats::{through, Asker},
+};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -80,7 +83,7 @@ fn of<T: serde::de::DeserializeOwned + Default>(
 
 impl TriggerWatch {
     /// What fired since the last look among `watched`, the definitions whose triggers this computer
-    /// runs. `hidden` are the chats workflows and other chats' agents started.
+    /// runs. `hidden` are the chats workflows started.
     pub fn observe(
         &mut self,
         host: &dyn Host,
@@ -89,7 +92,8 @@ impl TriggerWatch {
         hidden: &HashSet<String>,
     ) -> Vec<Fire> {
         let mut fires = Vec::new();
-        self.chats(host, &of(watched, TriggerKind::Chat), hidden, &mut fires);
+        let triggers = of(watched, TriggerKind::Chat);
+        self.chats(host, &triggers, runs, hidden, &mut fires);
         self.runs(&of(watched, TriggerKind::Workflow), runs, &mut fires);
         self.computers(host, &of(watched, TriggerKind::Computer), &mut fires);
         self.usage(host, &of(watched, TriggerKind::Usage), &mut fires);
@@ -100,13 +104,15 @@ impl TriggerWatch {
         &mut self,
         host: &dyn Host,
         triggers: &[Watched<ChatTrigger>],
+        runs: &[&Summary],
         hidden: &HashSet<String>,
         fires: &mut Vec<Fire>,
     ) {
         if triggers.is_empty() {
             return;
         }
-        for chat in host.chats() {
+        let chats = host.chats();
+        for chat in &chats {
             let state = &chat.state;
             let before = self.chats.insert(chat.id.clone(), state.state.clone());
             let Some((event, reply)) = &state.event else {
@@ -117,7 +123,7 @@ impl TriggerWatch {
             }
             let matching: Vec<_> = triggers
                 .iter()
-                .filter(|trigger| chat_matches(&trigger.config, &chat, event, hidden))
+                .filter(|trigger| chat_matches(&trigger.config, chat, event, hidden))
                 .collect();
             let Some(read) = (!matching.is_empty())
                 .then(|| host.chat(&chat.id))
@@ -125,8 +131,10 @@ impl TriggerWatch {
             else {
                 continue;
             };
-            let (said, payload) = chat_payload(&chat, &read, event, reply);
-            for trigger in matching {
+            let had = had_done(&read, reply);
+            let (said, payload) = chat_payload(chat, &read, event, reply);
+            let matching = matching.into_iter();
+            for trigger in matching.filter(|own| !did_itself(&own.definition, &had, runs)) {
                 let key = format!("chat:{}", state.state);
                 let (said, payload) = (said.clone(), payload.clone());
                 fires.push(trigger.fire(TriggerKind::Chat, key, said, payload));
@@ -283,8 +291,10 @@ fn chat_matches(
     });
     let title = lowered(&config.title);
     let project = chat.project.as_deref().unwrap_or_default();
+    // Nor is it the user's news what a chat does for another chat's agent.
+    let is_theirs = chat.works_for.is_none() && !hidden.contains(&chat.id);
     config.events.iter().any(|known| known == event)
-        && (config.workflow_chats || !hidden.contains(&chat.id))
+        && (config.workflow_chats || is_theirs)
         && (config.environment_id.is_empty()
             || config.environment_id == environment.unwrap_or_default())
         // A chat in a git worktree is a chat of the folder it was started in.
@@ -292,6 +302,25 @@ fn chat_matches(
         && (config.provider.is_empty()
             || Some(config.provider.as_str()) == text(&chat.settings, "provider"))
         && (title.is_empty() || chat.title.to_lowercase().contains(&title))
+}
+
+/// The chats through whose agents a reply of one came to be, that one first, and the workflow whose step asked for
+/// it: the message it answers names them, whatever became of those chats since (`hadDone`).
+fn had_done(chat: &Chat, reply: &str) -> Vec<String> {
+    let asked = Asker::replying(chat.body(), Some(reply)).message;
+    let above = asked.map(|asked| through(chat.body(), Some(&asked)));
+    let mut had = vec![chat.id().to_owned()];
+    had.extend(above.into_iter().flatten());
+    had
+}
+/// Whether a run of this workflow had that done which a chat ended: by a step of its own, or through the agent of a
+/// chat of its. It would start again by it, run after run, and a workflow sets off itself only by a trigger that
+/// names it (`didItself`).
+fn did_itself(definition: &str, had: &[String], runs: &[&Summary]) -> bool {
+    let had = |id: &str| had.iter().any(|own| own == id);
+    let runs = runs.iter().filter(|run| run.is_run());
+    let mut its = runs.filter(|run| run.definition_id.as_deref() == Some(definition));
+    had(definition) || its.any(|run| run.owned_chats().any(|own| had(own)))
 }
 
 /// What a chat's event hands the run it starts: the reply's text, or its error.
@@ -330,4 +359,110 @@ pub fn run_id(fire: &Fire) -> String {
 /// What a Watch trigger's change names itself by.
 pub fn change_key(item: &super::watch::Item, previous: &str) -> String {
     format!("watch:{}:{previous}>{}", item.id, item.version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workflows::model::{summarize, Doc, DocKind};
+    use std::sync::Arc;
+
+    fn chat(id: &str, works_for: Option<&str>) -> Arc<Listed> {
+        Arc::new(Listed {
+            id: id.into(),
+            works_for: works_for.map(str::to_owned),
+            ..Listed::default()
+        })
+    }
+
+    #[test]
+    fn a_chat_trigger_takes_what_a_chat_does_for_an_agent_only_where_asked_to() {
+        let config = |workflow_chats: bool| ChatTrigger {
+            events: vec!["completed".into()],
+            workflow_chats,
+            ..ChatTrigger::default()
+        };
+        let its_own = HashSet::from(["w".to_owned()]);
+        let takes = |chat: &Listed, workflow_chats: bool| {
+            chat_matches(&config(workflow_chats), chat, "completed", &its_own)
+        };
+        for (chat, theirs) in [
+            (chat("b", None), true),
+            (chat("w", None), false),
+            (chat("b", Some("a")), false),
+        ] {
+            assert_eq!((takes(&chat, false), takes(&chat, true)), (theirs, true));
+        }
+    }
+
+    #[test]
+    fn a_workflow_is_not_set_off_by_what_its_own_runs_had_done() {
+        let run = |definition: &str, chat: &str| {
+            let doc = Doc {
+                id: format!("run of {definition}"),
+                kind: DocKind::Run,
+                revision: 1,
+                updated_at: String::new(),
+                body: json!({
+                    "mode": "static", "title": "Report", "status": "running",
+                    "definition": {"id": definition},
+                    "agents": [{"conversationId": chat}],
+                }),
+            };
+            summarize(&doc)
+        };
+        let runs = [run("this", "its"), run("other", "theirs")];
+        let runs: Vec<&Summary> = runs.iter().collect();
+        assert_eq!(runs[0].owned_chats().collect::<Vec<_>>(), ["its"]);
+        // Each with how it was asked last what it answered.
+        let chat = |id: &str, asked: Value| {
+            let mut message = json!({"id": "asked", "role": "user"});
+            let more = asked.as_object().unwrap().clone();
+            message.as_object_mut().unwrap().extend(more);
+            let reply = json!({"id": "last", "role": "assistant"});
+            Chat::new(Arc::new(json!({"id": id, "messages": [message, reply]})))
+        };
+        // What the agent of a chat writes to another, and through whose agents that had come to it.
+        let wrote = |through: &[&str]| json!({"senders": [{"chatId": through[0]}], "askedThrough": through});
+        let needs = |through: &[&str]| {
+            let mut asked = wrote(through);
+            asked["answerTo"] = through[0].into();
+            asked
+        };
+        let chats = [
+            chat("its", json!({})),
+            chat("asked by its", needs(&["its"])),
+            chat("notes", json!({})),
+            chat("written to by its", wrote(&["its"])),
+            chat(
+                "written to by a step",
+                json!({"sentBy": "workflow", "askedThrough": ["this"]}),
+            ),
+            chat(
+                "written to by another's",
+                json!({"sentBy": "workflow", "askedThrough": ["other"]}),
+            ),
+            chat("asked in turn", needs(&["asked by its", "its"])),
+            chat("through one that was deleted", needs(&["gone", "its"])),
+            // What another user of the same chat has it do is none of the run's.
+            chat("for its user", needs(&["asked by its"])),
+            chat("asked by theirs", needs(&["theirs"])),
+        ];
+        let did: Vec<&str> = chats
+            .iter()
+            .filter(|chat| did_itself("this", &had_done(chat, "last"), &runs))
+            .map(Chat::id)
+            .collect();
+        assert_eq!(
+            did,
+            [
+                "its",
+                "asked by its",
+                "written to by its",
+                "written to by a step",
+                "asked in turn",
+                "through one that was deleted"
+            ]
+        );
+    }
 }

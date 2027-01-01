@@ -629,6 +629,47 @@ fn a_reply_that_was_stopped_is_tried_again(cx: &mut TestAppContext) {
     // One that took a steer stays, and what goes says so.
     retry(&mut stand, TWO);
     assert!(stand.last_text().contains("including my steering"));
+    let went = stand.sent().pop().unwrap();
+    assert!(went["message"].get("answerTo").is_none());
+    // Its message names the one it goes on with, by which is known through whom that came.
+    assert_eq!(went["message"]["goesOnWith"], format!("{TWO}-u"));
+}
+
+/// What an agent had asked for goes on for that one, also where the attempt stays and a message of its own has the
+/// chat go on, which answers what the app had it go on with as well.
+#[gpui_kit::test]
+fn what_an_agent_asked_for_is_tried_again_for_that_one(cx: &mut TestAppContext) {
+    let failed = || {
+        let told =
+            json!([{ "id": "t", "text": "It fails here too.", "at": "2026-12-22T09:00:00.000Z" }]);
+        json!({ "status": "error", "error": "No", "interim": told })
+    };
+    let senders = |chat: &str| json!([{ "chatId": chat, "name": "It" }]);
+    let mut asked = chat(ONE, "Asked", claude(), failed());
+    asked["messages"][0]["answerTo"] = "asks".into();
+    asked["messages"][0]["senders"] = senders("asks");
+    let mut started = chat(TWO, "Started", claude(), failed());
+    started["startedBy"] = json!({ "chatId": "starts" });
+    started["messages"][0]["senders"] = senders("starts");
+    let mut goes_on = chat("three", "Goes on", claude(), failed());
+    goes_on["messages"][0]["answerTo"] = "asks".into();
+    goes_on["messages"][0]["goesOnWith"] = "first".into();
+    let stand = open(workspace(vec![asked, started, goes_on]), at(ONE), cx);
+    let first = format!("{ONE}-u");
+    let second = format!("{TWO}-u");
+    for (id, by, with) in [
+        (ONE, "asks", first.as_str()),
+        (TWO, "starts", second.as_str()),
+        ("three", "asks", "first"),
+    ] {
+        stand.cx.update(|_, cx| composer::retry(&id.into(), cx));
+        settle(stand.cx);
+        let went = stand.sent().pop().unwrap()["message"].clone();
+        assert_eq!(
+            (&went["answerTo"], &went["goesOnWith"]),
+            (&by.into(), &with.into())
+        );
+    }
 }
 
 /// What its user wrote to a sub-agent is in the reply alone, which stays for that; and what they wrote for one is no

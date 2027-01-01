@@ -30,6 +30,17 @@ import { latestResting, mergeInterim, restOf } from './persistent-mode.ts';
 import { mergeImages, storedImageSchema } from './images.ts';
 import { jsonEqual } from './json-equal.ts';
 
+/**
+ * The chats a running reply waits for in chat_wait, none once it waits for none. Only the computer that runs
+ * it says so, and the later revision of that holds, whatever else two copies of the reply differ in.
+ */
+export const awaitsSchema = z.object({
+  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  chats: z.array(z.string().uuid()),
+});
+export type Awaits = z.infer<typeof awaitsSchema>;
+export const latestAwaits = (left?: Awaits, right?: Awaits): Awaits | undefined =>
+  (left?.revision ?? -1) >= (right?.revision ?? -1) ? left : right;
 export const activityStatusSchema = z.enum([
   'running',
   'complete',
@@ -336,6 +347,7 @@ export function savesAtOnce(event: Pick<RunEvent, 'kind' | 'interim'>): boolean 
     'compaction',
     'usagelimit',
     'goal',
+    'awaits',
   ].includes(event.kind);
 }
 
@@ -370,6 +382,12 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     if (message.role !== 'assistant') return;
     if (Number.isSafeInteger(event.wait) && event.wait! > 0) message.backgroundWait = event.wait!;
     else delete message.backgroundWait;
+    return;
+  }
+  if (event.kind === 'awaits') {
+    const parsed = awaitsSchema.safeParse(event.awaits);
+    if (message.role === 'assistant' && parsed.success)
+      message.awaits = latestAwaits(message.awaits, parsed.data);
     return;
   }
   // The reply that sent it takes its place in the conversation when it arrives.
@@ -906,14 +924,16 @@ export function retainRunEvent(events: RunEvent[], event: RunEvent) {
     if (
       event.kind === 'nativeworkflow'
         ? (event.nativeWorkflows?.revision ?? -1) > (events[index].nativeWorkflows?.revision ?? -1)
-        : event.kind === 'plan'
-          ? (event.plan?.revision ?? -1) > (events[index].plan?.revision ?? -1)
-          : event.kind === 'workflow'
-            ? (event.workflow?.revision ?? -1) > (events[index].workflow?.revision ?? -1)
-            : event.kind === 'progress'
-              ? (event.revision ?? -1) > (events[index].revision ?? -1)
-              : event.kind !== 'tool' ||
-                (event.tool?.revision ?? -1) > (events[index].tool?.revision ?? -1)
+        : event.kind === 'awaits'
+          ? (event.awaits?.revision ?? -1) > (events[index].awaits?.revision ?? -1)
+          : event.kind === 'plan'
+            ? (event.plan?.revision ?? -1) > (events[index].plan?.revision ?? -1)
+            : event.kind === 'workflow'
+              ? (event.workflow?.revision ?? -1) > (events[index].workflow?.revision ?? -1)
+              : event.kind === 'progress'
+                ? (event.revision ?? -1) > (events[index].revision ?? -1)
+                : event.kind !== 'tool' ||
+                  (event.tool?.revision ?? -1) > (events[index].tool?.revision ?? -1)
     )
       events[index] = event;
     return;

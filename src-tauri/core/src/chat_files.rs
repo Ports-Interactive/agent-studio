@@ -19,11 +19,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Map, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, PoisonError, RwLock,
+    },
+    time::SystemTime,
 };
 
 /// The version of a file that lists its conversations. Workspaces that hold theirs go up to 3.
@@ -54,6 +58,20 @@ pub const CHECKPOINT: Store = Store {
     remembers: false,
     light: false,
 };
+
+/// How often this app saved a list, held to write while one gives way to the next: Windows shows no file at
+/// all for a moment then, which a reader took for a workspace without chats.
+type Saves = Arc<RwLock<u64>>;
+
+/// What tells a store's list from the one that replaces it (`Store::stamp`): its size, when it was written,
+/// and how often this app had saved it by then. Two saves within one tick of the system's clock can have the
+/// same size, and whoever went by that alone read the chats as they were before, until the next save.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stamp {
+    bytes: u64,
+    written: SystemTime,
+    saves: u64,
+}
 
 /// A conversation as a list names it: its file, and how many bytes that holds.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -113,6 +131,29 @@ impl From<io::Error> for Unsaved {
 }
 
 impl Store {
+    /// The saves of the list at this path. The app has one folder of each, and its tests many.
+    fn saves(path: &Path) -> Saves {
+        static SAVES: Mutex<BTreeMap<PathBuf, Saves>> = Mutex::new(BTreeMap::new());
+        let mut saves = SAVES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(saves) = saves.get(path) {
+            return saves.clone();
+        }
+        saves.entry(path.into()).or_default().clone()
+    }
+
+    /// What tells the list as it is saved now from any other, or none where there is no such file.
+    pub fn stamp(&self, root: &Path) -> Option<Stamp> {
+        let path = root.join(self.list);
+        let saves = Self::saves(&path);
+        let saves = saves.read().unwrap_or_else(PoisonError::into_inner);
+        let file = std::fs::metadata(&path).ok()?;
+        Some(Stamp {
+            bytes: file.len(),
+            written: file.modified().ok()?,
+            saves: *saves,
+        })
+    }
+
     /// Reads the list.
     pub fn read(&self, root: &Path) -> io::Result<Found> {
         #[derive(Deserialize)]
@@ -161,7 +202,12 @@ impl Store {
     /// hundreds of megabytes.
     fn start(&self, root: &Path) -> io::Result<Option<(File, Vec<u8>)>> {
         let path = root.join(self.list);
-        let mut file = match patiently(|| File::open(&path)) {
+        let saves = Self::saves(&path);
+        let opened = patiently(|| {
+            let _there = saves.read().unwrap_or_else(PoisonError::into_inner);
+            File::open(&path)
+        });
+        let mut file = match opened {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
@@ -423,7 +469,14 @@ impl Store {
         step()?;
         list.as_file().sync_all()?;
         step()?;
-        replace(list, &root.join(self.list))?;
+        let path = root.join(self.list);
+        let saves = Self::saves(&path);
+        replace_by(list, |list| {
+            let mut saves = saves.write().unwrap_or_else(PoisonError::into_inner);
+            std::fs::rename(list, &path)?;
+            *saves += 1;
+            Ok(())
+        })?;
         // Saved. What follows tidies up.
         let made: HashSet<String> = made.files.drain(..).map(|(file, _)| file).collect();
         settle(root);
@@ -589,8 +642,14 @@ fn settle(folder: &Path) {
 /// lists while a save replaces them, and a plain Windows replace fails while one has the file
 /// open; `std::fs::rename` renames with POSIX semantics, and that reader keeps the file before.
 pub fn replace(file: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    replace_by(file, |file| std::fs::rename(file, path))
+}
+fn replace_by(
+    file: tempfile::NamedTempFile,
+    rename: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let saved = file.into_temp_path().keep().map_err(|error| error.error)?;
-    patiently(|| std::fs::rename(&saved, path)).inspect_err(|_| {
+    patiently(|| rename(&saved)).inspect_err(|_| {
         let _ = std::fs::remove_file(&saved);
     })
 }
@@ -761,6 +820,47 @@ pub(crate) mod tests {
             .map(|(id, title)| (id.to_string(), title.to_string()));
         (value.into(), chats.collect())
     }
+    #[test]
+    fn two_saves_within_a_tick_of_the_clock_are_told_apart() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        assert_eq!(WORKSPACE.stamp(root), None);
+        save(root, "one", &[(A, Some("First"))]).unwrap();
+        let first = WORKSPACE.stamp(root).unwrap();
+        save(root, "two", &[(A, Some("Other"))]).unwrap();
+        let list = File::options()
+            .write(true)
+            .open(root.join("workspace.json"));
+        list.unwrap().set_modified(first.written).unwrap();
+        let second = WORKSPACE.stamp(root).unwrap();
+        assert_eq!((second.bytes, second.written), (first.bytes, first.written));
+        assert_ne!(second, first);
+        // Whoever read another folder's list goes on by that.
+        let other = tempfile::tempdir().unwrap();
+        save(other.path(), "one", &[(A, Some("First"))]).unwrap();
+        assert_eq!(WORKSPACE.stamp(root), Some(second));
+    }
+
+    #[test]
+    fn nobody_looks_for_a_list_while_it_gives_way_to_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        save(root, "one", &[(A, Some("First"))]).unwrap();
+        let (list, aside) = (root.join(WORKSPACE.list), root.join("aside"));
+        let saves = Store::saves(&list);
+        std::thread::scope(|threads| {
+            let between = saves.write().unwrap();
+            std::fs::rename(&list, &aside).unwrap();
+            let reads = threads.spawn(|| WORKSPACE.read(root));
+            let stamps = threads.spawn(|| WORKSPACE.stamp(root));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::fs::rename(&aside, &list).unwrap();
+            drop(between);
+            assert!(matches!(reads.join().unwrap(), Ok(Found::Listed(_))));
+            assert!(stamps.join().unwrap().is_some());
+        });
+    }
+
     /// The names of the files in the folder, in order.
     fn names(root: &Path) -> Vec<String> {
         let mut names: Vec<_> = std::fs::read_dir(root.join(WORKSPACE.folder))

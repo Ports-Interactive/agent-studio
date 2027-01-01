@@ -180,7 +180,7 @@ impl Finished {
 
     /// The run of that reply, and where it stood at the last look.
     fn due(&self, chat: &Row, now: Millis) -> Option<(SharedString, State)> {
-        let reply = chat.latest_reply().filter(|reply| has_ended(reply))?;
+        let reply = chat.told_reply().filter(|reply| has_ended(reply))?;
         let run = reply.run_id.clone()?;
         let mut seen = self.runs.get(&chat.id).into_iter().flatten();
         let stood = match seen.find(|seen| seen.run == run) {
@@ -204,8 +204,9 @@ impl Finished {
     ) -> bool {
         let mut changed = false;
         for chat in chats {
-            // A compaction run while the chat was idle leaves the mark of the reply before.
-            let reply = chat.latest_reply();
+            // What it answered another chat's agent since leaves it with the mark it had, as a compaction
+            // does that ran while the chat was idle.
+            let reply = chat.told_reply();
             let run = reply.and_then(|reply| reply.run_id.as_ref());
             let Some(held) = monitored(&chat.id) else {
                 continue;
@@ -400,6 +401,64 @@ mod tests {
         talk.replies.push(reply("last", "complete", TIME));
         assert_eq!(reader.look(&[&talk], None), ["a"]);
         assert!(reader.look(&[], None).is_empty());
+    }
+
+    #[test]
+    fn what_a_chat_answers_another_s_agent_leaves_it_as_it_was() {
+        let mut reader = Reader::new();
+        let mut chats = ["read", "unread"].map(|id| chat(id, "running", TIME));
+        let look = |reader: &mut Reader, chats: &[Given; 2], open| {
+            reader.look(&[&chats[0], &chats[1]], open)
+        };
+        look(&mut reader, &chats, None);
+        for chat in &mut chats {
+            chat.set("status", "complete".into());
+        }
+        assert_eq!(look(&mut reader, &chats, Some("read")), ["unread"]);
+        let asked = json!({ "id": "asked", "role": "user", "answerTo": "asker",
+            "senders": [{ "chatId": "asker", "name": "Asker" }] });
+        for chat in &mut chats {
+            let answer = reply(&format!("answer-{}", chat.id), "running", TIME);
+            chat.replies.extend([asked.clone(), answer]);
+        }
+        assert_eq!(look(&mut reader, &chats, None), ["unread"]);
+        for chat in &mut chats {
+            chat.set("status", "complete".into());
+        }
+        assert_eq!(look(&mut reader, &chats, None), ["unread"]);
+        assert!(!reader.changed);
+        for chat in &chats {
+            assert!(!reader.finished.is_due(&chat.row(), TIME));
+        }
+        // What its user is told next is news again, and opening the chat reads it.
+        let user = json!({ "id": "mine", "role": "user" });
+        chats[0]
+            .replies
+            .extend([user, reply("next", "running", TIME)]);
+        assert_eq!(look(&mut reader, &chats, None), ["unread"]);
+        chats[0].set("status", "complete".into());
+        assert_eq!(look(&mut reader, &chats, None), ["read", "unread"]);
+        assert!(reader.read(&chats[1]));
+        assert_eq!(look(&mut reader, &chats, None), ["read"]);
+    }
+
+    #[test]
+    fn the_end_its_user_waited_for_is_told_though_an_agent_asked_at_once() {
+        let mut reader = Reader::new();
+        let mut talk = chat("a", "running", TIME);
+        assert!(reader.look(&[&talk], None).is_empty());
+        talk.set("status", "complete".into());
+        assert!(reader.finished.is_due(&talk.row(), TIME));
+        let asked = json!({ "id": "asked", "role": "user", "answerTo": "asker",
+            "senders": [{ "chatId": "asker", "name": "Asker" }] });
+        talk.replies
+            .extend([asked, reply("answer", "running", TIME)]);
+        assert!(reader.finished.is_due(&talk.row(), TIME));
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        // However that comes out.
+        talk.set("status", "error".into());
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        assert!(!reader.changed && reader.read(&talk));
     }
 
     #[test]

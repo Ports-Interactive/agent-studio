@@ -2,7 +2,8 @@
 //! started them. The lists show them under that chat's row while they work, its Sub-chats list them
 //! for good, and the two go to History and are deleted together. What one does for its starter is
 //! that chat's news: its end alerts nobody, and it counts as a chat that waits for the user only
-//! while it asks them something.
+//! while it asks them something. An agent may also write to a chat it did not start, which stays the
+//! user's, in its place: what it answers that agent is that agent's news as well.
 use super::{Message, Row, Sender, Status, limits, settings::Head};
 use gpui_kit::SharedString;
 use std::collections::{HashMap, HashSet};
@@ -140,28 +141,51 @@ pub fn under<'a>(
     under
 }
 
-/// Whether the agent of the chat `starter`, which started this one, is among the `senders` of a message
-/// (`fromStarter`). Versions 1.5.10 to 2.0.1 saved such a message with a result, as one that brings what a
-/// started chat came to has. It has none: a chat never started the one that started it.
-fn from_starter(senders: &[Sender], starter: &str) -> bool {
-    senders.iter().any(|sender| sender.chat_id == starter)
+/// Who wrote a message to a chat, as far as tells whether that is asked for something by it.
+#[derive(Clone, Copy)]
+pub struct Writers<'a> {
+    pub senders: &'a [Sender],
+    /// It brings the chat what came of something its own agent had asked others for, with which that goes on: no
+    /// such message asks it for anything, whoever wrote it (`brings` in src/lib/started-chats.ts).
+    pub brings: bool,
 }
 
-/// The chats whose ends `message` tells its chat's agent, none for one of the chat `starter`, which
+impl Writers<'_> {
+    /// Whether the agent of the chat `starter`, which started this one, asks it for something so (`fromStarter`).
+    /// Versions 1.5.10 to 2.0.1 saved such a message with a result, as one that brings what a started chat came to
+    /// has. It has none: a chat never started the one that started it.
+    fn is_starter(self, starter: &str) -> bool {
+        let mut senders = self.senders.iter();
+        !self.brings && senders.any(|sender| sender.chat_id == starter)
+    }
+}
+
+/// The same of the chat whose head this is, unless it stands apart from that one.
+pub fn by_starter(chat: &Head, writers: Writers) -> bool {
+    starter(chat).is_some_and(|starter| writers.is_starter(starter))
+}
+
+/// The chat whose agent hears what comes of a message of a chat (`worksForBy`): none where that is for its user.
+fn hearer<'a>(chat: &'a Head, asked: &'a Message) -> Option<&'a SharedString> {
+    let starter = || starter(chat).filter(|starter| asked.writers().is_starter(starter));
+    asked.answer_to.as_ref().or_else(starter)
+}
+
+/// The chats whose ends `message` tells its chat's agent, none for what the chat `starter` asks, which
 /// started its chat (`endedChats`).
 pub fn ended(message: &Message, starter: Option<&str>) -> Vec<Sender> {
-    if !wakes(&message.senders, starter) {
+    if !wakes(message.writers(), starter) {
         return Vec::new();
     }
     let ended = message.senders.iter().filter(|it| it.result.is_some());
     ended.cloned().collect()
 }
 
-/// Whether a message of these `senders` wakes its chat's agent over what chats it started came to. One of the
-/// chat `starter`, which started its own, asks it for something.
-pub fn wakes(senders: &[Sender], starter: Option<&str>) -> bool {
-    let asks = starter.is_some_and(|starter| from_starter(senders, starter));
-    !asks && senders.iter().any(|sender| sender.result.is_some())
+/// Whether a message of these wakes its chat's agent over what chats it had do something came to. One of the
+/// chat `starter`, which started its own, may ask it for something.
+pub fn wakes(writers: Writers, starter: Option<&str>) -> bool {
+    let asks = starter.is_some_and(|starter| writers.is_starter(starter));
+    !asks && writers.senders.iter().any(|sender| sender.result.is_some())
 }
 
 /// Whether a reply of a started chat works for the chat that started it: it answers a message that
@@ -169,7 +193,35 @@ pub fn wakes(senders: &[Sender], starter: Option<&str>) -> bool {
 /// chat's news, which nobody else is told. The latest one is meant where `reply` names none.
 pub fn works_for_starter(chat: &Row, reply: Option<&str>) -> bool {
     let asked = starter(chat).zip(chat.asked_before(reply));
-    asked.is_some_and(|(starter, asked)| from_starter(&asked.senders, starter))
+    asked.is_some_and(|(starter, asked)| hearer(chat, asked) == Some(starter))
+}
+
+/// Whether a reply answers an agent of another chat that wrote there because it needs that answer
+/// (`answersAgent`): it leaves the chat as its user had it, with the mark of the reply before it. The next
+/// one is meant where `reply` names none.
+pub fn answers_agent(chat: &Row, reply: Option<&str>) -> bool {
+    let asked = chat.asked_before(reply);
+    asked.is_some_and(|asked| asked.answer_to.is_some())
+}
+
+/// What a message says by which a chat goes on with what its reply `reply` was at work on, as Retry has it do
+/// (`goesOnFor`): the message that had asked for that, by which is known through whom it came, and the chat whose
+/// agent hears of it, none where its user does.
+pub fn goes_on_for(chat: &Row, reply: &str) -> Option<(SharedString, Option<SharedString>)> {
+    let asked = chat.asked_before(Some(reply))?;
+    let with = asked.goes_on_with.as_ref().unwrap_or(&asked.id);
+    Some((with.clone(), hearer(chat, asked).cloned()))
+}
+
+/// Whether what the reply `run` of a chat, its latest or the last its user hears of, came to is another chat's
+/// news, whose agent hears it (`worksForAgent`): that of the one that needs its answer, or that started this
+/// chat and has it work.
+pub fn works_for_agent(chat: &Row, run: &str) -> bool {
+    let told = chat.told_reply().and_then(|reply| reply.run_id.as_deref());
+    match told == Some(run) {
+        true => chat.is_told_by_starter(),
+        false => answers_agent(chat, None) || works_for_starter(chat, None),
+    }
 }
 
 /// Whether a reply of a chat runs now, but for a compaction the app runs while it is idle (`atWork`).
@@ -367,6 +419,48 @@ mod tests {
         let mut apart = json!({ "startedBy": { "chatId": "1", "apart": true } });
         apart["messages"] = json!([asked(1), reply("a", "complete")]);
         assert!(!works_for_starter(&chat(2, apart), None));
+    }
+
+    /// What the chat that started it came to, or wrote back, is for whom this one had asked it.
+    #[test]
+    fn what_its_starter_brought_a_chat_is_for_whom_that_one_asked_it() {
+        let work = |messages: Value| started(2, 1, json!({ "messages": messages }));
+        let read =
+            |message: &Value| -> Message { serde_json::from_value(message.clone()).unwrap() };
+        let mine = json!({ "id": "u", "role": "user" });
+        let mut came = asked(1);
+        came["senders"][0]["result"] = "complete".into();
+        came["goesOnWith"] = "u".into();
+        let mut back = asked(1);
+        back["askedFor"] = true.into();
+        for brought in [&came, &back] {
+            let row = work(json!([
+                asked(1),
+                reply("a", "complete"),
+                mine,
+                reply("b", "complete"),
+                brought,
+                reply("c", "running")
+            ]));
+            assert!(!works_for_starter(&row, None));
+            assert!(!works_for_agent(&row, "c"));
+            let (_, by) = goes_on_for(&row, "c").unwrap();
+            assert_eq!(by, None);
+        }
+        assert_eq!(ended(&read(&came), Some("1")).len(), 1);
+        assert!(ended(&read(&back), Some("1")).is_empty());
+        // Where that had asked it for this in the first place, it goes on for that one.
+        came["answerTo"] = "1".into();
+        came["goesOnWith"] = "asked-1".into();
+        let row = work(json!([
+            asked(1),
+            reply("a", "complete"),
+            came,
+            reply("b", "running")
+        ]));
+        assert!(works_for_starter(&row, None));
+        let on = goes_on_for(&row, "b");
+        assert_eq!(on, Some(("asked-1".into(), Some("1".into()))));
     }
 
     #[test]

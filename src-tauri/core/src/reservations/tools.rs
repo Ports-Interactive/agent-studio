@@ -58,7 +58,7 @@ const MESSAGES_TIMEOUT_SECONDS: u64 = 10;
 /// stopped answering leaves nothing running.
 const LOOKED_UP: Duration = Duration::from_secs(30);
 
-pub const GUIDANCE: &str = "Chats run side by side on this computer. To measure performance, reserve it with pc_reserve, and to land on a main branch, use pc_land or pc_reserve with landing: true, reading their descriptions first (Claude: mcp__agent_studio__pc_reserve, mcp__agent_studio__pc_land); never reserve the computer for ordinary builds, tests or runs. When a command or MCP tool call of yours is refused because another chat reserved the computer, or a build because the builds running leave no room for it, call pc_wait, then run it again. When another chat asks you to hand over what you hold, finish what you need, then call pc_release. chat_message writes to another chat, and pc_status shows what runs on the computer now.";
+pub const GUIDANCE: &str = "Chats run side by side on this computer. To measure performance, reserve it with pc_reserve, and to land on a main branch, use pc_land or pc_reserve with landing: true, reading their descriptions first (Claude: mcp__agent_studio__pc_reserve, mcp__agent_studio__pc_land); never reserve the computer for ordinary builds, tests or runs. When a command or MCP tool call of yours is refused because another chat reserved the computer, or a build because the builds running leave no room for it, call pc_wait, then run it again. When another chat asks you to hand over what you hold, finish what you need, then call pc_release. chat_message writes to another chat of the user's, which it starts where that chat rests, chat_read lists and reads their chats, and pc_status shows what runs on the computer now.";
 
 /// What a Claude session begun before chats could reserve this computer (Agent Studio 1.4.0)
 /// reads once, with its next reply's context (`Session::reservations_rule_changed`): its process
@@ -84,7 +84,7 @@ const WENT_ON: &str =
 const RELEASE_DESCRIPTION: &str = "End this chat's reservation of the computer right after the last measured run, before reading logs or writing up, so other chats go on. Returns a report: what kept the window closed and for how long, other chats' work that ran while it was open, how busy the computer was (this chat's processes apart from everything else, with the busiest other programs and whose they are), whether the measurement ran beside other heavy work and whose (a chat, Claude Code or Codex outside Agent Studio, the system or the user's programs), and how long other chats waited because of it. Read it before trusting the numbers: when its Measurement line says it ran beside other heavy work, tell the user and offer to measure again. With name or landing: true, release that named reservation or landing turn instead, right after you are done with it (a landing turn right after the push); without them, a chat that holds no reservation of the computer releases the named ones it holds, and only its name gives up a place in line. When the chat holding the computer asked this chat to hand over what it holds, pc_release hands over instead: Agent Studio stops the commands this chat runs in the background, closes the programs it left running, and holds its commands and MCP tool calls until that measurement ends. With background: true it releases nothing and only stops the commands this chat runs in the background, for another chat's measurement that waits for them.";
 const LAND_DESCRIPTION: &str = "Land this chat's branch on its repository's main branch through the repository's merge train, instead of a landing turn, when the repository has one (.agent-studio/train.json in its main checkout; otherwise this says so, and you land with pc_reserve and landing: true). Call it once your branch, merged with a freshly fetched main branch, passed your own pipeline and is committed: the car carries the commit the branch's head is on now. The branch is the one checked out where this chat works now, a worktree it entered included, when that is in this chat's repository, else in its folder; path names another checkout or worktree. The train merges the cars queued, up to a few at a time, onto a fresh main branch, runs the repository's pipeline once, pushes and brings the main checkout up to date; a car that conflicts or breaks the pipeline comes back with the reason and its log, and the others land. Then call pc_wait: it returns once yours landed or came back. Calling it again after a new commit brings a waiting car up to date; pc_release with landing: true takes a car that has not left yet off the train. A car needs no running reply: what became of it reaches this chat with its next tool call.";
 const STOP_DESCRIPTION: &str = "Stop programs a chat left running on this computer outside its CLI, such as an editor, a game or a server, by the program numbers pc_status lists for it, and with background: true the background work its CLI keeps. Only for a chat that is not replying now, or this chat's own programs: ask a replying chat to hand over instead, with chat_message and hand_over: true. A program with a window is asked to close as its close button asks, so it may still ask about unsaved work; one without a window is ended. Programs the user started are never a chat's: ask the user about those.";
-const MESSAGE_DESCRIPTION: &str = "Send a message to another chat replying on this computer, to coordinate your work on it: another agent reads it, not the user, with its next tool call, or at once while it only waits. With hand_over: true, the chat holding the computer for a measurement asks that chat to hand over what it holds, such as an editor it still works with: that chat's commands and MCP tool calls run again until it hands over with pc_release, and your window waits until it does or its reply ends; Agent Studio then stops the commands it runs in the background and closes the programs it left running. Name the chat by its title or its id, as pc_status names it. A chat you started with chat_start takes a message while idle too, as its next one, and its reply comes back to you as its first does: account, model and reasoning then change what it goes on with, such as another account once its own reached a usage limit.";
+const MESSAGE_DESCRIPTION: &str = "Send a message to another chat of the user's: its agent reads it, not the user. One that replies on this computer reads it with its next tool call, or at once while it only waits. One at rest, also in History, is started by it and goes on with its own account and model, which uses that account's limit, so it is started only where something is needed of it: say in answer_goes where its answer goes. here: back to you, who need an answer or work from it, be it to tell the user in this chat. It comes as a message once both it and your reply have ended, so you may simply end your turn, or sooner through chat_wait. there: it stays in that chat, where the user, who told you to write to it, reads it. nowhere: nothing is needed of it, you only tell it something. That isn't sent to a chat at rest, which finds what you changed in the code once it goes on. To answer what another chat's agent asked you, give answers in place of answer_goes: the number its message names. That reaches it whether or not it still replies. Name the chat by its title or its id, as chat_read lists it or pc_status names it. A chat you started with chat_start needs no answer_goes, and its reply comes back to you as its first does: account, model and reasoning then change what it goes on with, such as another account once its own reached a usage limit. With hand_over: true, the chat holding the computer for a measurement asks that chat to hand over what it holds, such as an editor it still works with: that chat's commands and MCP tool calls run again until it hands over with pc_release, and your window waits until it does or its reply ends; Agent Studio then stops the commands it runs in the background and closes the programs it left running.";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name":name,"description":description,"inputSchema":{
@@ -146,12 +146,14 @@ pub fn tools() -> Vec<Value> {
             MESSAGE,
             MESSAGE_DESCRIPTION,
             json!({
-                "chat": chat,
+                "chat":{"type":"string","minLength":1,"description":"The chat, by its title or its id."},
                 "message":{"type":"string","minLength":1,"description":"The message."},
+                "answer_goes":{"type":"string","enum":["here","there","nowhere"],"description":"Where what that chat answers goes: here, back to you, who need an answer or work from it, be it to tell the user in this chat; there, it stays in that chat, where the user, who told you to write to it, reads it; nowhere, nothing is needed of it: you only tell it something. Always say it, but to a chat you started or with answers."},
+                "answers":{"type":"integer","minimum":1,"description":"With an answer to what that chat's agent asked you: the number its message names."},
                 "hand_over":{"type":"boolean","description":"Ask that chat to hand over what it holds for this chat's measurement. Only while this chat holds the computer."},
-                "account":{"type":"string","description":"For an idle chat you started: the account of its provider it goes on with."},
-                "model":{"type":"string","description":"For an idle chat you started: the model it goes on with."},
-                "reasoning":{"type":"string","description":"For an idle chat you started: the reasoning level it goes on with."}
+                "account":{"type":"string","description":"For a chat at rest that you started: the account of its provider it goes on with."},
+                "model":{"type":"string","description":"For a chat at rest that you started: the model it goes on with."},
+                "reasoning":{"type":"string","description":"For a chat at rest that you started: the reasoning level it goes on with."}
             }),
             &["chat", "message"],
         ),
@@ -1184,6 +1186,15 @@ impl Context {
     }
 }
 
+/// What an agent hears that writes to a chat as it replies, and names what that is to go on with.
+pub const ITS_OWN: &str = "account, model and reasoning change what a chat you started goes on with once its reply has ended. Wait for it with chat_wait, or stop it with chat_stop.";
+
+/// Where the answer to a message goes, as its agent says.
+fn answer_goes(given: &Value) -> Result<Option<super::Answer>, String> {
+    serde_json::from_value(given.clone())
+        .map_err(|_| "answer_goes takes \"here\", \"there\" or \"nowhere\".".into())
+}
+
 /// The fields each tool takes.
 fn fields(name: &str) -> &'static [&'static str] {
     match name {
@@ -1195,6 +1206,8 @@ fn fields(name: &str) -> &'static [&'static str] {
         MESSAGE => &[
             "chat",
             "message",
+            "answer_goes",
+            "answers",
             "hand_over",
             "text",
             "account",
@@ -1429,19 +1442,30 @@ async fn act(
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .ok_or("Write the message.")?;
-            // An idle chat's message went to the window (`workflow_calls`): this one replies.
+            // What a chat's agent writes to another goes through the app (`workflow_calls`), but for an ask to
+            // hand over, what goes to a job, which reads nothing, and an orchestrator's to whoever replies.
             if ["account", "model", "reasoning"]
                 .iter()
                 .any(|field| args[field].as_str().is_some_and(|v| !v.trim().is_empty()))
             {
-                return Err("account, model and reasoning change what a chat you started goes on with once its reply has ended. Wait for it with chat_wait, or stop it with chat_stop.".into());
+                return Err(ITS_OWN.into());
             }
-            broker.message(
-                conversation,
-                chat()?,
-                text,
-                args["hand_over"].as_bool().unwrap_or(false),
-            )
+            if args["hand_over"] == true {
+                broker.message(conversation, chat()?, text, true)
+            } else {
+                broker.write(super::Letter {
+                    from: conversation,
+                    needed_for: "",
+                    to: chat()?,
+                    text,
+                    reader: super::ReadBy::default(),
+                    answer_goes: answer_goes(&args["answer_goes"])?,
+                    answers: None,
+                    comes_back: false,
+                    marks: &Value::Null,
+                    plans: false,
+                })
+            }
         }
         _ => Err(format!("{name} is not a tool of this computer.")),
     };

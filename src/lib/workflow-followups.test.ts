@@ -277,7 +277,8 @@ describe('a kept chat of a step that names no account', () => {
     t.signedOut.add(t.connections[0]);
     await first.tick();
     expect(t.switched).toEqual([{ conversationId: id, connectionId: t.connections[1] }]);
-    expect(t.sent).toEqual([{ conversationId: id, text: 'Post it.' }]);
+    const workflow = first.run.definition!.id;
+    expect(t.sent).toEqual([{ conversationId: id, text: 'Post it.', workflow }]);
   });
 
   it('keeps the account a step names', async () => {
@@ -596,7 +597,9 @@ describe('what triggers hand their runs', () => {
     });
     const driver = await t.driver(run);
     await driver.tick();
-    expect(t.sent).toEqual([{ conversationId: chat, text: 'pull_request item|before' }]);
+    expect(t.sent).toEqual([
+      { conversationId: chat, text: 'pull_request item|before', workflow: definitionId },
+    ]);
     expect(driver.run.status).toBe('completed');
   });
 });

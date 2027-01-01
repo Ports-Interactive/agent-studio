@@ -6766,6 +6766,8 @@ export const appWorkflowsSchema = z.object({
   looked: z.boolean(),
   /** The chats agents started whose starters have yet to hear from them, with their reply's run. */
   unheard: z.record(z.string(), z.string()),
+  /** The chats whose agents need an answer of others, which they did not start, each with those. */
+  asked: z.record(z.string(), z.array(z.string())).default({}),
 });
 export type AppWorkflows = z.infer<typeof appWorkflowsSchema>;
 /** What the app shows of the workflows it runs, now and whenever it changes. */

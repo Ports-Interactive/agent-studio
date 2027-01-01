@@ -17,7 +17,7 @@
   import { trackDrawerSwipe } from '$lib/drawerSwipe';
   import {
     asksTheUser,
-    failedLast,
+    failedReply,
     notificationConversation,
     requestsAttention,
   } from '$lib/notifications';
@@ -324,6 +324,10 @@
     standing,
     waitsAfterStop,
     withStarted,
+    answeredNext,
+    answersAgent,
+    goesOnFor,
+    toldReply,
     worksForStarter,
     type Sender,
   } from '$lib/started-chats';
@@ -929,10 +933,10 @@
       void notifyWorkflow(summary.id, alert);
     },
     chatCall: (call) => chatCalls.answer(call),
-    startedChats: () => workspace.conversations.flatMap((c) => (worksForStarter(c) ? [c.id] : [])),
     // Where the app follows the chats agents start, what their starters have yet to hear.
-    unheard: (chats) => {
+    unheard: (chats, asked) => {
       chatCallsState.unheard = chats;
+      askedChats = asked;
     },
     workflowStarted: () => workflowStartedChats,
     relayPending: () => relayRestorePending,
@@ -940,6 +944,8 @@
   // The chats agents start with chat_start, as this computer follows them for the chats that
   // started them (src/lib/chat-calls.ts, docs/promises/agents-and-chats.md).
   const chatCallsState = $state<ChatCallsState>({ waits: [], unheard: {} });
+  // The chats whose agents need an answer of others, which they did not start, each with those.
+  let askedChats = $state.raw<Record<string, string[]>>({});
   const chatCalls = new ChatCalls({
     state: chatCallsState,
     host: () => (loaded && installation ? startHost : undefined),
@@ -3245,7 +3251,10 @@
     atWork(c) || monitored.chats.has(c.id) || chatShown(c);
   /** Whether a chat an agent started holds an answer to the user they have not seen. */
   const unreadUnder = (c: Conversation) =>
-    !!finishedChats[c.id] && !atWork(c) && !atLimit(c, limitNow) && !worksForStarter(c);
+    !!finishedChats[c.id] &&
+    !atWork(c) &&
+    !atLimit(c, limitNow) &&
+    !worksForStarter(c, toldReply(c.messages)?.id);
   /** The rows of those, besides one that needs the user or answered them unseen and those a search finds. */
   const startedShown = (started: Conversation[]) =>
     started.filter(
@@ -4201,8 +4210,8 @@
     }
   }
   const neverWoken = (id: string) => workflows.readOnly(id) || !!workflows.missionOf(id);
-  // Chats that have not finished though their own reply ended: chats their agent started still work
-  // for them, or ended a moment ago.
+  // Chats that have not finished though their own reply ended: chats their agent started, or asked for
+  // something, still work for them, or ended a moment ago.
   const awaitingStarted = $derived.by(() => {
     const waiting = new Set<string>();
     for (const c of workspace.conversations) {
@@ -4210,6 +4219,15 @@
       if (!by || by.apart || waiting.has(by.chatId) || !chatCalls.reports(c)) continue;
       const starter = conversationsById.get(by.chatId);
       if (starter && mayWake(starter)) waiting.add(starter.id);
+    }
+    // So do chats their agents asked for something. One its user stopped brings nobody back.
+    for (const [id, others] of Object.entries(askedChats)) {
+      const answers = others.some((other) => {
+        const chat = conversationsById.get(other);
+        return !!chat && !['idle', 'cancelled'].includes(standing(chat));
+      });
+      const asker = answers && !waiting.has(id) ? conversationsById.get(id) : undefined;
+      if (asker && mayWake(asker)) waiting.add(id);
     }
     return waiting;
   });
@@ -4701,7 +4719,7 @@
     if (reply?.role !== 'assistant') throw new Error('The reply could not start.');
     return reply.id;
   }
-  async function sendWorkflowMessage(id: string, text: string) {
+  async function sendWorkflowMessage(id: string, text: string, workflow?: string) {
     const conversation = workspace.conversations.find((c) => c.id === id);
     if (!conversation) throw new Error('That chat is no longer here.');
     if (conversationRunning(conversation) || stopping[id] || takingOver[id])
@@ -4709,7 +4727,8 @@
     const now = new Date().toISOString();
     if (conversation.archived) conversation.archived = false;
     endRewind(conversation);
-    addUserMessage(conversation, { text, images: [], sentBy: 'workflow' }, now);
+    const askedThrough = workflow ? [workflow] : undefined;
+    addUserMessage(conversation, { text, images: [], sentBy: 'workflow', askedThrough }, now);
     return { replyId: beginWorkflowReply(conversation, now) };
   }
   // Workflow chats whose process goes once their running reply ends, such as an orchestrator
@@ -5265,8 +5284,6 @@
       () => {
         // The runs of a comparison end quietly but the last, which announces them all.
         const quiet = new Set(workflowChats);
-        // A chat that did its work for the chat whose agent started it is that chat's news.
-        for (const c of workspace.conversations) if (worksForStarter(c)) quiet.add(c.id);
         const list = workspace.comparisons ?? [];
         for (const comparison of list)
           for (const run of comparison.runs)
@@ -5754,6 +5771,7 @@
                 message.status = status;
                 message.error = error;
                 delete message.backgroundWait;
+                delete message.awaits;
                 delete message.resting;
                 delete heardWaits[request.runId];
                 delete questionDrafts[request.runId];
@@ -10236,6 +10254,7 @@
                 : 'Continue the previous request. Check existing results before repeating any work.',
             },
           ],
+          ...goesOnFor(conversation, attempt.id),
         });
       } else conversation.messages.pop();
     }
@@ -10353,6 +10372,7 @@
       images: StoredImage[];
       sentBy?: Message['sentBy'];
       senders?: Sender[];
+      askedThrough?: string[];
     },
     now: string,
   ) {
@@ -10466,6 +10486,7 @@
       images: StoredImage[];
       sentBy?: Message['sentBy'];
       senders?: Sender[];
+      askedThrough?: string[];
     },
     now: string,
   ): Message {
@@ -10474,6 +10495,7 @@
       role: 'user',
       ...(input.sentBy ? { sentBy: input.sentBy } : {}),
       ...(input.senders?.length ? { senders: input.senders } : {}),
+      ...(input.askedThrough ? { askedThrough: input.askedThrough } : {}),
       ...(input.skills?.length ? { skills: input.skills } : {}),
       ...(input.mentions?.length ? { mentions: input.mentions } : {}),
       ...(input.about ? { about: input.about } : {}),
@@ -10615,16 +10637,24 @@
     // The reply this message follows, ahead of the placeholder of this one.
     const lastReply = lastReplyOf(conversation);
     // The sub-agent it is about, which its text leaves to the request to say.
-    const answers = takeOver?.user ?? conversation.messages.findLast((m) => m.role === 'user');
-    const about = compact ? undefined : ($state.snapshot(answers?.about) as Message['about']);
+    const written = takeOver?.user ?? conversation.messages.findLast((m) => m.role === 'user');
+    const about = compact ? undefined : ($state.snapshot(written?.about) as Message['about']);
+    const answers = $state.snapshot(
+      answeredNext(
+        takeOver
+          ? { ...conversation, messages: [...conversation.messages, takeOver.user] }
+          : conversation,
+      ),
+    ) as RunRequest['answers'];
     const rewound = rewoundSends.delete(conversation.id);
     const assistantId = resume?.id ?? crypto.randomUUID();
     const responseSettings = structuredClone(
       $state.snapshot(resume?.settings ?? conversation.settings),
     );
     const { chosenAt } = conversation;
-    // An orchestrator's turns end, for its workflow to wake it with what happened.
-    if (mission && !resume) delete responseSettings.persistent;
+    // An orchestrator's turns end, for its workflow to wake it with what happened, and so does what
+    // another chat's agent asked for (`compose` in the core's sends/letter.rs).
+    if (!resume && (mission || answersAgent(conversation.messages))) delete responseSettings.persistent;
     const runId = resume?.runId ?? crypto.randomUUID();
     // Legacy host bindings cannot tell an account switch from a moved chat by themselves.
     const accountSwitch =
@@ -10787,6 +10817,9 @@
                 ...(options.goal ? { goal: options.goal } : {}),
                 ...(options.review ? { review: options.review } : {}),
                 ...(about ? { about } : {}),
+                ...(answers ? { answers } : {}),
+                // The relay alerts nobody over what another chat's agent hears.
+                ...(answers?.answerTo ? { worksFor: answers.answerTo } : {}),
                 messages: history,
                 conversationId: conversation.id,
                 historyRevision: conversation.historyRevision,
@@ -10872,6 +10905,7 @@
         message().durationMs = message().accountUsage?.runDurationMs ?? elapsed();
         if (publishes) planContinue(conversation, message());
         delete message().backgroundWait;
+        delete message().awaits;
         delete message().resting;
         delete heardWaits[runId];
         delete questionDrafts[runId];
@@ -11391,6 +11425,7 @@
       message.status = 'cancelled';
       message.error = abandonedReplyError;
       delete message.backgroundWait;
+      delete message.awaits;
       delete message.resting;
       delete heardWaits[message.runId!];
       delete questionDrafts[message.runId!];
@@ -11622,7 +11657,7 @@
     !limited &&
     !monitoredList.has(c.id) &&
     !!finishedChats[c.id] &&
-    !worksForStarter(c)}{@const told =
+    !worksForStarter(c, toldReply(c.messages)?.id)}{@const told =
     !!runningReply && !!finishedChats[c.id]}{@const cut =
     !runningReply && waitsToGoOn(c)}{@const monitors =
     runningReply ? undefined : rowMonitors(c)}{@const plan =
@@ -11685,7 +11720,7 @@
           asks: asking || forBelow,
           cut,
           ended: finished,
-          failed: finished && failedLast(c.messages),
+          failed: finished && failedReply(toldReply(c.messages)),
           listed: true,
         })}{@const since = stand && !forBelow ? standsSince(c) : undefined}{@const look = rowLook(
     stand,
@@ -11903,7 +11938,7 @@
         asks: asking,
         cut,
         ended: finished,
-        failed: finished && failedLast(sub.messages),
+        failed: finished && failedReply(toldReply(sub.messages)),
       })}{@const since = stand && standsSince(sub)}{@const look = rowLook(
         stand,
         since,

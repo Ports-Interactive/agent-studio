@@ -832,6 +832,10 @@ pub struct RunRequest {
     /// of their own (sends/after_stop.rs).
     #[serde(skip)]
     pub stopped: Option<String>,
+    /// Who wrote the message it answers, where that was another chat's agent and not the user
+    /// (started_chats/rest.rs): what its agent hears of that, also from the computer that had it sent.
+    #[serde(default)]
+    pub author: Option<String>,
     /// The git worktree the conversation asked for, which its first reply finds yet to be made.
     #[serde(default, rename = "worktree")]
     pub own_worktree: Option<crate::worktrees::chats::Own>,
@@ -891,6 +895,10 @@ pub struct RunRequest {
     // The sub-agent its last message is about, which its user wrote on that one's page (`about`).
     #[serde(default)]
     pub about: Option<about::About>,
+    // The message this reply answers, without its words, for as long as the copy of the chat here may lack it
+    // (`started_chats::begins`).
+    #[serde(default)]
+    pub answers: Option<serde_json::Value>,
     pub messages: Vec<ChatMessage>,
 }
 #[derive(Clone, Deserialize)]
@@ -1456,10 +1464,9 @@ impl RunRequest {
     }
     pub fn native_context(&self) -> Option<String> {
         let native = self.base_native_context();
-        let native = match (native, &self.stopped) {
-            (Some(native), Some(stopped)) => Some(format!("{native}\n{stopped}")),
-            (native, stopped) => native.or_else(|| stopped.clone()),
-        };
+        let beside = [native.as_ref(), self.stopped.as_ref(), self.author.as_ref()];
+        let beside: Vec<&str> = beside.into_iter().flatten().map(String::as_str).collect();
+        let native = (!beside.is_empty()).then(|| beside.join("\n"));
         let shared = self.shared_context.guidance();
         if shared.is_empty() {
             // A linked profile has no guidance either, and still shares: only its MCP servers changed.
@@ -2291,6 +2298,7 @@ mod tests {
     }
     fn request() -> RunRequest {
         RunRequest {
+            answers: None,
             compact: false,
             history_revision: 0,
             conversation_id: None,
@@ -2300,6 +2308,7 @@ mod tests {
             worktree: None,
             names: None,
             stopped: None,
+            author: None,
             own_worktree: None,
             workflow: None,
             mission: None,

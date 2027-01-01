@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeCutOff, ownStop, sameStops, stopCause, type CutOff } from './cut-off';
+import { mergeCutOff, ownStop, sameMarks, stopCause, type CutOff } from './cut-off';
 import type { ChatSettings, Conversation, Message } from './domain';
 import { emptyShared, mergeShared } from './sync';
 
@@ -82,10 +82,12 @@ describe('what a computer says of a stop that cut its reply off', () => {
   const received = { received: () => true };
 
   it('stands over every device that saw less of its end', () => {
-    const running = chatOf({ status: 'running', backgroundWait: 1 });
+    const awaits = { revision: 1, chats: ['00000000-0000-4000-8000-0000000000aa'] };
+    const waits = { backgroundWait: 1, awaits };
+    const running = chatOf({ status: 'running', ...waits });
     const stopped = chatOf(told);
     const seen: Partial<Message>[] = [
-      { status: 'running', backgroundWait: 1 },
+      { status: 'running', ...waits },
       // It followed the run, whose request was lost with the computer, or ended with its app.
       { status: 'error', error: 'Error: The execution environment disconnected.' },
       { status: 'cancelled' },
@@ -101,7 +103,7 @@ describe('what a computer says of a stop that cut its reply off', () => {
             flipped ? undefined : options,
           ).conversations;
           expect(end.messages[1]).toMatchObject(told);
-          expect(end.messages[1].backgroundWait).toBeUndefined();
+          for (const wait of Object.keys(waits)) expect(end.messages[1]).not.toHaveProperty(wait);
         }
     // Nor does one that a stale phone sent later, which its computer finds as it left it.
     for (const own of seen) {
@@ -234,7 +236,7 @@ describe('the message a chat goes on with after a stop', () => {
   it('stays Agent Studio’s own through a version that knows nothing of it', () => {
     const known = chat([...before, on]);
     const older = chat([...before, stripped]);
-    expect(sameStops([undefined, older, known])[1]!.messages[2]).toEqual(on);
+    expect(sameMarks([undefined, older, known])[1]!.messages[2]).toEqual(on);
     // An older app changed something else of the chat, and it here alike: no copy is made of that.
     const ours = chat([...before, on, message(4, 'assistant')]);
     const theirs = { ...older, archived: true, updatedAt: '2026-12-28T21:00:00.000Z' };
@@ -245,18 +247,58 @@ describe('the message a chat goes on with after a stop', () => {
     const removed = [on];
     const rewound = (messages: Message[]) =>
       chat(before, { rewind: { messageId: on.id, at, removed: messages } as never });
-    const [, filled] = sameStops([rewound(removed), rewound([stripped])]);
+    const [, filled] = sameMarks([rewound(removed), rewound([stripped])]);
     expect(filled!.rewind!.removed[0]).toEqual(on);
   });
 
   it('is told of no message of its user', () => {
     const plain = [chat(before), chat([...before, stripped])];
-    expect(sameStops(plain)).toBe(plain);
+    expect(sameMarks(plain)).toBe(plain);
     // One edited since keeps what it holds.
     const edited = { ...stripped, blocks: [{ type: 'markdown' as const, text: 'Other' }] };
-    const [, filled] = sameStops([chat([on]), chat([edited])]);
+    const [, filled] = sameMarks([chat([on]), chat([edited])]);
     expect(filled!.messages[0]).toEqual({ ...edited, afterStop: { by: 'computer' } });
   });
+});
+
+it('keeps every mark a message has through versions that know some of them', () => {
+  const asker = '00000000-0000-4000-8000-0000000000aa';
+  const senders = [{ chatId: asker, name: 'It' }];
+  const its = { neededFor: asker, goesOnWith: asker, askedThrough: [] };
+  const came = message(3, 'user', { senders, askedFor: true, answerTo: asker, ...its });
+  const { askedFor: _for, neededFor: _needed, goesOnWith: _with, ...more } = came;
+  const { askedThrough: _through, ...half } = more;
+  const { answerTo: _to, ...none } = half;
+  const [filled, whole, bare] = sameMarks([chat([half]), chat([came]), chat([none])]);
+  expect([filled, whole, bare].map((own) => own!.messages[0])).toEqual([came, came, came]);
+  expect(filled!.messages[0]).toEqual(came);
+  // Its own words stay.
+  const edited = { ...none, blocks: [{ type: 'markdown' as const, text: 'Edited' }] };
+  const [own] = sameMarks([chat([edited]), chat([came])]);
+  expect(own!.messages[0]).toEqual({ ...edited, answerTo: asker, askedFor: true, ...its });
+  const before = [message(1, 'user'), message(2, 'assistant')];
+  const theirs = {
+    ...chat([...before, half]),
+    archived: true,
+    updatedAt: '2026-12-29T21:00:00.000Z',
+  };
+  const goesOn = chat([...before, came, message(4, 'assistant')]);
+  const [kept] = merged(chat([...before, came]), goesOn, theirs);
+  expect(kept.messages[2]).toMatchObject({ answerTo: asker, askedFor: true, ...its });
+});
+
+it('keeps which chat’s agent needs an answer through a version that knows nothing of it', () => {
+  const asker = '00000000-0000-4000-8000-0000000000aa';
+  const asks = message(3, 'user', { senders: [{ chatId: asker, name: 'It' }], answerTo: asker });
+  const { answerTo: _to, ...stripped } = asks;
+  const before = [message(1, 'user'), message(2, 'assistant')];
+  const known = chat([...before, asks]);
+  const older = chat([...before, stripped]);
+  expect(sameMarks([undefined, older, known])[1]!.messages[2]).toEqual(asks);
+  const theirs = { ...older, archived: true, updatedAt: '2026-12-29T21:00:00.000Z' };
+  const [own, ...more] = merged(known, chat([...before, asks, message(4, 'assistant')]), theirs);
+  expect(more).toEqual([]);
+  expect(own.messages[2].answerTo).toBe(asker);
 });
 
 it('is no news where its user stopped it all themselves', () => {

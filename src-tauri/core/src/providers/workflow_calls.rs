@@ -5,9 +5,9 @@
 //! `codex_chat::NAMESPACE`) and hands it to this computer's
 //! window, whose workflow engine answers it through `answer_workflow_call`, as an answered
 //! question reaches its run. The tools an agent starts other chats with (`chat_calls`) take the
-//! same way, and so does a `chat_message` for a chat that is not replying, which the reservations'
-//! broker cannot hand it (`Session::for_idle_chat`), and the one that reads where time went
-//! (`time_report`), which the app alone answers.
+//! same way, and so does a `chat_message` (`Session::for_a_chat`), since only the app knows every chat
+//! a name may stand for, and the one that reads where time went (`time_report`), which the app alone
+//! answers.
 use super::chat_calls;
 use crate::time_report::tool as time_report;
 use serde::{Deserialize, Serialize};
@@ -294,12 +294,12 @@ pub struct Context {
     pub connection_id: Option<String>,
     pub mission: Option<Binding>,
     pub emit: Arc<dyn Fn(&Call) + Send + Sync>,
-    /// Whether the chat a `chat_message` names reads messages now, as one that replies on this
-    /// computer does: the reservations' broker hands it those. None where no broker runs.
-    pub reads: Option<Reads>,
+    /// Whether a `chat_message` names a job of a workflow or a screen, which the reservations' broker
+    /// refuses. None where no broker runs, nor an app that knows the chats.
+    pub is_job: Option<IsJob>,
 }
-/// Whether the chat this text names reads messages now (`Broker::reads`).
-pub type Reads = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+/// Whether this text names a job (`Broker::names_a_job`).
+pub type IsJob = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// The tools' context for a run: a saved Claude or Codex chat with tools, whose calls reach
 /// this computer's window.
@@ -328,7 +328,7 @@ pub fn context(
                 let _ = app.emit(EVENT, call);
             }
         }),
-        reads: broker.map(|broker| Arc::new(move |chat: &str| broker.reads(chat)) as Reads),
+        is_job: broker.map(|broker| Arc::new(move |name: &str| broker.names_a_job(name)) as IsJob),
     })
 }
 
@@ -473,19 +473,22 @@ impl Session {
     fn allowed(&self, name: &str) -> bool {
         let orchestrates = self.context.as_ref().is_some_and(|c| c.mission.is_some());
         GENERAL.contains(&name)
-            || name == time_report::NAME
+            || [time_report::NAME, MESSAGE].contains(&name)
             || (DYNAMIC.contains(&name) == orchestrates)
     }
-    /// Whether a `chat_message` names a chat that is not replying on this computer: the window
-    /// hands it to one its agent started, as that chat's next message, and refuses any other.
-    /// Asking a chat to hand over what it holds is the broker's alone.
-    fn for_idle_chat(&self, args: &Value) -> bool {
-        let Some(context) = self.context.as_ref().filter(|c| c.mission.is_none()) else {
+    /// Whether a `chat_message` is for a chat, which the app finds by its name among all the user's
+    /// (started_chats/rest.rs). Asking one to hand over what it holds is the reservations' broker's alone,
+    /// and so is what an orchestrator writes, to whoever replies, but for an answer.
+    fn for_a_chat(&self, args: &Value) -> bool {
+        let answers = args["answers"].is_u64();
+        let context = self.context.as_ref();
+        let Some(context) = context.filter(|c| c.mission.is_none() || answers) else {
             return false;
         };
         args["hand_over"] != true
             && args["chat"].as_str().is_some_and(|chat| {
-                !chat.trim().is_empty() && context.reads.as_ref().is_some_and(|reads| !reads(chat))
+                let is_job = context.is_job.as_ref();
+                !chat.trim().is_empty() && is_job.is_some_and(|is_job| !is_job(chat))
             })
     }
     /// Hands a call to the window, or returns the refusal the CLI gets at once.
@@ -572,7 +575,7 @@ impl Session {
         // It acts for the conversation, its sub-agents included, as the reservations' tools do.
         if name == MESSAGE {
             return self
-                .for_idle_chat(args)
+                .for_a_chat(args)
                 .then(|| self.forward(name, args, wire));
         }
         if !known(name) {
@@ -605,7 +608,7 @@ impl Session {
         };
         if name == MESSAGE {
             return (super::codex_chat::own_namespace(&p["namespace"])
-                && self.for_idle_chat(&p["arguments"]))
+                && self.for_a_chat(&p["arguments"]))
             .then(|| self.forward(name, &p["arguments"], wire));
         }
         if !known(name) {
@@ -742,8 +745,8 @@ mod tests {
                 role: "orchestrator".into(),
             }),
             emit: Arc::new(move |call: &Call| seen.lock().unwrap().push(call.clone())),
-            // "Level art" replies on this computer; no other chat does.
-            reads: Some(Arc::new(|chat: &str| chat == "Level art")),
+            // A workflow's command is called "Build it".
+            is_job: Some(Arc::new(|name: &str| name == "Build it")),
         }));
         (session, calls)
     }
@@ -984,14 +987,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_for_an_idle_chat_goes_to_the_window_and_others_to_the_broker() {
+    async fn a_message_for_a_chat_goes_to_the_app_which_knows_all_their_names() {
         let (mut session, calls) = open_session(&Hub::default(), false);
         let message = |chat: &str| json!({"chat":chat,"message":"Go on."});
-        // A chat that replies here reads its messages from the reservations' broker.
+        // The reservations' broker says that a job reads none.
         assert!(session
-            .claude(&control(MESSAGE, message("Level art")))
+            .claude(&control(MESSAGE, message("Build it")))
             .is_none());
-        // So does a request to hand over what a chat holds, whoever it names.
+        // It takes a request to hand over what a chat holds, whoever it names.
         assert!(session
             .claude(&control(
                 MESSAGE,
@@ -999,7 +1002,7 @@ mod tests {
             ))
             .is_none());
         assert!(calls.lock().unwrap().is_empty());
-        // Any other chat is idle: the window sends it its next message, from a sub-agent too.
+        // Any other goes to the app, from a sub-agent too.
         assert!(session
             .claude(&control(MESSAGE, message("Review")))
             .unwrap()
@@ -1016,6 +1019,13 @@ mod tests {
             .is_none());
         assert!(session.codex(&codex(json!("mcp")), "root").is_none());
         assert_eq!(calls.lock().unwrap().len(), 2);
+        // An orchestrator writes to whoever replies here, and answers one that may have ended its reply.
+        let (mut session, calls) = open_session(&Hub::default(), true);
+        let mut answer = message("Review");
+        assert!(session.claude(&control(MESSAGE, answer.clone())).is_none());
+        answer["answers"] = 7.into();
+        assert!(session.claude(&control(MESSAGE, answer)).unwrap().is_none());
+        assert_eq!(calls.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

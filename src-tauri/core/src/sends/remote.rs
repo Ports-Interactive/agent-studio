@@ -3,7 +3,7 @@
 //! relay for the reply, as a window does (`runAgent` in src/lib/transport.ts). That computer records
 //! the reply in its copy of the chat, its end too, which the sync brings here. Only one it never took,
 //! or whose computer went away, ends here with the reason.
-use super::{compose, letter, Delivered, Letter, Unsent};
+use super::{compose, letter, letter::Standing, request, Delivered, Letter, Still, Unsent};
 use crate::{
     chats,
     devices::routed::{followed, Unmet, UNREACHED},
@@ -17,21 +17,27 @@ use std::time::Duration;
 /// How often the sync is tried for what that computer recorded of a reply it no longer runs.
 const SYNCS: usize = 5;
 
-/// Adds the letter's message and its reply to the chat, and asks `host` for the reply.
+/// Adds the letter's message and its reply to the chat, where that is `still` as whoever sends it read it, and
+/// asks `host` for the reply.
 pub(super) async fn deliver(
     app: &App,
     chat: &str,
     letter: Letter,
     host: String,
+    still: Still,
 ) -> Result<Delivered, Unsent> {
     let handle = app.clone();
     let run_id = letter.run_id.clone();
     let made = chats::change_own(app, Some(chat), chats::By::App, move |text, index| {
+        if !still(&Standing::of(text).ok_or(request::UNREADABLE)?, index) {
+            return Ok((Edited::default(), None));
+        }
         let answered = match &letter.answer {
             Some(answer) => Some(letter::answered(text, answer)?),
             None => None,
         };
         let text = answered.as_deref().unwrap_or(text);
+        let text = &*letter::becoming(text, &letter, index)?;
         let made = compose(&handle, text, index, &letter)?;
         let joined = letter::joined(
             text,

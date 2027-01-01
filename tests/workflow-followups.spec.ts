@@ -195,7 +195,8 @@ test('Review requests reviews each pull request in a chat of its own and follows
   await graph.getByRole('combobox', { name: 'Runs', exact: true }).click();
   await page.getByRole('option').filter({ hasText: 'Waiting for you' }).click();
   const history = graph.getByRole('button', { name: 'History', exact: true });
-  if ((await history.getAttribute('aria-pressed')) !== 'true') await history.click();
+  // It opens by itself as the run waits for its user, and a press would close it again.
+  await expect(history).toHaveAttribute('aria-pressed', 'true');
   await graph
     .getByRole('region', { name: 'Waiting for you' })
     .getByRole('button', { name: 'Post', exact: true })
@@ -488,7 +489,7 @@ test('a Chat trigger leaves the chats an agent starts to the chat that started t
   await runRows.first().click();
   const graph = page.locator('.workflow-main');
   const history = graph.getByRole('button', { name: 'History', exact: true });
-  if ((await history.getAttribute('aria-pressed')) !== 'true') await history.click();
+  await expect(history).toHaveAttribute('aria-pressed', 'true');
   await expect(graph.getByRole('region', { name: 'Waiting for you' })).toContainText(
     'Ship Fixed both.?',
   );
@@ -537,7 +538,7 @@ test('a trigger that waits for its earlier run starts the next once that run end
   await runRows.first().click();
   const graph = page.locator('.workflow-main');
   const history = graph.getByRole('button', { name: 'History', exact: true });
-  if ((await history.getAttribute('aria-pressed')) !== 'true') await history.click();
+  await expect(history).toHaveAttribute('aria-pressed', 'true');
   const waiting = graph.getByRole('region', { name: 'Waiting for you' });
   await expect(waiting).toContainText('Ship v1?');
   await waiting.getByRole('button', { name: 'Ship', exact: true }).click();
@@ -546,6 +547,6 @@ test('a trigger that waits for its earlier run starts the next once that run end
   await graph.getByRole('combobox', { name: 'Runs', exact: true }).click();
   await expect(page.getByRole('option')).toHaveCount(2, { timeout: 20_000 });
   await page.getByRole('option').filter({ hasText: 'Waiting for you' }).click();
-  if ((await history.getAttribute('aria-pressed')) !== 'true') await history.click();
+  await expect(history).toHaveAttribute('aria-pressed', 'true');
   await expect(graph.getByRole('region', { name: 'Waiting for you' })).toContainText('Ship v2?');
 });

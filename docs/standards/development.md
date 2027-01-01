@@ -81,7 +81,8 @@ of 2.0 `scripts/release/checks.sh` has it in parts: [releases.md](releases.md#th
 - **A check that fails is looked into and mended,** also where the change is not its cause. Running it again until it passes hides the next real
   fault.
 - On a full or a cold computer build the Rust tests first (`--no-run`), then run them with few threads (`-- --test-threads=1` in the worst case): some
-  start PowerShell and wait for it only so long.
+  start PowerShell and wait for it only so long. Run them through `cargo test`: the owner's app takes a test program started by itself for no test run,
+  and holds the build tools that tests start until there is a place for heavy work.
 - Native builds end before browser tests begin: a computer that compiles can use up the time a browser has to start.
 - The whole browser suite takes some nine minutes in one go. No pause between runs: waiting for Windows to free its ports cost hours and prevented
   nothing.

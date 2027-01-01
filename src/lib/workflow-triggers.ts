@@ -1,9 +1,11 @@
 import type { Conversation } from './domain';
 import { projectLocation } from './locations';
 import { requestsAttention } from './notifications';
+import { through, worksFor } from './started-chats';
 import { replyText, type WorkflowHost } from './workflow-engine';
 import {
   derivedId,
+  ownedChats,
   triggerConfigShape,
   type TriggerKind,
   type WorkflowSummary,
@@ -52,6 +54,23 @@ function chatState(conversation: Conversation): { state: string; event?: string;
 
 const folded = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
+/**
+ * Whether a run of this workflow had that done which a chat ended: by a step of its own, or through the
+ * agent of a chat of its. `had` are that chat and those through whose agents its reply came to be, which
+ * the message it answers names whatever became of them since. It would start again by it, run after run,
+ * and a workflow sets off itself only by a trigger that names it (`did_itself` in the app).
+ */
+const didItself = (
+  definition: string,
+  had: readonly string[],
+  runs: readonly WorkflowSummary[],
+): boolean =>
+  had.includes(definition) ||
+  runs.some(
+    (run) =>
+      run.definitionId === definition && ownedChats(run).some((chat) => had.includes(chat)),
+  );
+
 export class TriggerWatch {
   private chats = new Map<string, string>();
   private runs = new Map<string, string>();
@@ -88,10 +107,14 @@ export class TriggerWatch {
         const project = projectLocation(conversation);
         const environmentId = location?.executionEnvironmentId ?? location?.environmentId ?? '';
         const reply = conversation.messages.find((m) => m.id === id)!;
+        const had = [conversation.id, ...through(conversation, id)];
         for (const { summary, trigger } of chatTriggers) {
           const config = chatConfig.parse(trigger.config);
           if (!config.events.includes(event as never)) continue;
-          if (!config.workflowChats && hidden.has(conversation.id)) continue;
+          // Nor is it the user's news what a chat does for another chat's agent.
+          if (!config.workflowChats && (hidden.has(conversation.id) || worksFor(conversation)))
+            continue;
+          if (didItself(summary.id, had, runs)) continue;
           if (config.environmentId && config.environmentId !== environmentId) continue;
           if (config.path && !folded(project?.path ?? '').startsWith(folded(config.path)))
             continue;

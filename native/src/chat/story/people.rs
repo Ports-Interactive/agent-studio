@@ -204,7 +204,7 @@ pub fn writer(
         || message.after_stop.is_some()
         || message.idle_compact
         || message.from_work.is_some()
-        || started::wakes(&message.senders, starter);
+        || started::wakes(message.writers(), starter);
     if app {
         return None;
     }

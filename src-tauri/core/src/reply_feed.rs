@@ -139,6 +139,7 @@ fn place(event: &RunEvent) -> Place {
         RunEvent::Plan { .. } => "plan".into(),
         RunEvent::NativeWorkflow { .. } => "nativeworkflow".into(),
         RunEvent::BackgroundWait { .. } => "backgroundwait".into(),
+        RunEvent::Awaits { .. } => "awaits".into(),
         RunEvent::UsageLimit { .. } => "usagelimit".into(),
         RunEvent::Rerouted { .. } => "rerouted".into(),
         RunEvent::Goal { .. } => "goal".into(),

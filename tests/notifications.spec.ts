@@ -125,8 +125,19 @@ test('the foreground PWA chat stays quiet, other chats notify, and leaving the a
     await expect(composer).toHaveValue('Preserve my draft');
 
     await page.screenshot({ path: testInfo.outputPath('foreground-chat.png') });
-    // Leave the actual page; pagehide must clear its lease without waiting for expiry.
+    // Leave the actual page; pagehide must clear its lease without waiting for expiry. What it says of that
+    // comes on its own and has to be there before the reply ends. It names no chat, so it is shorter than those
+    // with which the page renews its lease.
+    const left = new Promise<void>((resolve) =>
+      server.on('request', (request, response) => {
+        const names = Number(request.headers['content-length']) > 64 + id.length;
+        if (request.url === '/v1/notification-view' && !names) response.on('finish', resolve);
+      }),
+    );
     await page.goto('about:blank');
+    await left;
+    // This relay's clock stands still, and what was on screen at the moment a reply ends counts as read.
+    time += 1;
     await update((state) => {
       const message = state.conversations[0].messages[0];
       message.id = crypto.randomUUID();

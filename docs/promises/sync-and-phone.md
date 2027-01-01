@@ -23,6 +23,8 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
 ## Nothing gets lost between devices
 
 - The app goes on without a connection. What changed meanwhile goes out once there is one again.
+- A change in a chat sends what changed and the words of the chat. What its replies did and the pages they showed, nearly all of a long one, go over
+  once.
 - What two devices changed in different things comes together. Where both changed the same chat otherwise, both are kept, and one is called "(conflict
   copy)".
 - What arrived counts as arrived, also where the connection broke or the app was closed before the device heard so: it is not taken for another
@@ -69,7 +71,7 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
   box until there is one. One that failed on its way says so in its chat, and never goes later by itself.
 - It never makes a copy of a chat that it only received, and never brings back one that was deleted elsewhere.
 - Every chat is in its list with its answers. The work behind them (commands, reasoning, edits, pages) comes as a chat is opened, and is whole in what
-  one forks or exports.
+  one forks or exports. While the chat is shown, a step of its reply loads only what came with it.
 - It loads nothing from the sites a reply links to. Their little icons come through the relay, which is told only the site's address.
 - A new version takes over once the page was closed, and never in the middle of something.
 - It can be installed from the browser, before signing in too, on an iPhone by Share, Add to Home Screen. A browser on a computer is also offered the

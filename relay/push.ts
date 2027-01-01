@@ -3,7 +3,9 @@ import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync
 import { join } from 'node:path';
 import webpush from 'web-push';
 import { z } from 'zod';
-import type { SharedWorkspace, RelayJob } from '../src/lib/sync.ts';
+import type { RelayJob } from '../src/lib/sync.ts';
+import type { NamingMessage } from '../src/lib/pieces.ts';
+import type { NamingWorkspace } from './saved-state.ts';
 import { ownStop, stopCause } from '../src/lib/cut-off.ts';
 import { endedWithoutRun, type Message } from '../src/lib/domain.ts';
 import { toolActivitySchema } from '../src/lib/activity.ts';
@@ -241,6 +243,7 @@ export function pushService({
   isolated = () => false,
   monitors = new MonitorReports(),
   passed = () => false,
+  work = ({ blocks }) => blocks as Message['blocks'],
   active = () => true,
 }: {
   directory: string;
@@ -262,6 +265,8 @@ export function pushService({
   monitors?: MonitorReports;
   // Whether a chat left this reply behind: it is gone, or replied again since.
   passed?: (conversationId: string, runId: string) => boolean;
+  // The blocks of a message with those it names (src/lib/pieces.ts), but for what `except` names already.
+  work?: (message: NamingMessage, except?: NamingMessage) => Message['blocks'];
   active?: () => boolean;
 }) {
   const file = join(directory, 'web-push.json');
@@ -592,7 +597,7 @@ export function pushService({
       if (active()) wake();
     }
   }
-  function changed(before: SharedWorkspace, after: SharedWorkspace) {
+  function changed(before: NamingWorkspace, after: NamingWorkspace) {
     try {
       const next = pruned();
       const earlier = new Map(before.conversations.map((c) => [c.id, c]));
@@ -625,6 +630,9 @@ export function pushService({
           const base = { conversationId: conversation.id, tag: `studio-${message.runId}` };
           const status = message.status;
           if (isolated(conversation.id)) continue;
+          // What it said is there whatever it names, and what it did is read where an alert tells of it.
+          const said = message as Message;
+          const did = () => work(message);
           // One a stop cut off waits for its user to go on. A stop of their own doing is no news to them.
           const cut = status === 'running' ? undefined : message.cutOff;
           if (cut && ownStop(cut)) {
@@ -646,15 +654,17 @@ export function pushService({
             enqueue(next, `${message.runId}:terminal`, () => ({
               ...base,
               kind: status,
-              ...chatNotification(status, conversation, message),
+              ...chatNotification(status, conversation, said, 'terminal', did),
             }));
           } else if (status === 'running') {
+            // What a reply is asking may have come as part of a piece it closed meanwhile.
+            const asking = { ...said, blocks: work(message, old) };
             // Keys already announced still refresh an alert that is being held.
-            for (const key of attentionKeys(message))
+            for (const key of attentionKeys(asking))
               enqueue(next, `${message.runId}:${key}`, () => ({
                 ...base,
                 kind: 'attention',
-                ...chatNotification('attention', conversation, message, key),
+                ...chatNotification('attention', conversation, asking, key),
               }));
             // What its agent tells the user while the reply goes on, perhaps for days.
             if (message.interim?.length && !quiet(conversation.id, message.runId))
@@ -662,7 +672,7 @@ export function pushService({
                 enqueue(next, `${message.runId}:${key}`, () => ({
                   ...base,
                   kind: 'complete',
-                  ...chatNotification('complete', conversation, message, key),
+                  ...chatNotification('complete', conversation, said, key, did),
                 }));
           }
         }

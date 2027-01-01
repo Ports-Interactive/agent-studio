@@ -37,6 +37,8 @@ pub(crate) const VERSION: u64 = 4;
 pub struct Store {
     list: &'static str,
     folder: &'static str,
+    /// The version its list is written as. It reads those from `VERSION` on.
+    version: u64,
     /// Whether a conversation that was left out because its file was gone is there again once the
     /// file is, as when a virus scanner gives back what it took.
     remembers: bool,
@@ -47,6 +49,7 @@ pub struct Store {
 pub const WORKSPACE: Store = Store {
     list: "workspace.json",
     folder: "chats",
+    version: VERSION,
     remembers: true,
     light: true,
 };
@@ -54,6 +57,9 @@ pub const WORKSPACE: Store = Store {
 pub const CHECKPOINT: Store = Store {
     list: "sync-state.json",
     folder: "sync-chats",
+    // Its conversations name their work and their pages (relay_sync/pieces.rs). Releases up to 2.0.5
+    // know no names, and take this version for none: they compare everything with the relay once more.
+    version: 5,
     // What came back would be older than the rest, and pass for what both sides last agreed on.
     remembers: false,
     light: false,
@@ -105,6 +111,18 @@ impl Listed {
             rest,
             ..Self::default()
         }
+    }
+    /// The ids of the conversations whose files are gone.
+    pub fn gone(&self) -> impl Iterator<Item = &String> {
+        self.missing.iter().map(|chat| &chat.id)
+    }
+}
+
+impl Entry {
+    /// What tells this file of the conversation from every other: its number, and its length for a
+    /// folder that somebody put back from before.
+    pub fn mark(&self) -> Value {
+        serde_json::json!([number(&self.file), self.bytes])
     }
 }
 
@@ -167,7 +185,7 @@ impl Store {
         let Some((mut file, mut bytes)) = self.start(root)? else {
             return Ok(Found::Nothing);
         };
-        if !is_list(&bytes) {
+        if !self.is_list(&bytes) {
             return Ok(Found::Whole);
         }
         file.read_to_end(&mut bytes)?;
@@ -195,7 +213,7 @@ impl Store {
 
     /// Whether the file holds its conversations itself.
     pub fn is_whole(&self, root: &Path) -> bool {
-        matches!(self.start(root), Ok(Some((_, start))) if !is_list(&start))
+        matches!(self.start(root), Ok(Some((_, start))) if !self.is_list(&start))
     }
 
     /// The file, read as far as tells what it is: one that holds its conversations itself runs to
@@ -227,12 +245,7 @@ impl Store {
         };
         let folder = root.join(self.folder);
         let held = files(&folder)?;
-        // What a folder says of a file's size can be behind the file.
-        let there = |chat: &Entry| {
-            held.get(&chat.file) == Some(&chat.bytes)
-                || std::fs::metadata(folder.join(&chat.file))
-                    .is_ok_and(|file| file.len() == chat.bytes)
-        };
+        let there = |chat: &Entry| is_there(&folder, &held, chat);
         let mut lost = HashSet::new();
         for chat in listed.chats.iter().filter(|chat| !there(chat)) {
             lost.insert(chat.id.clone());
@@ -257,7 +270,8 @@ impl Store {
             .map(|chat| chat.file.as_str())
             .collect();
         // Another file of a conversation that is lost may stand in for it (`newest`).
-        let spared: HashSet<String> = lost.iter().map(|id| name(id)).collect();
+        let spared = lost.iter().chain(listed.gone());
+        let spared: HashSet<String> = spared.map(|id| name(id)).collect();
         for file in held.keys() {
             let of = file.split('.').next().unwrap_or_default();
             if !named.contains(file.as_str()) && !spared.contains(of) {
@@ -270,9 +284,18 @@ impl Store {
         Ok((Found::Listed(listed), lost))
     }
 
-    /// The newest text the folder has of a conversation whose file is gone. A list that was put back
-    /// from before names files that others took the place of since.
-    pub fn newest(&self, root: &Path, id: &str) -> Option<Box<RawValue>> {
+    /// Whether the file of any conversation the list names is gone or was cut short.
+    pub fn lacks_any(&self, root: &Path, listed: &Listed) -> io::Result<bool> {
+        let folder = root.join(self.folder);
+        let held = files(&folder)?;
+        let mut chats = listed.chats.iter();
+        Ok(chats.any(|chat| !is_there(&folder, &held, chat)))
+    }
+
+    /// The newest text the folder has of a conversation whose file is gone, and the number of its file. A list
+    /// that was put back from before names files that others took the place of since, and a program that held
+    /// one can have kept a save from removing it.
+    pub fn newest(&self, root: &Path, id: &str) -> Option<(u64, Box<RawValue>)> {
         let folder = root.join(self.folder);
         let start = format!("{}.", name(id));
         let mut held: Vec<String> = files(&folder)
@@ -285,7 +308,8 @@ impl Store {
             let text = std::fs::read_to_string(folder.join(file)).ok()?;
             // A save that was cut short can have left part of it.
             let text = RawValue::from_string(text).ok()?;
-            (parts::id(&text).as_deref() == Some(id)).then_some(text)
+            let number = number(file).filter(|_| parts::id(&text).as_deref() == Some(id))?;
+            Some((number, text))
         })
     }
 
@@ -456,7 +480,7 @@ impl Store {
         serde_json::to_writer(
             &mut out,
             &List {
-                version: VERSION,
+                version: self.version,
                 saves: made.number,
                 chats: &entries,
                 missing: &missing,
@@ -497,6 +521,17 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Whether a file that starts this way is a list: `save` writes its version first.
+    fn is_list(&self, start: &[u8]) -> bool {
+        let start: Vec<u8> = start
+            .iter()
+            .copied()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect();
+        (VERSION..=self.version)
+            .any(|version| start.starts_with(format!(r#"{{"version":{version},"#).as_bytes()))
     }
 
     /// Whether a conversation's file holds exactly this text.
@@ -584,16 +619,6 @@ impl Drop for Made<'_> {
     }
 }
 
-/// Whether a file that starts this way is a list: `Store::save` writes its version first.
-fn is_list(start: &[u8]) -> bool {
-    let start: Vec<u8> = start
-        .iter()
-        .copied()
-        .filter(|byte| !byte.is_ascii_whitespace())
-        .collect();
-    start.starts_with(format!(r#"{{"version":{VERSION},"#).as_bytes())
-}
-
 /// The name a conversation's files begin with: its id, or a UUID made from an id that is none.
 fn name(id: &str) -> String {
     match uuid::Uuid::parse_str(id) {
@@ -609,6 +634,13 @@ fn number(file: &str) -> Option<u64> {
     (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| number.parse().ok())
         .flatten()
+}
+
+/// Whether the file of a conversation is there, as long as it was saved, of those the folder `held`.
+fn is_there(folder: &Path, held: &HashMap<String, u64>, chat: &Entry) -> bool {
+    // What a folder says of a file's size can be behind the file.
+    held.get(&chat.file) == Some(&chat.bytes)
+        || std::fs::metadata(folder.join(&chat.file)).is_ok_and(|file| file.len() == chat.bytes)
 }
 
 /// The conversations' files in a folder, with their sizes.
@@ -1159,8 +1191,8 @@ pub(crate) mod tests {
         std::fs::write(part, "{").unwrap();
         let (_, lost) = WORKSPACE.open(root).unwrap();
         assert_eq!(lost, HashSet::from([A.to_string()]));
-        let newest = WORKSPACE.newest(root, A).unwrap();
-        assert_eq!(newest.get(), chat(A, "a11").get());
+        let (number, newest) = WORKSPACE.newest(root, A).unwrap();
+        assert_eq!((number, newest.get()), (11, chat(A, "a11").get()));
         assert!(WORKSPACE.newest(root, C).is_none());
     }
 

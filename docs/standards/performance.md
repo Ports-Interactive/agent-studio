@@ -29,6 +29,7 @@ Each of these froze the owner's app. Look here first: the next one is probably o
 | Each lookup of an account read the whole workspace | 0.8 s and 900 MB each time, three or four times before a reply began | Accounts are answered from memory, one chat from its own file |
 | Every poll copied, compared and saved everything | Frames dropped for 4.3 of every 12 seconds while a reply only waited | A poll asks for the relay's revision and does nothing else until that moved |
 | A long chat that runs went to the relay whole with every poll | 430 ms of blocked page a poll in a chat of 9.8 MB, and 118 MB in half a minute | Copies share what did not change, and a long chat takes turns |
+| It still went whole with each turn, and the relay held, checked and saved it whole | 1.2 MB a second with six chats at work, 268 MB for a new name of one, and a relay of 5 GB | The relay keeps the work and the pages of replies as pieces, which chats name ([why](../decisions/work-goes-over-once.md)) |
 | The page read every chat through Svelte's `$state` | 3.1 GB for 399 MB of chats. A page ends at 4 GB: four crashes in a day | Whole reads go through `detached.ts` |
 | All chats went between page and app as one text | A text holds 512 MB at most. The page ran out of memory 17 seconds after each start, in a loop | Lists of some 16 MB, as bytes |
 | The window held the work of every reply | 851 of 878 MB, nearly all of it in History | A chat is held without its work ("light") until it is shown or at work |

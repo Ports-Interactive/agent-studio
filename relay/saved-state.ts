@@ -14,11 +14,15 @@
  * device sends it again.
  *
  * The VPS updater tries each release on a copy of these files, which it makes while the relay saves
- * (scripts/vps/update.ts). Files keep their names, so that such a copy holds every conversation
- * whole, whichever save each is from. Its list can still be from before or after its other files,
+ * (scripts/vps/update.ts). Files keep their names, so that such a copy holds every conversation,
+ * whichever save each is from. Its list can still be from before or after its other files,
  * so one that was removed keeps its file for a while, and one that was just added may have none.
  * Any other that the list names and that has no file is lost: the relay does not start, since
  * every device would delete it.
+ *
+ * What a conversation names of its work and its pages lies in files of its own (relay/pieces.ts), which
+ * such a copy may lack where they came meanwhile. The relay starts all the same, and a conversation with a
+ * piece that is gone waits for a computer that has it.
  */
 import {
   closeSync,
@@ -34,8 +38,12 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { sharedChatSchema, sharedMetaSchema, type SharedWorkspace } from '../src/lib/sync.ts';
+import { readNaming, type NamingChat } from '../src/lib/pieces.ts';
+import { sharedMetaSchema, type SharedMeta } from '../src/lib/sync.ts';
 import { scanState } from '../scripts/vps/state-file.ts';
+
+/** A workspace whose chats may name their work and pages, which the relay keeps apart (relay/pieces.ts). */
+export type NamingWorkspace = SharedMeta & { conversations: NamingChat[] };
 
 /**
  * A workspace as the relay holds it, and as it answers apps that read it whole: with the revision
@@ -46,7 +54,7 @@ export type RelayState = {
   instanceId: string;
   version: 2;
   revision: number;
-  workspace: SharedWorkspace;
+  workspace: NamingWorkspace;
   chatRevisions: Record<string, number>;
   metaRevision: number;
   /**
@@ -55,8 +63,10 @@ export type RelayState = {
    * other waits for its connection.
    */
   took?: Record<string, string[]>;
+  /** Whether the chats of a relay from before pieces have been cut into them. */
+  cut?: true;
 };
-type Conversation = SharedWorkspace['conversations'][number];
+type Conversation = NamingChat;
 
 /** How long a copy of the files may take to make. */
 const copying = 10 * 60_000;
@@ -73,6 +83,7 @@ const listSchema = z.object({
   /** Those that were just added. */
   added: z.array(uuid).optional(),
   took: z.record(uuid, z.array(uuid)).optional().catch(undefined),
+  cut: z.literal(true).optional().catch(undefined),
 });
 /** One that holds them, as up to 1.5.0, without them. */
 const wholeSchema = z.union([
@@ -84,12 +95,12 @@ const wholeSchema = z.union([
     metaRevision: count,
   }),
 ]);
-const chatSchema = z.object({ revision: count, conversation: sharedChatSchema });
+const chatSchema = z.object({ revision: count, conversation: z.unknown().transform(readNaming) });
 
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+export const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 /** Removes a file that nothing needs. One that stays goes as the relay next starts. */
-function drop(path: string) {
+export function drop(path: string) {
   try {
     rmSync(path, { force: true });
   } catch {
@@ -98,7 +109,7 @@ function drop(path: string) {
 }
 
 /** Writes a file through to the disk and lets it take the place of the one before. */
-function put(path: string, text: string) {
+export function put(path: string, text: string) {
   const temporary = `${path}.tmp`;
   try {
     const fd = openSync(temporary, 'w', 0o600);
@@ -116,7 +127,7 @@ function put(path: string, text: string) {
 }
 
 /** Keeps a folder's names through a power cut, where the system takes asking. */
-function settle(folder: string) {
+export function settle(folder: string) {
   try {
     const fd = openSync(folder, 'r');
     try {
@@ -182,13 +193,14 @@ export function savedState(directory: string, now: () => number) {
       chatRevisions,
       metaRevision: saved.metaRevision,
       took: saved.took,
+      cut: saved.cut,
     };
   }
 
   /** Reads a `workspace.json` that holds its conversations, one of them at a time. */
   function readWhole(): RelayState {
     const conversations: Conversation[] = [];
-    const take = (value: unknown) => void conversations.push(sharedChatSchema.parse(value));
+    const take = (value: unknown) => void conversations.push(readNaming(value));
     const value = scanState(list, take) as { workspace?: { conversations?: unknown[] } } | null;
     // A file laid out otherwise keeps them.
     value?.workspace?.conversations?.forEach(take);
@@ -263,6 +275,7 @@ export function savedState(directory: string, now: () => number) {
           chats: Object.fromEntries([...ids].map((id) => [id, revision(id)])),
           ...(recent.size ? { added: [...recent.keys()] } : {}),
           took: state.took,
+          cut: state.cut,
           workspace: {
             ...meta,
             // The VPS updater counts the replies that run here, and waits for them.

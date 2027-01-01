@@ -4,7 +4,9 @@
 //!
 //! The relay here answers the routes the sync uses as relay/server.ts does: revisions that move
 //! with each upload, an upload refused when another came first, chats in the order asked for. So it
-//! does those of the devices' presence and requests, for the tests of devices.rs.
+//! does those of the devices' presence and requests, for the tests of devices.rs. It keeps the work and the
+//! pages of chats as pieces (relay/pieces.ts). `RELAY_BEFORE_PIECES=1` runs all of this with one that knows
+//! of none, as an older relay.
 use super::{json::list_of, *};
 use crate::chat_files::{Found, CHECKPOINT, WORKSPACE};
 use crate::{chats as changes, workspace_file};
@@ -14,6 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+mod cut;
 mod random;
 mod unheard;
 
@@ -94,6 +97,13 @@ pub(crate) struct Held {
     /// The uploads it took of each device that had a name, unless it is an older one.
     took: BTreeMap<String, Vec<Value>>,
     pub forgets_uploads: bool,
+    /// It knows of no pieces, as an older one. Those it keeps, how many an answer has at most, how often it
+    /// was asked for some, and the bytes of the uploads it was sent.
+    before_pieces: bool,
+    pieces: pieces::Pieces,
+    pieces_at_once: Option<usize>,
+    pieces_asked: usize,
+    uploaded: usize,
     /// The chats asked for, sent and removed, and the manifests read.
     asked: Vec<String>,
     pub sent: Vec<String>,
@@ -105,8 +115,21 @@ impl Held {
     /// Another device publishes a chat.
     pub fn publish(&mut self, chat: Value) {
         self.revision += 1;
+        self.keep(chat);
+    }
+    /// Keeps a chat at the revision it has now, cut into pieces.
+    fn keep(&mut self, mut chat: Value) {
         let id = chat["id"].as_str().unwrap().to_owned();
+        if !self.before_pieces {
+            let before = self.chats.get(&id).map(|(_, chat)| chat);
+            chat = pieces::cut(chat, &[before], &mut self.pieces);
+        }
         self.chats.insert(id, (self.revision, chat));
+    }
+    /// A chat it holds, whole.
+    fn whole(&self, id: &str) -> Option<Value> {
+        let (_, chat) = self.chats.get(id)?;
+        Some(pieces::whole(chat, &self.pieces).expect("every piece it names"))
     }
     /// Another device deletes a chat.
     pub fn forget(&mut self, id: &str) {
@@ -141,6 +164,7 @@ impl Relay {
             listener.local_addr().unwrap().port()
         );
         let held = Arc::new(StdMutex::new(Held {
+            before_pieces: std::env::var_os("RELAY_BEFORE_PIECES").is_some(),
             meta: json!({"fleet": {"computers": [], "environments": [], "accounts": [], "connections": []}})
                 .as_object()
                 .unwrap()
@@ -152,91 +176,105 @@ impl Relay {
         let ends = ended.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((mut stream, _)) = listener.accept().await else {
-                    return;
+                let mut stream = match listener.accept().await {
+                    Ok((stream, _)) => stream,
+                    Err(error) => {
+                        eprintln!("The stand-in relay could not take a connection: {error}");
+                        continue;
+                    }
                 };
                 let (state, ends) = (state.clone(), ends.clone());
                 tokio::spawn(async move {
                     let mut bytes = Vec::new();
                     let mut buffer = [0u8; 65536];
-                    // The head, then as much body as it names.
-                    let (head, length) = loop {
-                        let read = stream.read(&mut buffer).await.unwrap_or(0);
-                        if read == 0 {
+                    // It stays for what follows, as the real relay's does. With one for each request a test
+                    // of many syncs opened thousands, and on a busy computer one took over 15 seconds.
+                    loop {
+                        bytes.clear();
+                        // The head, then as much body as it names.
+                        let (head, length) = loop {
+                            let read = stream.read(&mut buffer).await.unwrap_or(0);
+                            if read == 0 {
+                                return;
+                            }
+                            bytes.extend_from_slice(&buffer[..read]);
+                            if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                                let head = String::from_utf8_lossy(&bytes[..end]).to_string();
+                                let length = head
+                                    .lines()
+                                    .find_map(|line| {
+                                        let (name, value) = line.split_once(':')?;
+                                        name.eq_ignore_ascii_case("content-length")
+                                            .then(|| value.trim().parse::<usize>().ok())?
+                                    })
+                                    .unwrap_or(0);
+                                bytes.drain(..end + 4);
+                                break (head, length);
+                            }
+                        };
+                        while bytes.len() < length {
+                            let read = stream.read(&mut buffer).await.unwrap_or(0);
+                            if read == 0 {
+                                break;
+                            }
+                            bytes.extend_from_slice(&buffer[..read]);
+                        }
+                        let mut words = head.split_whitespace();
+                        let (method, path) =
+                            (words.next().unwrap_or(""), words.next().unwrap_or(""));
+                        let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                        if state.lock().unwrap().down {
                             return;
                         }
-                        bytes.extend_from_slice(&buffer[..read]);
-                        if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                            let head = String::from_utf8_lossy(&bytes[..end]).to_string();
-                            let length = head
-                                .lines()
-                                .find_map(|line| {
-                                    let (name, value) = line.split_once(':')?;
-                                    name.eq_ignore_ascii_case("content-length")
-                                        .then(|| value.trim().parse::<usize>().ok())?
-                                })
-                                .unwrap_or(0);
-                            bytes.drain(..end + 4);
-                            break (head, length);
+                        if state.lock().unwrap().away {
+                            let nobody = b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                            let _ = stream.write_all(nobody).await;
+                            let _ = stream.shutdown().await;
+                            return;
                         }
-                    };
-                    while bytes.len() < length {
-                        let read = stream.read(&mut buffer).await.unwrap_or(0);
-                        if read == 0 {
-                            break;
+                        if ["/v1/state/patch", "/v1/pieces/keep"].contains(&path) {
+                            state.lock().unwrap().uploaded += bytes.len();
                         }
-                        bytes.extend_from_slice(&buffer[..read]);
-                    }
-                    let mut words = head.split_whitespace();
-                    let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-                    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                    if state.lock().unwrap().down {
-                        return;
-                    }
-                    if state.lock().unwrap().away {
-                        let nobody = b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
-                        let _ = stream.write_all(nobody).await;
-                        let _ = stream.shutdown().await;
-                        return;
-                    }
-                    while path == "/v1/state/revision" && state.lock().unwrap().slow {
-                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                    }
-                    let actor = head
-                        .lines()
-                        .find_map(|line| line.strip_prefix("x-environment-id: "))
-                        .unwrap_or_default();
-                    if state.lock().unwrap().unheard.contains(actor) {
-                        return;
-                    }
-                    let routed = workflows(&state, method, path, &body)
-                        .or_else(|| devices(&state, actor, method, path, &body));
-                    let (status, answer) = match routed {
-                        Some(answer) => answer,
-                        None => acted_upon(&state, actor, method, path, body),
-                    };
-                    let (ended, unanswered) = {
-                        let mut held = state.lock().unwrap();
-                        let held = &mut *held;
-                        (
-                            std::mem::take(&mut held.ends),
-                            std::mem::take(&mut held.unanswered),
-                        )
-                    };
-                    if ended {
-                        ends.notify_one();
-                        return std::future::pending().await;
-                    }
-                    if unanswered {
-                        return;
-                    }
-                    let text = answer.to_string();
-                    let response = format!(
-                        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        while path == "/v1/state/revision" && state.lock().unwrap().slow {
+                            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                        }
+                        let actor = head
+                            .lines()
+                            .find_map(|line| line.strip_prefix("x-environment-id: "))
+                            .unwrap_or_default();
+                        if state.lock().unwrap().unheard.contains(actor) {
+                            return;
+                        }
+                        let routed = workflows(&state, method, path, &body)
+                            .or_else(|| devices(&state, actor, method, path, &body));
+                        let (status, answer) = match routed {
+                            Some(answer) => answer,
+                            None => acted_upon(&state, actor, method, path, body),
+                        };
+                        let (ended, unanswered) = {
+                            let mut held = state.lock().unwrap();
+                            let held = &mut *held;
+                            (
+                                std::mem::take(&mut held.ends),
+                                std::mem::take(&mut held.unanswered),
+                            )
+                        };
+                        if ended {
+                            ends.notify_one();
+                            return std::future::pending().await;
+                        }
+                        if unanswered {
+                            return;
+                        }
+                        let text = answer.to_string();
+                        let response = format!(
+                        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{text}",
                         text.len()
                     );
-                    let _ = stream.write_all(response.as_bytes()).await;
-                    let _ = stream.shutdown().await;
+                        if stream.write_all(response.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
                 });
             }
         });
@@ -256,12 +294,7 @@ impl Relay {
         }
     }
     pub fn chat(&self, id: &str) -> Option<Value> {
-        self.held
-            .lock()
-            .unwrap()
-            .chats
-            .get(id)
-            .map(|(_, chat)| chat.clone())
+        self.held.lock().unwrap().whole(id)
     }
     /// The computers and accounts the workspace holds.
     pub fn keep_fleet(&self, fleet: Value) {
@@ -490,6 +523,9 @@ fn answer(held: &mut Held, actor: &str, method: &str, path: &str, body: Value) -
             if !held.drops_choices {
                 answer["choices"] = 1.into();
             }
+            if !held.before_pieces {
+                answer["pieces"] = 1.into();
+            }
             // A relay that keeps the workflows names its store by its revision.
             if let Some(store) = &held.workflows {
                 answer["workflows"] = store
@@ -522,6 +558,13 @@ fn answer(held: &mut Held, actor: &str, method: &str, path: &str, body: Value) -
                 .flatten()
                 .filter_map(|id| {
                     let id = id.as_str()?;
+                    if body["pieces"] != true {
+                        return Some((id, held.whole(id)?));
+                    }
+                    assert!(
+                        !held.before_pieces,
+                        "asked for names of a relay that has none"
+                    );
                     held.chats.get(id).map(|(_, chat)| (id, chat.clone()))
                 })
                 .collect();
@@ -544,6 +587,35 @@ fn answer(held: &mut Held, actor: &str, method: &str, path: &str, body: Value) -
                 chat["messages"][1]["blocks"][0]["text"] = format!("Step {revision:03}").into();
             }
             (200, answer)
+        }
+        ("POST", "/v1/pieces/missing") if !held.before_pieces => {
+            let all = list_of(body.get("hashes")).iter();
+            let missing = all.filter(|hash| !held.pieces.has(hash.as_str().unwrap()));
+            let missing: Vec<&Value> = missing.collect();
+            (200, json!({ "missing": missing }))
+        }
+        ("POST", "/v1/pieces/keep") if !held.before_pieces => {
+            for (hash, piece) in body["pieces"].as_object().unwrap() {
+                if pieces::hash(piece) != *hash {
+                    return (400, json!({"error": "Not what its name says."}));
+                }
+                held.pieces.insert(hash.clone(), piece.clone());
+            }
+            (200, json!({}))
+        }
+        ("POST", "/v1/pieces") if !held.before_pieces => {
+            held.pieces_asked += 1;
+            let hashes = list_of(body.get("hashes"));
+            let (now, rest) = hashes.split_at(
+                held.pieces_at_once
+                    .map_or(hashes.len(), |most| most.min(hashes.len())),
+            );
+            let found = now.iter().filter_map(|hash| {
+                let hash = hash.as_str().unwrap();
+                Some((hash.to_owned(), held.pieces.get(hash)?.clone()))
+            });
+            let found: Map<String, Value> = found.collect();
+            (200, json!({"pieces": found, "gone": [], "rest": rest}))
         }
         ("POST", "/v1/state/patch") if held.holds_back.is_some_and(|left| left > 0) => {
             held.holds_back = held.holds_back.map(|left| left - 1);
@@ -569,12 +641,24 @@ fn answer(held: &mut Held, actor: &str, method: &str, path: &str, body: Value) -
                 let id = chat["id"].as_str().unwrap().to_owned();
                 held.chats.insert(id, (revision, chat));
             }
+            let names = body["pieces"] == true;
+            assert!(
+                !names || !held.before_pieces,
+                "names for a relay that has none"
+            );
             if let Some(queue) = held.overtaking_queue.take() {
                 held.queue(queue);
             }
             if body["revision"].as_u64() != Some(held.revision) {
                 held.refused += 1;
                 return (409, manifest(held, actor));
+            }
+            let chats = list_of(body.get("upsert")).iter();
+            let named = chats.flat_map(|chat| pieces::names(chat).into_keys());
+            let lacks: HashSet<&str> = named.filter(|hash| !held.pieces.has(hash)).collect();
+            if !lacks.is_empty() {
+                assert!(names, "names from an app that sends none");
+                return (422, json!({"error": "It lacks some.", "lacks": lacks}));
             }
             held.patches += 1;
             held.revision += 1;
@@ -590,7 +674,11 @@ fn answer(held: &mut Held, actor: &str, method: &str, path: &str, body: Value) -
                 if held.drops_choices {
                     chat.as_object_mut().unwrap().remove("chosenAt");
                 }
-                held.chats.insert(id, (revision, chat));
+                if names {
+                    held.chats.insert(id, (revision, chat));
+                } else {
+                    held.keep(chat);
+                }
             }
             for id in body["remove"].as_array().into_iter().flatten() {
                 held.removed.push(id.as_str().unwrap().to_owned());
@@ -2686,9 +2774,10 @@ async fn a_real_checkpoint_the_window_wrote_resumes_the_sync() {
     let Found::Listed(here) = WORKSPACE.read(root).unwrap() else {
         panic!("a listed workspace");
     };
-    let unsynced: HashSet<String> = workspace_file::unsynced(root, &here.chats, &checkpoint.chats)
-        .into_iter()
-        .collect();
+    let unsynced: HashSet<String> =
+        workspace_file::unsynced(root, &here.chats, &checkpoint.chats, &Default::default())
+            .into_iter()
+            .collect();
     let desktop = computer_at(root, &relay.url).await;
     let before = saved_texts(&desktop);
     let started = std::time::Instant::now();

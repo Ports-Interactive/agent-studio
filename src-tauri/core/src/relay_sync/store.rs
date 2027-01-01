@@ -14,8 +14,8 @@ use serde_json::{value::RawValue, Value};
 use std::collections::{HashMap, HashSet};
 
 /// What a poll saved: the chats it wrote and removed, whether it changed the settings, whether a chat
-/// got others for its next message, and the chats it merged again over a save of the window's, which
-/// the next poll publishes.
+/// got others for its next message, the chats it merged again over a save of the window's, which the
+/// next poll publishes, and the files of the others.
 #[derive(Default, Clone)]
 pub(super) struct Saved {
     pub written: Vec<String>,
@@ -23,6 +23,8 @@ pub(super) struct Saved {
     pub meta: bool,
     pub chosen: bool,
     pub again: Vec<String>,
+    /// The marks of the files that hold the chats just as the poll merged them (`Entry::mark`).
+    pub marks: HashMap<String, Value>,
 }
 
 /// What the window hears of a save of the sync's: the chats it changed or added, those it removed,
@@ -104,6 +106,8 @@ fn save(
             Ok(Some((text, value)))
         };
         let mut saved = Saved::default();
+        // Those that are saved as the poll merged them.
+        let mut exact: HashSet<String> = HashSet::new();
         // The texts to write, by id, and those that go.
         let mut texts: HashMap<String, Box<RawValue>> = HashMap::new();
         let mut gone: HashSet<String> = HashSet::new();
@@ -163,6 +167,7 @@ fn save(
             };
             if unchanged {
                 put(&merged, &mut texts)?;
+                exact.insert(id);
             } else {
                 let ids = again(
                     &id,
@@ -232,6 +237,10 @@ fn save(
         let index = crate::workspace_file::index_of(Value::Object(index))?;
         // A window reading the chats as it opens goes on, as with a reply's record (reply_record.rs).
         crate::workspace_file::save_keeping_reads(root, held, &index, &chats)?;
+        if let Ok(Found::Listed(now)) = WORKSPACE.read(root) {
+            let exact = now.chats.iter().filter(|chat| exact.contains(&chat.id));
+            saved.marks = exact.map(|chat| (chat.id.clone(), chat.mark())).collect();
+        }
         // Each interface builds on what it holds, until it takes these.
         let mut views = views.lock().map_err(|_| "Sync state failed")?;
         for view in views.others(None) {

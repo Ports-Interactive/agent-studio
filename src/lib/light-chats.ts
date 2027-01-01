@@ -101,16 +101,21 @@ export function lightChat(
  * knew and the source of its pages come back whenever the message has none, and so do the groups of tables,
  * documents, videos and audio it showed (`extraSentFiles`, `laterSentFiles`) and the messages it
  * sent the user while it went on (`interim`), which an earlier release leaves out of its uploads.
- * Returns the message itself when there is nothing to add.
+ * Returns the message itself when there is nothing to add. The relay's copy may name its work
+ * (src/lib/pieces.ts), which comes back as it is named, and through `whole` where it is merged.
  */
-export function restoreMessage(message: Message, source: Message | undefined): Message {
+export function restoreMessage(
+  message: Message,
+  source: Message | undefined,
+  whole = (held: Message) => held,
+): Message {
   if (!source || source.id !== message.id || source === message) return message;
   const blocks =
     message.blocks.some(heavy) || !source.blocks.some(heavy)
       ? message.blocks
       : sameText(message.blocks, source.blocks)
         ? source.blocks
-        : mergeActivityBlocks(message.blocks, source.blocks);
+        : mergeActivityBlocks(message.blocks, whole(source).blocks);
   const fileChanges = message.fileChanges ?? source.fileChanges;
   const memory = latestMemoryUse(message.memory, source.memory);
   const artifacts = message.artifacts ?? source.artifacts;
@@ -172,8 +177,9 @@ function inSavedOrder(message: Message): Message {
 export function restoreChat(
   conversation: Conversation,
   find: (id: string) => Message | undefined,
+  whole?: (held: Message) => Message,
 ): Conversation {
-  const restore = (message: Message) => restoreMessage(message, find(message.id));
+  const restore = (message: Message) => restoreMessage(message, find(message.id), whole);
   const messages = conversation.messages.map(restore);
   const removed = conversation.rewind?.removed.map(restore);
   const changed =

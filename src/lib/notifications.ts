@@ -179,10 +179,9 @@ export function messageKeys(message: Pick<Message, 'interim'>, now: number): str
     return sent > now - messageNews && sent < now + 60_000 ? [messageKey(id)] : [];
   });
 }
-const sentMessage = (message: Pick<Message, 'blocks'>, key: string) =>
-  message.blocks.findLast(
-    (b) => b.type === 'activity' && !!b.progress && messageKey(b.progress.id) === key,
-  )?.text;
+const sentMessage = (blocks: Message['blocks'], key: string) =>
+  blocks.findLast((b) => b.type === 'activity' && !!b.progress && messageKey(b.progress.id) === key)
+    ?.text;
 
 // Shown when a notice carries no text of its own, and always for tests.
 const generic: Record<NotificationKind, [title: string, body: string]> = {
@@ -209,6 +208,7 @@ export function notificationContent(notice: PushNotice) {
  * What a lifecycle alert says: the chat's title, and the start of the final answer, the
  * text a stopped reply had reached, the error, the question waiting for an answer, or what the
  * agent told the user while the reply goes on. A reply that ended without an answer had told it all.
+ * `work` gives the message's blocks with all it did, where the relay keeps that apart.
  */
 export function chatNotification(
   kind: Exclude<NotificationKind, 'test'>,
@@ -218,6 +218,7 @@ export function chatNotification(
     'blocks' | 'error' | 'questions' | 'elicitations' | 'proposedPlans' | 'interim'
   >,
   key = 'terminal',
+  work = () => message.blocks,
 ): { title: string; body: string } {
   const [title, fallback] = generic[kind];
   const labelled = (label: string, text: string) => (text ? `${label}: ${text}` : '');
@@ -234,14 +235,14 @@ export function chatNotification(
             ).replace(/^(?:Error:\s*)+/, ''),
           )
         : kind === 'cancelled'
-          ? labelled('Stopped', markdownText(answer(message) || progress(message)))
+          ? labelled('Stopped', markdownText(answer(message) || progress(work())))
           : markdownText(
               key.startsWith('message:')
-                ? sentMessage(message, key)
+                ? sentMessage(work(), key)
                 : answer(message) ||
                     message.proposedPlans?.findLast((p) => p.text)?.text ||
                     (message.interim?.length
-                      ? sentMessage(message, messageKey(message.interim.at(-1)!.id))
+                      ? sentMessage(work(), messageKey(message.interim.at(-1)!.id))
                       : undefined),
             );
   return {
@@ -255,8 +256,8 @@ const answer = (message: Pick<Message, 'blocks'>) =>
     .join('\n\n');
 // The latest progress comment, which holds the prose of a reply stopped before its answer.
 // Agent Studio's own notices about starting a session are not the agent's words.
-const progress = (message: Pick<Message, 'blocks'>) =>
-  message.blocks.findLast(
+const progress = (blocks: Message['blocks']) =>
+  blocks.findLast(
     (b) =>
       b.type === 'activity' &&
       !!b.progress &&

@@ -28,12 +28,20 @@ use gpui_kit::{
     accesskit::{Live, Role},
     div,
 };
-use std::collections::HashSet;
+use serde_json::Value;
+use std::{collections::HashSet, sync::LazyLock};
 
-/// The brand's mark, Agent A.
+/// The brand's mark, Wing: a kite over two wings, which a small one has further apart. The page draws it by the same file,
+/// and scripts/brand-icons.mjs every icon.
 pub fn brand(size: f32) -> El {
+    static MARKS: LazyLock<Value> = LazyLock::new(|| {
+        let marks = include_str!("../../../src/lib/brand-marks.json");
+        serde_json::from_str(marks).unwrap_or_default()
+    });
+    let own = if size < 32. { "small" } else { "regular" };
+    let [kite, wings] = ["kite", "wings"].map(|part| MARKS[own][part].as_str().unwrap_or_default());
     svg(&format!(
-        r#"<svg class="brand" width="{size}" height="{size}" viewBox="0 0 64 64"><path d="M12 56 L32 25 L52 56"/><circle cx="32" cy="10.5" r="7"/><path class="on" d="M23.5 45 H40.5"/></svg>"#
+        r#"<svg class="brand" width="{size}" height="{size}" viewBox="0 0 64 64"><path class="on" d="{kite}"/><path d="{wings}"/></svg>"#
     ))
 }
 

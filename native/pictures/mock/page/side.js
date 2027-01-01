@@ -135,7 +135,8 @@ const Light = ({ c }) => {
 const standing = (c, chats) => (chats || c.state ? 'is-' + isOf(c) : '');
 
 // ---------- the sidebar ----------
-const Brand = ({ s = 18 }) => html`<svg class="brand" width=${s} height=${s} viewBox="0 0 64 64" aria-hidden="true"><path d="M12 56 L32 25 L52 56" /><circle cx="32" cy="10.5" r="7" /><path class="on" d="M23.5 45 H40.5" /></svg>`;
+const WING = [['M32 0L44 24L32 44L20 24Z', 'M18 28L30 48L0 64ZM46 28L64 64L34 48Z'], ['M32 0L44.6314 25.1948L32 46.0892L19.3686 25.1948Z', 'M18.4872 26.984L30.8548 47.442L0 64ZM45.5128 26.984L64 64L33.1452 47.442Z']];
+const Brand = ({ s = 18 }) => html`<svg class="brand" width=${s} height=${s} viewBox="0 0 64 64" aria-hidden="true"><path class="on" d=${WING[+(s >= 32)][0]} /><path d=${WING[+(s >= 32)][1]} /></svg>`;
 const waitingFlows = () => FLOWS.filter((f) => f.runs[0]?.state === 'needs');
 const Fleet = () => {
   const need = lit('needs').length + waitingFlows().length, parts = ['needs', 'work', 'wait', 'done'].map((k) => [k, lit(k).length]);

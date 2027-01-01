@@ -78,9 +78,8 @@
 .as .side-top { display: flex; align-items: center; gap: 6px; height: var(--bar); flex: none; padding: 0 8px 0 12px; }
 .as .logo { display: grid; place-items: center; width: 26px; height: 30px; flex: none; margin-left: -3px; }
 .as .brand { overflow: visible; }
-.as .brand path { fill: none; stroke: currentColor; stroke-width: 8.5; stroke-linecap: round; stroke-linejoin: round; }
-.as .brand .on { stroke: var(--accent-strong); stroke-width: 5.5; }
-.as .brand circle { fill: var(--accent-strong); }
+.as .brand path { fill: currentColor; }
+.as .brand .on { fill: var(--accent-strong); }
 .as .wordmark { flex: 1; font-size: calc(var(--fs) + 1.5px); letter-spacing: -0.02em; color: var(--text-muted); }
 .as .wordmark b { color: var(--text); }
 .as .find { flex: 1; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: var(--r2); background: var(--hover); color: var(--text-muted); overflow: hidden; }

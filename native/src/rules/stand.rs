@@ -180,8 +180,9 @@ pub struct Kept {
     panel: Option<(gpui_kit::SharedString, crate::frame::Panel)>,
     list: look::arranged::List,
     arranged: look::Arranged,
-    /// What the device kept: a switch of a dialog it remembers shows something else there the next time.
+    /// What the device kept, and the settings of all devices: a switch that is remembered shows something else the next time.
     device: BTreeMap<String, String>,
+    settings: serde_json::Map<String, Value>,
 }
 
 /// A picture of one pixel, as a file.
@@ -935,6 +936,7 @@ impl Stand {
                 panel: nav.chat().map(|chat| (chat.clone(), frame.panel(chat, cx))),
                 arranged: (*look::chosen(cx)).clone(),
                 device: model.device.read(cx).all().clone(),
+                settings: model.workspace.read(cx).settings().raw().clone(),
             }
         })
     }
@@ -960,6 +962,11 @@ impl Stand {
                     device.set(name, kept.device.get(name).cloned(), cx);
                 }
             });
+            if *model.workspace.read(cx).settings().raw() != kept.settings {
+                model.workspace.update(cx, |workspace, cx| {
+                    workspace.change_settings(|raw| *raw = kept.settings, cx);
+                });
+            }
             model.frame.update(cx, |frame, cx| {
                 (frame.part, frame.choices) = kept.choices;
                 if let Some((chat, panel)) = kept.panel

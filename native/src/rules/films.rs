@@ -170,14 +170,9 @@ pub fn changes(was: &Drawn, is: &Drawn) -> Vec<Moved> {
     found
 }
 
-/// Whether a text, as it is told of, is a value: it counts or measures something, or says that it is on its way.
-fn is_value(alike: &str) -> bool {
-    alike == A_TIME || alike.contains('#') || alike.trim_end_matches('"').ends_with('…')
-}
-
 /// `all` that changed as a place opened, but for a text that comes on the line of another in the same part: its last known
 /// value, or that it is on its way, stood there until then. What a button says is what a press of it does: that is another
-/// button by then, unless it is a value as well.
+/// button by then, unless only a figure in it is another.
 pub fn refreshed(all: Vec<Moved>) -> Vec<Moved> {
     let is_text = |own: &Moved| own.breaks.alike.starts_with('"') || own.breaks.alike == A_TIME;
     let takes_its_place = |one: &Moved, other: &Moved| {
@@ -191,8 +186,8 @@ pub fn refreshed(all: Vec<Moved>) -> Vec<Moved> {
         let at_its_edge = is_near(was.left(), is.left())
             || is_near(was.right(), is.right())
             || is_near(was.center().x, is.center().x);
-        let says_the_same = !one.is_pressed && !other.is_pressed
-            || is_value(&one.breaks.alike) && is_value(&other.breaks.alike);
+        let says_the_same =
+            !one.is_pressed && !other.is_pressed || one.breaks.alike == other.breaks.alike;
         let in_its_place = comes_as_it_goes && on_its_line && at_its_edge;
         one.within == other.within && says_the_same && in_its_place
     };
@@ -489,7 +484,10 @@ mod tests {
         };
         assert_eq!(found("Cancel", "Delete", true), 2);
         assert_eq!(found("12% left", "9% left", true), 0);
-        assert_eq!(found("Reads…", "9% left", true), 0);
+        assert_eq!(found("Archive 2 chats", "Archive 11 chats", true), 0);
+        assert_eq!(found("Archive 2 chats", "Delete 2 chats", true), 2);
+        assert_eq!(found("Reads…", "9% left", true), 2);
+        assert_eq!(found("Reads…", "9% left", false), 0);
         assert_eq!(found("main", "develop", false), 0);
     }
 }

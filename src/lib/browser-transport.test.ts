@@ -189,7 +189,8 @@ it('pins browser requests to the authenticated workspace and switches without me
   await transport.saveWorkspace(workspace());
   const oldScope = transport.workspaceStorageScope()!;
   // The Viewer keeps an index beside one entry per conversation; this workspace has none.
-  expect([...cache.keys()]).toEqual([`${oldScope}:sync`, `${oldScope}:index`]);
+  const saved = [':sync', ':sent', ':index'].map((name) => `${oldScope}${name}`);
+  expect([...cache.keys()]).toEqual(saved);
   const oldWorkspace = structuredClone(workspace());
   await transport.connectRelay(window.location.origin, 'bob');
   await transport.saveWorkspace(oldWorkspace, oldScope);

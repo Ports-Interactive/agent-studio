@@ -280,7 +280,7 @@ export async function readBrowserWorkspace(
   // The index and its conversations are read together: another tab writing between two reads
   // could remove an entry the first read listed.
   const { values, entries } = await store.snapshot(
-    [key, indexKey(key), `${key}:sync`],
+    [key, indexKey(key), `${key}:sync`, `${key}:sent`],
     chatKey(key, ''),
   );
   // Each saved string is let go once it is read: a copy saved whole holds tens of megabytes.
@@ -292,6 +292,7 @@ export async function readBrowserWorkspace(
   const whole = take(0);
   const index = take(1);
   let checkpoint = take(2);
+  const uploads = take(3);
   const saved = index === undefined ? whole : index;
   if (saved === undefined && checkpoint === undefined) return undefined;
   try {
@@ -318,15 +319,17 @@ export async function readBrowserWorkspace(
     const held = light ? messageIds(base.conversations) : undefined;
     const kept = (conversation: Conversation) =>
       held ? lighter(conversation, (message) => !held.has(message.id)) : conversation;
-    // The revisions this baseline came from, when the checkpoint was written with them.
+    // The revisions this baseline came from, when the checkpoint was written with them, and the
+    // uploads that it does not hold yet (`Sent` in src/lib/transport.ts).
     const revisions: unknown = previous.revisions;
+    const sent: unknown = typeof uploads === 'string' ? JSON.parse(uploads) : undefined;
     if (saved === undefined) return undefined;
     if (typeof saved !== 'string') throw new BrowserWorkspaceStorageError();
     const parsed = JSON.parse(saved);
     if (index === undefined) {
       if (held && Array.isArray(parsed.conversations))
         parsed.conversations = parsed.conversations.map(kept);
-      return { workspace: restoreWorkspace(parsed, viewer), base, revisions, lightened };
+      return { workspace: restoreWorkspace(parsed, viewer), base, revisions, sent, lightened };
     }
     // An index an earlier release wrote names none, and every conversation then counts as changed.
     const unpublished: Unpublished | undefined = unpublishedSchema.safeParse(
@@ -369,7 +372,7 @@ export async function readBrowserWorkspace(
       const synced = checkpointed.get(conversation.id);
       return synced && jsonEqual(synced, conversation) ? synced : conversation;
     });
-    return { workspace, base, revisions, lightened, unpublished, changed: [...changed] };
+    return { workspace, base, revisions, sent, lightened, unpublished, changed: [...changed] };
   } catch {
     throw new BrowserWorkspaceStorageError();
   }

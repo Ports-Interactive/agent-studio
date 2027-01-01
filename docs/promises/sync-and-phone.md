@@ -25,6 +25,8 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
 - The app goes on without a connection. What changed meanwhile goes out once there is one again.
 - What two devices changed in different things comes together. Where both changed the same chat otherwise, both are kept, and one is called "(conflict
   copy)".
+- What arrived counts as arrived, also where the connection broke or the app was closed before the device heard so: it is not taken for another
+  device's change, and what one changes once more stays one.
 - A reply that is merely further along on one device never makes a copy, and in a copy no reply goes on running.
 - A chat deleted on one device goes everywhere, unless another device wrote in it meanwhile. So does a computer or an account, unless another device
   connected it meanwhile.

@@ -28,6 +28,7 @@ export function mergeShared(
 ): SharedWorkspace {
   const dead: [string, string, boolean][] = [];
   const received: [string, boolean][] = [];
+  const holds: [string, string, boolean][] = [];
   const asked: MergeOptions | undefined = options && {
     ...options,
     ...(options.deadRun
@@ -48,6 +49,15 @@ export function mergeShared(
           },
         }
       : {}),
+    ...(options.holds
+      ? {
+          holds: (id: string, message: string) => {
+            const answer = options.holds!(id, message);
+            holds.push([id, message, answer]);
+            return answer;
+          },
+        }
+      : {}),
   };
   const input = JSON.stringify({ base, local, remote });
   let output: SharedWorkspace | undefined;
@@ -57,7 +67,7 @@ export function mergeShared(
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  __record(${JSON.stringify(out)}, JSON.stringify({ input: JSON.parse(input), dead, received, newerHere: options?.newerHere, output, error }) + '\\n');
+  __record(${JSON.stringify(out)}, JSON.stringify({ input: JSON.parse(input), dead, received, holds, newerHere: options?.newerHere, output, error }) + '\\n');
   if (error !== undefined) throw new Error(error);
   return output!;
 }

@@ -270,6 +270,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   hundreds of tests. Count from its first output.
 - `changes_reach_the_app_and_the_other_window` and `a_rewound_chat_changes_with_all_its_rewind_took_out` (`native/src/model/workspace.rs`), on a
   full computer. Both passed each time they ran by themselves.
+- `a_turn_a_parked_process_starts_by_itself_is_answered_as_a_reply_would` (`runner_claude_tests.rs`): once in nine runs its pretend CLI, in
+  PowerShell, said nothing for 20 seconds beside 1,300 tests and other builds. Alone it takes 0.7.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card. On a full computer a
   page takes seconds to come at all, and the check says so ("its page was not there"): run it with nothing else at work.
 - `scripts/native-web-smoke.mjs pages` on Windows: none of the letters typed into a page's field came, twice in some 130 runs, both on a full
@@ -284,12 +286,14 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 Rare, mostly older than the change whose review found them, and here so that the next review need not find them again.
 
 - **Sync and the relay:** 64 chats that wait for an image nobody here has, or one above 48 MB, hold back what else would be sent; settings changed
-  during a first sync wait for its end; a chat deleted here as a sync reads it ends that sync with an error, and the next one goes on. A message that
-  waits for another computer goes twice where the relay's answer to its upload is lost, or the app ends or cannot save right after it, and that
-  computer sends it before the next sync: it could carry its id into the chat, which would tell. It can go with the account or model from before where
-  the device that wrote it, the relay or the computer that sends it runs a version from before 31 December 2026. Of two choices for one chat, made on
-  two devices that did not know of each other's, the clocks say which is the later, so one that is far behind loses. A message written there in the
-  same moment can go with the one before, where the reply it waits for ends between two uploads of one sync.
+  during a first sync wait for its end; a chat deleted here as a sync reads it ends that sync with an error, and the next one goes on. An app that is
+  ended by force, or a phone's page that is closed, in the moment between saving what came and noting that it came, some milliseconds, takes it for
+  its own change: a message taken back elsewhere then comes back and goes, and what changes once more is kept twice. So it is where one is ended in an
+  upload that a full disk could not note, and where the answer to an upload is lost and the relay is from before 1 January 2027, which can't say that
+  it took it. A message that waited can go twice where the computer that sends it runs a version from before then. It goes with the account or model
+  from before where its writer's device, the relay or that computer runs one from before 31 December 2026. Of two choices for one chat, made on two
+  devices that did not know of each other's, the clocks say which is the later, so one that is far behind loses. A message written there in the same
+  moment can go with the one before, where the reply it waits for ends between two uploads of one sync.
 - **Replies:** one that another turn follows within a second has no last reading of its account; a message that takes a waiting reply over and is
   refused at the limit in that moment leaves its chat without a plan to go on; a chat moved to another account whose first reply there was stopped
   before it began takes a message for the old account's session; a CLI that stops reading while it is written to hears no Stop; an edit that a

@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRelay } from '../relay/server';
 import { goesWith } from '../src/lib/queue';
-import { emptyShared } from '../src/lib/sync';
+import { messageText } from '../src/lib/domain';
+import { emptyShared, type SharedWorkspace } from '../src/lib/sync';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
 import { signInPwa } from './pwa-helper';
@@ -14,6 +15,7 @@ import { signInPwa } from './pwa-helper';
 // queue, and the computer running the chat sends its next message when the reply ends, whichever
 // device queued it. A message held after a stopped reply goes back to the device that wrote it.
 
+type Chat = SharedWorkspace['conversations'][number];
 const desktopId = '11111111-1111-4111-8111-111111111111';
 const runCount = (page: Page) =>
   page.evaluate(() => Number(localStorage.getItem('test-run-count') ?? 0));
@@ -180,22 +182,14 @@ test('the phone and the desktop share a chat’s queue, and the desktop sends it
   }
 });
 
-// The computer that runs a chat answers a queued message with what the relay has by then. The Viewer
-// reads a chat and then its own settings as it syncs, so a message queued in between, right after its
-// chat got another model, comes there before that, and ran with the one from before (2026-12-29).
-test('a message goes with the model chosen for it, whatever the Viewer’s sync was at', async ({
-  page,
-}) => {
-  test.setTimeout(120_000);
-  const directory = mkdtempSync(join(tmpdir(), 'studio-queued-model-'));
-  const token = 'synthetic-queued-model-relay-key';
-  // An answer holds one chat.
-  const relay = createRelay({
-    token,
-    directory,
-    webDirectory: resolve('build'),
-    limits: { answer: 1 },
-  });
+/**
+ * A relay with the chats of a computer that runs the first one's reply, says that it is there and names its
+ * models, for a phone to open. `limits` are the relay's.
+ */
+async function computerAtWork(limits?: Parameters<typeof createRelay>[0]['limits']) {
+  const directory = mkdtempSync(join(tmpdir(), 'studio-queued-phone-'));
+  const token = 'synthetic-queued-phone-relay-key';
+  const relay = createRelay({ token, directory, webDirectory: resolve('build'), limits });
   await new Promise<void>((done) => relay.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(relay.address() as { port: number }).port}`;
   const [computer, account, connection, asked, other] = Array.from({ length: 5 }, () =>
@@ -240,7 +234,6 @@ test('a message goes with the model chosen for it, whatever the Viewer’s sync 
     instructions: '',
     connectionId: connection,
   };
-  type Chat = (typeof shared.conversations)[number];
   const chat = (id: string, title: string, status: 'running' | 'complete'): Chat => ({
     id,
     title,
@@ -272,6 +265,7 @@ test('a message goes with the model chosen for it, whatever the Viewer’s sync 
   ];
   shared.conversations.push(importer, docs);
   // The computer runs the first one's reply, says that it is there and names its models.
+  const running = [importer.messages[1].runId!];
   const work = async () => {
     await call('POST', 'heartbeat', {
       environmentId: computer,
@@ -284,7 +278,7 @@ test('a message goes with the model chosen for it, whatever the Viewer’s sync 
           version: 'test',
         },
       ],
-      running: [importer.messages[1].runId],
+      running,
       queues: true,
     });
     const model = (id: string, name: string) => ({
@@ -312,15 +306,41 @@ test('a message goes with the model chosen for it, whatever the Viewer’s sync 
       if ((await ask('POST', 'state/patch', { revision, upsert: [now] })).ok) return;
     }
   };
-  let working: ReturnType<typeof setInterval> | undefined;
+  await call('PUT', 'state', { revision: 0, workspace: shared });
+  await work();
+  const working = setInterval(() => void work().catch(() => {}), 300);
+  return {
+    ...{ call, url, token, asked, other, importer, running, words, onRelay, writes },
+    ends: async () => {
+      clearInterval(working);
+      relay.closeAllConnections();
+      await new Promise<void>((done) => relay.close(() => done()));
+      rmSync(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+/** The user moves the chat of the docs to History. */
+const shelves = async (page: Page) => {
+  await page.locator('.conversation-item').filter({ hasText: 'Write the docs' }).hover();
+  await page.getByRole('button', { name: 'Move Write the docs to history', exact: true }).click();
+};
+
+// The computer that runs a chat answers a queued message with what the relay has by then. The Viewer
+// reads a chat and then its own settings as it syncs, so a message queued in between, right after its
+// chat got another model, comes there before that, and ran with the one from before (2026-12-29).
+test('a message goes with the model chosen for it, whatever the Viewer’s sync was at', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // An answer holds one chat.
+  const at = await computerAtWork({ answer: 1 });
+  const { call, url, token, asked, other, importer, words, onRelay, writes } = at;
   try {
-    await call('PUT', 'state', { revision: 0, workspace: shared });
-    await work();
-    working = setInterval(() => void work().catch(() => {}), 300);
     // The models each queued message would go with, from when the relay has it.
     const models: Record<string, Set<unknown>> = {};
     let copy = importer;
-    let waiting: NonNullable<typeof shared.queuedMessages> = [];
+    let waiting: NonNullable<SharedWorkspace['queuedMessages']> = [];
     page.on('response', (response) => {
       if (!response.url().endsWith('/v1/state/patch') || !response.ok()) return;
       const { upsert = [], meta } = response.request().postDataJSON();
@@ -364,12 +384,7 @@ test('a message goes with the model chosen for it, whatever the Viewer’s sync 
     // which is all that the next sync's answer holds.
     await reading('Step 3', async () => {
       await queues('Model One', 'Then the docs');
-      await page.locator('.conversation-item').filter({ hasText: 'Write the docs' }).hover();
-      const move = page.getByRole('button', {
-        name: 'Move Write the docs to history',
-        exact: true,
-      });
-      await move.click();
+      await shelves(page);
       await writes(asked, 'Step 4');
       await writes(other, 'Step 2');
     });
@@ -377,7 +392,7 @@ test('a message goes with the model chosen for it, whatever the Viewer’s sync 
     // The chat follows, with what the reply said there meanwhile.
     await expect.poll(async () => (await onRelay(asked)).settings.model).toBe('one');
     await expect.poll(async () => (await onRelay(other)).archived).toBe(true);
-    const { workspace } = (await call('GET', 'state')) as { workspace: typeof shared };
+    const { workspace } = (await call('GET', 'state')) as { workspace: SharedWorkspace };
     const texts = ['Then add tests', 'Then the docs'];
     expect(workspace.queuedMessages?.map((m) => m.text)).toEqual(texts);
     const there = workspace.conversations.find((c) => c.id === asked)!;
@@ -387,9 +402,147 @@ test('a message goes with the model chosen for it, whatever the Viewer’s sync 
     expect(there.messages[1].blocks).toEqual(words('Step 4'));
     await expect(queue.getByRole('listitem')).toHaveCount(2);
   } finally {
-    clearInterval(working);
-    relay.closeAllConnections();
-    await new Promise<void>((done) => relay.close(() => done()));
-    rmSync(directory, { recursive: true, force: true });
+    await at.ends();
+  }
+});
+
+// The network can lose the relay's answer, as where a phone is locked right after a message was sent. The
+// phone took it for not yet sent then, and queued it again after the computer had sent it: it went twice.
+test('a message goes once though the phone heard nothing of its upload', async ({ page }) => {
+  test.setTimeout(120_000);
+  const at = await computerAtWork();
+  const { call, url, token, asked, other, running, words, onRelay } = at;
+  const waiting = async () =>
+    ((await call('GET', 'state')).workspace as SharedWorkspace).queuedMessages ?? [];
+  /**
+   * The user queues a message, which the relay takes, and its answer is lost, or yet to come. `first`
+   * happens before that.
+   */
+  const queues = async (
+    phone: Page,
+    text: string,
+    answer: 'lost' | 'yet to come' = 'lost',
+    first = async () => {},
+  ) => {
+    const loses = async (route: Route) => {
+      await route.fetch();
+      await first();
+      if (answer === 'lost') await route.abort('connectionreset');
+    };
+    await phone.route('**/v1/state/patch', loses, { times: 1 });
+    await phone.getByLabel('Message', { exact: true }).fill(text);
+    await phone.getByRole('button', { name: 'Queue message' }).click();
+    await expect.poll(async () => (await waiting()).map((m) => m.text)).toEqual([text]);
+  };
+  /** The computer sends it, as its app does. */
+  const sends = async () => {
+    const [message] = await waiting();
+    const { workspace, revision } = await call('GET', 'state');
+    const { conversations: _, ...meta } = workspace as SharedWorkspace;
+    const chat = await onRelay(asked);
+    const now = new Date().toISOString();
+    const [first, reply] = chat.messages;
+    running[0] = crypto.randomUUID();
+    chat.messages.push(
+      { ...first, id: message.id, blocks: words(message.text), createdAt: now },
+      { ...reply, id: crypto.randomUUID(), runId: running[0], status: 'running', createdAt: now },
+    );
+    chat.messages.at(-3)!.status = 'complete';
+    await call('POST', 'state/patch', {
+      revision,
+      meta: { ...meta, queuedMessages: [] },
+      upsert: [chat],
+    });
+  };
+  /** Another device takes it back, and has these chats otherwise. */
+  const takesBack = async (upsert: Chat[] = []) => {
+    const { workspace, revision } = await call('GET', 'state');
+    const { conversations: _, ...meta } = workspace as SharedWorkspace;
+    await call('POST', 'state/patch', { revision, meta: { ...meta, queuedMessages: [] }, upsert });
+  };
+  const syncs = async (phone: Page, times: number) => {
+    for (let sync = 0; sync < times; sync++)
+      await phone.waitForResponse('**/v1/state/revision', { timeout: 15_000 });
+  };
+  /** Some syncs later the message is in the chat so often, and waits nowhere. */
+  const went = async (phone: Page, text: string, times = 1) => {
+    await expect(phone.locator('.message.user').getByText(text)).toHaveCount(times, {
+      timeout: 15_000,
+    });
+    await syncs(phone, 3);
+    await expect(phone.getByRole('list', { name: 'Queued messages' })).toHaveCount(0);
+    expect(await waiting()).toEqual([]);
+    const there = (await onRelay(asked)).messages.filter((m) => messageText(m) === text);
+    expect(there).toHaveLength(times);
+  };
+  const opens = async (phone: Page) => {
+    await phone.getByRole('button', { name: /^Build the importer(,|$)/ }).click();
+    await expect(phone.getByRole('button', { name: 'Stop response' })).toBeVisible();
+  };
+  try {
+    await page.goto(url);
+    await signInPwa(page, token);
+    await opens(page);
+    await queues(page, 'Then add tests');
+    await sends();
+    await went(page, 'Then add tests');
+    // The page is closed before it heard anything, and opened again once the computer sent it.
+    await queues(page, 'Then the docs');
+    const context = page.context();
+    const opensAgain = async () => {
+      const phone = await context.newPage();
+      await phone.goto(url);
+      // Its first sync may bring this one back from History, which moves the list.
+      await expect(phone.getByRole('button', { name: /^Write the docs(,|$)/ })).toBeVisible();
+      await opens(phone);
+      return phone;
+    };
+    await page.close();
+    await sends();
+    let phone = await opensAgain();
+    await went(phone, 'Then the docs');
+    // One that is taken back on the computer while the page is closed does not go at all, whenever the
+    // page was closed: before the answer, as it was lost, or after the next sync.
+    for (const [closed, answer, later] of [
+      ['before', 'yet to come', 0],
+      ['as it was lost', 'lost', 0],
+      ['after a sync', 'lost', 1],
+    ] as const) {
+      const text = `Not this one, closed ${closed}`;
+      await queues(phone, text, answer);
+      await syncs(phone, later);
+      await phone.close();
+      await takesBack();
+      phone = await opensAgain();
+      await went(phone, text, 0);
+    }
+    // Nor where the page is closed in the sync that hears of it, as what that sends is on its way. The
+    // chat that this moved to History comes back from there as the other device has it, and stays one.
+    let release = () => {};
+    const released = new Promise<void>((done) => (release = done));
+    await queues(phone, 'Nor this one', 'lost', async () => {
+      await phone.route('**/v1/state/revision', async (route) => {
+        await released;
+        await route.continue();
+      });
+    });
+    await phone.route('**/v1/state/patch', async (route) => void (await route.fetch()), {
+      times: 1,
+    });
+    await shelves(phone);
+    release();
+    await expect.poll(async () => (await onRelay(other)).archived).toBe(true);
+    await phone.close();
+    const { archived: _, ...docs } = await onRelay(other);
+    await takesBack([docs]);
+    phone = await opensAgain();
+    await went(phone, 'Nor this one', 0);
+    const { conversations } = (await call('GET', 'state')).workspace as SharedWorkspace;
+    expect(conversations.map((c) => [c.title, !!c.archived])).toEqual([
+      ['Build the importer', false],
+      ['Write the docs', false],
+    ]);
+  } finally {
+    await at.ends();
   }
 });

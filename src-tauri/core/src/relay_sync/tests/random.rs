@@ -2,8 +2,10 @@
 //! each upload the relay takes is held against what is promised of queued messages. A sync sends what it
 //! read at its start, so what its user did since is held against the next one. Who chose which model, by
 //! which clock, and what the writer of each message saw is written down here as it happens, and once all
-//! is at rest each message still queued goes with the last choice. The page has the same, "random syncs"
-//! in src/lib/transport.test.ts. After a change there or here run more of them:
+//! is at rest each message still queued goes with the last choice. The network loses uploads and answers,
+//! or brings an upload late, the relay or what stands before it fails, and the app ends and starts again. The
+//! page has the same but for that last,
+//! "random syncs" in src/lib/transport.test.ts. After a change there or here run more of them:
 //! `RANDOM_SYNCS=1000 cargo test --manifest-path src-tauri/Cargo.toml -p agent-studio-core random_syncs`.
 use super::*;
 use crate::sends::{
@@ -77,8 +79,18 @@ struct World {
     /// a later one.
     early: usize,
     outdone: usize,
+    /// The uploads whose answer never came: lost, or the upload itself held back until the next one.
+    unheard: usize,
 }
 
+fn messages_of(chat: &Value) -> &[Value] {
+    chat["messages"].as_array().unwrap()
+}
+fn with_message(chat: &Value, message: Value) -> Value {
+    let mut chat = chat.clone();
+    chat["messages"].as_array_mut().unwrap().push(message);
+    chat
+}
 fn model(chat: &Value) -> String {
     chat["settings"]["model"].as_str().unwrap().into()
 }
@@ -221,6 +233,10 @@ impl World {
                 self.story.push(told);
             }
             0 => {
+                if !messages_of(&on).is_empty() {
+                    let step = format!("Step {:05}", held.revision);
+                    on["messages"][1]["blocks"][0]["text"] = step.into();
+                }
                 held.publish(on);
                 self.story.push(format!("({name} goes on there)"));
             }
@@ -243,6 +259,13 @@ impl World {
                 let own = self.own.iter_mut().find(|own| gone["id"] == own.id);
                 if let Some(own) = own {
                     own.sent_on = true;
+                }
+                let on = held.chats[gone["conversationId"].as_str().unwrap()]
+                    .1
+                    .clone();
+                if !messages_of(&on).is_empty() {
+                    let id = gone["id"].as_str().unwrap();
+                    held.publish(with_message(&on, message(id, "user", "Next", "complete")));
                 }
                 held.queue(queue.into());
                 self.story.push("(one sent on there)".into());
@@ -267,13 +290,39 @@ impl World {
         self.acts(share, held_too);
         self.queue = ids(held.meta.get("queuedMessages"));
         self.models = self.there(held);
+        if !upload || !self.acting {
+            return;
+        }
+        let chance = self.chances.next();
+        if chance < 0.06 && held.held_back.is_none() {
+            held.holds_back = Some(1);
+        } else if chance < 0.18 {
+            held.loses_answer = true;
+        } else if chance < 0.23 {
+            held.ends_sender = true;
+        } else if chance < 0.28 {
+            let status = [400, 502][self.chances.below(2)];
+            (held.fails_after, held.fails_with) = (Some(0), Some(status));
+        }
     }
     /// It was answered.
     fn after(&mut self, held: &mut Held, upload: bool, status: u16) {
         if upload && status == 200 {
             self.took(held);
         }
-        self.refused += usize::from(upload && status != 200);
+        self.refused += usize::from(upload && status == 409);
+        let fails = upload && ![200, 409].contains(&status);
+        if held.unanswered || held.ends || fails {
+            self.unheard += 1;
+            let what = if held.ends {
+                "THE APP ends"
+            } else if held.unanswered {
+                "ITS ANSWER lost, or held back"
+            } else {
+                "UPLOAD fails"
+            };
+            self.story.push(what.into());
+        }
         self.uploads += usize::from(upload);
         self.acts(if upload { self.busy } else { self.busy / 2.0 }, None);
     }
@@ -283,10 +332,14 @@ impl World {
         self.later += usize::from(!first);
         let queue = ids(held.meta.get("queuedMessages"));
         let models = self.there(held);
+        let named = queue.iter().map(|id| {
+            let own = self.own.iter().position(|own| own.id == *id);
+            own.map_or("theirs".into(), |n| format!("q{n}"))
+        });
+        let named: Vec<String> = named.collect();
+        let upload = self.uploads + 1;
         self.story.push(format!(
-            "UPLOAD {}: models {models:?}, {} queued",
-            self.uploads + 1,
-            queue.len()
+            "UPLOAD {upload}: models {models:?}, queued {named:?}"
         ));
         for (n, own) in self.own.iter().enumerate() {
             let is_there = queue.contains(&own.id);
@@ -426,22 +479,26 @@ async fn random_syncs_keep_what_is_promised_of_queued_messages() {
     };
     let (runs, from) = (
         named("RANDOM_SYNCS").unwrap_or(12),
-        named("RANDOM_FROM").unwrap_or(1),
+        // The first of twelve that reach all of what is asked below.
+        named("RANDOM_FROM").unwrap_or(225),
     );
-    let mut reached = [0; 5];
+    let mut reached = [0; 6];
     for seed in from..from + runs {
+        let mut chances = Chances(seed);
         let relay = Relay::start().await;
-        let chats = numbered(3);
+        // In half of them each chat has a reply at work elsewhere, and a message sent there joins it.
+        let mut chats = numbered(3);
+        if chances.next() < 0.5 {
+            chats = chats.iter().map(|chat| replied(chat, "running")).collect();
+        }
         let desktop = Computer::new(&relay, &chats).await;
         desktop.sync_all().await;
-        let mut chances = Chances(seed);
-        if chances.next() < 0.7 {
-            desktop.takes_uploads_of(500).await;
-        }
+        let little = (chances.next() < 0.7).then_some(500);
+        let mut app = desktop.app.clone();
         let busy = 0.15 + chances.next() * 0.45;
         let ahead = chances.below(81) as i64 - 40;
         let world = Arc::new(StdMutex::new(World {
-            app: desktop.app.clone(),
+            app: app.clone(),
             chances,
             busy,
             acting: true,
@@ -463,6 +520,7 @@ async fn random_syncs_keep_what_is_promised_of_queued_messages() {
             published: 0,
             early: 0,
             outdone: 0,
+            unheard: 0,
         }));
         let acting = world.clone();
         let acts = move |held: &mut Held, path: &str, status: Option<u16>| {
@@ -485,13 +543,27 @@ async fn random_syncs_keep_what_is_promised_of_queued_messages() {
                 world.story.push("SYNC".into());
                 world.chances.next() < 0.7
             };
-            let polled = poll(&desktop.app, urgent).await;
-            let mut world = world.lock().unwrap();
-            if let Err(error) = polled {
-                world.broken.push(error);
-            }
-            if !world.broken.is_empty() {
-                break;
+            let unheard = world.lock().unwrap().unheard;
+            let polled = relay.polled(&app, urgent).await;
+            // The first poll of an app makes its poller.
+            app.state::<Sync>().poller.lock().await.budget = little;
+            let ended = polled.is_none();
+            let ends = {
+                let mut world = world.lock().unwrap();
+                let heard = world.unheard == unheard;
+                if let Some(Err(error)) = polled.filter(|_| heard) {
+                    world.broken.push(error);
+                }
+                if !world.broken.is_empty() {
+                    break;
+                }
+                ended || world.acting && world.chances.next() < 0.15
+            };
+            if ends {
+                app = started_again(&app, &relay).await;
+                let mut world = world.lock().unwrap();
+                world.app = app.clone();
+                world.story.push("THE APP starts again".into());
             }
         }
         let held = relay.held.lock().unwrap();
@@ -508,18 +580,19 @@ async fn random_syncs_keep_what_is_promised_of_queued_messages() {
         let uploads = [world.refused, world.later, world.published];
         for (n, count) in uploads
             .into_iter()
-            .chain([world.outdone, world.early])
+            .chain([world.outdone, world.unheard, world.early])
             .enumerate()
         {
             reached[n] += count;
         }
     }
     // They reach what they are for: uploads refused, later ones of a sync, messages that went, those a
-    // later choice outdid, and, more seldom, those there before the choice their writer saw.
-    eprintln!("{runs} runs with {reached:?} refused, later, published, outdone and early");
+    // later choice outdid, uploads nobody heard of, and, more seldom, messages there before the choice
+    // their writer saw.
+    eprintln!("{runs} runs with {reached:?} refused, later, published, outdone, unheard and early");
     let often = |count: &usize| *count as u64 > runs / 4;
     assert!(
-        reached[..4].iter().all(often) && reached[4] > 0,
+        reached[..5].iter().all(often) && reached[5] > 0,
         "{reached:?}"
     );
 }

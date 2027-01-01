@@ -89,7 +89,26 @@ function brackets(text) {
 }
 
 /**
- * What the call at `at`, the dot before its name, is made on: how its element is written, with its key.
+ * The key that is given in the calls after the one whose bracket opens at `from`, or none.
+ * @param {string} text
+ * @param {number} from
+ * @param {Map<number, number>} opened
+ */
+function keyAfter(text, from, opened) {
+  const closed = new Map([...opened].map(([closes, opens]) => [opens, closes]));
+  for (let end = closed.get(from); end !== undefined; ) {
+    const next = /^\s*\.\s*(\w+)\s*\(/.exec(text.slice(end + 1, end + 400));
+    if (!next) return null;
+    const opens = end + next[0].length;
+    end = closed.get(opens);
+    if (next[1] === 'key') return text.slice(opens + 1, end).replace(/\s+/g, ' ').trim();
+  }
+  return null;
+}
+
+/**
+ * What the call at `at`, the dot before its name, is made on: how its element is written, with its key, wherever in the
+ * chain that is given.
  * @param {string} text
  * @param {number} at
  * @param {Map<number, number>} opened
@@ -100,7 +119,7 @@ function elementOf(text, at, opened) {
     return i;
   };
   let end = at;
-  let key = null;
+  let key = keyAfter(text, text.indexOf('(', at), opened);
   for (let i = back(at); i > 0; ) {
     const closes = i - 1;
     let from = opened.get(closes) ?? i;
@@ -108,7 +127,7 @@ function elementOf(text, at, opened) {
     const before = back(from);
     if (text[before - 1] === '.') {
       const called = text.slice(from, opened.get(closes) ?? from).trim();
-      if (called === 'key') key = text.slice((opened.get(closes) ?? 0) + 1, closes).replace(/\s+/g, ' ').trim();
+      if (called === 'key') key ??= text.slice((opened.get(closes) ?? 0) + 1, closes).replace(/\s+/g, ' ').trim();
       end = before - 1;
       i = back(end);
       continue;

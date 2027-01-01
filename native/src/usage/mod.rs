@@ -47,7 +47,7 @@ pub use line::{Filled, Share, context_of, limits_of, tightest};
 pub use page::PAGES;
 #[cfg(test)]
 pub use page::context::tests::many_files;
-pub use page::{at, comes_back, limit_cards, purses, read_all, while_shown, wide_in};
+pub use page::{comes_back, limit_cards, purses, read_all, while_shown, wide_in};
 pub use reply::{Total, chat_cost, spend};
 pub use stand::{Stand, filled};
 

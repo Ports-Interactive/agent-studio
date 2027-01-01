@@ -33,16 +33,9 @@ pub fn opens_at(place: Option<&str>, cx: &mut App) {
     nav.update(cx, |nav, cx| nav.turns(place, cx));
 }
 
-/// Goes to `place`, as its reader does.
-pub fn go(place: Option<&str>, cx: &mut App) {
-    let place = named(place, cx);
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.go(place, cx));
-}
-
 /// The place the pictures call `place`, with its page chosen: a chat by its id, or a page, as `usage/costs`, `workflow:new`
 /// or `now`. Without one it is a new chat.
-fn named(place: Option<&str>, cx: &mut App) -> Place {
+pub fn named(place: Option<&str>, cx: &mut App) -> Place {
     match place {
         None => Place::NewChat,
         Some("settings") => Place::Settings,

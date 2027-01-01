@@ -319,7 +319,7 @@ impl ImportDialog {
         let chats = self.chats();
         shown.sort_by_key(|at| std::cmp::Reverse(chats[*at].used));
         let keys: Vec<SharedString> = shown.iter().map(|at| chats[*at].key.clone()).collect();
-        self.rows.list(keys.into_iter());
+        self.rows.list(keys);
         (self.shown, self.accounts) = (Rc::new(shown), Rc::new(accounts));
         cx.notify();
     }

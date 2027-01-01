@@ -198,6 +198,7 @@ const INKS: &[Ink] = &[
             ("button", 4.47),
             ("div.dl", 3.74),
             ("div.printed", 4.21),
+            ("div.pv-in", 4.45),
             ("div.sheet", 4.47),
             ("div.w-came", 4.47),
             ("section.cx-change", 4.47),
@@ -220,6 +221,7 @@ const INKS: &[Ink] = &[
             ("div.dl", 3.74),
             ("div.menu", 4.02),
             ("div.printed", 4.08),
+            ("div.pv-in", 4.22),
             ("div.sheet", 4.38),
             ("div.sheet-table", 4.14),
             ("div.w-came", 4.14),
@@ -259,7 +261,7 @@ const INKS: &[Ink] = &[
     (
         "--syntax-comment",
         "A built-in look that names this color itself has it fainter than the rest there: Rosé Pine Dawn, Catppuccin, Everforest, One Dark, Nord, Solarized, GitHub Light, Dracula, One Light or Sepia. It stays as it is named until the owner says otherwise.",
-        &[("div.printed", 3.24)],
+        &[("div.dl", 2.86), ("div.printed", 3.24)],
     ),
     (
         "--syntax-keyword",
@@ -330,6 +332,7 @@ const INKS: &[Ink] = &[
             ("div.dl", 3.58),
             ("div.file", 4.35),
             ("div.printed", 4.06),
+            ("div.pv-in", 4.09),
             ("div.sheet", 4.35),
             ("section.cx-change", 4.35),
             ("section.cx-find", 4.35),

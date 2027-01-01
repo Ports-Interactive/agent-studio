@@ -782,9 +782,10 @@ impl Stand {
         self.app(|cx| cx.model().device.read(cx).get(key).map(str::to_owned))
     }
 
-    /// Goes to the place the pictures name so.
+    /// Goes to the place the pictures name so, as its reader does.
     pub fn goes(&mut self, place: Option<&str>) {
-        self.app(|cx| super::scenes::world::go(place, cx));
+        let place = self.app(|cx| super::scenes::world::named(place, cx));
+        self.goes_to(place);
     }
 
     /// Opens on it, as the app does on a place: nobody was anywhere before.

@@ -210,6 +210,7 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
     Some(
         el("button.branch-chip")
             .key("branch")
+            .may_move("It goes with the name it stands behind")
             .title(title)
             .child(icon(if apart { "folder-git-2" } else { "git-branch" }, 13.))
             .child(el("span").child(branch))

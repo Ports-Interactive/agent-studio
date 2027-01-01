@@ -38,7 +38,7 @@ paths:
 
 - A message between chats runs as a wire from its sender's row to its reader's, the owner's pick after a flying envelope felt "a little childish". It says nothing of the text. An envelope stays until the message is read; the broker's states are numbered, and none is told after a newer one, or the envelope stays for good.
 - The wire is one stroke on whole device pixels, moved by transforms from the layer's origin: Chromium draws an SVG laid out at a fraction of a pixel up to a device pixel off. It never crosses the bar of the open chat's row.
-- A compaction the app makes by itself is grey, one of the chat's own reply is in the accent (the owner's words).
+- A compaction the app makes by itself is grey, one of the chat's own reply is in the color of work (the owner's words, when that was green).
 - One setting of the device turns all of it off (class `sidebar-motion`), and a new mark moves only under that. Spinners are not part of it.
 
 **Snooze** puts a chat away until the desktop app starts again, on any computer. A reload, the tray and a server host are no start.

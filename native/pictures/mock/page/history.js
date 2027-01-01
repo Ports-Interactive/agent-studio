@@ -23,10 +23,12 @@ function Diff({ lines, from = 1, most, more, part = 1 }) {
 const lineOf = (what, k) => 12 + ((seedOf(String(what)) + (k?.add || 0) * 7) % 180);
 
 // ---------- what came of a step ----------
+/** Which of the tests that are through failed, by their places. */
+const badOf = (k) => Array.from({ length: k.bad || 0 }, (_, i) => Math.floor(((2 * i + 1) * k.n) / (2 * k.bad))).filter((i) => i < Math.round(k.part * k.n));
 /** Tests as squares: one for each, in two or three rows. */
 function Squares({ k }) {
-  const n = k.n, done = Math.round(k.part * n), bad = new Set(Array.from({ length: k.bad && k.part > 0.4 ? k.bad : 0 }, (_, i) => Math.floor(((i + 1) * n) / (k.bad + 1.6))));
-  return html`<div class="sq" style=${`--q:${n > 90 ? 7 : n > 60 ? 9 : 11}px`}>${Array.from({ length: n }, (_, i) => html`<i class=${i < done ? (bad.has(i) ? 'bad' : 'ok') : ''} />`)}</div>`;
+  const n = k.n, done = Math.round(k.part * n), bad = new Set(badOf(k));
+  return html`<div class=${cx('sq', k.state === 'run' && 'going')} style=${`--q:${n > 90 ? 7 : n > 60 ? 9 : 11}px`}>${Array.from({ length: n }, (_, i) => html`<i class=${i < done ? (bad.has(i) ? 'bad' : 'ok') : ''} />`)}</div>`;
 }
 const FAILS = { tidepool: [['is as high as both charts', 'expected 180, got 260'], ['keeps room for the hours', 'expected 196, got 276'], ['marks the turn at midnight', 'expected 00:12, got 23:58']], logbook: [['a week of 58 lines', 'expected 57 lines, got 58'], ['a week across', 'expected 40 lines, got 41'], ['the footer of a page', 'expected 804, got 776']], '': [['reads a file without an end', 'expected 288, got 287'], ['keeps the order of the readings', 'expected 12:04, got 12:01'], ['an empty list', 'expected 0, got null']] };
 /** The same command the last time it ran in this chat: how far it had come, and whether it is faster now. */
@@ -36,7 +38,7 @@ function Came({ k, r, p, open, more }) {
   const running = k.state === 'run', calm = running && cfg.do.pace !== 'live', g = running && ghostOf(r, k), track = g && html`<div class="lasttime" title=${`Last time ${time(g.took)}`}><i style=${`width:${Math.min(100, (k.took / g.took) * 86)}%`} /><u style="left:86%" /><small>${time(g.took)} last time</small></div>`;
   // Read calmly, a change and what a command prints come whole, once they are there; tests keep their place and fill it.
   if (k.t === 'edit') return calm ? null : html`<${Diff} lines=${k.lines} from=${k.fresh ? 1 : lineOf(k.what)} most=${open ? undefined : 11} more=${more} part=${running ? k.part : 1} />`;
-  if (k.t === 'test') { const done = Math.round(k.part * k.n), bad = !running || k.part > 0.6 ? k.bad || 0 : 0; return html`${track}<${Squares} k=${k} /><p class="score"><b class="add">${done - bad} passed</b>${bad > 0 && html`<b class="del">${bad} failed</b>`}${running && html`<span>of ${k.n}</span>`}</p>${bad > 0 && html`<div class="printed">${(FAILS[p] || FAILS['']).slice(0, Math.min(bad, 3)).map(([name, why]) => html`<div class="no">✗ ${name}</div><div class="why">${why}</div>`)}</div>`}`; }
+  if (k.t === 'test') { const done = Math.round(k.part * k.n), bad = badOf(k).length; return html`${track}<${Squares} k=${k} /><p class=${cx('score', running && 'going')}><b class="add">${done - bad} passed</b>${bad > 0 && html`<b class="del">${bad} failed</b>`}${running && html`<span>of ${k.n}</span>`}</p>${bad > 0 && !running && html`<div class="printed">${(FAILS[p] || FAILS['']).slice(0, Math.min(bad, 3)).map(([name, why]) => html`<div class="no">✗ ${name}</div><div class="why">${why}</div>`)}</div>`}`; }
   if (k.t === 'build') return running ? html`${track}<p class="score"><span>${Math.round(k.part * k.n)} of ${k.n} modules</span></p>` : html`<div class="printed"><div>✓ ${k.n} modules in ${time(Math.max(1, k.took))}</div></div>`;
   if (k.t === 'run') { const out = k.out || [], list = calm ? [] : running ? out.slice(0, Math.ceil(k.part * out.length)) : out; return html`${track}${list.length > 0 && html`<div class="printed">${(open ? list : list.slice(-5)).map((l) => html`<div class=${/^✗|denied|refused|ETIMEDOUT|error/i.test(l) && !/\b0 errors/.test(l) ? 'no' : /^✓|ok$|successful$/.test(l) ? 'ok' : ''}>${l}</div>`)}</div>`}`; }
   if (k.t === 'find') return running ? null : html`<${Places} k=${k} p=${p} open=${open} more=${more} />`;

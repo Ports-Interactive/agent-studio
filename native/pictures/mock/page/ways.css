@@ -2,6 +2,8 @@
    were read, and the light beside them. Any number of the ways are on at once (data-work, data-mark, data-read and
    data-light of the page), and the colors of the states are values of the look (src/look/ways.rs). */
 .as { --ease: cubic-bezier(0.3, 0.7, 0.2, 1); }
+/* What runs and what is over has its color as it reads on a page, and in the list and on the tabs as it reads there: a theme can have a dark list beside a light page. */
+.as :is(.side, .toptabs) { --c-work: var(--row-work); --c-done: var(--row-done); }
 .as .rows { position: relative; z-index: 0; }
 .as .row { --is: var(--text); --under: var(--bg-sidebar); }
 .as .row.is-done { --is: var(--c-done); } .as .row.is-asks { --is: var(--c-asks); } .as .row.is-bad { --is: var(--c-bad); } .as .row.is-read { --is: var(--c-read); }

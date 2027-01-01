@@ -1,7 +1,10 @@
 //! What a command prints while it runs, for a reader who has it open: read from its computer for as long
 //! as it shows, at its end as that moves on, and in its place until its result is there.
 use super::*;
-use crate::{look, testing::drawn};
+use crate::{
+    look::{self, HasLook},
+    testing::drawn,
+};
 
 const ASKS: &str = "read_live_output";
 const RESULT: &str = "read_tool_output";
@@ -313,4 +316,113 @@ fn a_command_that_was_stopped_keeps_what_was_seen_of_it(cx: &mut TestAppContext)
     }
     shown.is_read("Output text: half");
     assert!(!shown.reads("Its output was not recorded."));
+}
+
+/// The squares a chat shows for tests: of those that passed how many are in the color of work and how many in that of what
+/// went well, how many failed and how many are to come. Of one on its way from one color to another none counts.
+fn squares(cx: &mut VisualTestContext) -> [usize; 4] {
+    let look = cx.update(|_, cx| cx.look());
+    let mixed = |color: [f32; 3], share: f32| {
+        let ground = gpui_kit::Rgba::from(look.bg);
+        let ground = [ground.r, ground.g, ground.b].map(|own| own * 255.);
+        [0, 1, 2].map(|at| color[at] * share + ground[at] * (1. - share))
+    };
+    let whole = |color: gpui_kit::Hsla| {
+        let own = gpui_kit::Rgba::from(color);
+        [own.r, own.g, own.b].map(|own| own * 255.)
+    };
+    let kinds = [
+        mixed([142., 189., 245.], 0.84),
+        mixed(whole(look.success), 0.78),
+        whole(look.danger_solid),
+        whole(look.surface_3),
+    ];
+    cx.update(|window, _| {
+        let (mut count, mut known) = ([0; 4], Vec::new());
+        for quad in &window.rendered_scene().quads {
+            let side = quad
+                .bounds
+                .size
+                .map(|own| own.as_f32() / window.scale_factor());
+            let Some(color) = quad.background.as_solid().map(whole) else {
+                continue;
+            };
+            let is = |kind: &[f32; 3]| (0..3).all(|at| (kind[at] - color[at]).abs() < 1.);
+            // In a box with round corners it is drawn in several parts.
+            if (side.width, side.height) == (11., 11.)
+                && let Some(at) = kinds.iter().position(is)
+                && !known.contains(&quad.bounds)
+            {
+                count[at] += 1;
+                known.push(quad.bounds);
+            }
+        }
+        count
+    })
+}
+
+/// They are blue while they run and green once they are over, each at its place, whether its reader has what commands print
+/// shown as it comes or not.
+#[gpui_kit::test]
+fn tests_come_in_one_by_one_and_turn_green_as_they_are_over(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown.cx.update(|_, cx| look::set("do.pace", "calm", cx));
+    shown.app.holds(ASKS);
+    shown.app.holds(RESULT);
+    let tests = |more: Value| tool(command("t", "cargo test", more));
+    shown.says(vec![tests(json!({}))]);
+    shown.passes(4);
+    assert_eq!(shown.asks().len(), 1, "they show without a press");
+    assert_eq!(squares(shown.cx), [0; 4]);
+    let first = "running 5 tests\ntest a ... ok\ntest b ... FAILED\n";
+    shown.printed(prints(first, "test c ...", first.len()));
+    assert_eq!(squares(shown.cx), [1, 0, 1, 3]);
+    for text in ["1 passed", "1 failed", "of 5"] {
+        shown.is_read(text);
+    }
+    let more = "test c ... ok\n";
+    shown.printed(prints(more, "test d ... ok", first.len() + more.len()));
+    assert_eq!(squares(shown.cx), [3, 0, 1, 1]);
+    // Once they are over they stay as they were seen until what was printed is read, and turn from there.
+    let all = format!(
+        "{first}{more}test d ... ok\ntest e ... ok\n\nfailures:\n\n---- b stdout ----\nthread 'b' panicked at \
+         src/b.rs:4:5:\nexpected 2, got 3\n\ntest result: FAILED. 4 passed; 1 failed; 0 ignored"
+    );
+    shown.says(vec![tests(ended(&all))]);
+    assert_eq!(squares(shown.cx), [3, 0, 1, 1]);
+    shown.app.release(RESULT, Ok(result(&all)));
+    for _ in 0..5 {
+        shown.cx.executor().advance_clock(Duration::from_millis(50));
+        shown.cx.run_until_parked();
+        shown.cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.refresh();
+        });
+    }
+    assert_eq!(squares(shown.cx), [0, 0, 1, 0], "on their way");
+    settle(shown.cx);
+    assert_eq!(squares(shown.cx), [0, 4, 1, 0]);
+    shown.is_read("4 passed");
+    shown.is_read("✗ b");
+    assert!(!shown.reads("of 5"));
+}
+
+/// What a runner does not say shows nothing, and another command is read by nobody who did not open it.
+#[gpui_kit::test]
+fn only_tests_are_counted(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown.cx.update(|_, cx| look::set("do.pace", "calm", cx));
+    shown.app.holds(ASKS);
+    shown.says(vec![runs(json!({}))]);
+    shown.passes(4);
+    assert!(shown.asks().is_empty());
+    shown.says(vec![tool(command("own", "npm test", json!({})))]);
+    let quiet = "> studio@1.0.0 test\n> vitest run\n\n";
+    shown.printed(prints(quiet, "", quiet.len()));
+    assert_eq!(squares(shown.cx), [0; 4]);
+    assert!(!shown.reads("passed"));
+    let told = " ✓ src/a.test.ts (12 tests) 34ms\n";
+    shown.printed(prints(told, "", quiet.len() + told.len()));
+    assert_eq!(squares(shown.cx), [12, 0, 0, 0]);
+    shown.is_read("12 passed");
 }

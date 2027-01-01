@@ -141,11 +141,11 @@ async fn a_sound_plays(
     let places = stage.places(cx).await?;
     let [x, y, ..] = *places.get(&track).context("there is no sound")?;
     let line = [84., y, x - 150., 26.];
-    // How much of the wave was heard: what is as lime as the button before it.
+    // How much of the wave was heard: what is as green as the button before it.
     let filled = async |cx: &mut AsyncApp| -> Result<usize> {
         let shown = part(stage, scale, line, cx).await?;
-        let lime = |pixel: &&image::Rgba<u8>| pixel.0[1] > 180 && pixel.0[2] < 180;
-        Ok(shown.pixels().filter(lime).count())
+        let green = |pixel: &&image::Rgba<u8>| pixel.0[1] > 180 && pixel.0[2] < 180;
+        Ok(shown.pixels().filter(green).count())
     };
     let before = filled(cx).await?;
     stage.click(&play, cx).await?;

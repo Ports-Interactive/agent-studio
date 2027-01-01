@@ -48,6 +48,10 @@ view](../../.claude/rules/chat-view.md). What an agent shows on purpose is in [f
 - **An open command shows what it prints while it runs,** in 2.0, and on the phone where that computer runs 2.0: Codex's at once, Claude's after some
   three seconds, Gemini's only at its end. The agent is told none of it, and the command takes no longer.
   ([Why](../decisions/reading-along-with-a-command.md))
+- **2.0 counts a run's tests as they end,** without a press: a square for each, blue until the run is over, red at once where one failed, and empty for
+  those to come where the program says how many there are. It knows Cargo and nextest, Vitest, Jest, Mocha, Playwright, pytest, Go, Node and Deno. As
+  far as a program tells: to an agent Vitest and Jest name only what failed, and of one whose output the agent's command holds back it shows how long
+  the run took the last time. What the program sums up at its end is the last word, and which tests failed stands below with why.
 - **A command that only reads says what it read:** the files with their lines, what was searched for and where, the folder, what Git was asked.
   Whatever is in doubt shows as a command, and the command itself is always one press away. Older chats show it too. **2.0 and the phone.**
   ([Why](../decisions/commands-that-only-read.md))

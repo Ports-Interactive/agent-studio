@@ -98,7 +98,7 @@ async function main() {
   const args = ['--force-color-profile=srgb', '--force-device-scale-factor=1.5'];
   const browser = await chromium.launch({ channel: 'msedge', args });
   for (const name of only ? only.split(',') : Object.keys(MADE))
-    for (const look of looks ? looks.split(',') : ['studio', 'pixels', 'paper', 'control']) {
+    for (const look of looks ? looks.split(',') : ['studio', 'pixels', 'light', 'control']) {
       const { kind, place, size, then, of, on = '--bg', beside = 0 } = MADE[name];
       const context = await browser.newContext({ viewport: null, colorScheme: 'dark', reducedMotion: 'reduce', locale: 'en-US' });
       const page = await context.newPage();

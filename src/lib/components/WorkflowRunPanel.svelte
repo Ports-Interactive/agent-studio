@@ -837,13 +837,13 @@
   }
   .status-running .entry-mark,
   .status-running .entry-time {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .status-attention .entry-mark {
     color: var(--warning);
   }
   .status-done .entry-mark {
-    color: var(--success);
+    color: var(--c-done);
   }
   .status-failed .entry-mark,
   .status-failed .entry-detail {

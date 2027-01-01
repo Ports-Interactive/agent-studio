@@ -25,5 +25,5 @@ paths:
 - It goes out 54 to 57 minutes after the last request, and never late: one that misses the cache costs more than it saves.
 - Only for a chat whose next message would go out with that very cache: its last reply completed or was stopped by its user, with the hour's cache, nothing queued, nothing to undo, an account with room, and not a comparison or a workflow.
 - Turns the CLI begins by itself renew the cache as well, so count from the later one.
-- It is nobody's message: no alert, dot, count or new time for the chat. It is grey where the chat's own compaction is in the accent.
+- It is nobody's message: no alert, dot, count or new time for the chat. It is grey where the chat's own compaction is in the color of work.
 - A fork, a conflict copy and a chat whose worktree went have no cache of their own.

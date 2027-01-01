@@ -618,7 +618,7 @@ test('rows and the running reply show who reserves and who waits, and the gauge 
   );
   await expect(row.locator('.conversation-held')).toBeVisible();
 
-  // It reserves the computer itself and measures: the gauge in the accent, on its row too.
+  // It reserves the computer itself and measures: the gauge in the color of work, on its row too.
   await send({
     reservations: [
       {

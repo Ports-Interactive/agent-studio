@@ -257,7 +257,7 @@
     outline-offset: 2px;
   }
   .workflow-canvas :global(.svelte-flow__edge.active-link .svelte-flow__edge-path) {
-    stroke: var(--accent-strong);
+    stroke: var(--c-work);
   }
   .workflow-canvas :global(.svelte-flow__edge-textbg) {
     fill: var(--surface-1);

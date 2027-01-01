@@ -1271,7 +1271,7 @@
     color: var(--text-faint);
   }
   .tool-status.live {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .tool-status.failed {
     color: var(--danger);

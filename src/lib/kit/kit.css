@@ -664,14 +664,17 @@ k-icon :where(svg) {
   border-radius: var(--k-dot);
   background: var(--k-text-faint);
 }
-.k-led:where(.on, .done) {
+.k-led:where(.on) {
   background: var(--k-success);
+}
+.k-led:where(.done) {
+  background: var(--k-c-done);
 }
 .k-led:where(.bad) {
   background: var(--k-danger);
 }
 .k-led:where(.going) {
-  background: var(--k-accent-strong);
+  background: var(--k-c-work);
 }
 :where(.kit) .light {
   display: grid;
@@ -697,7 +700,7 @@ k-icon :where(svg) {
   content: '!';
 }
 :where(.kit) .light:where(.done) {
-  background: var(--k-info);
+  background: var(--k-c-done);
   color: var(--k-bg);
 }
 /* Lucide's check. */
@@ -713,7 +716,7 @@ k-icon :where(svg) {
   width: 10px;
   height: 10px;
   margin: 0 2px;
-  background: var(--k-accent-strong);
+  background: var(--k-c-work);
 }
 @media (prefers-reduced-motion: no-preference) {
   .k-led:where(.going),
@@ -1093,7 +1096,7 @@ k-icon :where(svg) {
 .k-block:where(.going) {
   box-shadow:
     0 0 0 2px var(--k-surface-1),
-    0 0 0 3.5px var(--k-accent-strong);
+    0 0 0 3.5px var(--k-c-work);
 }
 .k-day-now {
   position: absolute;

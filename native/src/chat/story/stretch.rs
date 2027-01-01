@@ -65,7 +65,7 @@ pub fn entries(lane: &Rc<Lane>, stretch: Stretch, cards: &mut Cards, cx: &mut Ap
     let over = head.as_ref().is_some_and(|head| head.to.is_some());
     let all = over && kept.is_empty() && !gone.is_empty();
     let sum = lane.message(cx).map(|message| {
-        let failed = |tool: &Tool| Some(score(lane, message, tool, cx)?.failed);
+        let failed = |tool: &Tool| Some(score(lane, message, tool, cx)?.counted.failed());
         summed(message, &calls(&gone), lane.folder(cx).as_deref(), failed)
     });
     let sum = SharedString::from(sum.unwrap_or_default());

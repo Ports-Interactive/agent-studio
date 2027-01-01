@@ -268,7 +268,7 @@ test('names at work in full color keep it, and their light goes down the list at
   await settings.click();
   const ways = page.getByRole('group', { name: 'Chats in the list', exact: true });
   await ways.getByRole('combobox', { name: 'Template', exact: true }).click();
-  await page.getByRole('option', { name: 'Leaf', exact: true }).click();
+  await page.getByRole('option', { name: 'Mint', exact: true }).click();
   // The open one has it too, on its own ground.
   for (const task of tasks) {
     const name = row(page, task).locator('.row-title');

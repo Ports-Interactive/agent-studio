@@ -4,7 +4,7 @@
   // 2026-12-20: "the auto compact looks weird and off from the rest (too much information and a
   // complete separated area)"). It says how the compaction went and the context it compacted with
   // what that left, as the context meter counts it, and a hairline runs on to the conversation's
-  // edge: what came before is a summary now. While it runs, the user's reads in the accent of a
+  // edge: what came before is a summary now. While it runs, the user's reads in the color of a
   // reply at work and Agent Studio's own stays grey.
   import { CircleAlert, FoldVertical, RotateCcw } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
@@ -114,10 +114,10 @@
     flex: none;
   }
   /* The user's compaction is a reply at work while it runs; Agent Studio's own stays grey
-     (requested 2026-12-20: "make the "live" compact back to green, only the auto idle compaction
-     should be gray"). */
+     (requested 2026-12-20, when work was green: "make the "live" compact back to green, only the auto
+     idle compaction should be gray"). */
   .compaction-row.live:not(.idle) {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .compaction-row.failed > p,
   .compaction-row.failed > :global(svg) {

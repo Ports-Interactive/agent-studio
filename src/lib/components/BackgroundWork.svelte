@@ -52,7 +52,7 @@
   }
   li > :global(.spinner) {
     flex-shrink: 0;
-    color: var(--accent-strong);
+    color: var(--c-work);
   }
   .run-label {
     flex: 1;

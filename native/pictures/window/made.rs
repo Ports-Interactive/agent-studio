@@ -100,7 +100,7 @@ pub async fn a_page_follows_the_look(
         of.map(|call| call["value"].clone()).collect::<Vec<_>>()
     };
     let first = last("drawn").pop().unwrap_or_default();
-    ensure!(first[0] == "#c4e88c", "its accent is {}", first[0]);
+    ensure!(first[0] == "#7cdd93", "its accent is {}", first[0]);
     let line = |drawn: &Value| drawn[1].as_str().unwrap_or_default().to_owned();
     ensure!(line(&first).contains('L'), "it draws {}", line(&first));
     let wears = |look: Value, cx: &mut AsyncApp| {

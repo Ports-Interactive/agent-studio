@@ -4,7 +4,7 @@
 //! then, so that nothing moves as they come.
 use super::{
     code::{self, Changed, Printed},
-    found::{self, Place, Score},
+    found::{self, Place},
     glance,
     items::Sort,
     saw,
@@ -24,8 +24,9 @@ use crate::{
         looks,
         outcome::Outcome,
         outputs::{self, Asked, Read, Reads, Shown},
-        printing::{self, Prints},
+        printing::{self, Prints, Watches},
         subagents,
+        tested::{Counted, Score, runs_tests},
         visual::{Mark, file_language},
     },
 };
@@ -73,6 +74,10 @@ pub fn returned(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<Returned> 
         language: file.and_then(|(path, _)| file_language(path)),
         file: file.is_some(),
         from: file.and_then(|(_, first)| first),
+        tests: tool
+            .command
+            .clone()
+            .filter(|_| Sort::of(tool) == Sort::Test),
     };
     let read = outputs::read(&asked, reads, lane, cx);
     let (shown, failed) = match read {
@@ -121,7 +126,7 @@ impl Returned {
 }
 
 /// How the tests of the call `tool` went, where what it printed was read and says so.
-pub fn score(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<Score> {
+pub fn score(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<Rc<Score>> {
     let of = |full: bool| Asked {
         run: message.run_id.clone().unwrap_or_default(),
         tool: tool.id.clone(),
@@ -130,7 +135,12 @@ pub fn score(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<Sc
     };
     let full = lane.is_open(&format!("full:{}", tool.id), cx);
     let shown = outputs::known(&of(full), cx).or_else(|| outputs::known(&of(false), cx))?;
-    found::score(&text(&shown))
+    shown.score.clone()
+}
+
+/// Whether the tests of a command that runs are counted as they end.
+pub fn counts(told: &Told) -> bool {
+    told.sort == Sort::Test && told.tool.command.as_deref().is_some_and(runs_tests)
 }
 
 /// Lines of what a command printed, in their box.
@@ -163,10 +173,17 @@ pub fn came(
             let quiet = matches!(does, Some(Mark::Wait));
             if told.runs() {
                 parts.extend(last_time(lane, told, cx));
-                // Read calmly, what it prints comes whole, once all of it is there.
-                if !open && !quiet && cx.own().acts.pace == Pace::Live {
-                    let prints = printing::watched(lane, tool, true, id("printing"), window, cx);
-                    if let Some(code) = prints.something() {
+                // Read calmly, what it prints comes whole, once all of it is there. Tests are seen to come in.
+                let what = Watches {
+                    lines: cx.own().acts.pace == Pace::Live,
+                    tests: counts(told),
+                };
+                let lines = what.lines;
+                if !open && !quiet && (lines || what.tests) {
+                    let id_ = id("printing");
+                    let prints = printing::watched(lane, tool, what, true, id_, window, cx);
+                    parts.extend(so_far(lane, told, id("tests"), cx).into_iter().flatten());
+                    if let Some(code) = prints.something().filter(|_| lines) {
                         let lines = Printed::new(vec![code], Some(LINES), &cx.look());
                         parts.push(printed(id("printed"), lines, window, cx));
                     }
@@ -181,7 +198,20 @@ pub fn came(
                 return parts;
             };
             if let Some(score) = &told.score {
-                return went(score);
+                let mut parts = went(score, id("tests"));
+                // The command failed though none of its tests did, and what it printed last says why.
+                if told.is_bad() {
+                    let lines = Printed::new(back.streams(), Some(LINES), &cx.look());
+                    parts.push(printed(id("printed"), lines, window, cx));
+                }
+                return parts;
+            }
+            // Until what it printed is read, they stand as they were seen.
+            if back.shown.is_none()
+                && back.failed.is_none()
+                && let Some(seen) = so_far(lane, told, id("tests"), cx)
+            {
+                return seen;
             }
             if quiet && told.outcome != Outcome::Error {
                 return parts;
@@ -306,36 +336,64 @@ fn last_time(lane: &Lane, told: &Told, cx: &mut App) -> Option<El> {
     )
 }
 
-/// How tests went: a square for each, how many passed and failed, and what those are.
-fn went(score: &Score) -> Vec<El> {
-    let count = score.passed + score.failed;
-    let shown = count.min(SQUARES);
-    // Those that failed stand among the others: which they were nobody tells.
-    let bad = (score.failed * shown).div_ceil(count).min(shown);
-    let fails = |at: usize| {
-        (0..bad).any(|own| ((own + 1) as f32 * shown as f32 / (bad as f32 + 1.6)) as usize == at)
-    };
-    let size = match count {
+/// How the tests went that stand at up to `most` places, each for one or for so many of them: whether it passed, and
+/// None of those to come, where it is known how many there are.
+pub fn each(own: &Counted, most: usize) -> Vec<Option<bool>> {
+    let count = own.count();
+    let all = own.all.unwrap_or(0).max(count);
+    let shown = all.min(most);
+    let done = (count * shown).div_ceil(all.max(1));
+    let mut went: Vec<_> = (0..shown).map(|at| (at < done).then_some(true)).collect();
+    for at in &own.bad {
+        went[at * shown / all] = Some(false);
+    }
+    went
+}
+
+/// A square for each test, or for so many of them.
+pub fn squares(own: &Counted) -> El {
+    let each = each(own, SQUARES);
+    let size = match each.len() {
         91.. => 7,
         61.. => 9,
         _ => 11,
     };
-    let squares = (0..shown).map(|at| match fails(at) {
-        true => el("i.bad"),
-        false => el("i.ok"),
+    let kinds = each.into_iter().map(|went| match went {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
     });
-    let mut parts = vec![
-        el("div.sq")
-            .own("--q", format!("{size}px"))
-            .children(squares.collect::<Vec<_>>()),
-        el("p.score")
-            .child(el("b.add").child(format!("{} passed", format::count(score.passed as i64))))
-            .children((score.failed > 0).then(|| {
-                el("b.del").child(format!("{} failed", format::count(score.failed as i64)))
-            })),
-    ];
-    if !score.fails.is_empty() {
-        let rows = score.fails.iter().take(PAGES).flat_map(|(name, why)| {
+    el("div.sq")
+        .own("--q", format!("{size}px"))
+        .boxes(&["i", "i.ok", "i.bad"], kinds.collect())
+}
+
+/// How many passed and how many failed. None of those that passed is told of where a program says alone what failed.
+pub fn score_line(own: &Counted) -> El {
+    let count = |count: usize| format::count(count as i64);
+    let (passed, failed) = (own.passed, own.failed());
+    let passes = passed > 0 || failed == 0;
+    el("p.score")
+        .children(passes.then(|| el("b.add").child(format!("{} passed", count(passed)))))
+        .children((failed > 0).then(|| el("b.del").child(format!("{} failed", count(failed)))))
+}
+
+/// How far tests have come that still run, or whose result is on its way, as far as what they print tells.
+fn so_far(lane: &Lane, told: &Told, key: SharedString, cx: &App) -> Option<Vec<El>> {
+    let own = printing::tested(lane, &told.tool, cx).filter(|_| counts(told))?;
+    let of = |all: usize| el("span").child(format!("of {}", format::count(all as i64)));
+    Some(vec![
+        squares(&own).key(key).class("going"),
+        score_line(&own).class("going").children(own.all.map(of)),
+    ])
+}
+
+/// How tests went: a square for each, how many passed and failed, and what those are.
+fn went(score: &Score, key: SharedString) -> Vec<El> {
+    let Score { counted, fails } = score;
+    let mut parts = vec![squares(counted).key(key), score_line(counted)];
+    if !fails.is_empty() {
+        let rows = fails.iter().take(PAGES).flat_map(|(name, why)| {
             let name = el("div.no").child(format!("✗ {name}"));
             let why = (!why.is_empty()).then(|| el("div.why").child(why.clone()));
             [Some(name), why].into_iter().flatten()
@@ -518,5 +576,30 @@ pub fn said(lane: &Rc<Lane>, told: &Told, open: bool, cx: &mut App) -> Vec<Said>
                 .collect()
         }
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_test_stands_at_its_place() {
+        let drawn = |passed, bad: &[usize], all, most| {
+            let bad = bad.to_vec();
+            let went = each(&Counted { passed, bad, all }, most).into_iter();
+            let went = went.map(|went| went.map_or('_', |well| if well { '.' } else { 'F' }));
+            went.collect::<String>()
+        };
+        assert_eq!(drawn(3, &[1], Some(6), 400), ".F..__");
+        // Nobody says how many there are.
+        assert_eq!(drawn(3, &[1], None, 400), ".F..");
+        assert_eq!(drawn(0, &[0, 1, 2], None, 400), "FFF");
+        // Where each stands for several, one that failed is seen, and nothing that is to come counts as over.
+        let some = drawn(500, &[7], Some(1000), 100);
+        assert_eq!(some, format!("F{}{}", ".".repeat(50), "_".repeat(49)));
+        assert_eq!(drawn(0, &[], Some(5), 400), "_____");
+        assert_eq!(drawn(0, &[0, 1, 2], Some(3), 2), "FF");
+        assert_eq!(drawn(0, &[], None, 400), "");
     }
 }

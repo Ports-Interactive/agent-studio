@@ -321,19 +321,12 @@ const mix = (one: string, share: number, other: string) =>
   `color-mix(in srgb, ${one} ${Math.round(share * 100) / 100}%, ${other})`;
 
 /**
- * The values their styles go by, on the root element: each state's color, and those of names. In a
- * theme that `shows` these, one that would not read on the list's ground or on the open chat's, or
- * none of the ground's letters on it, is lighter or darker.
+ * What a color comes to on `ground`, where it would not read there, or none of the ground's letters on it: as it
+ * is, or lighter or darker. What lies on that ground is a little nearer to its `ink`.
  */
-export function rowTokens(
-  ways: RowWays,
-  mode: ThemeMode,
-  shows: { sidebar: string; text: string; muted: string },
-): Record<string, string> {
-  const [ground, ink, faint] = [shows.sidebar, shows.text, shows.muted].map((own) =>
-    parseColor(own)!,
-  );
-  // The open chat's as styles.css has it. Where not even white or black would read on both, the list's own counts.
+function readsOn(ground: Rgb, ink: Rgb): (own: Rgb) => string {
+  // In the list the open chat's, as styles.css has it, and on a page its cards. Where not even white or black would
+  // read on both, the ground alone counts.
   const both = [ground, mixed(ground, ink, 0.08)];
   const best = (on: Rgb[]) =>
     Math.max(...[white, black].map((end) => Math.min(...on.map((each) => contrast(end, each)))));
@@ -342,8 +335,24 @@ export function rowTokens(
   // states would look the same: there it is less, by which each keeps its hue.
   const ratio = Math.min(4.5, 0.75 * best(grounds));
   // Rounded first as it is written, so what is checked is what shows.
-  const reads = (own: Rgb) => toHex(readable(parseColor(toHex(own))!, grounds, ratio));
-  const color = (own: Hue) => reads(parseColor(hueColor(own, mode))!);
+  return (own) => toHex(readable(parseColor(toHex(own))!, grounds, ratio));
+}
+
+/**
+ * The values their styles go by, on the root element: each state's color, and those of names, as they read in
+ * the list of a theme that `shows` these. What runs and what is over has its color on a page too, where it is
+ * `--c-work` and `--c-done`: a theme can have a dark list beside a light page.
+ */
+export function rowTokens(
+  ways: RowWays,
+  mode: ThemeMode,
+  shows: { sidebar: string; background: string; text: string; muted: string },
+): Record<string, string> {
+  const [ground, page, ink, faint] = [shows.sidebar, shows.background, shows.text, shows.muted].map(
+    (own) => parseColor(own)!,
+  );
+  const [reads, readsOnPage] = [readsOn(ground, ink), readsOn(page, ink)];
+  const color = (own: Hue, reader = reads) => reader(parseColor(hueColor(own, mode))!);
   const works = color(ways.colors.work);
   const names = color(colorOf(ways.colors, 'name'));
   const read = color(colorOf(ways.colors, 'read'));
@@ -399,6 +408,8 @@ export function rowTokens(
     // The light that goes over names, at its middle and beside that.
     '--row-core': core,
     '--row-band': band,
+    '--c-work': color(ways.colors.work, readsOnPage),
+    '--c-done': color(ways.colors.done, readsOnPage),
   };
 }
 

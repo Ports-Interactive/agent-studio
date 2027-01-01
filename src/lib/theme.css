@@ -2,8 +2,9 @@
   Agent Studio design tokens.
 
   Components read semantic tokens only (surfaces, text, borders, accent, status).
-  Raw hex values belong here, never in component styles. Settings → Appearance writes the tokens
-  the user changed over these on the root element. See docs/standards/design-system.md.
+  Raw hex values belong here, never in component styles. These are the looks Graphite and Paper whole.
+  Every other theme, the one the app begins with too, writes its tokens over these on the root element
+  (themes.ts), and so does what the user changed. See docs/standards/design-system.md.
 */
 @import './fonts.css';
 
@@ -91,7 +92,7 @@
   --bubble-radius: calc(18px * var(--radius-scale)) calc(18px * var(--radius-scale))
     calc(6px * var(--radius-scale)) calc(18px * var(--radius-scale));
 
-  /* Accent: the Agent Studio lime */
+  /* Accent: the lime that Agent Studio had until 2.0.6 */
   --accent: #c4e88c;
   --accent-hover: #d5f0aa;
   --accent-fg: #172107;

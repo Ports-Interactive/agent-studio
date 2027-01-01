@@ -134,7 +134,7 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    color: var(--accent-strong);
+    color: var(--c-work);
   }
   [data-kind='turn'] .pc-active-head {
     color: var(--text-muted);
@@ -147,7 +147,7 @@
   }
   .pc-active-time {
     flex: none;
-    color: var(--accent-text);
+    color: var(--c-work);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }

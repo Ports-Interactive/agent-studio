@@ -30,7 +30,7 @@ import {
 } from './row-ways';
 
 import shared from './row-templates.json';
-import { lookOf, presets, presetTheme } from './themes';
+import { lookOf, presets, presetTheme, themeLook } from './themes';
 
 const native = readFileSync('native/src/look/ways.rs', 'utf8');
 
@@ -235,10 +235,10 @@ describe('what the styles go by', () => {
             colors: colorSets.find((set) => set.name === name)!.colors,
           };
           const values = page.waysVars({ ...ways, colors }, there.base, there.shown);
-          const own = Object.entries(values).map(([key, value]) => [
-            key.replace(/^--(c-)?/, '--row-'),
-            value,
-          ]);
+          // The rows have names of their own here, but for what has its color on a page too.
+          const named = (key: string) =>
+            /^--(row-|c-(work|done)$)/.test(key) ? key : key.replace(/^--(c-)?/, '--row-');
+          const own = Object.entries(values).map(([key, value]) => [named(key), value]);
           expect(Object.fromEntries(own), `${name}, ${work} in ${theme.id}`).toEqual(
             rowTokens(ways, theme.mode, shows),
           );
@@ -254,7 +254,8 @@ describe('what the styles go by', () => {
       ['#f6f6f7', '#000000'],
     ])
       for (const mode of ['dark', 'light'] as const) {
-        const tokens = rowTokens(ways, mode, { sidebar, text: end, muted: '#808080' });
+        const shows = { sidebar, background: sidebar, text: end, muted: '#808080' };
+        const tokens = rowTokens(ways, mode, shows);
         expect(tokens['--row-core'], `${mode} on ${sidebar}`).toMatch(`${end})`);
         const open = mix(parseColor(sidebar)!, parseColor(end)!, 0.08);
         expect(contrast(parseColor(tokens['--row-when-on'])!, open)).toBeGreaterThan(4.49);
@@ -293,6 +294,45 @@ describe('what the styles go by', () => {
     }
   });
 
+  // What runs and what is over has its color on a page too, in small words among them. A theme of its reader can have a
+  // dark list beside a light page, or a light one beside a dark page.
+  it('has colors for what runs and what is over that read on every ground of a page', () => {
+    const own = (background: string, sidebar: string, text: string) => ({
+      ...presetTheme('nord')!,
+      id: `${background} beside ${sidebar}`,
+      colors: { ...presetTheme('nord')!.colors, background, sidebar, text },
+    });
+    const mixed = [
+      own('#ffffff', '#101014', '#18181b'),
+      own('#141417', '#f6f6f7', '#ececee'),
+      own('#7a7a7a', '#ffffff', '#000000'),
+    ];
+    for (const theme of [...presets, ...mixed]) {
+      const { tokens, shown, base } = themeLook(theme);
+      const ink = parseColor(shown.text)!;
+      for (const hue of hueNames) {
+        const colors = { ...firstWays.colors, work: hue, done: hue };
+        const rows = rowTokens({ ...firstWays, colors }, base, shown);
+        for (const [grounds, names] of [
+          [
+            [shown.background, tokens['--surface-1']],
+            ['--c-work', '--c-done'],
+          ],
+          [[shown.sidebar], ['--row-work', '--row-done']],
+        ])
+          for (const ground of grounds.map((own) => parseColor(own)!))
+            for (const name of names) {
+              // As much as small text needs, or as near to it as leaves a color its hue on a ground in the middle.
+              const best = Math.max(contrast(ink, ground), contrast(parseColor('#fff')!, ground));
+              const reads = contrast(parseColor(rows[name])!, ground);
+              expect(reads, `${hue} as ${name} in ${theme.id}`).toBeGreaterThan(
+                Math.min(4.49, 0.7 * best),
+              );
+            }
+      }
+    }
+  });
+
   // On a gray in the middle only near white or near black reads so well. There each state still has a color of its own.
   it('tells the states apart on whatever ground the list has', () => {
     const states = ['--row-work', '--row-wait', '--row-done', '--row-asks', '--row-bad'];
@@ -300,7 +340,8 @@ describe('what the styles go by', () => {
     for (const sidebar of [...grays, '#5fd3cf', '#1f8a4b', '#c4600a'])
       for (const text of ['#ffffff', '#000000'])
         for (const mode of ['dark', 'light'] as const) {
-          const tokens = rowTokens(firstWays, mode, { sidebar, text, muted: text });
+          const shows = { sidebar, background: sidebar, text, muted: text };
+          const tokens = rowTokens(firstWays, mode, shows);
           const colors = states.map((name) => parseColor(tokens[name])!);
           for (const [at, one] of colors.entries()) {
             const says = `${states[at]} on ${sidebar} with ${text}, ${mode}`;

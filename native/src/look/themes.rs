@@ -189,8 +189,16 @@ impl Theme {
     }
 }
 
-/// The looks the sheet holds whole, which write nothing over it.
+/// What the window begins with.
 pub fn default_theme(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Dark => "leaf-dark",
+        Mode::Light => "leaf-light",
+    }
+}
+
+/// The looks the sheet holds whole, which write nothing over it. Releases before 2.0.6 began with them.
+pub fn sheet_theme(mode: Mode) -> &'static str {
     match mode {
         Mode::Dark => "graphite",
         Mode::Light => "paper",
@@ -676,7 +684,7 @@ impl Theme {
     /// The theme's look, which writes nothing over the sheet for the two it holds whole.
     pub fn look(&self) -> ThemeLook {
         let mut look = worked_out(self);
-        if self.id == default_theme(self.mode) {
+        if self.id == sheet_theme(self.mode) {
             look.tokens.clear();
         }
         look
@@ -731,7 +739,7 @@ mod tests {
     #[test]
     fn the_built_in_looks_are_the_sheets_own() {
         for mode in Mode::BOTH {
-            let theme = preset(default_theme(mode)).unwrap();
+            let theme = preset(sheet_theme(mode)).unwrap();
             assert_eq!(theme.mode, mode);
             let look = theme.look();
             assert_eq!(look.base, mode);

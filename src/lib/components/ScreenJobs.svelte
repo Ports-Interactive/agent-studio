@@ -294,7 +294,7 @@
     font-variant-numeric: tabular-nums;
   }
   .job-state.running {
-    color: var(--accent-strong);
+    color: var(--c-work);
   }
   .job-state.failed {
     color: var(--danger);

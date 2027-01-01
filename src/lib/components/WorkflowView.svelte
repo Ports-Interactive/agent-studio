@@ -1259,13 +1259,13 @@
     white-space: nowrap;
   }
   .run-status.status-running {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .run-status.status-failed {
     color: var(--danger);
   }
   .run-status.status-completed {
-    color: var(--success);
+    color: var(--c-done);
   }
   .run-status.status-paused {
     color: var(--warning);
@@ -1314,7 +1314,7 @@
     max-width: calc(200px * var(--text-scale));
   }
   .runs-picker :global(.runs-live) {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .canvas-tools {
     position: absolute;
@@ -1395,14 +1395,14 @@
     color: var(--text-muted);
   }
   .run-mark.status-running {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .run-mark.status-attention,
   .run-mark.status-paused {
     color: var(--warning);
   }
   .run-mark.status-completed {
-    color: var(--success);
+    color: var(--c-done);
   }
   .run-mark.status-failed {
     color: var(--danger);

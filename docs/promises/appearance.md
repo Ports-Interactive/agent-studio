@@ -17,7 +17,10 @@ is a fault, unless the owner asked for it. **1.x**, **2.0** and **the phone** sa
 
 - Dark from the start, or Light, or System, which follows the computer as it changes. The dark and the light have a theme each.
 - 24 themes come with **2.0** and **the phone,** 14 dark and 10 light, and 22 with **1.x,** which has no Leaf. They stay as they are, whatever you
-  change.
+  change. **2.0** and **the phone** begin with Leaf, **1.x** with Graphite and Paper.
+- **Blue until done** (**2.0** and **the phone**)**:** what runs has the color of work for as long as it does, and that of done once it is over, in
+  visuals and screens too. Both are blue and green from the start, and yours to change with the rows of the list. How a test or a check came out is
+  green or red whatever you pick.
 - Every color of a theme can be changed, and its contrast: the accent, the background, the text and nineteen more, in **1.x** seventeen. **1.x** and
   **the phone** make a copy of your own as you do. In **2.0** the theme is marked as changed until you keep it under a name or go back.
 - **Text stays readable whatever you pick,** and so do the controls that take it back. A color that could not be read shows as the nearest one that
@@ -67,7 +70,8 @@ is a fault, unless the owner asked for it. **1.x**, **2.0** and **the phone** sa
   be kept as one of your own, named and deleted.
 - **Anything can be taken back:** each change with Undo, a whole drag in one step, a deleted template, look or theme, a part to how it was, or all of
   it. While you hold the button for the original you see that, and nothing of yours is lost.
-- Nine looks come with it, among them two drawn in pixels and the one 2.0 had at first. A look of yours is kept under a name and travels as text.
+- Ten looks come with it, among them two drawn in pixels, the lime of 2.0.5 and the one 2.0 had at first. A look of yours is kept under a name and
+  travels as text.
 - The buttons of the chat's head, the message box and the foot of the sidebar can be moved, taken out and put back. So can the lists, the side panel's
   tabs, and which side the sidebar stands on.
 - What the window does is yours as well: where the cursor goes, what Enter does, whether an answer goes out with the press, where a chat opens, what

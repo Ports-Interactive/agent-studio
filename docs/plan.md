@@ -32,8 +32,6 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
 
 ## Waits for the owner's pick
 
-- **Whether 2.0 and the phone begin with Leaf** ([the green look](decisions/green-look-and-wing.md)). It is one to choose until they say so. Whoever
-  changed the colors of their rows keeps those, so a new beginning would not reach them there: the owner's own are lime and blue.
 - **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in `native/src/sidebar/actions.rs`),
   and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another folder's chat".
 - **Folders in 1.x still go by the latest chat.** 2.0 and the phone keep them in place since 26 December 2026. Bring it to `development`
@@ -140,6 +138,7 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - In a Codex goal, what an earlier turn said stands below the next turn's steps. A first wait can show its note twice.
 - A draft that was emptied on another device is kept (`takeEntry` in `draft-exchange.ts`), and a chat turned into a workflow stays read-only until a
   reload (1.x and the phone).
+- With Node's `dot` reporter a group counts as a test in 2.0 (`native/src/work/tested/runners.rs`): it writes the same sign for both, and no sum.
 - A build or a test run that waits at the gate says in 2.0 "Starts once earlier calls end.", though no call holds it (`Holds::of` in
   `native/src/chat/story/inside.rs`).
 - In 1.x and on the phone nobody sees any more what they answered to a question, but where Claude used its own tool to ask: the form goes once it is
@@ -197,10 +196,13 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - **Taking out or turning off a plugin says less than it does.** On an account that shares this computer's Claude or Codex it goes for all of them and
   for the terminal (`plugins.rs`, `mcp.rs`). 2.0 asks "It goes from this profile.", 1.x "from this CLI profile?".
 - Somebody who had the font "System" in 1.x may get another one in 2.0 (`taken_over` keeps the word as if it were a family). A theme of one's own that
-  is deleted in 2.0 gives way to Graphite or Paper, in 1.x to the one it began as. A color that would not be readable shows as another in 2.0 without
+  is deleted in 2.0 gives way to Leaf, in 1.x to the one it began as. A color that would not be readable shows as another in 2.0 without
   a word.
 - In a theme of one's own whose text is a middle grey, whose page is white and whose list is almost black, the quieter words of the list cannot be read
   (`secondary` and `muted` in both `themeLook`s are worked out for the page and the list at once).
+- In a theme of one's own whose cards have a color much like that of work or of done, a word in that color on a card cannot be read. Both are worked out
+  for the page and what lies a little above it (`readsOn` in `src/lib/row-ways.ts`, `reads_on` in `native/src/look/ways.rs`), and not for the color
+  that theme names for its cards.
 - `ScreenView.svelte` has a function that is never called where an `$effect` was meant, so the sidebar never hears of a screen's running jobs (1.x and
   the phone).
 
@@ -250,6 +252,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - `tests/model-viewer.spec.ts`, a double click that flies there, in WebKit with four workers: one in four.
 - `tests/compare-files.spec.ts` reads two panes across a jump: the file viewer draws its content for two frames before its heading is measured.
 - `tests/screens.spec.ts`: a click that misses once in 300, in WebKit.
+- `src/lib/activity.test.ts`, the copies of a reply with thousands of calls: 500 ms, which it passes by a little on a full computer (526). It holds
+  that the blocks are not searched for each call, so it could count the looks at them and not the time.
 - `tests/appearance.spec.ts`, the window that opens in its theme before the app has loaded: in WebKit it fails each time over the built page, whose
   scripts come from the browser's cache past the test that holds them back. Over the development server it passes.
 - `a_turn_a_parked_process_starts_by_itself_is_answered_as_a_reply_would` (`runner_claude_tests.rs`): once in nine runs its pretend CLI, in
@@ -361,6 +365,8 @@ What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing
   and the withdrawal of a release.
 - **Another real computer over the real relay** for: what a chat's context holds, all that agents are told, skills and memories, live output of a
   command, a started chat there.
+- **What pytest, Go, nextest and Deno print as their tests run.** 2.0 counts them by what others show of that (`native/src/work/tested/runners.rs`),
+  where it has seen the real output of Cargo, Vitest, Jest, Mocha, Playwright and Node.
 - **Codex and Gemini** in the restart's dialog, as agents of a workflow, and in a reply another device asks for. An orchestrator on a real model with
   the app as its engine. A webhook and a Watch trigger's command on a real computer.
 - **Rewind, fork, compaction, answers as JSON and a steer with a real CLI in WSL,** on a Mac, on Linux, with a separate profile and asked for by a

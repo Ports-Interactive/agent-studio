@@ -1,7 +1,7 @@
 // This device's appearance: Dark, Light or System, the theme each shows, fonts, sizes and layout,
-// and whether the sidebar moves. theme.css holds the app's own look, dark or light by the root
-// data-theme attribute; what the user changed is written over it on the root element. See
-// docs/standards/design-system.md.
+// and whether the sidebar moves. theme.css holds a dark and a light look whole, by the root data-theme
+// attribute; what another theme has of its own, and what the user changed, is written over it on the
+// root element. See docs/standards/design-system.md.
 import { tick } from 'svelte';
 import {
   appearanceLook,

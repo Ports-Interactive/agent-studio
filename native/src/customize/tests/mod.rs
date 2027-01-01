@@ -278,7 +278,7 @@ fn the_chat_that_was_left_for_it_is_as_it_was(cx: &mut TestAppContext) {
         keys("enter", cx);
     };
     customize("row", cx);
-    finds("look: paper", cx);
+    finds("look: light", cx);
     assert_eq!(
         (part(cx), own(cx).value()["mode"].clone()),
         (Some("row"), json!("light"))
@@ -1581,7 +1581,7 @@ fn a_changed_color_becomes_a_theme_of_ones_own(cx: &mut TestAppContext) {
     settle(cx);
     click(&format!("theme/{id}/delete"), cx);
     assert_eq!(cx.update(|_, cx| look::themes(cx).len()), 1);
-    assert_eq!(own(cx).dark.theme, "graphite");
+    assert_eq!(own(cx).dark.theme, "leaf-dark");
     click("toast-way", cx);
     assert_eq!(own(cx).dark.theme, id);
 }
@@ -1605,7 +1605,7 @@ fn a_deleted_theme_comes_back_with_the_colors_nobody_saved(cx: &mut TestAppConte
         (changed.theme.as_str(), changed.colors.len()),
         (id.as_str(), 1)
     );
-    let gone = look::arranged::Paint::of("graphite");
+    let gone = look::arranged::Paint::of("leaf-dark");
     for since in ["nothing", "corners", "theme"] {
         // Nobody sees the button before the pointer is there, nor can they press it.
         point_at("customize/part/window", cx);

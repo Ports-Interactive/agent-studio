@@ -56,6 +56,7 @@ Each of these froze the owner's app. Look here first: the next one is probably o
 | What went on in other chats was drawn at once, in the middle of a scroll | Gaps of 14 to 20 ms, 2 to 9% of the frames late | It waits its turn: a quarter of a frame's time for all of it, and each for a quarter of a second at most, or for 24 frames where a full computer takes longer for those |
 | A rule such as `.columns > div:hover` could be of any box | The whole window followed the pointer | The engine asks which rules can be of an element where it stands |
 | A workflow of 116 steps drew what lay outside the canvas | 20 ms a frame as it was moved | Only what shows: 4.4 ms |
+| The square for each test of a run was an element, 400 of them at most | 8 to 20 ms with each that came in, and 6 in every frame as all turned green | They are one element (`El::boxes`): 2 ms in the middle, 5 in the slowest hundredth |
 
 ## What costs a frame in 2.0
 

@@ -9,6 +9,7 @@ use crate::{
         lane::{self, Lane},
         looks,
         outcome::{self, Outcome},
+        tested::Score,
     },
 };
 use agent_studio_core::command_reads::{
@@ -85,7 +86,7 @@ pub struct Told {
     /// How long the same command took the last time it ran in this chat, in milliseconds.
     pub before: Option<u64>,
     /// How its tests went, once that was read.
-    pub score: Option<super::found::Score>,
+    pub score: Option<Rc<Score>>,
 }
 
 impl Told {
@@ -146,9 +147,11 @@ impl Told {
         })
     }
 
-    /// Whether it did not do what it was for: tests that ran did, whatever they found.
+    /// Whether it did not do what it was for. Tests that ran did, and how many failed says more, unless none did and the
+    /// command failed all the same.
     pub fn is_bad(&self) -> bool {
-        self.outcome.failed() && self.score.is_none()
+        let found = self.score.as_ref().map_or(0, |own| own.counted.failed());
+        self.outcome.failed() && found == 0
     }
 
     pub fn runs(&self) -> bool {

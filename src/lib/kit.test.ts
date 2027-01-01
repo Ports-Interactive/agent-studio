@@ -108,6 +108,28 @@ describe('the kit of screens and visuals', () => {
     expect(Object.keys(kitTokens.light)).toEqual(Object.keys(kitTokens.dark));
   });
 
+  // As in the list of chats: agents draw the same marks in a visual and in a screen.
+  it('has what runs and what is over in the colors its reader has for them', () => {
+    const { rows } = defaultAppearance;
+    const said = (own: Partial<AppearanceSettings>, mode: 'dark' | 'light') => {
+      const all = variables(kitVariables(shown(own, mode), 'visual'));
+      return [all['--k-c-work'], all['--k-c-done']];
+    };
+    expect(said({}, 'dark')).toEqual(['#8ebdf5', '#7cdd93']);
+    const colors = { ...rows.colors, work: 'pink', done: 'violet' } as const;
+    expect(said({ rows: { ...rows, colors } }, 'dark')).toEqual(['#f79cd0', '#aa94fd']);
+    for (const [name, value] of [
+      ['.light:where(.work)', 'c-work'],
+      ['.light:where(.done)', 'c-done'],
+      ['.k-led:where(.going)', 'c-work'],
+      ['.k-led:where(.done)', 'c-done'],
+      ['.k-block:where(.going)', 'c-work'],
+    ]) {
+      const rule = styles.split(`${name} {`)[1]?.split('}')[0];
+      expect(rule, name).toContain(`var(--k-${value})`);
+    }
+  });
+
   it('says every value its sheets draw with', () => {
     const said = variables(kitVariables(shown(), 'screen'));
     const own = {

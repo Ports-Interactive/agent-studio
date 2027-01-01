@@ -377,7 +377,7 @@
     gap: 5px;
   }
   .status.live {
-    color: var(--accent-text);
+    color: var(--c-work);
   }
   .status.failed {
     color: var(--danger);

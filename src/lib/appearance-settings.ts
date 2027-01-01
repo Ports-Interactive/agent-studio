@@ -21,6 +21,7 @@ import {
   ownThemeSchema,
   presets,
   presetTheme,
+  sheetTheme,
   withColor,
   type ColorKey,
   type Theme,
@@ -177,12 +178,28 @@ export function readAppearance(
   newer: string | null = null,
 ): AppearanceSettings {
   const [appearance, own, kept] = [text, rows, newer].map(savedObject);
-  const now = settingsOf(appearance, own);
-  if (!isObject(kept)) return now;
+  if (!isObject(kept)) return settingsOf(appearance, own);
+  const now = settingsOf(withItsThemes(appearance, kept.appearance), own);
   // Each by itself: a save that ended halfway leaves one from before.
   const last = (saved: unknown, copy: unknown) =>
     isObject(saved) && Number(saved.version) >= version ? saved : copy;
   return withNewer(now, settingsOf(last(appearance, kept.appearance), last(own, kept.rows)));
+}
+/**
+ * What an older page `saved`, with the theme it begins with for each mode it says nothing of though one was
+ * chosen here, as the `copy` has it: it leaves out its own first ones, the two theme.css holds, also where its
+ * user went back to one of them from another, and with nothing else to say it saves no text at all. Where none
+ * was chosen here either nobody can tell, and the app's own look is a new one.
+ */
+function withItsThemes(text: unknown, copy: unknown): unknown {
+  const saved = isObject(text) ? text : {};
+  if (Number(saved.version) >= version || !isObject(copy)) return text;
+  const [themes, chosen] = [saved.themes, copy.themes].map((own) => (isObject(own) ? own : {}));
+  const its = (['dark', 'light'] as const).filter((mode) => mode in chosen && !(mode in themes));
+  return {
+    ...saved,
+    themes: { ...themes, ...Object.fromEntries(its.map((mode) => [mode, sheetTheme[mode]])) },
+  };
 }
 function settingsOf(appearance: unknown, rows: unknown): AppearanceSettings {
   const saved = isObject(appearance) ? appearance : {};
@@ -241,21 +258,16 @@ export function mergedChanges<T>(base: T, mine: T, theirs: T): T {
   return Object.fromEntries(each.filter(([, value]) => value !== undefined)) as T;
 }
 
-/** The themes that releases before 2.0.6 do not know. */
-const newerThemes = ['leaf-dark', 'leaf-light'];
 /**
- * What a page of such a release makes of `settings` as it reads them, which is all it leaves of them once
- * it saves something of its own: it may be open in another tab still, or come from a computer that has yet
- * to be updated.
+ * What a page of a release before 2.0.6 makes of `settings` as it reads them, which is all it leaves of them
+ * once it saves something of its own: it may be open in another tab still, or come from a computer that has
+ * yet to be updated. What it says of themes is read by `withItsThemes`.
  */
 function settingsThere(settings: AppearanceSettings): AppearanceSettings {
-  const { themes, own, rows, ownRows } = settings;
-  const theme = (mode: ThemeMode) =>
-    newerThemes.includes(themes[mode]) ? defaultTheme[mode] : themes[mode];
+  const { own, rows, ownRows } = settings;
   const { ways, colors } = ownRows;
   return {
     ...settings,
-    themes: { dark: theme('dark'), light: theme('light') },
     own: own.map(({ colors: { model: _, commands: _commands, ...colors }, ...theme }) => ({
       ...theme,
       colors,
@@ -340,11 +352,12 @@ export const appearanceText = (settings: AppearanceSettings) => asText(savedAppe
  */
 export const rowsText = (settings: AppearanceSettings) => asText(savedRows(settings));
 /**
- * Both once more, for as long as a page of a release before 2.0.6 would leave out any of it (`withNewer`).
- * To be saved after them: until then the one from before goes with whatever such a page saved.
+ * Both once more, for as long as a page of a release before 2.0.6 would leave out any of it (`withNewer`), and
+ * once a theme was chosen, by which one that such a page leaves out is told (`withItsThemes`). To be saved after
+ * them: until then the one from before goes with whatever such a page saved.
  */
 export const newerText = (settings: AppearanceSettings) =>
-  same(settings, settingsThere(settings))
+  same(settings, settingsThere(settings)) && same(settings.themes, defaultTheme)
     ? undefined
     : asText({ appearance: savedAppearance(settings), rows: savedRows(settings) });
 /** The settings with these rows, which its user can go back to where they made them themselves. */

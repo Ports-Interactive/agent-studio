@@ -7,7 +7,7 @@ use super::{
     appearance::{Appearance, PerRole, Preference},
     colors::Rgb,
     sheet::Mode,
-    themes::{Theme, default_theme, preset},
+    themes::{Theme, default_theme, preset, sheet_theme},
     ways::{self, Way},
 };
 use crate::identity;
@@ -813,11 +813,17 @@ pub fn with_way(mut look: Value, way: &Value) -> Value {
 }
 
 /// What a release before 2.0.6 would leave out of `look` and of the reader's own `themes` as it keeps them: the way of the
-/// rows, whole, and the colors of a reply's time by the id of their theme. None where it knows all of it.
+/// rows, whole, the themes that were chosen, since it leaves out those it begins with itself, and the colors of a reply's
+/// time by the id of their theme. None where nothing would be lost.
 pub fn newer(look: &Value, themes: &[Value]) -> Option<Value> {
     let mut own = json!({});
     if let Some(way) = at(look, "row.way").filter(|way| ways::left_of(way) != **way) {
         own = json!({ "way": way });
+    }
+    for mode in Mode::BOTH {
+        if let Some(chosen) = at(look, &format!("{}.theme", mode.name())) {
+            own[mode.name()] = chosen.clone();
+        }
     }
     for theme in themes {
         let Some(id) = theme["id"].as_str() else {
@@ -834,11 +840,19 @@ pub fn newer(look: &Value, themes: &[Value]) -> Option<Value> {
         .then_some(own)
 }
 
-/// `look` with what an older release left out of the way of its rows, as `newer` has that.
+/// `look` with what an older release left out of the way of its rows and of its themes, as `newer` has that.
 pub fn with_newer(mut look: Value, newer: &Value) -> Value {
     if newer["way"].is_object() {
         let now = at(&look, "row.way").cloned().unwrap_or_else(|| json!({}));
         put(&mut look, "row.way", ways::brought_back(&newer["way"], now));
+    }
+    for mode in Mode::BOTH {
+        // It says nothing of the theme it begins with itself, also where its user went back to that from the one chosen
+        // here.
+        let path = format!("{}.theme", mode.name());
+        if newer[mode.name()].is_string() && at(&look, &path).is_none() {
+            put(&mut look, &path, sheet_theme(mode).into());
+        }
     }
     look
 }
@@ -870,23 +884,30 @@ pub struct Look {
     pub own: fn() -> Value,
 }
 
-pub const LOOKS: [Look; 9] = [
+pub const LOOKS: [Look; 10] = [
     Look {
         id: "studio",
         name: "Studio",
         own: || json!({}),
     },
     Look {
-        id: "paper",
-        name: "Paper",
+        id: "light",
+        name: "Light",
         own: || json!({"mode": "light"}),
     },
+    // What releases before 2.0.6 began with.
     Look {
-        id: "leaf",
-        name: "Leaf",
+        id: "lime",
+        name: "Lime",
+        own: || json!({"dark": {"theme": "graphite"}, "light": {"theme": "paper"}}),
+    },
+    Look {
+        id: "mint",
+        name: "Mint",
         own: || {
             json!({
-                "dark": {"theme": "leaf-dark"}, "light": {"theme": "leaf-light"},
+                "dark": {"colors": {"model": "#7cdd93", "commands": "#5296ee"}},
+                "light": {"colors": {"model": "#1d8749", "commands": "#2a75d8"}},
                 "row": {"way": {
                     "work": ["full", "sweep"],
                     "colors": {"work": "green", "name": "mint", "sweep": "aqua", "done": "blue"},
@@ -1033,9 +1054,9 @@ mod tests {
         let own = Arranged::default().with("dark.colors.accent", "#ff0000".into());
         let theme = own.theme(Mode::Dark, &[]);
         assert_eq!(theme.colors.accent.hex(), "#ff0000");
-        assert_eq!(theme.from.as_deref(), Some("graphite"));
+        assert_eq!(theme.from.as_deref(), Some("leaf-dark"));
         let appearance = own.appearance(&[]);
         assert_eq!(appearance.theme(Mode::Dark).colors.accent.hex(), "#ff0000");
-        assert_eq!(appearance.theme(Mode::Light).id, "paper");
+        assert_eq!(appearance.theme(Mode::Light).id, "leaf-light");
     }
 }

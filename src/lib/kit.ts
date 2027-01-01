@@ -4,6 +4,7 @@
 // without it, whose own names stay its own.
 import { textSizes, type AppearanceSettings } from './appearance-settings';
 import { fontStack } from './fonts';
+import { rowTokens } from './row-ways';
 import type { ThemeLook, ThemeMode } from './themes';
 
 /** What a window of its own arrangement says of its look, where 1.x's settings have no word for it. */
@@ -22,7 +23,7 @@ export type KitLook = { look: ThemeLook; settings: AppearanceSettings; own?: Own
 /** Whether a page is made with the kit, by any of its names in it: it can come to them only so. */
 export const usesKit = (source: string) => /\bkit\b|\bk-[a-z]/.test(source);
 
-/** The tokens the kit's parts go by as the app's own look has them (theme.css), dark and light. */
+/** The tokens the kit's parts go by as theme.css has them, dark and light. */
 export const kitTokens: Record<ThemeMode, Record<string, string>> = {
   dark: {
     '--bg': '#111113',
@@ -127,9 +128,13 @@ export function kitVariables({ look, settings, own }: KitLook, kind: 'visual' | 
   const role = kind === 'visual' ? 'chat' : 'interface';
   const scale = sizes[role] / textSizes[role].usual;
   const usual = kitTokens[base];
+  // What runs and what is over, in the colors its reader has for them in the list of chats.
+  const states = rowTokens(settings.rows, base, look.shown);
   const values: Record<string, string> = {
     ...usual,
     ...Object.fromEntries(Object.entries(tokens).filter(([name]) => name in usual)),
+    '--c-work': states['--c-work'],
+    '--c-done': states['--c-done'],
     '--fs': pixels(sizes.interface),
     '--fs-s': pixels(sizes.interface - 1),
     '--fs-xs': pixels(sizes.interface - 2),

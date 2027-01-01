@@ -6,6 +6,7 @@
 use super::{
     lane::Lane,
     outputs::{KEPT, KEPT_BYTES, SHOWS},
+    tested::{Counted, Runner, Tested},
 };
 use crate::{
     client::Host,
@@ -19,6 +20,7 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
+    cell::Cell,
     collections::HashMap,
     rc::{Rc, Weak},
     time::{Duration, Instant},
@@ -83,17 +85,48 @@ struct Printing {
     code: Rc<Code>,
     /// How much of its text is lines that ended: the one it is at comes again with the next answer.
     ended: usize,
+    /// How its tests are counted, from when somebody showed that first. Out of here while more is counted.
+    counting: Option<Counting>,
+    counts: bool,
+    so_far: Rc<Counted>,
     at: Option<Place>,
     /// Its computer cannot tell, as one of an earlier release.
     refused: bool,
     over: bool,
-    /// Whatever shows it while more of it can come holds this, and when it was drawn last.
-    held: Weak<()>,
+    /// What each shows of it that shows it while more of it can come, and holds that for as long. And when it was drawn
+    /// last.
+    held: Vec<Weak<Cell<Watches>>>,
     used: Instant,
     reads: Option<Task<()>>,
     /// Something of it is new since it was drawn last, and who waits until that is drawn.
     is_new: bool,
     waits: Option<oneshot::Sender<()>>,
+}
+
+/// What whoever watches a command shows of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Watches {
+    /// What it prints.
+    pub lines: bool,
+    /// How its tests go.
+    pub tests: bool,
+}
+
+/// The tests of a command, counted in what it printed.
+struct Counting {
+    tested: Tested,
+    /// How much of its text that has gone through.
+    to: usize,
+}
+
+impl Counting {
+    /// Goes on through `text`, of which so much is lines that `ended`, to the `line` it is at.
+    fn goes_on(&mut self, text: &str, ended: usize, line: &str) -> Counted {
+        let more = text[self.to..ended].lines();
+        more.for_each(|line| self.tested.take(line));
+        self.to = ended;
+        self.tested.with(line)
+    }
 }
 
 /// The commands that were watched, until their results are read.
@@ -119,15 +152,27 @@ fn grown(text: &str, ended: usize, part: &Part) -> (Code, usize) {
     (Code::new(grown), ended)
 }
 
+/// What came in with an answer.
+struct Came {
+    /// Its text with how much of that is lines that ended, unless nothing was printed since.
+    grown: Option<(Code, usize)>,
+    counted: Option<(Counting, Counted)>,
+    at: Place,
+    over: bool,
+}
+
 impl Printing {
     fn new(cx: &App) -> Self {
         Self {
             code: Rc::new(Code::new("")),
             ended: 0,
+            counting: None,
+            counts: false,
+            so_far: Rc::default(),
             at: None,
             refused: false,
             over: false,
-            held: Weak::new(),
+            held: Vec::new(),
             used: cx.background_executor().now(),
             reads: None,
             is_new: false,
@@ -154,7 +199,29 @@ impl Printing {
         })
     }
 
-    fn shows(&self) -> Prints {
+    /// Counts its tests from now on, those before among them. Its `command` may name what runs them.
+    fn begins_to_count(&mut self, command: Option<&str>) {
+        if !std::mem::replace(&mut self.counts, true) {
+            let tested = Tested::new(command.and_then(Runner::of));
+            self.counting = Some(Counting { tested, to: 0 });
+        }
+    }
+
+    /// What somebody shows of it now, and None where nobody shows it.
+    fn shows(&mut self) -> Option<Watches> {
+        self.held.retain(|own| own.strong_count() > 0);
+        let all = self.held.iter().filter_map(Weak::upgrade);
+        all.map(|own| own.get()).reduce(|all, own| Watches {
+            lines: all.lines || own.lines,
+            tests: all.tests || own.tests,
+        })
+    }
+
+    fn is_held(&self) -> bool {
+        self.held.iter().any(|own| own.strong_count() > 0)
+    }
+
+    fn prints(&self) -> Prints {
         match self.at {
             Some(at) if at.known => Prints::Lines(self.code.clone()),
             None if !self.refused => Prints::Asked,
@@ -162,20 +229,17 @@ impl Printing {
         }
     }
 
-    /// Something shows it, which holds what this answers for as long as it does. It is read from now on,
-    /// also where it is not known yet if it `waits` for that.
+    /// Something shows it, which says in what this answers what of it, and holds that for as long as it does. It is read
+    /// from now on, also where it is not known yet if it `waits` for that.
     fn hold(
         &mut self,
         asked: &Asked,
         connection: Option<SharedString>,
         waits: bool,
         cx: &mut Context<Self>,
-    ) -> Rc<()> {
-        if let Some(held) = self.held.upgrade() {
-            return held;
-        }
-        let held = Rc::new(());
-        self.held = Rc::downgrade(&held);
+    ) -> Rc<Cell<Watches>> {
+        let held = Rc::default();
+        self.held.push(Rc::downgrade(&held));
         let ends = self.over || self.refused;
         if self.reads.is_none() && !ends {
             self.reads = Some(self.read(asked.clone(), connection, waits, cx));
@@ -206,14 +270,18 @@ impl Printing {
         cx.spawn(async move |own, cx| {
             loop {
                 let known = own.update(cx, |own, _| {
-                    let shows = own.held.strong_count() > 0;
-                    if !shows && let Some(reads) = own.reads.take() {
+                    let shows = own.shows();
+                    if shows.is_none()
+                        && let Some(reads) = own.reads.take()
+                    {
                         // It ends by itself.
                         reads.detach();
                     }
-                    shows.then(|| (own.at, own.code.text().clone(), own.ended))
+                    let text = own.code.text().clone();
+                    let counting = own.counting.take_if(|_| shows.is_some_and(|own| own.tests));
+                    shows.map(|_| (own.at, text, own.ended, counting))
                 });
-                let Ok(Some((at, text, ended))) = known else {
+                let Ok(Some((at, text, ended, counting))) = known else {
                     return;
                 };
                 let mut arguments = json!({ "runId": asked.run, "toolId": asked.tool });
@@ -228,13 +296,26 @@ impl Printing {
                     .await;
                 let began = cx.background_executor().now();
                 // However much came, the window's thread only shows it.
-                let grew = cx.background_spawn(async move {
+                let came = cx.background_spawn(async move {
                     let part = answer?;
-                    let (code, ended) = grown(&text, ended, &part);
-                    Ok::<_, String>((code, ended, part.place, part.over))
+                    // Where it is as it was, nothing came.
+                    let grown = (at != Some(part.place)).then(|| grown(&text, ended, &part));
+                    let counted = counting.map(|mut own| {
+                        let counted = match &grown {
+                            Some((code, ended)) => own.goes_on(code.text(), *ended, &part.line),
+                            None => own.goes_on(&text, ended, &text[ended..]),
+                        };
+                        (own, counted)
+                    });
+                    Ok::<_, String>(Came {
+                        grown,
+                        counted,
+                        at: part.place,
+                        over: part.over,
+                    })
                 });
-                let grew = grew.await;
-                let goes_on = own.update(cx, |own, cx| own.takes(grew, waits, cx));
+                let came = came.await;
+                let goes_on = own.update(cx, |own, cx| own.takes(came, waits, cx));
                 if !goes_on.unwrap_or(false) {
                     return;
                 }
@@ -250,18 +331,28 @@ impl Printing {
     }
 
     /// Takes what came in. Whether there is more to ask for.
-    fn takes(
-        &mut self,
-        grew: Result<(Code, usize, Place, bool), String>,
-        waits: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let had = (self.at, self.refused);
-        let more = match grew {
-            Ok((code, ended, at, over)) => {
-                // Where it is as it was, nothing came.
-                if self.at != Some(at) {
+    fn takes(&mut self, came: Result<Came, String>, waits: bool, cx: &mut Context<Self>) -> bool {
+        let known = |own: &Self| (own.at.map(|at| at.known), own.refused);
+        let had = known(self);
+        let shows = self.shows().unwrap_or_default();
+        let mut news = false;
+        let more = match came {
+            Ok(Came {
+                grown,
+                counted,
+                at,
+                over,
+            }) => {
+                if let Some((code, ended)) = grown {
                     (self.code, self.ended) = (Rc::new(code), ended);
+                    news = shows.lines;
+                }
+                if let Some((counting, counted)) = counted {
+                    self.counting = Some(counting);
+                    if *self.so_far != counted {
+                        self.so_far = Rc::new(counted);
+                        news |= shows.tests;
+                    }
                 }
                 (self.at, self.over) = (Some(at), over);
                 !over && (at.known || waits)
@@ -271,7 +362,8 @@ impl Printing {
                 false
             }
         };
-        if had != (self.at, self.refused) {
+        // What nobody shows is no news.
+        if news || had != known(self) {
             self.is_new = true;
             cx.notify();
         }
@@ -283,12 +375,13 @@ impl Printing {
     }
 }
 
-/// What the command of the call `tool` printed so far, which is read for as long as the element `id` that
-/// shows it is drawn, and drawn again as more comes. One that runs beside its reply `waits` for
+/// What the command of the call `tool` printed so far, which is read for as long as the element `id` that shows so
+/// much of it is drawn, and drawn again as more of that comes. One that runs beside its reply `waits` for
 /// nothing where it is not known what it prints.
 pub fn watched(
     lane: &Lane,
     tool: &Tool,
+    what: Watches,
     waits: bool,
     id: SharedString,
     window: &mut Window,
@@ -305,19 +398,23 @@ pub fn watched(
         kept.insert(asked.clone(), printing.clone());
         printing
     });
+    if what.tests {
+        printing.update(cx, |own, _| own.begins_to_count(tool.command.as_deref()));
+    }
     let connection = lane.connection(cx);
     let of = printing.entity_id();
     window.with_global_id((ElementId::from(id), "watches").into(), |id, window| {
-        window.with_element_state(id, |held: Option<(EntityId, Rc<()>)>, _| {
-            let held = held.filter(|(own, _)| *own == of).unwrap_or_else(|| {
+        window.with_element_state(id, |held: Option<(EntityId, Rc<Cell<Watches>>)>, _| {
+            let (of, held) = held.filter(|(own, _)| *own == of).unwrap_or_else(|| {
                 let hold = printing.update(cx, |own, cx| own.hold(&asked, connection, waits, cx));
                 (of, hold)
             });
-            ((), held)
+            held.set(what);
+            ((), (of, held))
         });
     });
     printing.update(cx, |own, cx| own.is_drawn(cx));
-    printing.read(cx).shows()
+    printing.read(cx).prints()
 }
 
 /// Lets go of those that show no more, but for the latest.
@@ -331,7 +428,7 @@ fn trim(cx: &mut App) {
         let own = printing.read(cx);
         let size = own.code.text().len();
         bytes += size;
-        if own.held.strong_count() == 0 && now.duration_since(own.used) > SHOWS {
+        if !own.is_held() && now.duration_since(own.used) > SHOWS {
             gone.push((own.used, size, asked.clone()));
         }
     }
@@ -349,7 +446,14 @@ fn trim(cx: &mut App) {
 pub fn known(lane: &Lane, tool: &Tool, cx: &App) -> Option<Prints> {
     let Kept(kept) = cx.try_global::<Kept>()?;
     let printing = kept.get(&asked(lane, tool, cx)?)?;
-    Some(printing.read(cx).shows())
+    Some(printing.read(cx).prints())
+}
+
+/// The tests that were seen to run, as long as its result was not read. None where nothing it printed tells of any.
+pub fn tested(lane: &Lane, tool: &Tool, cx: &App) -> Option<Rc<Counted>> {
+    let Kept(kept) = cx.try_global::<Kept>()?;
+    let so_far = &kept.get(&asked(lane, tool, cx)?)?.read(cx).so_far;
+    (so_far.count() > 0 || so_far.all.is_some()).then(|| so_far.clone())
 }
 
 /// The result of the call `tool`, which has ended, was read, and shows in the place of what was seen of it.
@@ -385,13 +489,34 @@ mod tests {
 
     #[test]
     fn the_line_it_is_at_is_told_anew_until_it_ends() {
-        let (code, ended) = grown("", 0, &part("one\n", "10%"));
-        assert_eq!((&**code.text(), code.count(), ended), ("one\n10%", 2, 4));
-        let (code, ended) = grown(code.text(), ended, &part("", "90%"));
-        assert_eq!((&**code.text(), ended), ("one\n90%", 4));
-        let (code, ended) = grown(code.text(), ended, &part("100%\nend\n", ""));
-        assert_eq!((&**code.text(), code.count()), ("one\n100%\nend\n", 3));
-        assert_eq!(ended, code.text().len());
+        let mut counting = Counting {
+            tested: Tested::default(),
+            to: 0,
+        };
+        let mut goes_on = |own: &(Code, usize), lines: &str, line: &str| {
+            let own = grown(own.0.text(), own.1, &part(lines, line));
+            let counted = counting.goes_on(own.0.text(), own.1, line);
+            (own, counted)
+        };
+        let none = (Code::new(""), 0);
+        let (own, _) = goes_on(&none, "one\n", "10%");
+        assert_eq!((&**own.0.text(), own.0.count(), own.1), ("one\n10%", 2, 4));
+        let (own, _) = goes_on(&own, "", "90%");
+        assert_eq!((&**own.0.text(), own.1), ("one\n90%", 4));
+        let (own, _) = goes_on(&own, "100%\nend\n", "");
+        assert_eq!((&**own.0.text(), own.0.count()), ("one\n100%\nend\n", 3));
+        assert_eq!(own.1, own.0.text().len());
+        // A test counts once, however often the line comes that tells of it.
+        let (own, counted) = goes_on(&own, "running 3 tests\ntest a ... ok\n", "test b ... ok");
+        assert_eq!((counted.passed, counted.all), (2, Some(3)));
+        let (own, counted) = goes_on(&own, "test b ... ok\n", "test c ...");
+        assert_eq!(counted.passed, 2);
+        // Whoever shows them only later has those of before counted too.
+        let mut late = Counting {
+            tested: Tested::default(),
+            to: 0,
+        };
+        assert_eq!(late.goes_on(own.0.text(), own.1, ""), counted);
     }
 
     /// As in a window that is hidden, minimized or under others, which draws nothing.
@@ -431,19 +556,85 @@ mod tests {
         assert_eq!(app.asked(ASKS).len(), 3);
     }
 
+    /// One may open a command whose tests are counted, and close it again.
+    #[gpui_kit::test]
+    fn what_nobody_shows_any_more_is_no_news(cx: &mut TestAppContext) {
+        const ASKS: &str = "read_live_output";
+        let app = cx.update(|cx| Model::stage(json!({ "conversations": [] }), 0, cx));
+        app.holds(ASKS);
+        let asked = Asked {
+            run: "run".into(),
+            tool: "tool".into(),
+        };
+        let printing = cx.new(|cx| Printing::new(cx));
+        let news = Rc::new(Cell::new(0));
+        let hears = news.clone();
+        cx.update(|cx| {
+            let told = cx.observe(&printing, move |_, _| hears.set(hears.get() + 1));
+            told.detach();
+        });
+        let shows = |what: Watches, cx: &mut TestAppContext| {
+            let held = printing.update(cx, |own, cx| own.hold(&asked, None, true, cx));
+            held.set(what);
+            held
+        };
+        let lines = Watches {
+            lines: true,
+            tests: false,
+        };
+        let tests = Watches {
+            lines: false,
+            tests: true,
+        };
+        printing.update(cx, |own, _| own.begins_to_count(Some("cargo test")));
+        let counts = shows(tests, cx);
+        let opened = shows(lines, cx);
+        let mut seen = 0;
+        let mut comes = |text: &str, cx: &mut TestAppContext| {
+            seen += text.len();
+            let printed = json!({ "lines": text, "line": "", "from": seen, "seen": seen, "known": true,
+                "over": false });
+            app.release(ASKS, Ok(printed));
+            for _ in 0..20 {
+                cx.run_until_parked();
+                printing.update(cx, |own, cx| own.is_drawn(cx));
+                cx.executor().advance_clock(RESTS);
+            }
+            news.take()
+        };
+        cx.run_until_parked();
+        assert_eq!(comes("running 3 tests\na tide\n", cx), 1);
+        assert_eq!(comes("another\n", cx), 1, "its lines show");
+        drop(opened);
+        assert_eq!(comes("and another\n", cx), 0, "only its tests do");
+        assert_eq!(comes("test a ... ok\n", cx), 1);
+        // For whoever shows its lines alone nothing is counted from the next time it is asked for, and what came meanwhile
+        // counts once its tests show again.
+        let passed = |cx: &mut TestAppContext| printing.read_with(cx, |own, _| own.so_far.passed);
+        let _opened = shows(lines, cx);
+        drop(counts);
+        comes("more\n", cx);
+        assert_eq!(comes("test b ... ok\n", cx), 1);
+        assert_eq!(passed(cx), 1);
+        let _counts = shows(tests, cx);
+        comes("test c ... ok\n", cx);
+        comes("more\n", cx);
+        assert_eq!(passed(cx), 3);
+    }
+
     #[gpui_kit::test]
     fn of_those_nobody_looks_at_any_more_the_latest_stay(cx: &mut TestAppContext) {
         let asked = |at: usize| Asked {
             run: "run".into(),
             tool: at.to_string().into(),
         };
-        let held = Rc::new(());
+        let held = Rc::default();
         for at in 0..KEPT + 20 {
             cx.update(|cx| {
                 let own = Rc::downgrade(&held);
                 let printing = cx.new(|cx| Printing {
                     // The first shows still, however long ago it was drawn.
-                    held: if at == 0 { own } else { Weak::new() },
+                    held: if at == 0 { vec![own] } else { Vec::new() },
                     ..Printing::new(cx)
                 });
                 let kept = &mut cx.default_global::<Kept>().0;

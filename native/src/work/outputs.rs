@@ -3,7 +3,11 @@
 //!
 //! What was read stays for a while, so that opening a call again asks nothing of that computer.
 //! What shows is never let go of, however large it is.
-use super::{lane::Lane, opened};
+use super::{
+    lane::Lane,
+    opened,
+    tested::{self, Score},
+};
 use crate::{
     chat::Of,
     client::Host,
@@ -76,6 +80,8 @@ pub struct Shown {
     pub output: Output,
     pub stdout: Rc<Code>,
     pub stderr: Rc<Code>,
+    /// How the tests went it tells of, where it was read for those.
+    pub score: Option<Rc<Score>>,
 }
 
 /// Which result to read.
@@ -99,6 +105,8 @@ pub struct Reads {
     pub file: bool,
     /// The number of its first line, where its computer says none.
     pub from: Option<u64>,
+    /// The command whose tests are counted in it.
+    pub tests: Option<SharedString>,
 }
 
 #[derive(Clone)]
@@ -249,7 +257,12 @@ impl Outputs {
                 let first = output.start_line.or(reads.from).filter(|_| reads.file);
                 let stdout = lines(&output.stdout, reads.language, first);
                 let stderr = lines(&output.stderr, None, None);
-                Ok::<_, String>((output, stdout, stderr))
+                // Some programs tell of their tests in the one and some in the other.
+                let score = reads.tests.and_then(|command| {
+                    let both: [&str; 2] = [&output.stdout.text, &output.stderr.text];
+                    tested::score(&both.join("\n"), &command)
+                });
+                Ok::<_, String>((output, stdout, stderr, score))
             });
             let made = made.await;
             // At once: whoever shows it has to know, as it grows, whether its reader waited for it.
@@ -300,7 +313,7 @@ impl Outputs {
     fn arrived(
         &mut self,
         asked: &Asked,
-        made: Result<(Output, Code, Code), String>,
+        made: Result<(Output, Code, Code, Option<Score>), String>,
         cx: &mut Context<Self>,
     ) -> Vec<Rc<Lane>> {
         let now = cx.background_executor().now();
@@ -310,12 +323,13 @@ impl Outputs {
             entry.used = now;
             entry._reading = None;
             entry.read = match made {
-                Ok((output, stdout, stderr)) => {
+                Ok((output, stdout, stderr, score)) => {
                     entry.bytes = output.stdout.text.len() + output.stderr.text.len();
                     Read::Ready(Rc::new(Shown {
                         output,
                         stdout: Rc::new(stdout),
                         stderr: Rc::new(stderr),
+                        score: score.map(Rc::new),
                     }))
                 }
                 Err(error) => Read::Failed(error.into()),

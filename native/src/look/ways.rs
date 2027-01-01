@@ -327,36 +327,16 @@ impl Way {
         ]
     }
 
-    /// The values the sheet goes by: the color of each state, and those of names at work. In a theme that `shows` these,
-    /// one that would not read on the list's ground or on the open chat's, or no letter of the ground's on it, is lighter
-    /// or darker.
+    /// The values the sheet goes by: the color of each state, and those of names at work, as they read in the list of a
+    /// theme that `shows` these. What runs and what is over has its color on a page too, `--c-work` and `--c-done`: a
+    /// theme can have a dark list beside a light page.
     pub fn values(&self, mode: Mode, shows: Shows) -> Vec<(&'static str, String)> {
-        /// As much as small text needs.
-        const READS: f64 = 4.5;
         let ground = shows.sidebar;
-        // The open chat's as the sheet has it. Where not even white or black would read on both, the list's own counts.
-        let both = [ground, ground.mix(shows.text, 0.08)];
-        let best = |on: &[Rgb]| {
-            let least = |end: Rgb| {
-                let each = on.iter().map(|own| contrast(end, *own));
-                each.fold(f64::INFINITY, f64::min)
-            };
-            least(WHITE).max(least(BLACK))
-        };
-        let grounds = match best(&both) >= READS {
-            true => &both[..],
-            false => &both[..1],
-        };
-        // On a ground in the middle nothing but near white or near black reads so well, and all states would look the
-        // same: there it is less, by which each keeps its hue.
-        let ratio = READS.min(0.75 * best(grounds));
-        // Rounded first as it is written, so what is checked is what shows.
-        let reads = |own: Rgb| {
-            let own = Rgb::parse(&own.hex()).unwrap_or(own);
-            readable(own, grounds, ratio)
-        };
+        let reads = reads_on(ground, shows.text);
         let color = |own: Hue| reads(Rgb::parse(own.css(mode)).unwrap_or(ground));
         let hue = |own: Hue| color(own).hex();
+        let on_page = reads_on(shows.page, shows.text);
+        let on_page = |own: Hue| on_page(Rgb::parse(own.css(mode)).unwrap_or(shows.page)).hex();
         let works = hue(self.colors.work);
         let names = hue(self.colors.name());
         let read = color(self.colors.read());
@@ -433,7 +413,8 @@ impl Way {
         vec![
             ("--c-rest", mix(&waits, 70., "var(--bg-sidebar)")),
             ("--c-wait", waits),
-            ("--c-done", hue(self.colors.done)),
+            ("--row-done", hue(self.colors.done)),
+            ("--c-done", on_page(self.colors.done)),
             ("--c-read", read.hex()),
             // What was read, in a quieter voice.
             ("--c-dim", reads(shows.muted.mix(read, 0.66)).hex()),
@@ -448,7 +429,8 @@ impl Way {
             ("--open", open.into()),
             ("--band", band),
             ("--core", core),
-            ("--c-work", works),
+            ("--row-work", works),
+            ("--c-work", on_page(self.colors.work)),
         ]
     }
 
@@ -479,19 +461,49 @@ impl Way {
     }
 }
 
-/// What the colors of the rows go by in a theme: the ground of the list, its text and its quiet text.
+/// What a color comes to on `ground`, where it would not read there, or no letter of the ground's on it: as it is, or
+/// lighter or darker. What lies on that ground is a little nearer to its `ink`.
+fn reads_on(ground: Rgb, ink: Rgb) -> impl Fn(Rgb) -> Rgb {
+    /// As much as small text needs.
+    const READS: f64 = 4.5;
+    // In the list the open chat's, as the sheet has it, and on a page its cards. Where not even white or black would read
+    // on both, the ground alone counts.
+    let both = [ground, ground.mix(ink, 0.08)];
+    let best = |on: &[Rgb]| {
+        let least = |end: Rgb| {
+            let each = on.iter().map(|own| contrast(end, *own));
+            each.fold(f64::INFINITY, f64::min)
+        };
+        least(WHITE).max(least(BLACK))
+    };
+    let count = if best(&both) >= READS { 2 } else { 1 };
+    // On a ground in the middle nothing but near white or near black reads so well, and all states would look the same:
+    // there it is less, by which each keeps its hue.
+    let ratio = READS.min(0.75 * best(&both[..count]));
+    // Rounded first as it is written, so what is checked is what shows.
+    move |own| {
+        let own = Rgb::parse(&own.hex()).unwrap_or(own);
+        readable(own, &both[..count], ratio)
+    }
+}
+
+/// What the colors of the rows go by in a theme: the ground of the list, its text and its quiet text, and the ground of
+/// a page.
 #[derive(Clone, Copy)]
 pub struct Shows {
     pub sidebar: Rgb,
+    pub page: Rgb,
     pub text: Rgb,
     pub muted: Rgb,
 }
 
 impl Shows {
     pub fn of(theme: &ThemeLook) -> Self {
-        let [sidebar, text, muted] = ["sidebar", "text", "muted"].map(|name| theme.shown[name]);
+        let names = ["sidebar", "background", "text", "muted"];
+        let [sidebar, page, text, muted] = names.map(|name| theme.shown[name]);
         Self {
             sidebar,
+            page,
             text,
             muted,
         }
@@ -883,6 +895,7 @@ mod tests {
             for mode in [Mode::Dark, Mode::Light] {
                 let shows = Shows {
                     sidebar: Rgb::parse(sidebar).unwrap(),
+                    page: Rgb::parse(sidebar).unwrap(),
                     text: Rgb::parse(end).unwrap(),
                     muted: Rgb::parse("#808080").unwrap(),
                 };
@@ -928,15 +941,19 @@ mod tests {
                     ..Way::first()
                 };
                 let values = way.values(mode, shows);
-                for name in ["--c-done", "--c-dim", "--works", "--core", "--when-on"] {
+                let holds = |name: &str, grounds: [Rgb; 2]| {
                     let own = values.iter().find(|(own, _)| *own == name);
                     let color = shown(&own.unwrap().1);
-                    for ground in [shows.sidebar, open] {
+                    for ground in grounds {
                         let reads = contrast(color, ground);
                         let on = ground.hex();
                         assert!(reads >= 4.49, "{name} {hue:?} on {on}: {reads}");
                     }
+                };
+                for name in ["--row-done", "--c-dim", "--works", "--core", "--when-on"] {
+                    holds(name, [shows.sidebar, open]);
                 }
+                holds("--c-done", [shows.page, shows.page.mix(shows.text, 0.08)]);
             }
         }
     }
@@ -951,6 +968,7 @@ mod tests {
                     let ground = Rgb::parse(sidebar).unwrap();
                     let shows = Shows {
                         sidebar: ground,
+                        page: ground,
                         text,
                         muted: text,
                     };

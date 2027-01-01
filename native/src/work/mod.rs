@@ -25,6 +25,7 @@ pub mod plan;
 pub mod printing;
 pub mod subagents;
 pub mod tally;
+pub mod tested;
 #[cfg(test)]
 mod tests;
 pub mod timeline;

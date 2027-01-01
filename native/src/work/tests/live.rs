@@ -185,7 +185,7 @@ fn tests_say_how_many_passed_and_which_failed(cx: &mut TestAppContext) {
     let ended = json!({ "status": "error", "revision": 2,
         "output": { "lines": 4, "bytes": 90, "exitCode": 1 } });
     shown.says(vec![tool(command("t", "npx vitest run tide", ended))]);
-    shown.is_read("turns at the ebb 5ms");
+    shown.is_read("✗ turns at the ebb");
     shown.is_read("expected 2 to be 3");
     shown.is_read("1 failed");
 }

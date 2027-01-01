@@ -111,10 +111,10 @@
     color: var(--text-faint);
   }
   .done .step-icon {
-    color: var(--success);
+    color: var(--c-done);
   }
   .working .step-icon {
-    color: var(--accent-strong);
+    color: var(--c-work);
   }
   small {
     font-size: var(--text-2xs);

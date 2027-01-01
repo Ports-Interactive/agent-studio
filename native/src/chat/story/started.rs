@@ -96,6 +96,17 @@ pub fn runs(of: &Of, cx: &App) -> Vec<Leaf> {
     own.collect()
 }
 
+/// What the card of a run says of it by the color of its icon, unless that is done: one that waits or was stopped is
+/// neither at work nor done.
+fn stands(goes: bool, status: &str) -> Option<&'static str> {
+    match status {
+        _ if goes => Some("goes"),
+        "completed" => None,
+        "failed" => Some("bad"),
+        _ => Some("rests"),
+    }
+}
+
 fn draw_run(id: &SharedString, card: El, cx: &mut App) -> El {
     let Some(run) = workflows::run(id, cx) else {
         return card;
@@ -108,7 +119,9 @@ fn draw_run(id: &SharedString, card: El, cx: &mut App) -> El {
     let opened = id.clone();
     let title = el("b").child(run.title.clone());
     let says = el("small").child(run.says());
-    card.child(icon(if run.dynamic { "target" } else { "workflow" }, 17.))
+    let stands = stands(light.is_at_work(), &run.status);
+    card.class_if(stands.is_some(), stands.unwrap_or_default())
+        .child(icon(if run.dynamic { "target" } else { "workflow" }, 17.))
         .child(el("span.both").child(title).child(says))
         .children(light.draw())
         .press(move |_: &crate::kit::Press, _: &mut Window, cx| workflows::open(&opened, cx))
@@ -141,4 +154,19 @@ fn draw(id: &SharedString, card: El, window: &mut Window, cx: &mut App) -> El {
         .children(runs.map(|runs| el("time").child(time(runs))))
         .children(light.draw())
         .press(move |_: &crate::kit::Press, _: &mut Window, cx| open_chat(chat.clone(), cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_is_done_by_its_icon_only_where_it_is() {
+        assert_eq!(stands(true, "running"), Some("goes"));
+        assert_eq!(stands(false, "completed"), None);
+        assert_eq!(stands(false, "failed"), Some("bad"));
+        for status in ["stopped", "paused", "running"] {
+            assert_eq!(stands(false, status), Some("rests"), "{status}");
+        }
+    }
 }

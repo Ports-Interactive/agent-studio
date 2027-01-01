@@ -21,7 +21,7 @@ use crate::{
         looks,
         outcome::{self, Outcome},
         outputs,
-        printing::{self, Prints},
+        printing::{self, Prints, Watches},
         subagents,
         visual::does,
     },
@@ -176,7 +176,11 @@ pub fn inside(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -
     let id = |part: &str| lane.key(format_args!("in/{}/{part}", tool.id));
     let prints = goes_on(told).then(|| {
         let waits = told.runs();
-        printing::watched(lane, tool, waits, id("printing"), window, cx)
+        let what = Watches {
+            lines: true,
+            ..Watches::default()
+        };
+        printing::watched(lane, tool, what, waits, id("printing"), window, cx)
     });
     let shows = matches!(prints, Some(Prints::Lines(_)));
     let Some(holds) = lane

@@ -34,6 +34,8 @@ drew it, with its pictures.
   `native/src/customize/choices.rs`, and the part it is of has to look so in its sample there as well (`native/src/customize/samples`).
 - **Return `El` or `Vec<Child>`, not `AnyElement`.** What is `put` into an element is out of sight of `:has()` and `:nth-child()`, and so is a view of
   its own. Where a parent's look goes by a child's state, say it by a class of the parent.
+- **Hundreds of small boxes alike,** as the squares of a run of tests, are one element (`El::boxes`), in the sheet's own sizes and colors. Each as an
+  element of its own takes some 20 µs of every frame that draws it.
 - An entity's outermost element needs a `.key` if it answers anything. A key is also the name by which tests find an element.
 
 ## Where the engine is not a browser
@@ -45,6 +47,7 @@ drew it, with its pictures.
 - `rotate` turns a drawing, and of a box its line alone. What fills the box, its shadow and what is in it stay upright.
 - What is zoomed as by a transform, as a workflow's graph, also says `--magnified`, or its letters stand otherwise in their lines.
 - What begins or stops to pulse goes on from what shows of it, with `transition: opacity`. A page leaps.
+- What has no `transition` leaves nothing to glide from: a color that changes at once now and glides from there later says `background-color 0s` now.
 - An answer's paragraphs are drawn apart, each with what the sheet puts around all of them (`El::goes_on`). What stands before or after them all shows
   at the first or the last alone, but for what has a `top` and a `bottom`, as the line beside the work.
 - A browser draws the points of a list by itself and cuts each line of a text with dots of its own. Here both take elements (`window.css`).
@@ -55,7 +58,7 @@ drew it, with its pictures.
    its places, once and again after a change to the page. `native/pictures/mock/again.sh all --sums` lays out the same places natively and compares
    the boxes, `native/pictures/mock/seen.sh` compares the pictures, and `all-looks.sh` does it for each look that was dumped. It leaves out the others
    and says nothing of it: for another look dump it into a folder of its name first, as
-   `node native/pictures/mock/dump.mjs native/pictures/mock/page artifacts/mock/paper all paper` (the names are in `native/pictures/mock/looks.json`).
+   `node native/pictures/mock/dump.mjs native/pictures/mock/page artifacts/mock/light all light` (the names are in `native/pictures/mock/looks.json`).
 2. **The window itself.** `(cd native && cargo build --example pictures --features pictures)`, then
    `node native/pictures/mock/window.mjs <out> <place,…> [look] [size]` pictures the real window over the design's sample world. Look at both pictures
    at full size, in more than one look. A place that is missing is one line in `PLACES` there: where the window opens and what is pressed. What the

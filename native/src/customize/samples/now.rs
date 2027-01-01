@@ -110,7 +110,7 @@ impl Of<'_> {
                 let took = self.took(chat.since);
                 let far = match chat.plan {
                     Some(plan) => segments(plan),
-                    None => meter(20. + (chat.since % 60) as f64, Tone::Plain),
+                    None => meter(20. + (chat.since % 60) as f64, Tone::Goes),
                 };
                 let line = does(Some(el("i.light.work")), chat.says).child(took);
                 tile.class("is-work").child(head).child(line).child(far)

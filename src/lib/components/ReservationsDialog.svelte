@@ -1287,8 +1287,8 @@
     gap: 4px;
   }
   .tag.measuring {
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    background: color-mix(in srgb, var(--c-work) 12%, transparent);
+    color: var(--c-work);
   }
   /* A held turn whose reply ended, or whose holder's work may have stalled. */
   .turn-note {

@@ -3,7 +3,7 @@
 
 const DEFAULT = {
   // A theme for the dark and one for the light, each with whatever colors the reader changed in it.
-  mode: 'dark', dark: { theme: 'graphite', contrast: 0, colors: {} }, light: { theme: 'paper', contrast: 0, colors: {} },
+  mode: 'dark', dark: { theme: 'leaf-dark', contrast: 0, colors: {} }, light: { theme: 'leaf-light', contrast: 0, colors: {} },
   // An empty name follows: the letters of the drawing, the chat those of the window.
   font: '', chatFont: '', codeFont: '', text: 13, chatText: 14, codeText: 11, leading: 1.65, ligatures: false, zoom: 1,
   corners: 'round', lines: 'soft', density: 'normal', frame: 'inset', motion: 'calm',
@@ -38,8 +38,9 @@ function differs(cfg, base = DEFAULT) {
 
 const LOOKS = [
   { id: 'studio', name: 'Studio', cfg: {} },
-  { id: 'paper', name: 'Paper', cfg: { mode: 'light' } },
-  { id: 'leaf', name: 'Leaf', cfg: { dark: { theme: 'leaf-dark' }, light: { theme: 'leaf-light' }, row: { way: { work: ['full', 'sweep'], colors: { work: 'green', name: 'mint', sweep: 'aqua', done: 'blue' } } } } },
+  { id: 'light', name: 'Light', cfg: { mode: 'light' } },
+  { id: 'lime', name: 'Lime', cfg: { dark: { theme: 'graphite' }, light: { theme: 'paper' } } },
+  { id: 'mint', name: 'Mint', cfg: { dark: { colors: { model: '#7cdd93', commands: '#5296ee' } }, light: { colors: { model: '#1d8749', commands: '#2a75d8' } }, row: { way: { work: ['full', 'sweep'], colors: { work: 'green', name: 'mint', sweep: 'aqua', done: 'blue' } } } } },
   { id: 'focus', name: 'Focus', cfg: { side: { kind: 'rail' }, top: { tabs: false }, panel: { open: false }, limits: 'ring', chat: { width: 'narrow', work: 'line', live: 'line', thoughts: 'hidden', strip: false }, chatText: 15, chatFont: 'Source Serif 4', lines: 'none' } },
   { id: 'control', name: 'Control room', cfg: { dark: { theme: 'midnight' }, density: 'compact', row: { lines: 2 }, side: { width: 310, group: 'state' }, limits: 'bars', frame: 'full', corners: 'subtle', lines: 'strong', chat: { work: 'all' } } },
   { id: 'pixels', name: 'Pixels', cfg: { game: 1 } },
@@ -61,7 +62,7 @@ const darkOut = matchMedia('(prefers-color-scheme: dark)');
 /** Whether a look is dark or light now, and the half of it that says how. */
 const modeOf = (cfg) => (cfg.mode === 'system' ? (darkOut.matches ? 'dark' : 'light') : cfg.mode), paintOf = (cfg) => cfg[modeOf(cfg)];
 const ownThemes = () => (S.opts.themes ||= store.get('themes') || []);
-const themeNamed = (id, mode) => ownThemes().find((t) => t.id === id) || THEME.presetTheme(id) || THEME.presetTheme(mode === 'light' ? 'paper' : 'graphite');
+const themeNamed = (id, mode) => ownThemes().find((t) => t.id === id) || THEME.presetTheme(id) || THEME.presetTheme(DEFAULT[mode].theme);
 /** The theme of a look, with the reader's own colors and contrast. */
 function themeOf(cfg, mode = modeOf(cfg)) {
   const p = cfg[mode], first = themeNamed(p.theme, mode), changed = p.contrast || Object.keys(p.colors).length;

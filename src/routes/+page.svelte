@@ -12792,7 +12792,7 @@
           ></button
         >{/if}
       <!-- Always there on the desktop (requested 2026-11-26), in the warning colour while chats
-           wait on this computer and in the accent while a measurement runs. -->
+           wait on this computer and in the color of work while a measurement runs. -->
       {#if desktop() && resources.current && (resourceStyle === 'compact' || resourceStyle === 'button')}<ResourceTracker
           usage={resources.current}
           variant={resourceStyle}

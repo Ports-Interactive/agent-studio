@@ -903,6 +903,58 @@ mod tests {
         });
     }
 
+    /// Releases before 2.0.6 begin with Graphite and Paper, so they say nothing of those as they keep a look, which here
+    /// would be Leaf. Whoever chose one of them keeps it, and whoever chose another there, or one of them, has that.
+    #[gpui_kit::test]
+    fn an_earlier_release_leaves_whoever_chose_its_first_themes_with_them(cx: &mut TestAppContext) {
+        let start = |texts: &BTreeMap<String, Option<String>>, cx: &mut App| {
+            let texts = texts.iter();
+            let texts = texts.filter_map(|(name, text)| Some((name.clone(), text.clone()?)));
+            init(&texts.collect(), None, cx);
+            let own = cx.own();
+            (own.dark.theme.clone(), own.light.theme.clone())
+        };
+        let written_by_another = |texts: &BTreeMap<String, Option<String>>, look: Value| {
+            let mut texts = texts.clone();
+            let mut own: Value =
+                serde_json::from_str(texts[arranged::KEPT].as_deref().unwrap()).unwrap();
+            own["look"] = look;
+            texts.insert(arranged::KEPT.into(), Some(own.to_string()));
+            texts
+        };
+        let named = |dark: &str, light: &str| (dark.to_owned(), light.to_owned());
+        cx.update(|cx| {
+            init(&BTreeMap::new(), None, cx);
+            let first = kept(cx.global::<Shown>());
+            assert_eq!(first[arranged::NEWER], None);
+            assert_eq!(start(&first, cx), named("leaf-dark", "leaf-light"));
+            wear(&self::named("lime"), cx);
+            set("dark.colors.accent", "#ff0000", cx);
+            let lime = kept(cx.global::<Shown>());
+            assert_eq!(start(&lime, cx), named("graphite", "paper"));
+            // It leaves out the two and keeps the color, and something else is changed there.
+            let look = json!({"corners": "soft", "dark": {"colors": {"accent": "#ff0000"}}});
+            let texts = written_by_another(&lime, look);
+            assert_eq!(start(&texts, cx), named("graphite", "paper"));
+            assert_eq!(cx.own().dark.colors["accent"], "#ff0000");
+            assert_eq!(cx.own().corners, arranged::Corners::Soft);
+            let texts = written_by_another(&lime, json!({"dark": {"theme": "nord"}}));
+            assert_eq!(start(&texts, cx), named("nord", "paper"));
+            // From another theme its user goes back there to what it begins with.
+            set("dark.theme", "nord", cx);
+            let nord = kept(cx.global::<Shown>());
+            assert_eq!(start(&nord, cx), named("nord", "paper"));
+            let texts = written_by_another(&nord, json!({"corners": "soft"}));
+            assert_eq!(start(&texts, cx), named("graphite", "paper"));
+            // Here they go back to what the app begins with, of which nothing is brought back.
+            set("dark.theme", "leaf-dark", cx);
+            set("light.theme", "leaf-light", cx);
+            let texts = kept(cx.global::<Shown>());
+            assert_eq!(texts[arranged::NEWER], None);
+            assert_eq!(start(&texts, cx), named("leaf-dark", "leaf-light"));
+        });
+    }
+
     /// What of the look the app's own one of that name has other than the first.
     fn named(id: &str) -> Value {
         let own = arranged::LOOKS.iter().find(|look| look.id == id);
@@ -930,7 +982,7 @@ mod tests {
         };
         cx.update(|cx| {
             init(&BTreeMap::new(), None, cx);
-            wear(&named("leaf"), cx);
+            wear(&named("mint"), cx);
             let leaf = cx.own().row.way.clone();
             assert!(leaf.slants());
             let mine = Theme {
@@ -981,7 +1033,7 @@ mod tests {
                 assert_eq!((way.colors.name, way.colors.sweep), (None, None));
             }
             // A color it does not know comes back by itself, whatever was chosen for others.
-            wear(&named("leaf"), cx);
+            wear(&named("mint"), cx);
             set("row.way.colors.asks", "aqua", cx);
             set("row.way.colors.bad", "mint", cx);
             let mut texts = kept(cx.global::<Shown>());

@@ -324,9 +324,9 @@ fn scroll_on(window: &mut Window, cx: &mut App) {
         let choice = chosen::of(window, cx);
         choice.go_on(choice.pointer, window);
         chosen::changed(window, cx);
-        window.on_next_frame(on);
+        window.moves_on(on);
     }
-    window.on_next_frame(on);
+    window.moves_on(on);
 }
 
 /// How far past the edge of its region the pointer drags, up below zero, and what scrolls that.

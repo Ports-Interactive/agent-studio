@@ -13,6 +13,8 @@ pub mod connections;
 pub mod context;
 pub mod customize;
 pub mod desktop;
+#[cfg(any(test, feature = "checks"))]
+pub mod display;
 #[cfg(test)]
 mod drawn_tests;
 pub mod format;

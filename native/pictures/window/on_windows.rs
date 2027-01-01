@@ -3,6 +3,10 @@ use super::{HOLDS, Held, Key, Stage};
 use agent_studio_native::window::handle;
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{AsyncApp, Window};
+use std::sync::{
+    LazyLock,
+    mpsc::{self, Sender},
+};
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmGetWindowAttribute},
@@ -23,6 +27,24 @@ use windows_sys::Win32::{
         },
     },
 };
+
+/// Sends a window a turn of its wheel, from a thread of its own as the system does: on a full computer who sends a message
+/// may wait, which the window's thread does not for a real one.
+fn sends(turn: [isize; 3]) {
+    static TURNS: LazyLock<Sender<[isize; 3]>> = LazyLock::new(|| {
+        let (turns, came) = mpsc::channel::<[isize; 3]>();
+        std::thread::spawn(move || {
+            for [window, turned, place] in came {
+                // SAFETY: a message of plain numbers, to a window that may have closed.
+                unsafe { PostMessageW(window as _, WM_MOUSEWHEEL, turned as usize, place) };
+            }
+        });
+        turns
+    });
+    TURNS
+        .send(turn)
+        .expect("the thread that sends them goes on for good");
+}
 
 /// The window's own handle.
 pub type Own = isize;
@@ -159,10 +181,7 @@ impl Stage {
         let place = ((y + corner.y) as u32 & 0xffff) << 16 | (x + corner.x) as u32 & 0xffff;
         let turned = ((-120 * notches) as i16 as u16 as usize) << 16;
         let window = self.own;
-        // SAFETY: a message of plain numbers, to a window that may have closed.
-        move || unsafe {
-            PostMessageW(window as _, WM_MOUSEWHEEL, turned, place as i32 as isize);
-        }
+        move || sends([window, turned as isize, place as i32 as isize])
     }
 
     /// What has the keyboard. The system gives it to a window that opens only where the user is, which

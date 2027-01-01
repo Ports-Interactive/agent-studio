@@ -195,7 +195,7 @@ impl Panning {
             return;
         }
         let own = cx.weak_entity();
-        window.on_next_frame(move |window, cx| {
+        window.moves_on(move |window, cx| {
             let _ = own.update(cx, |panning, cx| {
                 panning.goes = false;
                 panning.step(cx);

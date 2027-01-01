@@ -322,6 +322,34 @@ fn the_wheel_glides_a_box_as_a_browser_does(cx: &mut TestAppContext) {
     assert!((past(&outer) - 800.).abs() < 0.1, "{}", past(&outer));
 }
 
+/// Of what glides the display shows each frame, and of all else the newest at once (`Window::moves_on`).
+#[gpui_kit::test]
+fn a_box_is_in_motion_for_as_long_as_it_glides(cx: &mut TestAppContext) {
+    let (outer, _, cx) = boxes(cx);
+    let moves = |cx: &mut gpui_kit::VisualTestContext| {
+        let frames = (0..40).map(|_| {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                (-outer.offset().y.as_f32(), window.is_in_motion())
+            })
+        });
+        frames.collect::<Vec<_>>()
+    };
+    assert!(moves(cx).iter().all(|(past, moves)| *past == 0. && !moves));
+    turn(1., 150., cx);
+    let frames = moves(cx);
+    let there = frames
+        .iter()
+        .position(|(past, _)| (past - 100.).abs() < 0.1);
+    let there = there.expect("it gets there");
+    assert!(
+        frames[..there].iter().all(|(_, moves)| *moves),
+        "{frames:?}"
+    );
+    assert!(!frames.last().unwrap().1, "{frames:?}");
+}
+
 #[gpui_kit::test]
 fn a_box_within_another_keeps_a_movement_to_its_end(cx: &mut TestAppContext) {
     let (outer, inner, cx) = boxes(cx);

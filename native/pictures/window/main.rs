@@ -30,6 +30,8 @@ mod scenes;
 #[path = "../native/shot.rs"]
 #[allow(dead_code, reason = "some is for pictures alone")]
 mod shot;
+#[cfg(any(windows, target_os = "macos"))]
+mod shown;
 #[cfg(all(windows, feature = "speed"))]
 mod speed;
 #[cfg(all(windows, feature = "speed"))]

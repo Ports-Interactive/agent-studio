@@ -116,7 +116,7 @@ pub(super) fn hears(
     ];
     if by != [0., 0.] {
         let (state, at) = (state.clone(), cell);
-        window.on_next_frame(move |_, cx| {
+        window.moves_on(move |_, cx| {
             let to = at(last, cx);
             state.update(cx, |state, cx| {
                 {

@@ -471,6 +471,37 @@ fn text_is_chosen_across_texts_and_not_out_of_their_region(cx: &mut TestAppConte
     assert_eq!(copied(cx).as_deref(), Some("beta.\n\ngamma\ndelta"));
 }
 
+/// And each of its frames shows, as of a turn of the wheel.
+#[gpui_kit::test]
+fn a_drag_past_the_edge_scrolls_until_it_is_let_go(cx: &mut TestAppContext) {
+    let past = Rc::new(Cell::new(px(0.)));
+    let scrolled = past.clone();
+    let draw = move || {
+        let past = past.clone();
+        let chat = region("chat", markdown("one", "Alpha.\n\nBeta."));
+        let chat = chat.scrolls(move |by, _, _| past.set(past.get() + by));
+        div().p(px(20.)).w(px(640.)).child(chat).into_any_element()
+    };
+    let (_, cx) = stage(cx, move |_, _| draw());
+    let from = letter("one/0", 0, 1., cx);
+    let below = from + point(px(0.), px(300.));
+    press(from, 1, Modifiers::default(), cx);
+    cx.simulate_mouse_move(below, MouseButton::Left, Modifiers::default());
+    let frames = |cx: &mut VisualTestContext| {
+        [(); 4].map(|()| {
+            let before = scrolled.get();
+            let moves = cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.is_in_motion()
+            });
+            (scrolled.get() > before, moves)
+        })
+    };
+    assert_eq!(frames(cx), [(true, true); 4]);
+    release(below, 1, cx);
+    assert_eq!(frames(cx), [(false, false); 4]);
+}
+
 #[gpui_kit::test]
 fn copying_takes_pieces_that_are_out_of_sight(cx: &mut TestAppContext) {
     /// Only the first and the last of its pieces are drawn, as those between are scrolled away.

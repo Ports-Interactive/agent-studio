@@ -33,6 +33,12 @@ its notes have to say so. A push of `2.0` to `main` publishes nothing until `sys
 
 ## Waits for the owner's pick
 
+- **Three mends found on the way to 2.0 for the Mac,** which they have not asked for. Each is done, on a branch of the repository on their computer:
+  - `agent-studio/installer-waits`, and `agent-studio/installer-waits-1x` for 1.x: an update on Windows stops at "Error opening file for writing"
+    where the app takes more than half a second to end. The installer would wait for that, and ask before it ends a copy that was opened again.
+  - `agent-studio/escape-in-a-page`: on a full computer Escape, pressed soon after a press in a page that fills the window, closes that page along
+    with what was open in it. The check `opens` fails for it at times.
+  - `agent-studio/mac-for-1x`: on a Mac 1.x forgets its relay at each start, finds no program its user installed, and does not start before macOS 14.2.
 - **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in `native/src/sidebar/actions.rs`),
   and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another folder's chat".
 - **Folders in 1.x still go by the latest chat.** 2.0 and the phone keep them in place since 26 December 2026. Bring it to `development`
@@ -354,8 +360,10 @@ Rare, mostly older than the change whose review found them, and here so that the
 - **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own; what the pointer lit in a page stays lit beneath a
   menu that a key opened, until the pointer moves; Escape that closes a dialog of claude.ai's own closes with it the page that fills the window, since
   WebKit hands that key back as one nobody used; a development build ends on macOS 11 as it opens its first page; Settings says that this computer
-  syncs with none while macOS asks for the password of a locked keychain. With a mouse the scroll bars stay in sight: that of a dark page which does not
-  say that it is dark is white, and on macOS 15 a second thumb lies beside the first, as in Safari.
+  syncs with none while macOS asks for the password of a locked keychain; two quick presses on the × of the last tab close it and zoom the window,
+  since the second counts as a double click on the free row there, where the first has to have begun as well (`ui/title_bar.rs`). With a mouse the
+  scroll bars stay in sight: that of a dark page which does not say that it is dark is white, and on macOS 15 a second thumb lies beside the first, as
+  in Safari.
 - The core's own tests do not build on Linux (`wsl.rs`). Emphasis in Geist shows upright in 1.x and on the phone, which load the font without its
   italics.
 - A chat's context (`context_history`): a record whose earlier lines were changed by hand is not read again until the app starts; two scripts of Codex

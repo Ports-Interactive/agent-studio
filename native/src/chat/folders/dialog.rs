@@ -4,6 +4,7 @@ mod drawn;
 use super::{Entry, FolderAsk, Listing, NAME, Place, paths};
 use crate::{
     kit::Opens,
+    latest::{Latest, Question},
     model::{HasModel, Location, settings::Environment},
 };
 use gpui_kit::{
@@ -19,10 +20,13 @@ const HIDDEN: &str = "studio-folder-browser-hidden";
 /// How much more of a long list than shows is laid out.
 const OVERDRAW: f32 = 200.;
 
-/// The folders as they were listed last in this window, by their environment and the path that was asked for: they show
-/// at once as one opens them again, and are read anew meanwhile.
+/// What is asked for: an environment, and a path there.
+type Asked = (SharedString, SharedString);
+
+/// The folders as they were listed last in this window, by what was asked for: they show at once as one opens them again,
+/// and are read anew meanwhile.
 #[derive(Default)]
-struct Listed(HashMap<(SharedString, SharedString), Listing>);
+struct Listed(HashMap<Asked, Listing>);
 
 impl Global for Listed {}
 
@@ -48,17 +52,20 @@ pub struct FolderDialog {
     path: SharedString,
     /// Where the way to it is scrolled to, and whether that goes to its end as it is laid out next.
     way: (ScrollHandle, Rc<Cell<bool>>),
-    listing: Option<Listing>,
+    /// The folder that shows, and the one that is asked for.
+    listing: Latest<Listing, Asked>,
+    reading: Option<Task<()>>,
+    /// The one asked for was never listed before: until it is, that one shows that one went from.
+    loading: bool,
     /// Where one goes to most, by environment.
     places: HashMap<SharedString, Vec<Place>>,
-    loading: Option<Task<()>>,
-    /// The folder that shows is read again.
-    reading: Option<Task<()>>,
     saving: Option<Task<()>>,
     error: Option<SharedString>,
     hidden: bool,
     filter: Entity<InputState>,
     query: String,
+    /// What was written of the folder one went from, which stands there again where one comes to none.
+    wrote: SharedString,
     lines: Vec<Line>,
     rows: ListState,
     list: FocusHandle,
@@ -104,15 +111,16 @@ impl FolderDialog {
             environment,
             path: SharedString::default(),
             way: Default::default(),
-            listing: None,
-            places: HashMap::new(),
-            loading: None,
+            listing: Latest::default(),
             reading: None,
+            loading: false,
+            places: HashMap::new(),
             saving: None,
             error: None,
             hidden,
             filter,
             query: String::new(),
+            wrote: SharedString::default(),
             lines: Vec::new(),
             rows: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             list: cx.focus_handle(),
@@ -121,7 +129,7 @@ impl FolderDialog {
         };
         match this.environment.is_empty() {
             true => this.opens.came(),
-            false => this.load(start, window, cx),
+            false => this.ask(start, window, cx),
         }
         this.relist();
         this
@@ -133,7 +141,7 @@ impl FolderDialog {
     }
 
     fn busy(&self) -> bool {
-        self.loading.is_some() || self.saving.is_some()
+        self.loading || self.saving.is_some()
     }
 
     fn home(&self) -> Option<&SharedString> {
@@ -144,17 +152,34 @@ impl FolderDialog {
 
     /// The folder open now, where it can be chosen.
     fn usable(&self) -> Option<&SharedString> {
-        let listing = self.listing.as_ref()?;
+        let listing = self.listing.shown()?;
         (!self.busy() && self.path == listing.path).then_some(&listing.path)
     }
 
     fn parent(&self) -> Option<SharedString> {
-        let parent = self.listing.as_ref()?.parent.clone();
+        let parent = self.listing.shown()?.parent.clone();
         parent.filter(|parent| !parent.is_empty() && !self.busy())
     }
 
-    /// Opens the folder at `path` on the computer that has it: nothing for the home folder.
+    /// Goes to the folder at `path` on the computer that has it: nothing for the home folder.
     fn load(&mut self, path: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // What was written was written of the folder one goes from. From here on it is of this one.
+        self.wrote = self.filter.read(cx).value();
+        self.writes(SharedString::default(), window, cx);
+        // Typing right after opening a folder filters it.
+        self.filter.focus_handle(cx).focus(window, cx);
+        self.ask(path, window, cx);
+    }
+
+    /// Has the field hold `text`.
+    fn writes(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.query = text.to_string();
+        self.filter
+            .update(cx, |filter, cx| filter.set_value(text, window, cx));
+    }
+
+    /// Asks for the folder at `path`, and for nothing that was asked before.
+    fn ask(&mut self, path: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let environment = self.environment.clone();
         let model = cx.model().clone();
         let host = model.workspace.read(cx).host_of_environment(&environment);
@@ -164,47 +189,76 @@ impl FolderDialog {
             json!({ "environmentId": environment, "path": path }),
         );
         let of = (environment, path.clone());
+        let question = self.listing.asks(of.clone());
         self.error = None;
         let known = cx.try_global::<Listed>();
         let known = known.and_then(|listed| listed.0.get(&of).cloned());
-        let shows = known.is_some();
+        self.loading = known.is_none();
         match known {
-            Some(known) => self.loaded(Ok(known), window, cx),
+            Some(known) => {
+                self.arrives(&known);
+                self.listing.shows(known);
+            }
             None => self.go(path),
         }
-        // One opened after it takes its place.
-        let reading = cx.spawn_in(window, async move |this, cx| {
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
             let found = asked.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Ok(found) = &found {
-                    let listed = &mut cx.default_global::<Listed>().0;
-                    listed.insert(of, found.clone());
-                }
-                match found {
-                    // What was typed since, and the line the keyboard is at, stay.
-                    Ok(found) if shows => this.anew(found, cx),
-                    found => this.loaded(found, window, cx),
-                }
+                this.take(question, of, found, window, cx);
             });
-        });
-        match shows {
-            true => self.reading = Some(reading),
-            false => self.loading = Some(reading),
-        }
+        }));
         self.relist();
         cx.notify();
     }
 
-    /// The folder that shows was read again.
-    fn anew(&mut self, found: Listing, cx: &mut Context<Self>) {
-        self.reading = None;
-        if self.listing.as_ref() == Some(&found) {
+    /// Takes what the computer answered to `question`. What was typed since, and the folder the keyboard is at, stay.
+    fn take(
+        &mut self,
+        question: Question,
+        of: Asked,
+        found: Result<Listing, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Ok(found) = &found {
+            let listed = &mut cx.default_global::<Listed>().0;
+            listed.insert(of, found.clone());
+        }
+        if !self.listing.is_last(question) {
             return;
         }
-        let at = self.at;
-        self.listing = Some(found);
-        self.relist();
-        self.at = at.min(self.lines.len().saturating_sub(1));
+        self.reading = None;
+        self.opens.came();
+        let came = std::mem::take(&mut self.loading);
+        match found {
+            Ok(found) if came => {
+                self.arrives(&found);
+                self.listing.answers(question, Some(found));
+                self.relist();
+            }
+            Ok(found) => {
+                let shown = self.listing.shown();
+                let found = shown.map_or(found.clone(), |shown| in_order(shown, found));
+                let same = self.listing.shown() == Some(&found);
+                self.listing.answers(question, Some(found));
+                if !same {
+                    self.relist_in_place();
+                }
+            }
+            Err(error) => {
+                self.listing.answers(question, None);
+                self.error = Some(error.into());
+                // One that was known shows as it was.
+                if came {
+                    self.listing.forgets();
+                    let wrote = std::mem::take(&mut self.wrote);
+                    if self.query.is_empty() {
+                        self.writes(wrote, window, cx);
+                    }
+                }
+                self.relist_in_place();
+            }
+        }
         cx.notify();
     }
 
@@ -214,35 +268,14 @@ impl FolderDialog {
         self.way.1.set(true);
     }
 
-    fn loaded(
-        &mut self,
-        found: Result<Listing, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        (self.loading, self.reading) = (None, None);
+    /// The folder of `listing` is the one that shows.
+    fn arrives(&mut self, listing: &Listing) {
         self.opens.came();
-        match found {
-            Ok(listing) => {
-                self.go(listing.path.clone());
-                if !listing.places.is_empty() {
-                    let places = listing.places.clone();
-                    self.places.insert(self.environment.clone(), places);
-                }
-                self.listing = Some(listing);
-                self.query.clear();
-                self.filter
-                    .update(cx, |filter, cx| filter.set_value("", window, cx));
-                // Typing right after opening a folder filters it.
-                self.filter.focus_handle(cx).focus(window, cx);
-            }
-            Err(error) => {
-                self.listing = None;
-                self.error = Some(error.into());
-            }
+        self.go(listing.path.clone());
+        if !listing.places.is_empty() {
+            let places = listing.places.clone();
+            self.places.insert(self.environment.clone(), places);
         }
-        self.relist();
-        cx.notify();
     }
 
     fn typed_on(&mut self, cx: &mut Context<Self>) {
@@ -267,7 +300,7 @@ impl FolderDialog {
         let mut lines = Vec::new();
         lines.extend(jump.clone().map(Line::Jump));
         let says = |text: String| Some(Line::Says(text.into()));
-        match &self.listing {
+        match self.listing.shown() {
             Some(listing) => {
                 let entries = &listing.entries;
                 let folders = paths::filtered(entries, &self.query, self.hidden);
@@ -283,7 +316,7 @@ impl FolderDialog {
                 }
                 lines.extend(folders.into_iter().map(Line::Folder));
             }
-            None if self.loading.is_some() => lines.push(Line::Loads),
+            None if self.loading => lines.push(Line::Loads),
             None if self.error.is_none() => {
                 lines.extend(says("Choose a place, or paste a path.".into()));
             }
@@ -292,6 +325,23 @@ impl FolderDialog {
         self.at = self.first(&lines).unwrap_or(0);
         self.rows.reset(lines.len());
         self.lines = lines;
+    }
+
+    /// The same where the folder is the one that showed: the keyboard stays at the folder it is at, and the list where it
+    /// is scrolled to.
+    fn relist_in_place(&mut self) {
+        let (at, top) = (self.at, self.rows.logical_scroll_top());
+        let path = self.folder_at(at).map(|folder| folder.path.clone());
+        self.relist();
+        let stands = |path: &SharedString| {
+            let mut all = 0..self.lines.len();
+            all.find(|at| self.folder_at(*at).is_some_and(|own| own.path == *path))
+        };
+        let found = path.as_ref().and_then(stands);
+        if let Some(at) = found.or((path.is_some()).then_some(at)) {
+            self.at = at.min(self.lines.len().saturating_sub(1));
+        }
+        self.rows.scroll_to(top);
     }
 
     /// Where the folders begin among `lines`.
@@ -303,7 +353,7 @@ impl FolderDialog {
 
     fn folder_at(&self, at: usize) -> Option<&Entry> {
         match self.lines.get(at)? {
-            Line::Folder(place) => self.listing.as_ref()?.entries.get(*place),
+            Line::Folder(place) => self.listing.shown()?.entries.get(*place),
             _ => None,
         }
     }
@@ -318,10 +368,7 @@ impl FolderDialog {
             return;
         }
         self.environment = id;
-        self.listing = None;
-        self.query.clear();
-        self.filter
-            .update(cx, |filter, cx| filter.set_value("", window, cx));
+        self.listing.forgets();
         self.load(SharedString::default(), window, cx);
     }
 
@@ -374,6 +421,16 @@ impl FolderDialog {
         }));
         cx.notify();
     }
+}
+
+/// `found`, with what was `shown` already in the order it has there and the others after it: nothing takes the place of
+/// what one is about to press. The next time it opens in its own order.
+fn in_order(shown: &Listing, mut found: Listing) -> Listing {
+    let was = shown.entries.iter().enumerate();
+    let was: HashMap<_, _> = was.map(|(at, entry)| (&entry.path, at)).collect();
+    let place = |entry: &Entry| was.get(&entry.path).copied().unwrap_or(usize::MAX);
+    found.entries.sort_by_key(place);
+    found
 }
 
 /// The keyboard.

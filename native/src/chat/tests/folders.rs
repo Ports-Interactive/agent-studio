@@ -299,3 +299,84 @@ fn a_folder_asked_for_elsewhere_shows_why_it_could_not_be_taken(cx: &mut TestApp
     assert!(shown.place("folders").is_none());
     assert_eq!(*taken.borrow(), [r"C:\Users\dev", r"C:\Users\dev"]);
 }
+
+/// Opens Choose a folder, which goes up to the projects, and closes it: they show at once the next time.
+fn browsed(cx: &mut TestAppContext) -> Shown<'_> {
+    let shown = browse(cx);
+    keys("alt-up", shown.cx);
+    click(&row(r"C:\Projects\atlas"), shown.cx);
+    keys("alt-up escape", shown.cx);
+    shown
+}
+
+/// `C:\Projects` as it is by now.
+fn projects(names: &[&str]) -> Value {
+    let entry = |name: &&str| json!({ "name": name, "path": format!(r"C:\Projects\{name}") });
+    let entries: Vec<Value> = names.iter().map(entry).collect();
+    json!({ "path": r"C:\Projects", "parent": r"C:\", "entries": entries, "places": [] })
+}
+
+/// Folders that come while somebody goes through the list do not take the place of the one they are at.
+#[gpui_kit::test]
+fn the_keyboard_stays_at_its_folder_as_the_list_is_read_anew(cx: &mut TestAppContext) {
+    let mut shown = browsed(cx);
+    click("place/browse", shown.cx);
+    shown.app.holds("list_folders");
+    keys("alt-up", shown.cx);
+    let atlas = row(r"C:\Projects\atlas");
+    let stood = shown.place(&atlas).expect("as it was listed last");
+    keys("down down", shown.cx);
+    let now = projects(&["a-new-project", "archive", "atlas", "tools"]);
+    shown.app.release("list_folders", Ok(now));
+    settle(shown.cx);
+    assert!(shown.place(&row(r"C:\Projects\a-new-project")).is_some());
+    assert_eq!(shown.place(&atlas), Some(stood), "nothing moves under it");
+    keys("enter", shown.cx);
+    let last = shown.app.asked("list_folders").pop().unwrap();
+    assert_eq!(last["path"], r"C:\Projects\atlas");
+}
+
+/// What the folder one went on from comes to is nothing to the one that shows.
+#[gpui_kit::test]
+fn a_folder_left_says_nothing_of_the_one_that_shows(cx: &mut TestAppContext) {
+    let mut shown = browsed(cx);
+    click("place/browse", shown.cx);
+    shown.app.holds("list_folders");
+    keys("alt-up", shown.cx);
+    click(&row(r"C:\Projects\tools"), shown.cx);
+    shown
+        .app
+        .release("list_folders", Err("Delayed error".into()));
+    settle(shown.cx);
+    assert!(shown.place("folders/error").is_none());
+    let vim = json!({ "name": "vim", "path": r"C:\Projects\tools\vim" });
+    let tools = json!({ "path": r"C:\Projects\tools", "parent": r"C:\Projects",
+        "entries": [vim], "places": [] });
+    shown.app.release("list_folders", Ok(tools));
+    settle(shown.cx);
+    assert!(shown.place("folders/error").is_none());
+    assert!(shown.place(&row(r"C:\Projects\tools\vim")).is_some());
+}
+
+/// One can write in it from the moment it opens.
+#[gpui_kit::test]
+fn what_is_typed_before_the_folders_are_there_finds_among_them(cx: &mut TestAppContext) {
+    let mut shown = open(pictured(), Place::NewChat, cx);
+    shown.app.holds("list_folders");
+    click("place/browse", shown.cx);
+    shown.cx.simulate_input("sprout");
+    settle(shown.cx);
+    shown
+        .app
+        .release("list_folders", Ok(projects(&["other", "sprout"])));
+    settle(shown.cx);
+    assert!(shown.place(&row(r"C:\Projects\sprout")).is_some());
+    assert!(shown.place(&row(r"C:\Projects\other")).is_none());
+    // It was written of this folder: in the next one nothing is.
+    keys("enter", shown.cx);
+    let sprout = json!({ "path": r"C:\Projects\sprout", "parent": r"C:\Projects",
+        "entries": [{ "name": "src", "path": r"C:\Projects\sprout\src" }], "places": [] });
+    shown.app.release("list_folders", Ok(sprout));
+    settle(shown.cx);
+    assert!(shown.place(&row(r"C:\Projects\sprout\src")).is_some());
+}

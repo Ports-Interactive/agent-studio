@@ -169,7 +169,7 @@ impl FolderDialog {
     }
 
     fn folder(&self, at: usize, place: usize, window: &Window, cx: &mut Context<Self>) -> El {
-        let entries = self.listing.as_ref().map(|listing| &listing.entries);
+        let entries = self.listing.shown().map(|listing| &listing.entries);
         let Some(entry) = entries.and_then(|entries| entries.get(place)) else {
             return el("span");
         };
@@ -240,7 +240,7 @@ impl FolderDialog {
 impl Render for FolderDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let saving = self.saving.is_some();
-        let status = self.listing.as_ref().map(|listing| {
+        let status = self.listing.shown().map(|listing| {
             let holds = paths::described(&listing.entries);
             match listing.truncated {
                 true => format!("{holds}, the first 1,000 shown"),

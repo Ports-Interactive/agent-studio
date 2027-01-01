@@ -223,7 +223,7 @@ test("the open chat's estimated part of each limit is hatched over its bar", asy
   await expect(weekly).toHaveAttribute('title', /This chat: ≈ 6%.$/);
   await expect(weekly.getByRole('progressbar')).toHaveAttribute(
     'aria-valuetext',
-    /31% used.*, this chat ≈ 6%/,
+    /^31% used.* This chat: ≈ 6%\.$/,
   );
   await expect(
     strip.getByRole('button', { name: /^Show 5-hour usage details/ }).locator('.chat-share'),

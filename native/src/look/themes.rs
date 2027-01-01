@@ -509,10 +509,7 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         let chosen = own(key, &[background]);
         let usual = base_color(name);
         let color = chosen.unwrap_or_else(|| told(usual, &[raised], &pages, either(0.12, 0.1)));
-        // A meter is no text: it keeps its color until that can hardly be seen.
-        let seen = chosen.unwrap_or_else(|| readable(usual, &[background], 3.0));
-        let meter = (chosen.is_some() || seen.hex() != usual.hex()).then_some(seen);
-        (color, chosen.is_some() || color.hex() != usual.hex(), meter)
+        (color, chosen.is_some() || color.hex() != usual.hex())
     };
     let success = status("success", "--success");
     let warning = status("warning", "--warning");
@@ -550,29 +547,35 @@ fn worked_out(theme: &Theme) -> ThemeLook {
             readable(color.mix(text, 0.3), &onto, 4.5).hex(),
         );
     }
-    if let (color, true, _) = success {
+    // A limit's pace has the colors of the statuses. It is told in small words too, so they read as
+    // well as any text does, also in the row one points at.
+    let lit = overlay.mix(text, line(step.active));
+    let [one, two, three, four] = grounds;
+    let under_words = [one, two, three, four, lit];
+    for (name, (color, changed)) in [
+        ("--pace-good", success),
+        ("--pace-steady", info),
+        ("--pace-watch", warning),
+        ("--pace-danger", danger),
+    ] {
+        let usual = base_color(name);
+        let color = readable(if changed { color } else { usual }, &under_words, 4.5);
+        if color.hex() != usual.hex() {
+            set(name, color.hex());
+        }
+    }
+    if let (color, true) = success {
         set("--success", color.hex());
         set("--success-soft", color.with_alpha(either(0.12, 0.1)));
     }
-    if let Some(color) = success.2 {
-        set("--pace-good", color.hex());
-        set(
-            "--quota-guide",
-            background.mix(color, either(0.5, 0.4)).hex(),
-        );
-    }
-    if let (color, true, _) = warning {
+    if let (color, true) = warning {
         set("--warning", color.hex());
         set("--warning-soft", color.with_alpha(either(0.12, 0.1)));
         set("--warning-border", color.with_alpha(either(0.3, 0.32)));
     }
-    if let Some(color) = warning.2 {
-        set("--pace-watch", color.hex());
-        set("--quota-guide-over", color.hex());
-    }
     // What Ctrl+F finds in a chat, and the match its reader is at, under text that stays readable.
     let found = match warning {
-        (color, true, _) => color,
+        (color, true) => color,
         _ if dark => Rgb::new(242.0, 189.0, 107.0),
         _ => Rgb::new(217.0, 119.0, 6.0),
     };
@@ -582,7 +585,7 @@ fn worked_out(theme: &Theme) -> ThemeLook {
     }
     set("--find-match", found.with_alpha(share * 0.4));
     set("--find-current", found.with_alpha(share));
-    if let (color, true, _) = danger {
+    if let (color, true) = danger {
         set("--danger", color.hex());
         set("--danger-soft", color.with_alpha(either(0.11, 0.08)));
         set("--danger-border", color.with_alpha(either(0.32, 0.3)));
@@ -597,16 +600,9 @@ fn worked_out(theme: &Theme) -> ThemeLook {
         };
         set("--danger-solid-hover", Rgb::from(pressed).hex());
     }
-    if let Some(color) = danger.2 {
-        set("--pace-danger", color.hex());
-        set("--quota-excess", color.hex());
-    }
-    if let (color, true, _) = info {
+    if let (color, true) = info {
         set("--info", color.hex());
         set("--info-soft", color.with_alpha(either(0.12, 0.1)));
-    }
-    if let Some(color) = info.2 {
-        set("--pace-steady", color.hex());
     }
 
     set(

@@ -252,24 +252,29 @@
 .as .steer { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: var(--r2); background: var(--surface-2); }
 .as .steer:hover { background: var(--surface-3); }
 .as .chip { justify-self: start; display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--r1); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-s); font-weight: 500; }
-.as .ring { width: 20px; height: 20px; margin: 0 6px; border-radius: 99px; background: conic-gradient(var(--accent-strong) var(--v), var(--active) 0); mask: radial-gradient(farthest-side, transparent 62%, #000 65%); }
+.as .ring { width: 20px; height: 20px; margin: 0 6px; border-radius: 99px; background: conic-gradient(var(--text-muted) var(--both, 0%), color-mix(in srgb, var(--pace) 38%, var(--active)) 0 var(--to, 0%), var(--active) 0); mask: radial-gradient(farthest-side, transparent 62%, #000 65%); }
+.as .ring.over { background: conic-gradient(var(--text-muted) var(--both, 0%), var(--pace) 0 var(--to, 0%), var(--active) 0); } .as .ring[data-tone='bad'] { background: var(--pace); }
 .as .limits { display: flex; width: 100%; gap: 20px; margin-top: 8px; padding: 2px 15px; border-radius: var(--r1); }
 .as .limits > span { display: flex; align-items: center; gap: 8px; }
 .as .limits small, .as .limits b { font-size: var(--fs-xs); white-space: nowrap; }
 .as .limits small { color: var(--text-faint); }
 .as .limits b { font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.as .limits.line .meter { width: 44px; height: 3px; }
+.as .limits.line .pace { flex: none; width: 56px; }
 .as .limits.bars { gap: 22px; }
-.as .limits.bars > span { flex: 1; display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; }
-.as .limits.bars .meter { grid-column: 1 / 3; grid-row: 2; height: 4px; }
-.as [data-tone='bad'] b { color: var(--danger) !important; } .as [data-tone='warn'] b { color: var(--warning) !important; }
+.as .limits.bars > span { flex: 1; display: grid; grid-template-columns: 1fr auto auto; gap: 3px 8px; }
+.as .limits.bars .pace { grid-column: 1 / 4; grid-row: 2; }
+.as [data-tone='bad'] b { color: var(--danger) !important; } .as [data-tone='warn']:not(.paced) b { color: var(--warning) !important; }
 .as .meter { position: relative; display: block; flex: 1; height: 5px; border-radius: var(--pill); background: var(--meter-track); }
-.as .meter i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--pace-good); }
-.as .meter[data-tone='plain'] i { background: var(--text-muted); }
-.as .meter[data-tone='even'] i { background: var(--pace-steady); }
+.as .meter i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--text-muted); }
+.as .meter[data-tone='good'] i { background: var(--pace-good); }
 .as .meter[data-tone='warn'] i { background: var(--pace-watch); }
 .as .meter[data-tone='bad'] i { background: var(--pace-danger); }
-.as .meter u { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text-secondary); }
+/* A limit (1A of 2026-12-31): one bar, gray up to where what is used and what is expected by now agree, and what lies between the two in the color of the pace, solid where too much is used and clear where there is room. Beside it how far off that is, in words. A new reading shows at once and does not glide: one bar shows another account, or another limit, at the next choice, and a bar on its way there would tell of neither. A chat's context beside them has the same bar: nothing is expected of it, so it is gray, and all of it in its color once it warns. */
+.as [data-tone='plain'] { --pace: var(--text-muted); } .as [data-tone='good'] { --pace: var(--pace-good); } .as [data-tone='even'] { --pace: var(--pace-steady); } .as [data-tone='warn'] { --pace: var(--pace-watch); } .as [data-tone='bad'] { --pace: var(--pace-danger); }
+.as .pace { position: relative; display: block; flex: 1; height: 5px; border-radius: var(--pill); background: var(--meter-track); overflow: hidden; }
+.as .pace > * { position: absolute; top: 0; bottom: 0; } .as .pace s { left: 0; background: var(--text-muted); } .as .pace[data-tone='bad'] s, .as .pace.alone s { background: var(--pace); }
+.as .pace .over { min-width: 3px; background: var(--pace); } .as .pace .room { min-width: 2px; border-right: 2px solid var(--pace); background: color-mix(in srgb, var(--pace) 32%, transparent); }
+.as .by-pace { color: var(--pace); font-size: var(--fs-xs); font-style: normal; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; } .as .by-pace[data-tone='even'] { color: var(--text-muted); }
 
 /* ---------- a new chat ---------- */
 .as .start { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: center; padding: 20px 0 60px; }
@@ -407,5 +412,5 @@
 /* ---------- the phone ---------- */
 .as[data-phone] { --bar: 52px; } .as[data-phone] .win { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); } .as[data-phone] .side.side, .as[data-phone] .win .sheet.sheet { grid-area: 1 / 1; } .as[data-phone] .side { width: auto; padding: 0; } .as[data-phone] .side .foot { display: none; } .as[data-phone] .row > button:first-child { height: 44px; } .as[data-phone] .row.two > button:first-child { height: 54px; } .as[data-phone] :is(.ib, .find) { height: 38px; } .as[data-phone] .ib { width: 38px; } .as[data-phone] .find kbd { display: none; } .as[data-phone] .act { display: none; } .as[data-phone] .row:hover .end .light { opacity: 1 !important; } .as[data-phone] .lists button { height: 36px; }
 .as[data-phone] .sheet { margin: 0; border-radius: 0; box-shadow: none; } .as[data-phone] .head { padding-left: 4px; } .as[data-phone] .where span, .as[data-phone] .title em { display: none; } .as[data-phone] .panel.over { width: 100%; } .as[data-phone] .board { grid-template-columns: minmax(0, 1fr); } .as[data-phone] .settings { grid-template-columns: minmax(0, 1fr); gap: 16px; } .as[data-phone] .settings nav { display: flex; overflow-x: auto; scrollbar-width: none; } .as[data-phone] .settings nav .field { display: none; } .as[data-phone] .settings nav button { white-space: nowrap; flex: none; }
-.as[data-phone] .limits { gap: 12px; padding: 2px 4px; justify-content: space-between; } .as[data-phone] .limits.line .meter { width: 26px; } .as[data-phone] .col { width: calc(100% - 28px); } .as[data-phone] .plan .more { display: none; } .as[data-phone] .hovered { display: none; } .as[data-phone] .engine-menu { width: 100%; } .as[data-phone] .menu:has(.engine-menu) { width: calc(100% - 16px); } .as[data-phone] .off-when span { display: none; } .as[data-phone] .instruments .purses { flex-wrap: wrap; }
+.as[data-phone] .limits { gap: 12px; padding: 2px 4px; justify-content: space-between; } .as[data-phone] .limits.line .pace { width: 26px; } .as[data-phone] .col { width: calc(100% - 28px); } .as[data-phone] .plan .more { display: none; } .as[data-phone] .hovered { display: none; } .as[data-phone] .engine-menu { width: 100%; } .as[data-phone] .menu:has(.engine-menu) { width: calc(100% - 16px); } .as[data-phone] .off-when span { display: none; } .as[data-phone] .instruments .purses { flex-wrap: wrap; }
 .as .bottom { display: grid; grid-template-columns: repeat(5, 1fr); padding: 5px 4px 8px; box-shadow: 0 -1px 0 var(--border); } .as .bottom button { position: relative; display: grid; justify-items: center; gap: 2px; padding: 5px 0; color: var(--text-muted); font-size: 11px; } .as .bottom .on { color: var(--accent-text); } .as .bottom .need { position: absolute; top: 0; left: calc(50% + 5px); }

@@ -757,6 +757,11 @@ impl Accounts {
         }
     }
 
+    /// Whether this computer's CLIs were looked at, which tells how each one's own sign-in stands.
+    pub fn knows_clis(&self) -> bool {
+        !self.clis.is_empty()
+    }
+
     /// The models of an account: what its CLI listed, or what every one of its agent has. Asked for
     /// again once what is held of them is old.
     pub fn models(
@@ -851,22 +856,26 @@ impl Accounts {
 
     /// What is held of an account's limits, whichever of its models each reading was asked with
     /// (`live_usage::latest`), with the context capacity of this one, and whether another reading
-    /// is under way.
+    /// is under way. Whether the account can be read is the same for all its models.
     pub fn usage(&self, key: &UsageKey) -> Asked<UsageSnapshot> {
         let exact = self.usage.get(key);
         let own = exact.and_then(|exact| exact.value.as_ref());
         let others = self.usage.iter().filter(|(known, _)| {
             known.provider == key.provider && known.connection == key.connection && *known != key
         });
-        let others = others.filter_map(|(_, held)| held.value.as_ref());
-        let value = live_usage::latest(own.into_iter().chain(others)).map(|latest| UsageSnapshot {
+        let others = others.map(|(_, held)| held);
+        let values = others.clone().filter_map(|held| held.value.as_ref());
+        let value = live_usage::latest(own.into_iter().chain(values)).map(|latest| UsageSnapshot {
             context: own.and_then(|own| own.context.clone()),
             ..latest
         });
         Asked {
             value,
             loading: exact.is_some_and(|exact| exact.loading),
-            error: exact.and_then(|exact| exact.error.clone()),
+            error: exact
+                .into_iter()
+                .chain(others)
+                .find_map(|held| held.error.clone()),
             at: exact.map_or(0, |exact| exact.at),
         }
     }
@@ -908,6 +917,15 @@ impl Accounts {
         self.changed(of.as_ref(), cx);
     }
 
+    /// The account of `key` answered: that a reading of it failed before, for whichever model, says
+    /// nothing of it any more.
+    fn could_be_read(&mut self, key: &UsageKey) {
+        let own = self.usage.iter_mut().filter(|(known, _)| {
+            known.provider == key.provider && known.connection == key.connection
+        });
+        own.for_each(|(_, held)| held.error = None);
+    }
+
     /// Takes what reading an account answered, where its CLIs last `told` that when it was asked.
     fn take_read(
         &mut self,
@@ -932,7 +950,7 @@ impl Accounts {
                     live,
                     ..snapshot
                 });
-                held.error = None;
+                self.could_be_read(&key);
                 cx.emit(Reading {
                     key: key.clone(),
                     whole: true,

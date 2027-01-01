@@ -1,8 +1,9 @@
 import type { ChatSettings, Conversation } from './domain';
 import {
   isStale,
-  percentage,
+  resetLabel,
   resetTime,
+  soon,
   type LimitWindow,
   type UsageSnapshot,
   type contextFor,
@@ -13,13 +14,13 @@ export type PaceTone = 'good' | 'steady' | 'watch' | 'danger' | 'muted';
 const day = 86_400_000;
 
 /**
- * Even use of a limit at the time of a reading. A limit longer than a day is shared out by day
- * (requested 2026-11-28: "it should be calculated per day, rather than the exact amount, since
- * I'm not going to be using it 24h"): its window splits into days that each end at the reset's
- * time of day, each with an equal share of the limit, so a night without use costs nothing.
- * Even use then stands anywhere from what the earlier days' shares add up to (`from`) to those
- * shares with today's (`to`). A shorter limit, such as the 5-hour one, is even use at the
- * reading itself, `from` and `to` alike.
+ * What is expected of a limit at the time of a reading, were it used evenly. A limit longer than a
+ * day is shared out by day (requested 2026-11-28: "it should be calculated per day, rather than the
+ * exact amount, since I'm not going to be using it 24h"): its window splits into days that each end
+ * at the reset's time of day, each with an equal share of the limit, so a night without use costs
+ * nothing. What is expected then stands anywhere from what the earlier days' shares add up to
+ * (`from`) to those shares with today's (`to`). Of a shorter limit, such as the 5-hour one, it is
+ * the share of its time that is gone at the reading, `from` and `to` alike.
  */
 export type PaceGuide = {
   /** Whether the limit is shared out by day, being longer than one. */
@@ -30,19 +31,17 @@ export type PaceGuide = {
   until: number | null;
 };
 
+export type PaceState = 'under' | 'on-pace' | 'over' | 'used-up' | 'unknown';
+
 export type QuotaPace = {
-  state: 'below' | 'on-track' | 'ahead' | 'exhausted' | 'unknown';
-  label: string;
+  state: PaceState;
   tone: PaceTone;
-  detail: string;
-  advice: string;
   /**
-   * The share even use reaches, the bars' recommended fill: by the end of today's share for a
-   * limit shared out by day, by the reading for a shorter one.
+   * The share expected to be used: by the end of today's share for a limit shared out by day, by
+   * the reading for a shorter one.
    */
   expectedPercent: number | null;
   guide: PaceGuide | null;
-  projectedPercent: number | null;
   /**
    * What is left for each day until the reset, today's included, or for each hour of a limit
    * shorter than a day.
@@ -51,61 +50,57 @@ export type QuotaPace = {
   allowanceUnit: 'hour' | 'day';
 };
 
+const tones: Record<PaceState, PaceTone> = {
+  under: 'good',
+  'on-pace': 'steady',
+  over: 'watch',
+  'used-up': 'danger',
+  unknown: 'muted',
+};
+
+/** A share of a limit as it is read: a whole number, and 100 only once all of it is used. */
+export const wholeShare = (share: number) =>
+  share < 100 ? Math.min(99, Math.round(share)) : Math.round(share);
+
 /**
- * How a share used compares with even use (`guide`). A limit shared out by day is ahead of pace
- * past the shares of the days so far, today's included, and below pace short of the earlier
- * days' shares. A shorter one is ahead more than 5 percentage points above even use and below
- * more than 5 under it. A limit used up is reached.
+ * How a share used compares with what is expected (`guide`). A limit shared out by day is over past
+ * the shares of the days so far, today's included, and under short of the earlier days' shares, by
+ * the whole numbers one reads: 29% used where 29% is expected is neither. A shorter one is over more
+ * than 5 percentage points above what is expected and under more than 5 below it. A limit with
+ * nothing left is used up.
  */
 export function guidePace(
   used: number,
   guide: Pick<PaceGuide, 'daily' | 'from' | 'to'>,
-): Pick<QuotaPace, 'state' | 'label' | 'tone' | 'detail' | 'advice'> & {
-  state: Exclude<QuotaPace['state'], 'unknown'>;
-} {
-  const margin = guide.daily ? 0 : 5;
-  const over = used - guide.to;
-  const under = guide.from - used;
-  const past = over > margin + 1e-6;
-  const short = under > margin + 1e-6;
-  const state = used >= 100 ? 'exhausted' : past ? 'ahead' : short ? 'below' : 'on-track';
-  const points = (value: number) => `${Math.abs(value).toFixed(1)} percentage points`;
-  return {
-    state,
-    label: {
-      below: 'Below pace',
-      'on-track': 'On track',
-      ahead: 'Ahead of pace',
-      exhausted: 'Limit reached',
-    }[state],
-    tone:
-      state === 'exhausted'
-        ? 'danger'
-        : state === 'ahead'
-          ? 'watch'
-          : state === 'on-track'
-            ? 'steady'
-            : 'good',
-    detail: guide.daily
-      ? past
-        ? `${points(over)} past today's share.`
-        : short
-          ? `${points(under)} of earlier days' shares unused.`
-          : "Within today's share."
-      : past || short
-        ? `${points(over)} ${over > 0 ? 'above' : 'below'} the even-use guide.`
-        : 'Within 5 percentage points of the even-use guide.',
-    advice:
-      state === 'exhausted'
-        ? 'Wait for reset or switch provider.'
-        : state === 'ahead'
-          ? ''
-          : state === 'below'
-            ? 'Room to spare compared with evenly spread usage.'
-            : guide.daily
-              ? "Stay within a day's share a day to last until reset."
-              : 'Keep usage close to the guide to last until reset.',
-  };
+): Pick<QuotaPace, 'tone'> & { state: Exclude<PaceState, 'unknown'> } {
+  const past = guide.daily ? Math.round(used) > Math.round(guide.to) : used - guide.to > 5 + 1e-6;
+  const short = guide.daily
+    ? Math.round(used) < Math.round(guide.from)
+    : guide.from - used > 5 + 1e-6;
+  const state = used >= 100 ? 'used-up' : past ? 'over' : short ? 'under' : 'on-pace';
+  return { state, tone: tones[state] };
+}
+
+/**
+ * How far what is used is off what is expected by now, in the words that stand beside a bar: `6%
+ * over`, `23% under`, `on pace` or `used up`, and nothing where no pace is known.
+ */
+export function paceWords(
+  used: number | null,
+  pace: Pick<QuotaPace, 'state' | 'expectedPercent'>,
+): string {
+  if (used == null || pace.state === 'unknown') return '';
+  if (pace.state === 'used-up') return 'used up';
+  if (pace.expectedPercent == null) return '';
+  if (pace.state === 'on-pace') return 'on pace';
+  const off = Math.abs(wholeShare(used) - Math.round(pace.expectedPercent));
+  return `${Math.max(1, off)}% ${pace.state}`;
+}
+
+/** The same where it stands by itself: `6% over pace`. */
+export function paceSentence(...of: Parameters<typeof paceWords>) {
+  const words = paceWords(...of);
+  return /over$|under$/.test(words) ? `${words} pace` : words;
 }
 
 /**
@@ -120,23 +115,23 @@ export function quotaPace(
   refreshFailed = false,
   renewing = false,
 ): QuotaPace {
-  const unknown = (detail: string): QuotaPace => ({
+  const unknown: QuotaPace = {
     state: 'unknown',
-    label: 'Pace unavailable',
     tone: 'muted',
-    detail,
-    advice: '',
     expectedPercent: null,
     guide: null,
-    projectedPercent: null,
     allowance: null,
     allowanceUnit: window.windowMinutes === 300 ? 'hour' : 'day',
-  });
+  };
   if (!snapshot || window.usedPercent == null || !Number.isFinite(window.usedPercent))
-    return unknown('A reported usage percentage is needed to compare pace.');
-  if (refreshFailed || isStale(snapshot, window, now, renewing))
-    return unknown('Waiting for a current usage reading to compare pace.');
+    return unknown;
+  if (refreshFailed || isStale(snapshot, window, now, renewing)) return unknown;
   const reset = resetTime(window.resetsAt);
+  // Nothing left until its reset is used up, also where nobody can tell what is expected.
+  const untimed: QuotaPace =
+    window.usedPercent >= 100 && (!reset || now < reset)
+      ? { ...unknown, state: 'used-up', tone: tones['used-up'] }
+      : unknown;
   const duration = (window.windowMinutes ?? 0) * 60_000;
   const measuredAt = (window.checkedAt ?? snapshot.checkedAt) * 1000;
   if (
@@ -151,7 +146,7 @@ export function quotaPace(
     now >= reset ||
     window.usedPercent < 0
   )
-    return unknown('A valid reset time and window duration are needed to compare pace.');
+    return untimed;
 
   // Match the time budget to the timestamp of the quota reading, not the ticking
   // clock: an unchanged or failed reading must not slowly look more favorable.
@@ -159,9 +154,6 @@ export function quotaPace(
   const share = (time: number) => ((time - start) / duration) * 100;
   const used = window.usedPercent;
   const left = Math.max(0, 100 - used);
-  const elapsed = share(measuredAt);
-  // A projection from the first few moments of a window is too unstable to show.
-  const projected = elapsed >= 5 ? (used / elapsed) * 100 : null;
   if (duration > day) {
     // The days until the reset, today's included, each ending at the reset's time of day.
     const days = daysUntil(reset, measuredAt);
@@ -176,17 +168,16 @@ export function quotaPace(
       ...guidePace(used, guide),
       expectedPercent: guide.to,
       guide,
-      projectedPercent: projected,
       allowance: left / days,
       allowanceUnit: 'day',
     };
   }
+  const elapsed = share(measuredAt);
   const guide = { daily: false, from: elapsed, to: elapsed, until: null };
   return {
     ...guidePace(used, guide),
     expectedPercent: elapsed,
     guide,
-    projectedPercent: projected,
     allowance: left / ((reset - measuredAt) / 3_600_000),
     allowanceUnit: 'hour',
   };
@@ -199,30 +190,32 @@ export function quotaPace(
 export const daysUntil = (reset: number, time: number) =>
   Math.max(1, Math.ceil((reset - time) / day));
 
-/**
- * The recommendation a quota bar's hover and value give: by the end of today's share for a
- * limit shared out by day (`recommended 57.1% by 21:00`), at the reading for a shorter one.
- */
-export function recommendation(pace: QuotaPace, now: number) {
-  if (pace.expectedPercent == null) return '';
-  const value = `recommended ${percentage(pace.expectedPercent)}`;
-  if (!pace.guide?.until) return value;
-  const date = new Date(pace.guide.until);
-  const clock = date.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
-  return date.toDateString() === new Date(now).toDateString()
-    ? `${value} by ${clock}`
-    : `${value} by ${date.toLocaleDateString([], { weekday: 'long' })}, ${clock}`;
+/** By when so much is expected: the end of today's share of a week, now for a limit of hours. */
+export function expectedBy(pace: Pick<QuotaPace, 'guide'>, now: number) {
+  return pace.guide?.until ? `by ${soon(pace.guide.until, now)}` : 'by now';
 }
 
-/** A quota bar's hover: the share used beside the recommendation, or what keeps it from one. */
-export function recommendationTitle(used: number, pace: QuotaPace, now: number) {
-  if (pace.expectedPercent == null) return pace.detail;
-  const when = pace.guide?.daily ? '' : ' at the time of this reading';
-  return `${percentage(used)} used; ${recommendation(pace, now)}${when}.`;
+/**
+ * All a limit says as one points at it, and to assistive technology: what is used, what is expected
+ * and by when, how far off that is, and when it resets. A reading that is only what it was says so.
+ */
+export function limitTitle(
+  window: Pick<LimitWindow, 'usedPercent' | 'resetsAt'>,
+  pace: QuotaPace,
+  now: number,
+  old = false,
+) {
+  if (window.usedPercent == null) return 'Checking usage';
+  // Some languages end a month's short name with a dot of its own.
+  const reset = resetLabel(window.resetsAt, now).replace(/\.?$/, '.');
+  const used = `${wholeShare(window.usedPercent)}% used`;
+  if (old) return `Last reported ${used}. ${reset}`;
+  const expected =
+    pace.expectedPercent == null
+      ? ''
+      : `${Math.round(pace.expectedPercent)}% expected ${expectedBy(pace, now)}`;
+  const says = [used, expected, paceSentence(window.usedPercent, pace)].filter(Boolean);
+  return `${says.join(', ')}. ${reset}`;
 }
 
 type Context = ReturnType<typeof contextFor>;

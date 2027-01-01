@@ -369,14 +369,15 @@ impl Composer {
         let settings = self.engine_settings()?;
         let fable = false;
         let shares = usage::limits_of(&settings, fable, cx).into_iter();
-        let used = |share: &usage::Share| share.used.unwrap_or(0.);
+        let used = |share: &usage::Share| share.stand.used.unwrap_or(0.);
         let first = shares.max_by(|one, other| used(one).total_cmp(&used(other)));
-        let (share, says) = first.map_or((0., "Limits".into()), |own| (used(&own), own.says));
+        let ring = el("button.ring").key("limits");
+        let (ring, says) = match first {
+            Some(own) => (own.stand.ring(ring), own.says),
+            None => (ring, "Limits".into()),
+        };
         Some(
-            el("button.ring")
-                .key("limits")
-                .own("--v", format!("{share}%"))
-                .title(says.clone())
+            ring.title(says.clone())
                 .says(says)
                 .press(|_, _, cx| super::limits::open(cx)),
         )

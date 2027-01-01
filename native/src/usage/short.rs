@@ -1,40 +1,9 @@
 //! How an account and a chat stand in a few words, for a look at them in passing.
-use super::{
-    limits::{Shows, visible_limits},
-    readings,
-};
 use crate::{
     kit::tokens,
-    model::{HasModel, Row, accounts::UsageKey, names},
+    model::{Row, names},
 };
-use gpui_kit::{App, SharedString};
-
-/// The limit of its account that would stop the chat first, with how much of it is used.
-pub fn tightest(row: &Row, cx: &App) -> Option<SharedString> {
-    let usage = match &row.settings.connection_id {
-        Some(own) => {
-            readings::reading(row.settings.provider, own, cx)
-                .reading
-                .snapshot
-        }
-        None => {
-            let accounts = cx.model().accounts.read(cx);
-            accounts.usage(&UsageKey::of(&row.settings)).value
-        }
-    };
-    let shows = Shows {
-        provider: row.settings.provider,
-        model: &row.settings.model,
-        ..Shows::default()
-    };
-    let limits = visible_limits(usage.as_ref(), shows);
-    let used = |own: &crate::model::accounts::LimitWindow| own.used_percent.unwrap_or(-1.);
-    let first = limits
-        .into_iter()
-        .max_by(|one, other| used(one).total_cmp(&used(other)))?;
-    let share = first.used_percent?.round();
-    Some(format!("{} {share}%", first.label).into())
-}
+use gpui_kit::SharedString;
 
 /// How much of its context the chat uses: `132K of 400K`.
 pub fn context_line(row: &Row) -> Option<SharedString> {

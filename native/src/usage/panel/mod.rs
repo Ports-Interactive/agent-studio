@@ -10,22 +10,20 @@ mod tiles;
 
 pub use context::{Fill, Line, Typed, compact_at};
 pub use limits::limits;
-pub use tiles::{context as context_tile, limits as limits_tile};
+pub use tiles::{context as context_tile, limits as limits_tile, limits_told};
 
 use super::{
     estimate::{AccountKeys, window_share},
-    limits::{Shows as Limits, visible_limits},
     meter::{self, Meter, Room},
-    pace::Standing,
     readings,
-    shown::Limit,
+    shown::{Limit, of_chat},
     state,
 };
 use crate::{
     format::Millis,
     look::{HasLook, arranged::Fable},
     model::{
-        Chat, ChatSettings, HasModel, Message, Provider, Reading,
+        Chat, ChatSettings, HasModel, Message, Reading,
         accounts::{UsageKey, UsageSnapshot},
     },
 };
@@ -49,6 +47,8 @@ pub struct Shown {
     limits: Vec<Limit>,
     /// The account can be asked now.
     ready: bool,
+    /// It could not be read, so its last reading is only what it was.
+    failed: bool,
 }
 
 impl Shown {
@@ -67,26 +67,12 @@ impl Shown {
         });
         let listed = models.iter().find(|listed| listed.id == settings.model);
 
-        let accounts = model.accounts.read(cx);
-        let key = UsageKey::of(&settings);
-        let connection = settings.connection_id.as_deref();
-        let held = accounts.usage(&key);
-        let ready = accounts.can_ask(settings.provider, connection, cx);
-        let snapshot = held.value;
-        let whole = snapshot.as_ref().is_some_and(|snapshot| !snapshot.partial);
-        let awaits = |awaits: fn(&str, &App) -> bool| connection.is_some_and(|id| awaits(id, cx));
-        let checking = held.error.is_none()
-            && !whole
-            && (held.loading || ready || awaits(readings::awaits_check));
-        let standing = Standing {
-            failed: held.error.is_some(),
-            renewing: held.error.is_none() && (held.loading || ready || awaits(readings::awaits)),
-        };
-
+        // Its limits are the account's, however they were read, and what fits into its model is that one's.
+        let stands = readings::of(&settings, cx);
+        let held = model.accounts.read(cx).usage(&UsageKey::of(&settings));
+        let of_model = held.value.as_ref();
         let window = meter::Window {
-            read: snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.context.as_ref()),
+            read: of_model.and_then(|snapshot| snapshot.context.as_ref()),
             listed: listed.and_then(|listed| Some(listed.context_window? as f64)),
             listed_by: listed.and_then(|listed| listed.context_source.as_deref()),
         };
@@ -119,27 +105,10 @@ impl Shown {
             .of(settings.connection_id.as_ref(), settings.provider, None)
             .key;
         // As the line under the message box has them.
-        let fable = settings.provider == Provider::Claude && cx.own().fable == Fable::Always;
-        let shows = Limits {
-            provider: settings.provider,
-            model: if fable { "fable" } else { &settings.model },
-            checking,
-            expected: None,
-        };
-        // The account's latest reading, as every other place has it: that of the chat's model may be older.
-        let of_account = connection.map(|own| readings::reading(settings.provider, own, cx));
-        let of_account = of_account.and_then(|own| own.reading.snapshot);
-        let snapshot = match (snapshot, of_account) {
-            (Some(own), Some(latest)) => Some(UsageSnapshot {
-                context: own.context,
-                ..latest
-            }),
-            (own, latest) => own.or(latest),
-        };
-        let limits = visible_limits(snapshot.as_ref(), shows).into_iter();
-        let limits = limits.map(|window| {
-            let share = window_share(uses, &account, &window);
-            let mut limit = Limit::new(window, snapshot.as_ref(), now, standing);
+        let fable = cx.own().fable == Fable::Always;
+        let limits = of_chat(&settings, &stands, fable, now).into_iter();
+        let limits = limits.map(|mut limit| {
+            let share = window_share(uses, &account, &limit.window);
             // Within what its bar shows used.
             limit.share = limit.used().map_or(0., |used| used.min(share));
             limit
@@ -149,19 +118,20 @@ impl Shown {
             error: held.error,
             settings,
             chat,
-            snapshot,
-            checking,
+            checking: stands.is_checking(),
+            failed: stands.reading.failed,
+            ready: stands.ready,
+            snapshot: stands.reading.snapshot,
             now,
             context,
             room,
             window,
-            ready,
         })
     }
 
     /// What it shows is only what the account last reported.
     fn is_stale(&self) -> bool {
         let old = |limit: &Limit| limit.old;
-        self.snapshot.is_some() && (self.error.is_some() || self.limits.iter().any(old))
+        self.snapshot.is_some() && (self.failed || self.limits.iter().any(old))
     }
 }

@@ -302,7 +302,11 @@ function reading(r: Random, now: number): UsageSnapshot {
   return {
     provider: 'claude',
     checkedAt: at - r.pick([0, 60, 400]),
-    windows: [window('5-hour', 300), window('Weekly', 10080)],
+    // Some accounts have limits of another length than the usual ones.
+    windows: [
+      window('5-hour', r.pick([300, 300, 180])),
+      window('Weekly', r.pick([10080, 10080, 43200])),
+    ],
     context: null,
     detail: '',
     ...(r.chance(0.2)

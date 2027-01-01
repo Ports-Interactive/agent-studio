@@ -75,16 +75,16 @@ const strip = () =>
     [...document.querySelectorAll('.usage-strip .usage-chip')].map((chip) => {
       const meter = chip.querySelector('[role="progressbar"]');
       const text = chip.querySelector('.usage-bar-value strong')?.getBoundingClientRect();
-      const arrow = chip.querySelector('.usage-bar-value .pace-indicator');
-      const box = arrow?.getBoundingClientRect();
+      const words = chip.querySelector('.usage-bar-value .pace-words');
+      const box = words?.getBoundingClientRect();
       const middle = box && box.top + box.height / 2;
       return {
         label: chip.querySelector('.usage-bar-heading > span')?.textContent.trim(),
         value: chip.querySelector('.usage-bar-heading strong')?.textContent.trim(),
         meter: meter?.getAttribute('aria-label'),
         valueNow: meter?.getAttribute('aria-valuenow') ?? null,
-        pace: arrow?.getAttribute('aria-label') ?? null,
-        arrowBesideValue: !box || (middle > text.top && middle < text.bottom),
+        pace: words?.textContent.trim() || null,
+        paceBesideValue: !box || (middle > text.top && middle < text.bottom),
       };
     }),
   );
@@ -148,10 +148,10 @@ try {
       ['Context used', '5-hour limit used', 'Weekly limit used', 'Fable weekly limit used'],
     );
     assert.equal(chips[3].label, 'Fable weekly');
-    assert.match(chips[3].value, /^\d+(\.\d)?% used$/);
+    assert.match(chips[3].value, /^\d+%$/);
     assert(
-      chips.every((chip) => chip.arrowBesideValue),
-      `Arrow wrapped alone at ${width}px`,
+      chips.every((chip) => chip.paceBesideValue),
+      `The pace wrapped away from its share at ${width}px`,
     );
     assert.equal(await overflows(), false, `Usage strip overflows at ${width}px`);
     const shot = await page.cdp('Page.captureScreenshot', { format: 'png' });

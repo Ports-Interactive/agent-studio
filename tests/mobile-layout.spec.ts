@@ -208,12 +208,12 @@ test('installed app keeps full usage tracks inside the page when fullscreen metr
   await expect.poll(() => bottom('html')).toBe(844);
   await expect.poll(() => bottom('body')).toBe(844);
   await expect.poll(() => bottom('.composer-area')).toBe(844);
-  const tracks = page.locator('.usage-meter.compact-meter');
+  const tracks = page.locator('.usage-strip .limit-bar');
   const assertTracks = async (visibleBottom: number, bottomInset: number) => {
     expect(await tracks.count()).toBeGreaterThan(0);
     for (const track of await tracks.all()) {
       const box = (await track.boundingBox())!;
-      expect(box.height).toBe(4);
+      expect(box.height).toBe(6);
       expect(box.y + box.height).toBeLessThanOrEqual(visibleBottom - bottomInset);
       expect(
         await track.evaluate((node) => {

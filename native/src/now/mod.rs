@@ -222,7 +222,7 @@ impl Now {
                 el("span")
                     .title(format!("{name} {}%", used.round()))
                     .child(el("small").child(name))
-                    .child(meter(used, None, Tone::Plain))
+                    .child(meter(used, Tone::Plain))
             });
             el("button")
                 .key("now/computer")

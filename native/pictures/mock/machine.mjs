@@ -31,13 +31,14 @@ function resetOf(text, now) {
 /** The limits of an account of the page, as its CLI reports them. */
 function limitsOf(own, now, id) {
   const reset = own.reset ? resetOf(own.reset, now) : now + 3 * DAY;
-  const limit = (name, label, used, minutes, at, more) => ({ id: name, label, usedPercent: used, resetsAt: at / 1000, windowMinutes: minutes, ...more });
+  const provider = { Claude: 'claude', Codex: 'codex', Gemini: 'gemini' }[own.agent];
+  const limit = (name, label, used, minutes, at, more) => ({ id: name, label, usedPercent: used, resetsAt: at / 1000, windowMinutes: minutes, bucket: provider, ...more });
   const windows = [];
-  if (own.used.h5 !== undefined) windows.push(limit('five_hour', '5-hour', own.used.h5, 300, Date.parse('2026-12-24T15:10:00-03:00') - (own.used.h5 < 100 ? 40 * 60e3 : 0)));
+  if (own.used.h5 !== undefined) windows.push(limit('five_hour', '5-hour', own.used.h5, 300, Date.parse(`2026-12-24T${own.used.h5 < 100 ? '14:30' : '15:10'}:00-03:00`)));
   if (own.used.week !== undefined) windows.push(limit('seven_day', 'Weekly', own.used.week, 10_080, reset));
-  if (own.used.fable !== undefined) windows.push(limit('fable-weekly', 'fable · Fable weekly', own.used.fable, 10_080, reset, { model: 'fable' }));
+  if (own.used.fable !== undefined) windows.push(limit('fable-weekly', 'Fable weekly', own.used.fable, 10_080, reset, { model: 'fable' }));
   if (own.used.month !== undefined) windows.push(limit('thirty_day', '30-day', own.used.month, 43_200, reset));
-  return { provider: { Claude: 'claude', Codex: 'codex', Gemini: 'gemini' }[own.agent], checkedAt: Math.round(now / 1000) - 60, windows, context: null, detail: '', connectionId: id };
+  return { provider, checkedAt: Math.round(now / 1000) - 60, windows, context: null, detail: '', connectionId: id };
 }
 
 /** Every account's limits, by its connections. */
@@ -76,7 +77,7 @@ export function earlier(account, models, settings, now, id) {
     const of = (list) => list.filter((own) => own.at < at && began(own.at) === began(at)).reduce((sum, own) => sum + own.usd, 0);
     const long = (account.used.week ?? account.used.month ?? 0) / all;
     const windows = [{ id: 'seven_day', label: account.used.month === undefined ? 'Weekly' : '30-day', usedPercent: Math.min(100, Math.round((of(made) + spent.all) * long)), resetsAt: iso(began(at) + span) }];
-    if (account.used.fable) windows.push({ id: 'fable-weekly', label: 'fable · Fable weekly', usedPercent: Math.min(100, Math.round(((of(made.filter((own) => own.model === 'fable')) + spent.fable) * account.used.fable) / fable)), resetsAt: iso(began(at) + span) });
+    if (account.used.fable) windows.push({ id: 'fable-weekly', label: 'Fable weekly', usedPercent: Math.min(100, Math.round(((of(made.filter((own) => own.model === 'fable')) + spent.fable) * account.used.fable) / fable)), resetsAt: iso(began(at) + span) });
     return { checkedAt: Math.round(at / 1000), windows, balance: null, extraUsed: null, currency: null };
   };
   return made.flatMap((own, index) => {

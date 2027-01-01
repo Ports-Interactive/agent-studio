@@ -208,25 +208,34 @@ impl Peeks {
         let account = account.and_then(|id| fleet.connection(id));
         let account = account.and_then(|own| fleet.account(&own.account_id));
         let name = account.map(|own| own.name.clone()).unwrap_or_default();
-        let limit = usage::tightest(&row, cx);
+        let limit = usage::tightest(&row.settings, cx).map(|first| {
+            let used = format!("{} {}", first.name, first.stand.percent());
+            let off = first.stand.words();
+            let comma = off.is_some().then_some(", ");
+            el("dd").child(used).children(comma).children(off)
+        });
         let context = usage::context_line(&row);
-        let pair =
-            |term: El, says: SharedString| el("div.both").child(term).child(el("dd").child(says));
+        let pair = |term: El, says: El| el("div.both").child(term).child(says);
+        let tells = |says: SharedString| el("dd").child(says);
         let dot = used
             .account
             .map(|color| el("i.dot").style(format!("background:{}", css(color))));
         let list = el("dl")
             .child(pair(
                 el("dt").child(SharedString::from(folder.to_owned())),
-                computer,
+                tells(computer),
             ))
-            .child(pair(
-                el("dt").children(dot).child(format!(" {name}")),
-                limit.unwrap_or_default(),
-            ))
+            // A long name gives way, and how the limit stands does not.
+            .child(
+                pair(
+                    el("dt").children(dot).child(format!(" {name}")),
+                    limit.unwrap_or_else(|| el("dd")),
+                )
+                .class("keeps"),
+            )
             .child(pair(
                 el("dt").child(usage::model_line(&row)),
-                context.unwrap_or_default(),
+                tells(context.unwrap_or_default()),
             ));
         Some(
             el("div.peek")

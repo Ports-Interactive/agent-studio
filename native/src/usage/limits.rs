@@ -49,9 +49,14 @@ impl Slot {
         }
     }
 
+    /// Whether `window` is as long as the limits of this kind usually are.
+    pub fn is_usual(self, window: &LimitWindow) -> bool {
+        window.window_minutes == Some(self.minutes())
+    }
+
     /// The kind of limit a window `visible_limits` answered is (`limitSlot`).
     pub fn of(window: &LimitWindow) -> Self {
-        if window.window_minutes == Some(300.) {
+        if window.window_minutes.is_some_and(is_of_hours) {
             Self::FiveHour
         } else if is_scoped_to(window, "fable") {
             Self::FableWeekly
@@ -59,6 +64,11 @@ impl Slot {
             Self::Weekly
         }
     }
+}
+
+/// Whether a limit of so many minutes is one of hours, rather than one of days.
+fn is_of_hours(minutes: f64) -> bool {
+    minutes <= 24. * 60.
 }
 
 /// The model a limit is of alone, if it is.
@@ -102,9 +112,11 @@ pub struct Shows<'a> {
 }
 
 /// The limits a chat's usage bars show (`visibleLimits`): its account's 5-hour and weekly limits,
-/// and Fable weekly for a Fable model, each only as the account's reading reports it. Only while a
-/// first reading is under way, and none the account has lists all its limits, do the limits it may
-/// have wait in their places, unmeasured.
+/// and Fable weekly for a Fable model, each only as the account's reading reports it. An account
+/// without one of the first two shows its limit of another length in that one's place, by its own
+/// name: that of a Codex account without a subscription is of 30 days, and it is all there is. Only
+/// while a first reading is under way, and none the account has lists all its limits, do the limits
+/// it may have wait in their places, unmeasured.
 pub fn visible_limits(snapshot: Option<&UsageSnapshot>, shows: Shows) -> Vec<LimitWindow> {
     let provider = shows.provider;
     let all = snapshot.map_or(&[][..], |snapshot| &snapshot.windows);
@@ -136,16 +148,21 @@ pub fn visible_limits(snapshot: Option<&UsageSnapshot>, shows: Shows) -> Vec<Lim
         if slot == Slot::FableWeekly && !fable {
             return None;
         }
-        let window = windows.iter().find(|window| {
+        let mut own = windows.iter().copied().filter(|window| {
             is_reported(window)
-                && window.window_minutes == Some(slot.minutes())
                 && match slot {
                     Slot::FableWeekly => is_scoped_to(window, "fable"),
                     _ => scope(window).is_none() || provider == Provider::Codex,
                 }
         });
+        // One of hours stands for one of hours, and one of days for one of days.
+        let of_hours = is_of_hours(slot.minutes());
+        let alike =
+            |own: f64| slot != Slot::FableWeekly && own > 0. && is_of_hours(own) == of_hours;
+        let usual = own.clone().find(|window| slot.is_usual(window));
+        let window = usual.or_else(|| own.find(|own| own.window_minutes.is_some_and(alike)));
         if let Some(window) = window {
-            return Some((*window).clone());
+            return Some(window.clone());
         }
         let expected = shows.expected.is_none() || expects(slot);
         (waits && expected).then(|| waiting(slot, provider))
@@ -219,12 +236,18 @@ fn same_day(one: Millis, other: Millis) -> bool {
     format::start_of_day(one) == format::start_of_day(other)
 }
 
-/// A moment within the week as a limit names it: its time today, else its weekday too.
-pub(super) fn soon(at: Millis, now: Millis) -> String {
+/// How many days two midnights so far apart are: a day has 23 or 25 hours where the clocks change.
+fn days_apart(midnights: Millis) -> Millis {
+    (midnights.abs() + DAY / 2) / DAY
+}
+
+/// A moment in a few letters: its time today, its weekday too within the week, else its day (`soon`).
+pub fn at(at: Millis, now: Millis) -> String {
     let clock = format::time(at, Look::Time24);
-    match same_day(at, now) {
-        true => clock,
-        false => format!("{}, {clock}", format::time(at, Look::Weekday)),
+    match days_apart(format::start_of_day(at) - format::start_of_day(now)) {
+        0 => clock,
+        1..7 => format!("{} {clock}", format::time(at, Look::ShortWeekday)),
+        _ => format::time(at, Look::MonthDay),
     }
 }
 
@@ -233,7 +256,7 @@ pub fn reset_label(resets_at: &Value, now: Millis) -> String {
     match reset_time(resets_at) {
         None => "Reset time not reported".into(),
         Some(at) if at <= now => "Reset due · awaiting update".into(),
-        Some(at) => format!("Resets {}", soon(at, now)),
+        Some(then) => format!("Resets {}", at(then, now)),
     }
 }
 
@@ -383,6 +406,39 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_of_another_length_stands_in_the_place_of_the_usual_one() {
+        let long = |label: &str, minutes: Option<f64>| LimitWindow {
+            bucket: "codex".into(),
+            window_minutes: minutes,
+            ..limit(label, label, Some(4.), json!(9000), 0., None)
+        };
+        let shown = |windows: &[&LimitWindow]| {
+            let windows = windows.iter().map(|window| (*window).clone()).collect();
+            let read = reading(Provider::Codex, 1000., windows);
+            let shown = visible_limits(Some(&read), of(Provider::Codex, "gpt-6-codex"));
+            let named = shown
+                .iter()
+                .map(|own| (own.label.to_string(), Slot::of(own)));
+            named.collect::<Vec<_>>()
+        };
+        let is = |label: &str, slot| (label.to_owned(), slot);
+        // An account without a subscription, whose 30 days are all it has.
+        let month = long("30-day", Some(43_200.));
+        assert_eq!(shown(&[&month]), [is("30-day", Slot::Weekly)]);
+        let (short, week) = (long("3-hour", Some(180.)), long("Weekly", Some(10_080.)));
+        assert_eq!(
+            shown(&[&short, &month, &week]),
+            [is("3-hour", Slot::FiveHour), is("Weekly", Slot::Weekly)]
+        );
+        // One whose length nobody told stands for neither.
+        let (untold, none) = (long("Usage window", None), long("0-minute", Some(0.)));
+        assert_eq!(
+            shown(&[&untold, &none, &short]),
+            [is("3-hour", Slot::FiveHour)]
+        );
+    }
+
+    #[test]
     fn limits_wait_only_for_a_first_reading_in_the_places_the_last_one_filled() {
         let checking = Shows {
             checking: true,
@@ -430,18 +486,32 @@ mod tests {
         let at = |hours: i64| json!((now + hours * 3_600_000) as f64 / 1000.);
         assert_eq!(reset_label(&at(2), now), "Resets 14:00");
         let days = reset_label(&at(48), now);
-        assert!(days.ends_with("day, 12:00"), "{days}");
+        assert!(days.ends_with(" 12:00") && !days.contains("day"), "{days}");
+        // One of a month is further off than a weekday tells.
+        assert!(!reset_label(&at(24 * 12), now).contains(':'));
         assert_eq!(
             reset_label(&Value::from("not a date"), now),
             "Reset time not reported"
         );
         assert_eq!(reset_label(&at(-1), now), "Reset due · awaiting update");
+        let apart = [0, 23, 24, 25, 7 * 24 - 1].map(|hours| days_apart(hours * 3_600_000));
+        assert_eq!(apart, [0, 1, 1, 1, 7], "also where the clocks change");
         let read = |hours: i64| {
             checked_label((now - hours * 3_600_000) as f64 / 1000., now).replace('\u{202f}', " ")
         };
         assert_eq!(read(1), "Checked 11:00 AM");
         assert!(read(48).ends_with("day, 12:00 PM"));
         assert!(read(24 * 9).starts_with("Checked "));
+    }
+
+    #[test]
+    fn a_moment_is_told_as_near_as_it_is() {
+        format::set_locale("en-US");
+        let now = format::start_of_day(1_797_951_600_000) + 10 * 3_600_000;
+        let hours = |count: i64| now + count * 3_600_000;
+        assert_eq!(at(hours(5), now), "15:00");
+        assert!(at(hours(48), now).ends_with(" 10:00"));
+        assert!(!at(hours(24 * 12), now).contains(':'));
     }
 
     #[test]

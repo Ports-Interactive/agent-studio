@@ -87,6 +87,20 @@ describe('built-in themes', () => {
       expect(quiet, `${each.name} chat at work`).toBeGreaterThanOrEqual(4.45);
       expect(quiet, each.name).toBeLessThanOrEqual(ratio(shown.muted, shown.sidebar) + 0.05);
       expect(ratio(tokens['--accent-fg'], shown.accent), each.name).toBeGreaterThanOrEqual(4.5);
+      // How far a limit is off its pace is told in words of its color, on every ground. That is 4.5:1
+      // before the ground is rounded to the color it is written as.
+      const look = { ...sheet[each.mode], ...tokens };
+      const grounds = ['--bg', '--bg-sidebar', '--surface-1', '--surface-2'].map((name) =>
+        rgb(look[name]),
+      );
+      // The row one points at, in a menu.
+      grounds.push(shownOn(look['--active'], rgb(look['--surface-overlay'])));
+      for (const key of ['good', 'steady', 'watch', 'danger'])
+        for (const ground of grounds)
+          expect(
+            contrast(rgb(look[`--pace-${key}`]), ground),
+            `${each.name} ${key} pace on ${toHex(ground)}`,
+          ).toBeGreaterThanOrEqual(4.48);
       for (const key of ['success', 'warning', 'danger', 'info'] as const)
         expect(ratio(shown[key], shown.background), `${each.name} ${key}`).toBeGreaterThanOrEqual(
           4.1,
@@ -231,7 +245,7 @@ describe('a theme’s tokens', () => {
     expect(tokens['--bg-sidebar']).toBe('#0a0a20');
     expect(tokens['--border']).toBe('#445566');
     expect(tokens['--danger']).toBe('#ff5555');
-    expect(tokens['--quota-excess']).toBe('#ff5555');
+    expect(tokens['--pace-danger']).toBe('#ff5555');
     expect(tokens['--bubble-bg']).toBe('#7c4dff');
     expect(contrast(rgb(tokens['--bubble-text']), rgb('#7c4dff'))).toBeGreaterThanOrEqual(3.5);
     // What a reply's time went to.

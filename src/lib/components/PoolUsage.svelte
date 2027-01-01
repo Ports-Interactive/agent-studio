@@ -2,13 +2,13 @@
   import type { ProviderId } from '$lib/domain';
   import { clock } from '$lib/clock';
   import { poolHold, type PoolLimit, type PoolReading } from '$lib/account-balance';
-  import { percentage } from '$lib/usage';
-  import PaceIndicator from './PaceIndicator.svelte';
+  import { paceSentence, paceWords, wholeShare } from '$lib/pace';
+  import LimitBar from './LimitBar.svelte';
 
   // What the accounts balanced on a computer used together, drawn as the bars below the composer
-  // draw one account's: each limit they report, the average share used against the average of
-  // their even-use guides, with its pace. It changes once for each round of readings (`poolHold`),
-  // and with nothing to show it draws nothing, its label included.
+  // draw one account's: each limit they report, the average share used beside the average of what is
+  // expected of them by now. It changes once for each round of readings (`poolHold`), and with
+  // nothing to show it draws nothing, its label included.
   let {
     provider,
     readings,
@@ -30,6 +30,10 @@
       ? `${limit.counted} of ${limit.counted + limit.unread} accounts`
       : `${limit.counted} ${limit.counted === 1 ? 'account' : 'accounts'}`;
   const clamp = (value: number) => Math.max(0, Math.min(100, value));
+  const says = (limit: PoolLimit) =>
+    limit.usedPercent == null || limit.pace.expectedPercent == null
+      ? 'Checking usage'
+      : `Average of ${accounts(limit)}: ${wholeShare(limit.usedPercent)}% used, ${Math.round(limit.pace.expectedPercent)}% expected, ${paceSentence(limit.usedPercent, limit.pace)}`;
 </script>
 
 {#if limits.length && label}
@@ -45,55 +49,26 @@
   <div class="pool-usage" class:columns>
     <div class="pool-limits">
       {#each limits as limit (limit.id)}
-        <div
-          class="pool-limit"
-          class:usage-warning={limit.pace.tone === 'watch' || limit.pace.tone === 'danger'}
-          title={limit.usedPercent == null || limit.expectedPercent == null
-            ? undefined
-            : `Average of ${accounts(limit)}: ${percentage(limit.usedPercent)} used, recommended ${percentage(limit.expectedPercent)}. ${limit.pace.label}.`}
-        >
+        <div class="pool-limit" title={limit.usedPercent == null ? undefined : says(limit)}>
           <span class="usage-bar-heading"
             ><span class="pool-label">{limit.label}</span><span class="usage-bar-value"
-              ><strong
-                >{limit.usedPercent == null
-                  ? 'Checking…'
-                  : `${percentage(limit.usedPercent)} used`}</strong
-              >{#if limit.pace.state !== 'unknown'}<PaceIndicator
-                  label={limit.pace.label}
-                  tone={limit.pace.tone}
-                  direction={limit.pace.state === 'below'
-                    ? 'down'
-                    : limit.pace.state === 'on-track'
-                      ? 'right'
-                      : 'up'}
-                  description={`${limit.pace.detail} ${limit.pace.advice}`}
-                />{/if}</span
+              >{#if limit.usedPercent == null}<strong>Checking…</strong>{:else}<strong
+                  >{wholeShare(limit.usedPercent)}%</strong
+                ><em class={`pace-words tone-${limit.pace.tone}`}
+                  >{paceWords(limit.usedPercent, limit.pace)}</em
+                >{/if}</span
             ></span
           >
-          <span
-            class="usage-meter compact-meter"
-            class:unmeasured={limit.usedPercent == null}
-            class:over-guide={limit.expectedPercent != null &&
-              limit.usedPercent != null &&
-              limit.usedPercent > limit.expectedPercent}
+          <LimitBar
+            used={limit.usedPercent}
+            pace={limit.pace}
             role="progressbar"
             aria-label={`${limit.label} limit used`}
-            aria-valuemin="0"
-            aria-valuemax="100"
+            aria-valuemin={0}
+            aria-valuemax={100}
             aria-valuenow={limit.usedPercent == null ? undefined : clamp(limit.usedPercent)}
-            aria-valuetext={limit.usedPercent == null || limit.expectedPercent == null
-              ? 'Checking usage'
-              : `${percentage(limit.usedPercent)} used, recommended ${percentage(limit.expectedPercent)}, average of ${accounts(limit)}`}
-          >
-            {#if limit.usedPercent != null}<i
-                class={`quota-fill tone-${limit.pace.tone}`}
-                style:width={`${clamp(limit.usedPercent)}%`}
-              ></i>{/if}
-            {#if limit.expectedPercent != null}<span
-                class="recommended-fill"
-                style:width={`${clamp(limit.expectedPercent)}%`}
-              ></span>{/if}
-          </span>
+            aria-valuetext={says(limit)}
+          />
         </div>
       {/each}
     </div>
@@ -182,8 +157,5 @@
     color: var(--text-secondary);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-  }
-  .pool-limit.usage-warning strong {
-    color: var(--warning);
   }
 </style>

@@ -17,6 +17,7 @@ import {
 import type { Message } from './domain';
 import type { Fleet } from './fleet';
 import type { LimitSlot, LimitWindow, UsageSnapshot } from './usage';
+import { paceWords } from './pace';
 
 const now = Date.parse('2026-10-13T12:00:00Z');
 const seconds = (ms: number) => Math.floor(ms / 1000);
@@ -149,19 +150,16 @@ describe('balancing new chats between accounts', () => {
 
   it('counts a weekly limit’s share left for the days until it resets', () => {
     const week = (used: number, days: number | null) =>
-      reading(
-        [limit(10080, used, days == null ? null : seconds(now + days * 24 * hour))],
-        'codex',
-      );
+      reading([limit(10080, used, days == null ? null : seconds(now + days * 24 * hour))], 'codex');
     // The report of 2026-11-28: an account at 75% of its week with a day to go took no new chats
     // from one at 40% with five days left, and lost its 25% at the reset. Spread over the days
     // left, the first has 25% for today and the second 12%.
     const report = [account('soon', week(75, 0.8)), account('later', week(40, 4.5))];
     expect(balancedAccount(report, gpt, now)).toBe('soon');
     // Resetting together, they compare by their share left, as before.
-    expect(
-      balancedAccount([account('a', week(75, 3)), account('b', week(40, 3))], gpt, now),
-    ).toBe('b');
+    expect(balancedAccount([account('a', week(75, 3)), account('b', week(40, 3))], gpt, now)).toBe(
+      'b',
+    );
     // A share nearly used up hours before its reset is no reason to send a chat there.
     expect(
       balancedAccount([account('a', week(98, 0.1)), account('b', week(30, 6))], gpt, now),
@@ -230,15 +228,9 @@ describe('balancing new chats between accounts', () => {
     const later = account('later', both(0, 40, 4.5));
     expect(balancedAccount([later, account('soon', both(10, 60, 1.8))], sonnet, now)).toBe('soon');
     // Not once the new chat would have too little of its 5-hour limit.
-    expect(balancedAccount([later, account('soon', both(50, 60, 1.8))], sonnet, now)).toBe(
-      'later',
-    );
+    expect(balancedAccount([later, account('soon', both(50, 60, 1.8))], sonnet, now)).toBe('later');
     expect(
-      balancedAccount(
-        [later, account('soon', both(10, 60, 1.8), { running: 1 })],
-        sonnet,
-        now,
-      ),
+      balancedAccount([later, account('soon', both(10, 60, 1.8), { running: 1 })], sonnet, now),
     ).toBe('later');
   });
 
@@ -459,6 +451,9 @@ describe('balancing new chats between accounts', () => {
       ),
     ];
     expect(balancedAccount(spent, sonnet, now)).toBe('b');
+    // So is one whose only limit, of 30 days, is used up.
+    const month = reading([{ ...limit(43_200, 100), label: '30-day' }], 'codex');
+    expect(balancedAccount([account('free', month), account('unread')], gpt, now)).toBe('unread');
   });
 
   it('counts a limit whose window ended since its reading as unused', () => {
@@ -605,7 +600,7 @@ describe('what the saved chats say about each account', () => {
 
 describe('what the accounts balanced on a computer used together', () => {
   const checked = seconds(now) - 30;
-  // A limit read when `share` percent of its window had passed, so its even-use guide is `share`.
+  // A limit read when `share` percent of its window had passed, so `share` is expected of it.
   const guided = (minutes: number, used: number | null, share: number, model?: string) =>
     limit(minutes, used, checked + Math.round((1 - share / 100) * minutes * 60), model ?? null);
   const current = (snapshot: UsageSnapshot): PoolReading => ({
@@ -620,17 +615,17 @@ describe('what the accounts balanced on a computer used together', () => {
       counted,
       unread,
       used: rest.usedPercent,
-      expected: rest.expectedPercent == null ? null : Number(rest.expectedPercent.toFixed(6)),
+      expected: pace.expectedPercent == null ? null : Number(pace.expectedPercent.toFixed(6)),
       pace: pace.state,
     }));
 
-  it('averages the share used and the guide of each account, each at its own reading', () => {
+  it('averages the share used and what is expected of each account, each at its own reading', () => {
     const readings = [
       current(reading([guided(300, 70, 50), guided(10080, 40, 60)])),
       current(reading([guided(300, 50, 70), guided(10080, 20, 20)])),
     ];
     expect(pool(readings)).toEqual([
-      // One account ahead of its guide and one below it are on track together.
+      // One account over what is expected of it and one under are on pace together.
       {
         id: 'five-hour',
         label: '5-hour',
@@ -638,7 +633,7 @@ describe('what the accounts balanced on a computer used together', () => {
         unread: 0,
         used: 60,
         expected: 60,
-        pace: 'on-track',
+        pace: 'on-pace',
       },
       {
         id: 'weekly',
@@ -648,18 +643,15 @@ describe('what the accounts balanced on a computer used together', () => {
         used: 30,
         // Each account's shares through the end of its day: 71.4% and 28.6%.
         expected: 50,
-        pace: 'below',
+        pace: 'under',
       },
     ]);
     const [, weekly] = poolUsage('claude', readings, now);
-    expect(weekly.pace).toMatchObject({
-      label: 'Below pace',
-      tone: 'good',
-      detail: "5.7 percentage points of earlier days' shares unused.",
-    });
+    expect(weekly.pace).toMatchObject({ state: 'under', tone: 'good' });
+    expect(paceWords(weekly.usedPercent, weekly.pace)).toBe('20% under');
   });
 
-  it('is ahead of pace when the accounts together used more than their guides', () => {
+  it('is over pace when the accounts together used more than is expected of them', () => {
     const [fiveHour] = poolUsage(
       'claude',
       [
@@ -670,18 +662,18 @@ describe('what the accounts balanced on a computer used together', () => {
       now,
     );
     expect(fiveHour.usedPercent).toBe(55);
-    expect(fiveHour.expectedPercent).toBeCloseTo(40, 6);
-    expect(fiveHour.pace).toMatchObject({ state: 'ahead', label: 'Ahead of pace', tone: 'watch' });
+    expect(fiveHour.pace.expectedPercent).toBeCloseTo(40, 6);
+    expect(fiveHour.pace).toMatchObject({ state: 'over', tone: 'watch' });
     // Reached only once every account used it up.
     const spent = [
       current(reading([guided(300, 100, 50)])),
       current(reading([guided(300, 100, 90)])),
     ];
-    expect(pool(spent)[0].pace).toBe('exhausted');
+    expect(pool(spent)[0].pace).toBe('used-up');
     expect(pool([spent[0], current(reading([guided(300, 0, 90)]))])[0]).toMatchObject({
       used: 50,
       expected: 70,
-      pace: 'below',
+      pace: 'under',
     });
   });
 
@@ -700,7 +692,7 @@ describe('what the accounts balanced on a computer used together', () => {
         unread: 0,
         used: 80,
         expected: 50,
-        pace: 'ahead',
+        pace: 'over',
       },
       {
         id: 'weekly',
@@ -710,7 +702,7 @@ describe('what the accounts balanced on a computer used together', () => {
         used: 50,
         // Halfway through their week, with 3.5 days to go: four days' shares of seven.
         expected: 57.142857,
-        pace: 'on-track',
+        pace: 'on-pace',
       },
     ]);
     expect(
@@ -724,14 +716,28 @@ describe('what the accounts balanced on a computer used together', () => {
       context: { model: 'claude-fable-5', tokens: 1_000_000, source: 'Fixture' },
     });
     expect(pool([current(fable(90, 50)), current(fable(50, 30))])).toEqual([
-      expect.objectContaining({ id: 'weekly', used: 20, pace: 'below' }),
+      expect.objectContaining({ id: 'weekly', used: 20, pace: 'under' }),
       expect.objectContaining({
         id: 'fable-weekly',
         label: 'Fable weekly',
         used: 70,
         expected: 50,
-        pace: 'ahead',
+        pace: 'over',
       }),
+    ]);
+  });
+
+  it('keeps a limit of another length apart from the usual one', () => {
+    const month = { ...guided(43_200, 90, 50), label: '30-day' };
+    const readings = [
+      current(reading([month], 'codex')),
+      current(reading([guided(10080, 10, 40)], 'codex')),
+    ];
+    expect(
+      pool(readings, 'codex').map(({ id, label, counted, used }) => [id, label, counted, used]),
+    ).toEqual([
+      ['weekly', 'Weekly', 1, 10],
+      ['30-day', '30-day', 1, 90],
     ]);
   });
 

@@ -534,6 +534,10 @@ const baseColors = {
         '--warning': '#f2bd6b',
         '--danger': '#f4877d',
         '--info': '#8ebdf5',
+        '--pace-good': '#9bdc86',
+        '--pace-steady': '#8ec8fb',
+        '--pace-watch': '#f5c877',
+        '--pace-danger': '#f89f95',
         '--syntax-keyword': '#d0a8f0',
         '--syntax-string': '#b9df86',
         '--syntax-number': '#f0b77e',
@@ -553,6 +557,10 @@ const baseColors = {
         '--warning': '#a35200',
         '--danger': '#c22d27',
         '--info': '#2764c9',
+        '--pace-good': '#007c3f',
+        '--pace-steady': '#2764c9',
+        '--pace-watch': '#a75600',
+        '--pace-danger': '#c8332b',
         '--syntax-keyword': '#8a3fd1',
         '--syntax-string': '#377610',
         '--syntax-number': '#a84e00',
@@ -695,10 +703,7 @@ function themeLook(theme) {
         const changed = !!chosen || toHex(color) !== defaults[name];
         if (changed)
             set(name, color);
-        // A meter is no text: it keeps its colour until that can hardly be seen.
-        const seen = chosen ?? readable(rgb(defaults[name]), [background], 3);
-        const meters = !!chosen || toHex(seen) !== defaults[name];
-        return { color, changed, meter: meters ? seen : undefined };
+        return { color, changed };
     };
     const success = status('success', '--success');
     const warning = status('warning', '--warning');
@@ -733,20 +738,25 @@ function themeLook(theme) {
         const line = washed([code], hunk.color, dark ? 0.08 : 0.07);
         set('--diff-hunk-text', readable(mix(hunk.color, text, 0.3), line, 4.5));
     }
+    // A limit's pace has the colors of the statuses. It is told in small words too, so they read as well
+    // as any text does, also in the row one points at.
+    const lit = mix(overlay, text, line(step.active));
+    const pace = (name, status) => {
+        const usual = status.changed ? status.color : rgb(defaults[name]);
+        const color = readable(usual, [...grounds, lit], 4.5);
+        if (toHex(color) !== defaults[name])
+            set(name, color);
+    };
+    pace('--pace-good', success);
+    pace('--pace-steady', info);
+    pace('--pace-watch', warning);
+    pace('--pace-danger', danger);
     if (success.changed) {
         tokens['--success-soft'] = withAlpha(success.color, dark ? 0.12 : 0.1);
-    }
-    if (success.meter) {
-        set('--pace-good', success.meter);
-        set('--quota-guide', mix(background, success.meter, dark ? 0.5 : 0.4));
     }
     if (warning.changed) {
         tokens['--warning-soft'] = withAlpha(warning.color, dark ? 0.12 : 0.1);
         tokens['--warning-border'] = withAlpha(warning.color, dark ? 0.3 : 0.32);
-    }
-    if (warning.meter) {
-        set('--pace-watch', warning.meter);
-        set('--quota-guide-over', warning.meter);
     }
     // What Ctrl+F finds in a chat, and the match its reader is at, under text that stays readable.
     const found = warning.changed ? warning.color : rgb(dark ? '#f2bd6b' : '#d97706');
@@ -765,15 +775,9 @@ function themeLook(theme) {
         // Darker as it is pointed at, in the dark too: its text reads by no more than it needs.
         set('--danger-solid-hover', fromOklch({ ...tone, l: tone.l - 0.05 }));
     }
-    if (danger.meter) {
-        set('--pace-danger', danger.meter);
-        set('--quota-excess', danger.meter);
-    }
     if (info.changed) {
         tokens['--info-soft'] = withAlpha(info.color, dark ? 0.12 : 0.1);
     }
-    if (info.meter)
-        set('--pace-steady', info.meter);
     set('--pace-muted', readable(over(level(step.paceMuted)), [background], 3));
     tokens['--meter-track'] = wash(step.track);
     tokens['--meter-unmeasured'] = wash(step.unmeasured);
@@ -927,9 +931,6 @@ const base = {
   "--pace-muted": "#9d9da6",
   "--meter-track": "rgb(255 255 255 / 0.08)",
   "--meter-unmeasured": "rgb(255 255 255 / 0.1)",
-  "--quota-guide": "#5b7845",
-  "--quota-guide-over": "#eeb168",
-  "--quota-excess": "#ee8276",
   "--quota-share-stripe": "rgb(14 14 16 / 0.6)",
   "--time-model": "#3987e5",
   "--time-work": "#199e70",
@@ -1063,16 +1064,13 @@ const base = {
   "--info": "#2764c9",
   "--info-soft": "rgb(39 100 201 / 0.1)",
   "--notification": "#e5484d",
-  "--pace-good": "#3d9a33",
-  "--pace-steady": "#2c7fd6",
-  "--pace-watch": "#c9820d",
-  "--pace-danger": "#d8483d",
+  "--pace-good": "#007c3f",
+  "--pace-steady": "#2764c9",
+  "--pace-watch": "#a75600",
+  "--pace-danger": "#c8332b",
   "--pace-muted": "#8d8d97",
   "--meter-track": "rgb(0 0 0 / 0.08)",
   "--meter-unmeasured": "rgb(0 0 0 / 0.12)",
-  "--quota-guide": "#b5d49a",
-  "--quota-guide-over": "#f1ad5c",
-  "--quota-excess": "#e9695e",
   "--quota-share-stripe": "rgb(255 255 255 / 0.68)",
   "--time-model": "#2a78d6",
   "--time-work": "#1baf7a",

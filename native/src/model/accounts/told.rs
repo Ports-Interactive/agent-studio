@@ -73,11 +73,11 @@ impl Accounts {
                 model: SharedString::default(),
             });
         }
+        self.could_be_read(&keys[0]);
         for key in keys {
             let held = self.usage.entry(key.clone()).or_default();
             let previous = held.value.as_ref().filter(|_| !moved);
             held.value = Some(live_usage::merged(previous, &update));
-            held.error = None;
             cx.emit(Reading { key, whole: false });
         }
         if moved && *host == Host::Here {

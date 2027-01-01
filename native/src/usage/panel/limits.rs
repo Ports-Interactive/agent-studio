@@ -1,19 +1,18 @@
-//! The limits of the chat's account, how far each is against how far it should be by now, the account's
-//! credits, and the other accounts of its computer the chat can go on with.
+//! The limits of the chat's account, each beside what is expected of it by now, the account's credits, and the
+//! other accounts of its computer the chat can go on with.
 use super::Shown;
 use crate::{
     frame,
-    kit::{Child, El, dot, el, meter},
+    kit::{Child, dot, el},
     look::HasLook,
-    model::{ChatSettings, HasModel, Provider, accounts::UsageKey, limits, next::Picked},
+    model::{ChatSettings, HasModel, Provider, limits, next::Picked},
     ui::account_color,
     usage::{
+        Share,
         controls::{Whose, inside},
         credits::reading,
-        estimate::share_label,
-        limits::{Shows, checked_label, percentage, reset_label, visible_limits},
-        pace::State,
-        shown::Limit,
+        limits::checked_label,
+        line::tightest,
     },
 };
 use gpui_kit::{App, SharedString, Window};
@@ -23,52 +22,36 @@ struct Other {
     connection: SharedString,
     account: SharedString,
     name: SharedString,
-    tightest: Option<(SharedString, f64)>,
-}
-
-/// The limit of the account that would stop a chat of `settings` first.
-fn tightest(
-    settings: &ChatSettings,
-    connection: &SharedString,
-    cx: &App,
-) -> Option<(SharedString, f64)> {
-    let of = ChatSettings {
-        connection_id: Some(connection.clone()),
-        ..settings.clone()
-    };
-    let usage = cx.model().accounts.read(cx).usage(&UsageKey::of(&of)).value;
-    let shows = Shows {
-        provider: settings.provider,
-        model: &settings.model,
-        ..Shows::default()
-    };
-    let limits = visible_limits(usage.as_ref(), shows).into_iter();
-    let used = limits.filter_map(|own| Some((own.label.clone(), own.used_percent?)));
-    used.max_by(|one, other| one.1.total_cmp(&other.1))
+    tightest: Option<Share>,
 }
 
 /// The other accounts of the chat's agent where it runs, those with the most room first.
-fn others(shown: &Shown, cx: &App) -> Vec<Other> {
-    let model = cx.model();
-    let fleet = &model.workspace.read(cx).settings().fleet;
+fn others(shown: &Shown, cx: &mut App) -> Vec<Other> {
+    let model = cx.model().clone();
     let own = shown.settings.connection_id.as_ref();
-    let mut others: Vec<Other> = model
-        .next
-        .read(cx)
-        .switchable(cx)
-        .into_iter()
+    let switchable = model.next.read(cx).switchable(cx).into_iter();
+    let mut others: Vec<Other> = switchable
         .filter(|id| Some(id) != own)
         .filter_map(|id| {
-            let account = fleet.account_of(&id)?;
+            let with = ChatSettings {
+                connection_id: Some(id.clone()),
+                ..shown.settings.clone()
+            };
+            let tightest = tightest(&with, cx);
+            let settings = model.workspace.read(cx).settings();
+            let account = settings.fleet.account_of(&id)?;
             Some(Other {
-                tightest: tightest(&shown.settings, &id, cx),
+                tightest,
                 account: account.id.clone(),
                 name: account.name.clone(),
                 connection: id,
             })
         })
         .collect();
-    let used = |own: &Other| own.tightest.as_ref().map_or(f64::MAX, |own| own.1);
+    let used = |own: &Other| {
+        let first = own.tightest.as_ref();
+        first.and_then(|own| own.stand.used).unwrap_or(f64::MAX)
+    };
     others.sort_by(|one, other| used(one).total_cmp(&used(other)));
     others
 }
@@ -95,61 +78,6 @@ fn switch(connection: SharedString, cx: &mut App) {
     }
 }
 
-fn limit(shown: &Shown, own: &Limit) -> El {
-    let tone = own.tone();
-    let used = own.used();
-    let resets = match used {
-        Some(_) => reset_label(&own.window.resets_at, shown.now),
-        None => String::new(),
-    };
-    let stands = match own.pace.state {
-        State::Below => "Room left",
-        State::OnTrack => "Even",
-        State::Ahead => "Ahead of even use",
-        State::Exhausted => "Used up",
-        State::Unknown => "",
-    };
-    let share = (own.share > 0.).then(|| format!("this chat {}", share_label(own.share)));
-    let old = own.old.then(|| "last reported".to_owned());
-    let budget = own
-        .pace
-        .budget
-        .filter(|_| own.pace.state != State::Exhausted);
-    let budget = budget.map(|own| format!("{} left a {}", percentage(own.share), own.unit));
-    let parts = [
-        Some(stands.to_owned()).filter(|own| !own.is_empty()),
-        share,
-        old,
-    ];
-    let parts: Vec<String> = parts.into_iter().flatten().collect();
-    let value = used.map_or("Checking…".into(), |used| format!("{}%", used.round()));
-    let small = el("small").child(parts.join(", "));
-    let small = match budget {
-        Some(budget) => small.title(budget),
-        None => small,
-    };
-    let row = el("div.limit")
-        .key(SharedString::from(format!("limit/{}", own.window.id)))
-        .attr("data-tone", tone.word())
-        .role("group")
-        .says(format!(
-            "{}: {value}, {}",
-            own.window.label,
-            parts.join(", ")
-        ))
-        .child(
-            el("span")
-                .child(el("b").child(own.window.label.clone()))
-                .child(el("small").child(resets)),
-        )
-        .child(meter(used.unwrap_or(0.), own.pace.recommended(), tone))
-        .child(el("span").child(el("b").child(value)).child(small));
-    match own.bar_title(shown.now) {
-        Some(title) => row.title(title),
-        None => row,
-    }
-}
-
 /// All of it, as it stands inside the side panel.
 pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let provider = shown.settings.provider;
@@ -166,7 +94,11 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let (old, read) = (shown.is_stale(), read.unwrap_or_default());
     let who = el("div.who-line")
         .children(color.map(|color| dot(color, Some(11.))))
-        .child(el("b").title(read.clone()).child(name.clone()))
+        .child(
+            el("b")
+                .title(format!("{name}\n{read}").trim_end().to_owned())
+                .child(name.clone()),
+        )
         .child(el("small").child(provider.name()))
         .child(el("span.gap"))
         .children(old.then(|| el("small").child(read)));
@@ -180,12 +112,10 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
                 .into(),
         );
     }
-    all.extend(
-        shown
-            .limits
-            .iter()
-            .map(|own| Child::from(limit(shown, own))),
-    );
+    all.extend(shown.limits.iter().map(|own| {
+        let card = own.card(own.name(), shown.now);
+        Child::from(card.key(SharedString::from(format!("limit/{}", own.window.id))))
+    }));
     if shown.limits.is_empty() {
         let says = if shown.checking {
             "Checking…"
@@ -232,16 +162,21 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     all.extend(others.into_iter().map(|own| {
         let settings = cx.model().workspace.read(cx).settings();
         let color = account_color(settings.account_color(&own.account), &look);
-        let small = own
-            .tightest
-            .map(|(name, used)| format!("{name} {}%", used.round()));
         let connection = own.connection.clone();
+        let says = own
+            .tightest
+            .as_ref()
+            .map(|first| format!("\n{}", first.says));
+        let stands = own.tightest.map(|first| first.line().class("go-on"));
         let row = el("button.line")
             .key(SharedString::from(format!("go-on/{connection}")))
-            .title("Go on with this account")
+            .title(format!(
+                "Go on with this account{}",
+                says.unwrap_or_default()
+            ))
             .child(dot(color, None))
             .child(el("span.name").child(el("span").child(own.name)))
-            .children(small.map(|small| el("small").child(small)))
+            .children(stands)
             .press(move |_, _, cx| switch(connection.clone(), cx));
         Child::from(row)
     }));

@@ -229,7 +229,7 @@ function Peek() {
   const p = S.peek, c = chatOf(p.id), el = useRef();
   useLayoutEffect(() => { const box = el.current, all = box.offsetParent, right = p.x + p.w + 10; box.style.left = (right + box.offsetWidth < all.offsetWidth ? right : p.x - box.offsetWidth - 10) + 'px'; box.style.top = clamp(p.y - 6, 8, all.offsetHeight - box.offsetHeight - 8) + 'px'; });
   if (!c) return null; const d = doing(c), a = ACCOUNTS[c.a], l = tightest(a, c.m), line = lastLine(c);
-  return html`<div class="peek" ref=${el} role="tooltip"><b>${c.title}</b><p class="peek-now"><${Light} c=${c} /><span>${c.run ? `${d.verb} ${d.what}` : c.why || 'Quiet'}</span>${c.run && html`<time>${time(c.since)}</time>`}</p>${line && html`<p class="peek-says"><${Rich} text=${line} /></p>`}<dl><div><dt>${projectOf(c.p).name}</dt><dd>${pcOf(c.p) || 'This computer'}</dd></div><div><dt><${Dot} a=${c.a} /> ${a.name}</dt><dd>${l ? `${l.name} ${Math.round(l.used)}%` : ''}</dd></div><div><dt>${MODELS[c.m].name}, ${c.lvl}</dt><dd>${tokens(c.ctx)} of 400K</dd></div></dl></div>`;
+  return html`<div class="peek" ref=${el} role="tooltip"><b>${c.title}</b><p class="peek-now"><${Light} c=${c} /><span>${c.run ? `${d.verb} ${d.what}` : c.why || 'Quiet'}</span>${c.run && html`<time>${time(c.since)}</time>`}</p>${line && html`<p class="peek-says"><${Rich} text=${line} /></p>`}<dl><div><dt>${projectOf(c.p).name}</dt><dd>${pcOf(c.p) || 'This computer'}</dd></div><div><dt><${Dot} a=${c.a} /> ${a.name}</dt><dd>${l && html`${l.name} ${Math.round(l.used)}%, <${ByPace} l=${l} />`}</dd></div><div><dt>${MODELS[c.m].name}, ${c.lvl}</dt><dd>${tokens(c.ctx)} of 400K</dd></div></dl></div>`;
 }
 
 // ---------- the tabs above ----------

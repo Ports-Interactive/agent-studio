@@ -1,8 +1,8 @@
 //! The small instruments of the side panel that sum up the context and the limits.
 use super::Shown;
 use crate::{
-    kit::{Child, El, el, meter, tokens},
-    usage::{limits::Slot, shown::Limit},
+    kit::{Child, el, tokens},
+    usage::{shown::Limit, stand::filled},
 };
 
 /// How full the context is.
@@ -22,31 +22,21 @@ pub fn context(shown: &Shown) -> Vec<Child> {
     vec![
         el("small").child("Context").into(),
         el("b").child(value).into(),
-        meter(percent.unwrap_or(0.), None, shown.context_tone()).into(),
+        filled(percent.unwrap_or(0.), shown.context_tone()).into(),
         small(of).into(),
     ]
 }
 
-/// What a limit is called where there is little room.
-fn short(limit: &Limit) -> &'static str {
-    match limit.slot {
-        Slot::FiveHour => "5h",
-        Slot::Weekly => "Week",
-        Slot::FableWeekly => "Fable",
-    }
+/// All of them in words, for whoever points at the instrument.
+pub fn limits_told(shown: &Shown) -> String {
+    let limits = shown.limits.iter();
+    let says = limits.map(|limit| format!("{}: {}", limit.name(), limit.says(shown.now)));
+    says.collect::<Vec<_>>().join("\n")
 }
 
-/// How much of each limit is used.
+/// How each limit stands.
 pub fn limits(shown: &Shown) -> Vec<Child> {
-    let bar = |limit: &Limit| -> El {
-        let used = limit.used();
-        let value = used.map_or("…".into(), |used| format!("{}%", used.round()));
-        el("span.tile-bar")
-            .attr("data-tone", limit.tone().word())
-            .child(el("small").child(short(limit)))
-            .child(meter(used.unwrap_or(0.), None, limit.tone()))
-            .child(el("b").child(value))
-    };
+    let bar = |limit: &Limit| limit.stand().tile(limit.short());
     let name = el("small").child("Limits");
     let bars = shown.limits.iter().map(bar);
     let mut all: Vec<Child> = vec![name.into()];

@@ -7,37 +7,35 @@ use crate::{
     kit::{El, Tone, el, ib_of, icon, meter},
     look::arranged::NowKind,
     sidebar::{LightState as State, Standing, finished, waiting},
+    usage::Stand,
 };
 
-/// How full the week of each account is, by its agent.
-const PURSES: [(&str, &[(Tone, u8)]); 3] = {
-    use Tone::*;
-    [
-        (
-            "Claude",
-            &[
-                (Warn, 88),
-                (Good, 41),
-                (Bad, 100),
-                (Good, 12),
-                (Warn, 51),
-                (Good, 6),
-                (Warn, 91),
-                (Even, 55),
-                (Even, 40),
-                (Bad, 100),
-                (Good, 19),
-                (Good, 30),
-                (Even, 48),
-            ],
-        ),
-        (
-            "Codex",
-            &[(Good, 44), (Warn, 71), (Even, 18), (Good, 9), (Even, 6)],
-        ),
-        ("Gemini", &[(Good, 26), (Good, 6)]),
-    ]
-};
+/// The accounts of each agent: how much of the limit that would stop one first is used, and how much is expected.
+const PURSES: [(&str, &[(f64, f64)]); 3] = [
+    (
+        "Claude",
+        &[
+            (88., 86.),
+            (41., 71.),
+            (100., 71.),
+            (12., 29.),
+            (51., 43.),
+            (6., 29.),
+            (91., 57.),
+            (55., 57.),
+            (40., 43.),
+            (100., 57.),
+            (19., 43.),
+            (30., 71.),
+            (48., 57.),
+        ],
+    ),
+    (
+        "Codex",
+        &[(44., 71.), (71., 43.), (18., 29.), (9., 29.), (6., 14.)],
+    ),
+    ("Gemini", &[(26., 57.), (6., 29.)]),
+];
 
 const HAPPENED: [(&str, &str, &str, &str); 3] = [
     (
@@ -112,7 +110,7 @@ impl Of<'_> {
                 let took = self.took(chat.since);
                 let far = match chat.plan {
                     Some(plan) => segments(plan),
-                    None => meter(20. + (chat.since % 60) as f64, None, Tone::Plain),
+                    None => meter(20. + (chat.since % 60) as f64, Tone::Plain),
                 };
                 let line = does(Some(el("i.light.work")), chat.says).child(took);
                 tile.class("is-work").child(head).child(line).child(far)
@@ -152,7 +150,7 @@ impl Of<'_> {
         let busy = busy.map(|(name, share)| {
             el("span")
                 .child(el("small").child(name))
-                .child(meter(share, None, Tone::Plain))
+                .child(meter(share, Tone::Plain))
         });
         let computer = self.own.now.computer.then(|| {
             let bars = el("span.trio").children(busy);
@@ -160,10 +158,8 @@ impl Of<'_> {
         });
         let purses = self.own.now.accounts.then(|| {
             let purses = PURSES.iter().map(|(name, all)| {
-                let bars = all.iter().map(|(tone, used)| {
-                    let own = el("i").attr("data-tone", tone.word());
-                    own.own("--v", format!("{used}%"))
-                });
+                let bars = all.iter();
+                let bars = bars.map(|(used, expected)| Stand::sample(*used, *expected).column());
                 el("span")
                     .child(el("small").child(*name))
                     .child(el("span.mini").children(bars))

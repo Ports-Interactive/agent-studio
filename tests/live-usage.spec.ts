@@ -142,7 +142,7 @@ test('an account change closes a pending reset confirmation and rechecks the sel
   await prepare(page);
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   const account = page.getByRole('region', { name: 'Usage for Codex CLI login', exact: true });
-  await expect(account).toContainText('95% used');
+  await expect(account).toContainText('95%');
   await account.getByRole('button', { name: 'Use a reset credit', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Use one reset credit?' })).toBeVisible();
   await page.evaluate(() => {
@@ -156,7 +156,7 @@ test('an account change closes a pending reset confirmation and rechecks the sel
     (window as any).holdAuth = false;
     (window as any).releaseAuth();
   });
-  await expect(account).toContainText('95% used');
+  await expect(account).toContainText('95%');
   expect(await page.evaluate(() => (window as any).redemptions)).toHaveLength(0);
 });
 
@@ -184,9 +184,9 @@ test('native notifications update both panels immediately without polling or los
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   const account = page.getByRole('region', { name: 'Usage for Codex CLI login', exact: true });
-  await expect(account).toContainText('95% used');
+  await expect(account).toContainText('95%');
   await page.evaluate(() => (window as any).pushUsage('codex', 98));
-  await expect(account).toContainText('98% used');
+  await expect(account).toContainText('98%');
   await page.evaluate(() => (window as any).pushUsage('claude', 88));
   await expect(
     page.getByRole('region', { name: 'Usage for Claude CLI login', exact: true }),
@@ -205,7 +205,7 @@ test('late polling cannot overwrite a newer push and reset redemption requires c
   await prepare(page);
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   const account = page.getByRole('region', { name: 'Usage for Codex CLI login', exact: true });
-  await expect(account).toContainText('95% used');
+  await expect(account).toContainText('95%');
   await page.evaluate(() => {
     (window as any).holdUsage = true;
   });
@@ -218,7 +218,7 @@ test('late polling cannot overwrite a newer push and reset redemption requires c
     (window as any).holdUsage = false;
     (window as any).releaseUsage();
   });
-  await expect(account).toContainText('99% used');
+  await expect(account).toContainText('99%');
   await account.getByRole('button', { name: 'Use a reset credit', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Use one reset credit?' });
   await expect(dialog).toContainText('Codex CLI login');
@@ -230,7 +230,7 @@ test('late polling cannot overwrite a newer push and reset redemption requires c
   await expect(account).toContainText('Reset outcome is unconfirmed');
   await account.getByRole('button', { name: 'Retry usage reset', exact: true }).click();
   await dialog.getByRole('button', { name: 'Retry same reset', exact: true }).click();
-  await expect(account).toContainText('20% used');
+  await expect(account).toContainText('20%');
   const attempts = await page.evaluate(() => (window as any).redemptions);
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toEqual(attempts[1]);

@@ -3,13 +3,13 @@
 use super::view::Composer;
 use crate::{
     frame::{self, At},
-    kit::{El, el, meter},
+    kit::{El, el},
     look::{
         HasLook,
         arranged::{Fable, Limits, Tab},
     },
     model::HasModel,
-    usage::{self, Share},
+    usage::{self, Filled, Share},
 };
 use gpui_kit::{App, Context};
 
@@ -19,15 +19,6 @@ pub(super) fn open(cx: &mut App) {
         true => frame::show_in_panel(Tab::Work, Some(At::new("limits")), cx),
         false => frame::go_usage("limits", cx),
     }
-}
-
-fn share(own: &Share, guided: bool) -> El {
-    let even = own.even.filter(|_| guided);
-    el("span")
-        .attr("data-tone", own.tone.word())
-        .child(el("small").child(own.name.clone()))
-        .child(meter(own.used.unwrap_or(0.), even, own.tone))
-        .child(el("b").child(own.percent()))
 }
 
 impl Composer {
@@ -41,11 +32,12 @@ impl Composer {
         let standing = self.standing.as_ref().filter(|own| own.talk.is_none())?;
         let settings = standing.settings.clone();
         let limits = usage::limits_of(&settings, own.fable == Fable::Always, cx);
-        let all: Vec<Share> = self.context.clone().into_iter().chain(limits).collect();
-        let says: Vec<&str> = all.iter().map(|own| &*own.says).collect();
+        let context = self.context.iter();
+        let says = context.clone().map(|own| &*own.says);
+        let says: Vec<&str> = says.chain(limits.iter().map(|own| &*own.says)).collect();
         let button = el("button.limits").key("limits").class(how.word());
         // Nothing is known of the account, and the room stays for what comes.
-        if all.is_empty() {
+        if says.is_empty() {
             return Some(el("div.limits").class(how.word()).key("limits"));
         }
         let title = says.join("\n");
@@ -53,7 +45,8 @@ impl Composer {
             button
                 .says(format!("Limits: {}", says.join("; ")))
                 .title(title)
-                .children(all.iter().map(|own| share(own, how == Limits::Bars)))
+                .children(context.map(Filled::line))
+                .children(limits.iter().map(Share::line))
                 .press(|_, _, cx| open(cx)),
         )
     }

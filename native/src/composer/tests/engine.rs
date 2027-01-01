@@ -1,12 +1,7 @@
 //! Who answers, chosen in the one menu by the button that sends, and the limits of its account.
 use super::*;
-use crate::{
-    look,
-    model::ChatSettings,
-    testing::{reads, shapes},
-};
+use crate::{look, model::ChatSettings, testing::reads};
 use gpui_kit::{Bounds, Modifiers, MouseButton, Pixels};
-use std::collections::BTreeSet;
 
 const HOME: &str = "00000000-0000-4000-8000-000000000124";
 
@@ -87,28 +82,26 @@ fn who_answers_is_chosen_in_one_menu_that_stays(cx: &mut TestAppContext) {
     assert_eq!(focused(stand.cx).as_deref(), Some("engine"));
 }
 
-/// How many marks of even use are drawn, each on a bar of the accounts. The round corners of one are
-/// drawn apart from the rest of it.
-fn even_marks(stand: &mut Stand) -> usize {
-    let lines = stand.cx.update(|window, _| shapes(window));
-    let places = lines
-        .iter()
-        .filter_map(|line| line.split("content_mask").next());
-    let marks = places.filter(|own| own.contains("size: Size { 4px (scaled) × 16px (scaled) }"));
-    marks.collect::<BTreeSet<_>>().len()
+/// How far off what is expected by now the limits are that show, as it stands beside each bar.
+fn paces(stand: &mut Stand) -> Vec<String> {
+    let texts = stand.cx.update(|window, _| window.drawn_texts());
+    let texts = texts.into_iter().map(|(text, _)| text.to_string());
+    let is_pace = |text: &String| text.ends_with("% over") || text.ends_with("% under");
+    texts.filter(is_pace).collect()
 }
 
-/// Every limit an account reports has a bar, with where even use would be by now.
+/// Every limit an account reports has a bar, with how far off what is expected by now it is: half of its five
+/// hours, and four of the seven days of its week.
 #[gpui_kit::test]
 fn the_accounts_show_each_of_their_limits(cx: &mut TestAppContext) {
     let mut stand = open(two_accounts(vec![]), Place::NewChat, cx);
-    let before = even_marks(&mut stand);
+    let under_the_box = paces(&mut stand).len();
     stand.click("engine");
-    assert_eq!(
-        even_marks(&mut stand) - before,
-        6,
-        "three for each of two accounts"
+    let (home, lab) = (
+        ["10% under", "33% over", "37% under"],
+        ["40% under", "45% under", "52% under"],
     );
+    assert_eq!(paces(&mut stand)[under_the_box..], [home, lab].concat());
     let left = |stand: &mut Stand, name: &str| stand.lies(&format!("column/{name}")).left();
     let lies = ["5-hour", "Weekly", "Fable weekly"].map(|name| left(&mut stand, name));
     assert!(lies[0] < lies[1] && lies[1] < lies[2], "{lies:?}");
@@ -116,6 +109,34 @@ fn the_accounts_show_each_of_their_limits(cx: &mut TestAppContext) {
     stand.click("tab/Codex");
     assert_eq!(left(&mut stand, "Weekly"), lies[1]);
     assert!(!stand.shows("column/5-hour") && !stand.shows("column/Fable weekly"));
+}
+
+/// A limit of another length than its column tells says its own name there, clear of its words in the largest text
+/// too, and also once it is used up.
+#[gpui_kit::test]
+fn a_limit_of_thirty_days_says_so_in_the_column_of_the_week(cx: &mut TestAppContext) {
+    let at = now() / 1000;
+    for (used, says) in [(30., "23% under"), (30., "30%"), (100., "Back ")] {
+        let mut all = workspace(vec![]);
+        let month = json!({ "id": "codex-primary", "label": "30-day", "usedPercent": used,
+            "windowMinutes": 43_200, "resetsAt": at + 15 * 86_400, "bucket": "codex" });
+        all["accounts"]["usage"] =
+            json!({ CODEX: { "provider": "codex", "checkedAt": at, "windows": [month] } });
+        let mut stand = open(all, Place::NewChat, cx);
+        stand.looks("text", 20.into());
+        stand.click("engine");
+        stand.click("tab/Codex");
+        let texts = stand.cx.update(|window, _| window.drawn_texts());
+        // The menu lies over the line under the message box, and is drawn last.
+        let lies = |says: &str| {
+            let mut own = texts.iter().rev();
+            let own = own.find(|(text, _)| text.starts_with(says));
+            own.unwrap_or_else(|| panic!("nobody sees {says}: {texts:?}"))
+                .1
+        };
+        let (name, words) = (lies("30-day"), lies(says));
+        assert!(!name.intersects(&words), "{name:?} and {words:?}");
+    }
 }
 
 /// The one button tells why nothing would answer, and so does the row of the account in its menu.
@@ -290,7 +311,7 @@ fn the_model_and_the_reasoning_can_have_a_button_each(cx: &mut TestAppContext) {
 /// What the line under the box is read as.
 fn limits(stand: &mut Stand) -> Option<String> {
     let read = reads(stand.cx).into_iter();
-    let mut own = read.filter(|line| line.contains("Weekly "));
+    let mut own = read.filter(|line| line.contains("Weekly: "));
     own.find(|line| line.starts_with("Button "))
 }
 
@@ -302,7 +323,8 @@ fn the_limits_show_as_their_user_has_them_and_lead_to_the_rest(cx: &mut TestAppC
     for how in ["line", "bars", "ring"] {
         stand.looks("limits", how.into());
         let told = limits(&mut stand).unwrap_or_else(|| panic!("nothing is told as {how}"));
-        assert!(told.contains("90%"), "{told}");
+        assert!(told.contains("90% used, 57% expected by "), "{told}");
+        assert!(told.contains(", 33% over pace. Resets "), "{told}");
     }
     stand.looks("limits", "off".into());
     assert!(!stand.shows("limits"));

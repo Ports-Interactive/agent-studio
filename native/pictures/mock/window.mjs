@@ -291,6 +291,8 @@ const PLACES = {
   long: ['long', ['click', 'long reply/work//history'], ['away']],
   readtime: ['reads', ['click', 'tile/time'], ['click', 'time/more/reply'], ['wheel', 'time/copy-reply', 8], ['away']],
   chat: [chat('tide')],
+  // The card of a chat in the list, once the pointer rests on it.
+  peek: [chat('tide'), ['hover', `chat:${chat('forecast')}`], ['wait', 900]],
   wide: ['wide', ['click', 'wide reply/work//history'], ['away']],
   widebar: ['wide', ['click', 'wide reply/work//history'], ['hover', wideBar]],
   wideheld: ['wide', ['click', 'wide reply/work//history'], ['press', wideBar]],
@@ -342,6 +344,8 @@ const PLACES = {
   failed: [chat('server')],
   start: [...start, ['away']],
   engine: [...start, ['click', 'engine']],
+  // Accounts of Codex, one of which has a limit of 30 days alone, where the others have a week.
+  enginecodex: [...start, ['click', 'engine'], ['click', 'tab/Codex']],
   folder: [...start, ['click', 'place/browse']],
   templates: [chat('tide'), ['click', 'templates']],
   slash: [chat('forecast'), ['click', 'message'], ['type', '/']],

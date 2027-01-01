@@ -75,8 +75,19 @@ const Print = ({ m, s = 18, a, c }) => {
 };
 const Dot = ({ a, s }) => html`<i class="dot" style=${`background:${typeof a === 'string' ? ACCOUNTS[a]?.color || a : a.color}${s ? `;width:${s}px;height:${s}px` : ''}`} />`;
 const IB = ({ n, t, on, click, s, c, ...rest }) => html`<button type="button" class=${cx('ib', on && 'is-on', c)} title=${t} aria-label=${t} aria-pressed=${on === undefined ? undefined : !!on} onClick=${click} ...${rest}><${Icon} n=${n} s=${s} /></button>`;
-const Bars = ({ used, even, tone }) => html`<span class="meter" data-tone=${tone}><i style=${`width:${Math.min(100, used)}%`} />${even !== undefined && html`<u style=${`left:${even}%`} />`}</span>`;
-const tone = (used, even = 100) => (used >= 100 ? 'bad' : used > even + 6 ? 'warn' : used > even - 12 ? 'even' : 'good');
+const Bars = ({ used, tone }) => html`<span class="meter" data-tone=${tone}><i style=${`width:${Math.min(100, used)}%`} /></span>`;
+/** A limit: gray up to where what is used and what is expected by now agree, then the color of the pace, solid where too much is used and clear where there is room. */
+const Pace = ({ l }) => { const full = l.used >= 100, both = full ? 100 : Math.min(l.used, l.to), gap = Math.abs(l.used - l.to); return html`<span class="pace" data-tone=${stands(l)}><s style=${`width:${both}%`} />${!full && (l.used > l.to ? html`<u class="over" style=${`left:calc(${both}% + 1.334px);width:calc(${gap}% - 1.334px)`} />` : html`<u class="room" style=${`left:${both}%;width:${gap}%`} />`)}</span>`; };
+/** The same of what nothing is expected of, as a chat's context: gray, or all of it in the color it warns in. */
+const Filled = ({ used, tone }) => html`<span class="pace alone" data-tone=${tone}><s style=${`width:${Math.min(100, used)}%`} /></span>`;
+/** How far off it is, in words. */
+const ByPace = ({ l, whole }) => html`<em class="by-pace" data-tone=${stands(l)}>${whole ? pacedBy(l) : offBy(l)}</em>`;
+/** The same with what is expected written at its place under the bar. */
+const PaceAt = ({ l }) => html`<div class="pace-at"><${Pace} l=${l} /><small style=${`left:${l.to}%;translate:${-l.to}% 0`}>${Math.round(l.to)}% expected</small></div>`;
+/** The limit that would stop it first, as a ring. */
+const Ring = ({ l }) => l && html`<button type="button" class=${cx('ring', l.used > l.to && 'over')} data-tone=${stands(l)} style=${`--both:${Math.min(l.used, l.to)}%;--to:${Math.max(l.used, l.to)}%`} title=${`${l.name}: ${inWords(l)}`} onClick=${() => go('usage', { usage: 'limits' })} />`;
+/** Told whole, in a card. */
+const LimitCard = ({ l, more }) => html`<div class="limit paced" data-tone=${stands(l)}><span><b>${l.name}</b><small>${l.used >= 100 ? 'Back' : 'Resets'} ${l.reset}</small></span><${PaceAt} l=${l} /><span><b>${Math.round(l.used)}% used</b><${ByPace} l=${l} whole />${more && html`<small>${more}</small>`}</span></div>`;
 const Tabs = ({ label, value, list, pick, c }) => html`<div class=${cx('tabs', c)} role="tablist" aria-label=${label}>${list.map(([id, name, more]) => html`<button type="button" role="tab" key=${id} aria-selected=${value === id} title=${typeof name === 'string' ? name : undefined} onClick=${() => pick(id)}>${name}${more !== undefined && html`<small>${more}</small>`}</button>`)}</div>`;
 const Switch = ({ name, note, on, set, off }) => html`<label class=${cx('switch', off && 'is-off')}><input type="checkbox" checked=${!!on} disabled=${!!off} onChange=${(e) => set(e.currentTarget.checked)} /><span>${name}${note && html`<small>${note}</small>`}</span></label>`;
 const Opt = ({ name, note, children }) => html`<div class="opt"><span>${name}${note && html`<small>${note}</small>`}</span>${children}</div>`;

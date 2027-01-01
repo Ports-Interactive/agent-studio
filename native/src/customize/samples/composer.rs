@@ -2,8 +2,9 @@
 use super::{Of, world::Model};
 use crate::{
     customize::bars::Bar,
-    kit::{El, el, icon, meter, tone},
+    kit::{El, Tone, el, icon},
     look::arranged::{Composer, Engine, Fable, Limits, Working},
+    usage::{Filled, Share, Slot},
 };
 
 /// What the message box holds, and what its chat does.
@@ -16,8 +17,8 @@ pub enum Holds {
     Running,
 }
 
-/// A limit by its name, how much of it is used, and how much would be even.
-type Share = (&'static str, f64, f64);
+/// A limit, how much of it is used, and how much is expected by now.
+type Used = (Slot, f64, f64);
 
 /// Who answers in a chat, and how its context and its limits stand.
 struct Uses {
@@ -26,10 +27,8 @@ struct Uses {
     /// How it reasons, by its name and how many of its steps that has.
     level: (&'static str, usize, usize),
     context: f64,
-    limits: &'static [Share],
+    limits: &'static [Used],
 }
-
-const FABLE: &str = "Fable weekly";
 
 impl Uses {
     fn of(holds: Holds) -> Self {
@@ -39,21 +38,21 @@ impl Uses {
                 account: "red",
                 level: ("High", 3, 3),
                 context: 3.5,
-                limits: &[("Weekly", 12., 57.), (FABLE, 9., 57.)],
+                limits: &[(Slot::Weekly, 12., 29.), (Slot::FableWeekly, 9., 29.)],
             },
             Holds::Text => Self {
                 model: Model::Sol,
                 account: "red",
                 level: ("High", 3, 4),
                 context: 7.5,
-                limits: &[("Weekly", 3., 14.)],
+                limits: &[(Slot::Weekly, 3., 14.)],
             },
             Holds::Running => Self {
                 model: Model::Opus,
                 account: "yellow",
                 level: ("Max", 5, 5),
                 context: 36.,
-                limits: &[("Weekly", 63.4, 57.), (FABLE, 88., 57.)],
+                limits: &[(Slot::Weekly, 63., 57.), (Slot::FableWeekly, 34., 57.)],
             },
         }
     }
@@ -102,9 +101,12 @@ impl Of<'_> {
                 Working::After => "Goes out after this reply",
             }),
         };
-        let ring = (own.limits == Limits::Ring).then(|| {
-            let most = uses.limits.iter().map(|own| own.1).fold(0., f64::max);
-            el("button.ring").own("--v", format!("{most}%"))
+        let first = uses.limits.iter();
+        let first = first.max_by(|one, other| one.1.total_cmp(&other.1));
+        let ring = first.filter(|_| own.limits == Limits::Ring);
+        let ring = ring.map(|(slot, used, expected)| {
+            let stand = Share::sample(*slot, *used, *expected).stand;
+            stand.ring(el("button.ring"))
         });
         let runs = holds == Holds::Running;
         let send = el("button.send").class_if(runs, "stop");
@@ -128,26 +130,16 @@ impl Of<'_> {
             return None;
         }
         let uses = Uses::of(holds);
-        let share = |name: &'static str, used: f64, even: Option<f64>| {
-            let tone = match even {
-                Some(_) => tone(used, even),
-                None => crate::kit::Tone::Plain,
-            };
-            let guide = even.filter(|_| how == Limits::Bars);
-            el("span")
-                .attr("data-tone", tone.word())
-                .child(el("small").child(name))
-                .child(meter(used, guide, tone))
-                .child(el("b").child(format!("{}%", used.round())))
-        };
         let limits = uses.limits.iter();
-        let shows = |own: &&Share| self.own.fable == Fable::Always || own.0 != FABLE;
+        let shows = |own: &&Used| self.own.fable == Fable::Always || own.0 != Slot::FableWeekly;
         let limits = limits.filter(shows);
+        let limits = limits.map(|(slot, used, expected)| Share::sample(*slot, *used, *expected));
+        let context = Filled::new(Some(uses.context), Tone::Plain, "");
         Some(
             el("button.limits")
                 .class(how.word())
-                .child(share("Context", uses.context, None))
-                .children(limits.map(|own| share(own.0, own.1, Some(own.2)))),
+                .child(context.line())
+                .children(limits.map(|own| own.line())),
         )
     }
 

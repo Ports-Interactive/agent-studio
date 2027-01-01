@@ -1,15 +1,15 @@
 //! How the reading of an account stands (`usageReading` in src/routes/+page.svelte): whether it can
 //! be read now, whether a newer reading is under way or due, and until its first one where its bars
 //! wait. An account that cannot be read has only what it last reported.
-use super::{pool, state};
+use super::{pace::Standing, pool, state};
 use crate::{
     client::Host,
-    model::{HasModel, Pairing, Provider, accounts::UsageKey},
+    model::{ChatSettings, HasModel, Pairing, Provider, accounts::UsageKey},
 };
 use gpui_kit::App;
 
 /// Whether the connection `id` is one of this computer's whose first check has not answered yet.
-pub fn awaits_check(id: &str, cx: &App) -> bool {
+fn awaits_check(id: &str, cx: &App) -> bool {
     let model = cx.model();
     let workspace = model.workspace.read(cx);
     let known = workspace.settings().fleet.connection(id).is_some();
@@ -20,7 +20,7 @@ pub fn awaits_check(id: &str, cx: &App) -> bool {
 
 /// Whether the window does not know yet if it can read the connection `id`: one of this computer's
 /// before its first check answers, or another computer's before the relay told of the computers.
-pub fn awaits(id: &str, cx: &App) -> bool {
+fn awaits(id: &str, cx: &App) -> bool {
     if awaits_check(id, cx) {
         return true;
     }
@@ -44,6 +44,44 @@ pub struct Stands {
     pub ready: bool,
     /// Whether it can is not known yet, so that it is read once it can be.
     pub awaiting: bool,
+}
+
+impl Stands {
+    /// How much is known of its limits, beside what they say.
+    pub fn standing(&self) -> Standing {
+        Standing {
+            failed: self.reading.failed,
+            renewing: !self.reading.failed,
+        }
+    }
+
+    /// The first reading of all its limits is under way or due.
+    pub fn is_checking(&self) -> bool {
+        let own = &self.reading;
+        let whole = own.snapshot.as_ref().is_some_and(|own| !own.partial);
+        own.loading && !own.failed && !whole
+    }
+}
+
+/// The reading of the account `settings` go with, or of its agent's own sign-in where they name none.
+pub fn of(settings: &ChatSettings, cx: &App) -> Stands {
+    if let Some(connection) = &settings.connection_id {
+        return reading(settings.provider, connection, cx);
+    }
+    let accounts = cx.model().accounts.read(cx);
+    let held = accounts.usage(&UsageKey::of(settings));
+    let ready = accounts.can_ask(settings.provider, None, cx);
+    let awaiting = !accounts.knows_clis();
+    Stands {
+        reading: pool::Reading {
+            snapshot: held.value,
+            loading: held.loading,
+            failed: held.error.is_some() || (!ready && !awaiting),
+            ..Default::default()
+        },
+        ready,
+        awaiting,
+    }
 }
 
 pub fn reading(provider: Provider, connection: &str, cx: &App) -> Stands {

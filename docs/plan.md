@@ -499,6 +499,8 @@ They hold until the owner says otherwise. Ask before you take one for their wish
   its agents look for programs where the user's own terminal said at the start before; a chime counts as played while the lid is closed, where macOS
   plays none.
 - **Betas for a Mac** come out without waiting for one: the Mac's package joins them later.
+- **The installer on Windows** waits half a minute for the app's file to be free, and then asks whether to close a copy that still runs. It ends every
+  program called `agent-studio.exe` once the file is free, a build of another chat's too.
 - **Web content on a Mac:** two fingers that pinch zoom a 3D model, as on Windows; a page's menu is WebKit's without what means nothing here, such as
   Reload; what a claude.ai page saves goes to Downloads, and a line says so; before macOS 14 that page opens in the browser.
 - **Escape in a page that fills the window** closes it, on every system, unless something came of the key in the page itself.

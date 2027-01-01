@@ -12,6 +12,8 @@ unless the owner asked for it. **1.x**, **2.0**, **the desktop** (both windows),
 - What a chat left running in the background, such as a server or a Monitor, ends with the restart, as with every quit.
 - Before the restart all that was written and changed is saved, drafts too. If the chats can't be saved, the app says why and does not restart.
 - After Restart the app opens again. After a quit it stays closed. Closing the window into the tray installs nothing.
+- **On Windows the installer waits for the app to end,** also on a computer that takes its time for that. Whoever opened the app again meanwhile is asked
+  before it closes.
 - **Chats, accounts, sign-ins and settings stay as they were,** from version to version and from 1.x to 2.0. Only from a 1.x older than 1.5.10 the
   look, the sizes and the widths of this device begin anew in 2.0.
 - **There is a way back from 2.0.** Choose Stable, then run the installer of the newest 1.x over it: it opens on the same chats. Left on Beta, it

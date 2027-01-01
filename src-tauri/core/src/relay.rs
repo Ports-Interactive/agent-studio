@@ -16,6 +16,15 @@ struct WorkspaceBinding {
 // This binding deliberately survives disconnect. A different person's key must
 // never publish this installation's local conversations or CLI connections.
 fn bind_workspace(root: &Path, url: &reqwest::Url, remote: &Value) -> Result<(), String> {
+    keep_binding(root, workspace_binding(root, url, remote)?)
+}
+
+/// This installation's binding to that workspace, ready to be kept, or why it may have none.
+fn workspace_binding(
+    root: &Path,
+    url: &reqwest::Url,
+    remote: &Value,
+) -> Result<tempfile::NamedTempFile, String> {
     let instance_id = remote["instanceId"]
         .as_str()
         .filter(|id| uuid::Uuid::parse_str(id).is_ok())
@@ -66,8 +75,12 @@ fn bind_workspace(root: &Path, url: &reqwest::Url, remote: &Value) -> Result<(),
         .as_file()
         .sync_all()
         .map_err(|_| "Cannot flush workspace binding")?;
-    temporary
-        .persist(file)
+    Ok(temporary)
+}
+
+fn keep_binding(root: &Path, binding: tempfile::NamedTempFile) -> Result<(), String> {
+    binding
+        .persist(root.join("relay-workspace.json"))
         .map_err(|_| "Cannot save workspace binding")?;
     Ok(())
 }
@@ -131,6 +144,14 @@ fn endpoint(value: &str) -> Result<reqwest::Url, String> {
 }
 /// A server pairs from its service's settings alone (`server`), at every start.
 const SERVER_PAIRING: &str = "This server pairs from its service settings.";
+/// Asks the system's store of secrets, beside the runtime's threads: a Mac's may wait for its user.
+async fn kept<T: Send + 'static>(
+    ask: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    crate::panics::spawn_blocking(ask)
+        .await
+        .map_err(|_| "Cannot reach the saved relay pairing. Retry.")?
+}
 pub async fn connect(
     state: &Relay,
     identifier: &str,
@@ -144,14 +165,23 @@ pub async fn connect(
     }
     let _change = state.change.lock().await;
     let (client, url, remote) = validate(&url, &token, &environment).await?;
-    bind_workspace(directory, &url, &remote)?;
-    credentials::save(
-        &credentials::target(identifier, &environment),
-        &credentials::Pairing {
-            url: url.to_string(),
-            token: token.clone(),
-        },
-    )?;
+    // Kept only once the key is: a pairing that could not be saved binds nobody to its workspace.
+    let binding = workspace_binding(directory, &url, &remote)?;
+    let (data, target) = (
+        directory.to_owned(),
+        credentials::target(identifier, &environment),
+    );
+    let pairing = credentials::Pairing {
+        url: url.to_string(),
+        token: token.clone(),
+    };
+    let (at, name) = (data.clone(), target.clone());
+    kept(move || credentials::save(&at, &name, &pairing)).await?;
+    if let Err(error) = keep_binding(directory, binding) {
+        // Or the next start would join what this one says it did not.
+        let _ = kept(move || credentials::remove(&data, &target)).await;
+        return Err(error);
+    }
     *state.connection.lock().map_err(|_| "Relay state failed")? =
         Some((client, url, token, environment));
     state.paired(false);
@@ -161,10 +191,9 @@ pub async fn connect(
 /// Whether this app holds a pairing that `resume` restores, its service's or one this computer
 /// saved, restored yet or not: until it is, what the app finds here may be only a stand-in for what
 /// the relay holds (workflows/supervisor.rs).
-pub fn restorable(identifier: &str, environment: &str) -> bool {
+pub fn restorable(identifier: &str, environment: &str, directory: &Path) -> bool {
     crate::server::pairing().is_some()
-        || credentials::load(&credentials::target(identifier, environment))
-            .is_ok_and(|saved| saved.is_some())
+        || credentials::is_saved(directory, &credentials::target(identifier, environment))
 }
 
 pub async fn resume(
@@ -187,10 +216,16 @@ pub async fn resume(
             let (url, token) = configured?;
             credentials::Pairing { url, token }
         }
-        None => match credentials::load(&credentials::target(identifier, &environment))? {
-            Some(pairing) => pairing,
-            None => return Ok(None),
-        },
+        None => {
+            let (data, target) = (
+                directory.to_owned(),
+                credentials::target(identifier, &environment),
+            );
+            match kept(move || credentials::load(&data, &target)).await? {
+                Some(pairing) => pairing,
+                None => return Ok(None),
+            }
+        }
     };
     let (client, url, remote) = validate(&pairing.url, &pairing.token, &environment).await?;
     bind_workspace(directory, &url, &remote)?;
@@ -201,13 +236,22 @@ pub async fn resume(
     Ok(Some(origin))
 }
 
-pub async fn disconnect(state: &Relay, identifier: &str, environment: &str) -> Result<(), String> {
+pub async fn disconnect(
+    state: &Relay,
+    identifier: &str,
+    environment: &str,
+    directory: &Path,
+) -> Result<(), String> {
     if crate::server::active() {
         return Err(SERVER_PAIRING.into());
     }
     // Serialize changes so a pending restoration cannot resurrect an explicit disconnect.
     let _change = state.change.lock().await;
-    credentials::remove(&credentials::target(identifier, environment))?;
+    let (data, target) = (
+        directory.to_owned(),
+        credentials::target(identifier, environment),
+    );
+    kept(move || credentials::remove(&data, &target)).await?;
     *state.connection.lock().map_err(|_| "Relay state failed")? = None;
     state.paired(false);
     Ok(())
@@ -519,6 +563,25 @@ mod tests {
             std::fs::read(root.path().join("relay-workspace.json")).unwrap(),
             saved
         );
+    }
+
+    #[test]
+    fn a_workspace_whose_key_could_not_be_saved_binds_nobody() {
+        let root = tempfile::tempdir().unwrap();
+        let origin = endpoint("https://relay.example.com").unwrap();
+        let identity = || {
+            json!({
+                "instanceId": uuid::Uuid::new_v4().to_string(),
+                "workspaceId": uuid::Uuid::new_v4().to_string(),
+            })
+        };
+        let refused = workspace_binding(root.path(), &origin, &identity()).unwrap();
+        drop(refused);
+        let own = identity();
+        let binding = workspace_binding(root.path(), &origin, &own).unwrap();
+        keep_binding(root.path(), binding).unwrap();
+        assert!(workspace_binding(root.path(), &origin, &identity()).is_err());
+        assert!(workspace_binding(root.path(), &origin, &own).is_ok());
     }
 
     #[test]

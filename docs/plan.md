@@ -16,8 +16,8 @@ until `systems` in `scripts/release.ts` says `all`. Before that:
   2026. The window has never run on Linux, where it has no icon in the tray yet (`native/src/tray.rs`), so closing it quits.
 - **An AppImage of 2.0 has to update itself.** `native/src/updates/bundle.rs` takes it for a package of a distribution, so one that came from 1.x
   would stay where it is for good.
-- **The relay's key has to be kept on a Mac and on Linux.** It is saved on Windows alone (`src-tauri/core/src/relay/credentials.rs`), so the app
-  forgets its relay each time it closes there, and no phone reaches that computer until the key is entered again.
+- **The relay's key has to be kept on Linux,** as it is on Windows and on a Mac (`src-tauri/core/src/relay/credentials.rs`). There the app forgets its
+  relay each time it closes, and no phone reaches that computer until the key is entered again.
 - **Web content on a Mac and on Linux.** GPUI has no views for it on Linux: until it has, web content opens there in windows of its own, or Linux
   stays on 1.x.
 - **The owner has worked in it for a while,** and every check passes on the commit that goes out. 1.x stays there to download, and can read the chats.

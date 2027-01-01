@@ -171,6 +171,7 @@ async function desktop(page: Page, phone?: string) {
                 ...(args.meta ? { index: store.index } : {}),
               });
             case 'relay_resume':
+              if (w.keyless) throw w.keyless;
               return 'https://relay.test';
             case 'relay_request': {
               w.requests.push(`${args.method} ${args.path}`);
@@ -278,6 +279,18 @@ test('the window leaves the sync to its app and takes in what the sync saved', a
   const requests: string[] = await page.evaluate(() => (window as any).requests);
   for (const request of requests)
     expect(request).not.toMatch(/^(GET|POST|PUT) v1\/state(\/(manifest|chats|patch|meta))?$/);
+});
+
+test('a computer that lost the relay’s key claims to look for no relay', async ({ page }) => {
+  await desktop(page);
+  const lost = 'The relay’s key was not found in this Mac’s keychain. Set up sync again.';
+  await page.addInitScript((lost) => ((window as any).keyless = lost), lost);
+  await page.goto('/');
+  await page.locator('.connections-button').click();
+  const sync = page.getByRole('region', { name: 'Workspace sync' });
+  await expect(sync.getByRole('alert')).toHaveText(lost, loading);
+  await expect(sync.locator('.connection-badge')).toHaveText('Local only');
+  await expect(sync.getByRole('button', { name: 'Set up sync' })).toBeVisible();
 });
 
 test('a chat the sync saved replaces the window’s copy, and its next change names it', async ({

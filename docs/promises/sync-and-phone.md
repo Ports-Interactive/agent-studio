@@ -15,8 +15,8 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
 - Whoever runs the relay's server can read the chats on it: they are not encrypted against its owner. Text on its way to a phone's alert is, so the
   push service cannot read it.
 - A relay is only spoken to over HTTPS, but for one on this very computer. The key never follows to another address.
-- Windows keeps the key among its own secrets, for this user alone, and the app finds its relay again at each start. On a Mac and on Linux the key is
-  asked for again after each start.
+- Windows and macOS keep the key among their own secrets, for this user alone, and the app finds its relay again at each start, after an update too. On
+  Linux the key is asked for again after each start.
 - Leaving the relay keeps every chat on this computer, and the other devices keep theirs. While a reply runs elsewhere for this device, or here for
   another, it stays joined and says so. Signing out of the phone's page is the same.
 

@@ -303,6 +303,9 @@
         connection.accountId === accountId && connection.environmentId === targetEnvironment?.id,
     );
   }
+  /** The system has the relay's key no longer, or does not give it out: no relay is looked for then
+   * (relay/credentials.rs). */
+  const isKeyless = $derived(/set up sync again/i.test(syncError));
   const managedAccount = $derived(workspace.fleet.accounts.find((a) => a.id === managedAccountId));
   const managedConnections = $derived(
     workspace.fleet.connections.filter(
@@ -1192,7 +1195,7 @@
       </div>
       <div class="relay-state">
         <span class="connection-badge" class:connected={paired && !syncError}
-          ><i></i>{paired || reconnecting
+          ><i></i>{(paired || reconnecting) && !isKeyless
             ? syncError
               ? 'Reconnecting'
               : 'Paired'

@@ -274,9 +274,13 @@ pub fn host(app: &App) -> Arc<Studio> {
 
 /// Whether this app holds a relay pairing that it restores, restored yet or not (relay.rs).
 fn restorable(app: &App) -> bool {
-    crate::profiles::installation(app).is_ok_and(|installation| {
-        crate::relay::restorable(&app.config().identifier, &installation.id)
-    })
+    let (Ok(installation), Ok(data)) = (
+        crate::profiles::installation(app),
+        app.path().app_local_data_dir(),
+    ) else {
+        return false;
+    };
+    crate::relay::restorable(&app.config().identifier, &installation.id, &data)
 }
 
 /// One look: the store chosen and read again, the runs claimed and advanced, the triggers fired.

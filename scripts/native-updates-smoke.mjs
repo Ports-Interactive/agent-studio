@@ -4,7 +4,9 @@
 // app to its feed: 1.x downloads 2.0 and restarts into it, the native window opens on the same
 // chats, joins a relay started here, updates itself by Restart to update, is on that relay without
 // being asked for its key again, and installs the next one as it closes idle. Then the 1.x release
-// is installed over it, as one who goes back does, and opens on the chats and the relay again. The
+// is installed over it, as one who goes back does, and opens on the chats and the relay again. On Windows
+// an update's installer then finds that app open, as one who opened it again has it, and another program
+// that holds its file: it asks, and does what is answered (src-tauri/installer-hooks.nsh). The
 // native window is read and pressed as a screen reader does. On Windows all of it goes on on a desktop nobody sees
 // (hidden-desktop.mjs), the installers and what they start again too. On a Mac the windows show on
 // the screen for these five minutes (mac-desktop.mjs), and nobody should use it then.
@@ -18,7 +20,8 @@
 //                                             [--in /Applications] has the app where its user would
 //                                             have it, instead of in a folder of the check's own.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
@@ -35,6 +38,7 @@ import {
   ownRelay,
   ownSecrets,
   pass,
+  running as isRunning,
   seedChats,
   sleep,
   windowOf,
@@ -92,6 +96,7 @@ function onWindows() {
       `(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq '${product}' }).DisplayVersion`,
     ) || undefined;
   let desktop;
+  const installers = [];
   return {
     bundles: 'nsis',
     targets: ['windows-x86_64', 'windows-x86_64-nsis'],
@@ -104,6 +109,40 @@ function onWindows() {
     desktop: () => (desktop = hiddenDesktop(Object.fromEntries(env))),
     install: (setup) => execFileSync(setup, ['/S', '/NS']),
     start: () => desktop.start(executable, dirname(executable)),
+    /**
+     * Runs an update's installer as the app does, and presses `key` in its question, which has `says`. Windows names the
+     * buttons in its own language: Enter takes the first, and Escape is Cancel.
+     */
+    asks: async (setup, says, key, before = async () => {}) => {
+      const installer = await desktop.start(setup, dirname(setup), '/P /UPDATE');
+      installers.push(installer);
+      const box = await until('The question of the installer', async () => {
+        for (const { window, visible } of await desktop.windows(installer)) {
+          const parts = visible ? await desktop.parts(window) : [];
+          // What the progress behind it tells has the question too.
+          const isBehind = parts.some(({ name }) => name.startsWith('Nullsoft'));
+          if (!isBehind && parts.some(({ name }) => says.test(name))) return window;
+        }
+      });
+      await before();
+      await desktop.activate(box);
+      await desktop.press(box, key);
+      await until('The end of the installer', () => !isRunning(installer));
+    },
+    /** Another program that reads the app's and lets nobody write it, as a scanner does, until what this answers is called. */
+    holds: async () => {
+      const reads = `[IO.File]::Open('${executable}', 'Open', 'Read', 'Read')`;
+      const held = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', `$file = ${reads}; 'holds'; Start-Sleep 300`],
+        { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true },
+      );
+      await once(held.stdout, 'data');
+      return async () => {
+        held.kill();
+        await once(held, 'exit');
+      };
+    },
     /** What came in the place of the apps `before`: one that starts again is another process. */
     after: (before) => running().filter((id) => !before.includes(id)),
     /** 1.x's page, once `selector` is there. */
@@ -114,6 +153,8 @@ function onWindows() {
       page.close();
     },
     tidy: async () => {
+      // One that still asks would go on once the app is gone.
+      for (const id of installers.filter(isRunning)) process.kill(id);
       const uninstall = join(folder, 'uninstall.exe');
       if (!existsSync(uninstall)) return;
       execFileSync(uninstall, ['/S']);
@@ -376,6 +417,24 @@ async function main() {
     if (onMac) await windowOf(desktop, back, product).picture(join(qa, 'back-on-its-relay.png'));
     again.close();
     pass('and is on the relay that 2.0 joined');
+    if (onMac) return;
+
+    // What an update finds whose user opened the app again before it was installed.
+    const [enter, escape] = [0x0d, 0x1b];
+    await system.asks(setup('0.3.1'), /is running!/, escape);
+    assert(running().includes(back), 'the installer closed the app, whose user had said no');
+    assert.equal(installed(), '0.2.0');
+    pass(
+      'an update that finds the app open again asks, and leaves it as it is where its user says no',
+    );
+    await system.asks(setup('0.3.1'), /is running!/, enter);
+    assert.equal(running().length, 0, 'the app runs on, whose user had said yes');
+    assert.equal(installed(), '0.3.1');
+    pass('where they say yes it closes the app and is installed');
+    const lets = await system.holds();
+    await system.asks(setup('0.3.2'), /Please close it first/, enter, lets);
+    assert.equal(installed(), '0.3.2');
+    pass('a file that another program held is tried again as its user says so');
   } catch (error) {
     for (const app of running()) {
       const windows = await desktop.windows(app).catch(() => []);

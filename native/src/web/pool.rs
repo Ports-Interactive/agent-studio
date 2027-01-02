@@ -302,6 +302,14 @@ pub fn on_screen(cx: &App) -> Vec<super::Phase> {
     pages.map(|page| page.read(cx).phase().clone()).collect()
 }
 
+/// What each video on screen says of itself: whether it plays, and the second it is at.
+#[cfg(feature = "checks")]
+pub fn films(cx: &App) -> Vec<(bool, f64)> {
+    let pages = Pool::pages(cx).into_iter();
+    let pages = pages.filter(|page| page.read(cx).is_on_screen());
+    pages.filter_map(|page| page.read(cx).film()).collect()
+}
+
 /// Something in this frame blurs what lies beneath it, or no longer does: once the frame is drawn,
 /// stills take the place of the live pages behind it, which nothing the window draws could blur.
 pub fn look_behind(window: &mut Window, cx: &mut App) {

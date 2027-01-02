@@ -30,11 +30,15 @@ async function record(page: Page) {
     const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: type });
     const parts: Blob[] = [];
     recorder.ondataavailable = ({ data }) => parts.push(data);
+    // That of a browser which has just started takes a second and more to begin on a full computer, and has nothing of before.
+    let begun = false;
+    recorder.onstart = () => (begun = true);
     recorder.start();
-    for (let frame = 0; frame < 30; frame++) {
+    for (let frame = 0, kept = 0; kept < 30; frame++) {
       context.fillStyle = `hsl(${frame * 12} 60% 45%)`;
       context.fillRect(0, 0, 320, 180);
       await new Promise((next) => setTimeout(next, 33));
+      if (begun) kept++;
     }
     recorder.stop();
     await new Promise((stopped) => (recorder.onstop = stopped));

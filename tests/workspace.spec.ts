@@ -27,18 +27,13 @@ async function imageFixture(page: Page, name = 'diagram.png') {
 
 test('a draft edited while its images are kept waits for the next send', async ({ page }) => {
   await mockDesktop(page, 'error');
-  // The image store answers only once the test lets it.
+  // The image store answers only once the test lets it: the draft, which keeps the image too, as well as the message.
   await page.addInitScript(() => {
     const w = window as any,
-      original = w.__TAURI_INTERNALS__.invoke;
+      original = w.__TAURI_INTERNALS__.invoke,
+      released = new Promise<void>((resolve) => (w.releaseImages = resolve));
     w.__TAURI_INTERNALS__.invoke = async (command: string, args: any) => {
-      if (command === 'store_chat_image' && !w.imagesReleased)
-        await new Promise<void>((resolve) => {
-          w.releaseImages = () => {
-            w.imagesReleased = true;
-            resolve();
-          };
-        });
+      if (command === 'store_chat_image') await released;
       return original(command, args);
     };
   });

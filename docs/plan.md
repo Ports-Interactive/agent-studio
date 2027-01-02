@@ -280,7 +280,8 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 - `a_turn_a_parked_process_starts_by_itself_is_answered_as_a_reply_would` (`runner_claude_tests.rs`): once in nine runs its pretend CLI, in
   PowerShell, said nothing for 20 seconds beside 1,300 tests and other builds. Alone it takes 0.7.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card. On a full computer a
-  page takes seconds to come at all, and the check says so ("its page was not there"): run it with nothing else at work.
+  page takes seconds to come at all, or its video plays and the pictures come too seldom to tell, and the check says so ("its page was not there",
+  "its pictures came too seldom"): run it with nothing else at work.
 - `scripts/native-web-smoke.mjs pages` on Windows: none of the letters typed into a page's field came, twice in some 130 runs, both on a full
   computer. The field had the keyboard. A page kept busy for half a second, and the call that gives the page the keyboard held back for up to 300 ms,
   lost none. The check says since then what the page heard.

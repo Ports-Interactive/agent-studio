@@ -51,7 +51,7 @@ fork_suite() {
   cd $W/gpui && export CARGO_TARGET_DIR=$W/fork CARGO_PROFILE_DEV_DEBUG=0
   cargo +1.100.1 test -p gpui -p gpui_renderer_d3d11 -p gpui_platform_windows --lib \
     --features gpui/test-support,gpui_renderer_d3d11/test-support -- --skip test_clipboard &&
-    cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
+    cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support -- --test-threads=1
 }
 
 # --- the app in real windows
@@ -73,11 +73,15 @@ pictures_build() { cd native && CARGO_TARGET_DIR=$W/lint cargo build --example p
 web_build() { cd native && CARGO_TARGET_DIR=$W/lint cargo build --profile dev --features checks --bin native-checks; }
 web_smoke() {
   NATIVE_PROFILE=dev CARGO_TARGET_DIR=$W/lint \
-    node scripts/native-web-smoke.mjs frame whole returns colors pages made chat files photo --built
+    node scripts/native-web-smoke.mjs frame whole returns colors pages made chat opens files photo --built
 }
 # The installers that go out, of the commit (`HEAD`): publish.ts takes them from $L/packages, and the server beside them.
 package() { node "$T/package.mjs" "$W"; }
-update_packages() { CARGO_TARGET_DIR=$W/updates node scripts/native-updates-smoke.mjs --build; }
+# It keeps the packages it finds, whatever commit they are of.
+update_packages() {
+  rm -rf artifacts/native-updates-qa/packages
+  CARGO_TARGET_DIR=$W/updates node scripts/native-updates-smoke.mjs --build
+}
 updates() { CARGO_TARGET_DIR=$W/updates node scripts/native-updates-smoke.mjs; }
 
 # --- Linux: the page as the VPS updater builds and tests it, and the server that goes out. source_tar comes first.

@@ -121,11 +121,13 @@ of `taffy` in `crates/gpui/Cargo.toml`, then
 ```bash
 cargo +1.100.1 test -p gpui -p gpui_renderer_d3d11 -p gpui_platform_windows --lib \
   --features gpui/test-support,gpui_renderer_d3d11/test-support -- --skip test_clipboard
-cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
+cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support -- --test-threads=1
 ```
 
-`test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
-by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
+The second runs its tests one after another: each makes graphics devices of its own, and Vulkan's loader
+(1.4.341) now and then ends the program where several come and go at once. `test_clipboard` writes to the
+clipboard of whoever runs it. What the changes look like is checked by `native/pictures`, and what web
+pages do by `scripts/native-web-smoke.mjs`.
 
 Last run on 2027-01-01, on Windows, over all of the changes: 643 tests of the first line and 69 of the
 second pass. The features the checkout lacks are `Win32_Devices_Display`, `Win32_Graphics_Dxgi`, `Win32_Graphics_Dxgi_Common` and

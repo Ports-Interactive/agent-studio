@@ -40,6 +40,8 @@ use gpui_kit::{AnyWindowHandle, App};
 pub use looked::{Looks, picture_of};
 pub use page::{Content, Left, Named, PageEvent, Phase, Site, Source, WebPage};
 use pool::Pool;
+#[cfg(feature = "checks")]
+pub use pool::films;
 pub use pool::look_behind;
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 pub use pool::on_screen;

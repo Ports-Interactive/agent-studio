@@ -150,7 +150,7 @@ async fn moves_after(
 }
 
 /// How long from now the film moves, which looked like `last`, or `LONGEST` where its page does not come in that time,
-/// as on a computer that is busy.
+/// or its pictures come too seldom to tell, as on a computer that is busy.
 async fn moves(
     stage: &Stage,
     scale: f32,
@@ -168,15 +168,21 @@ async fn moves(
             there = Some(shown);
         }
         match there {
-            Some(there) => ensure!(
-                shown - there < LONGEST,
-                "it never moved, though its page was there after {there:?}"
-            ),
+            Some(there) if shown - there >= LONGEST => {
+                // Each by its own word: whether it plays, and the second it is at.
+                let films = stage.update(cx, |_, cx| web::films(cx))?;
+                ensure!(
+                    films.iter().any(|(plays, _)| *plays),
+                    "it never moved, though its page was there after {there:?}: {films:?}"
+                );
+                eprintln!("it plays, and its pictures came too seldom to tell: {films:?}");
+                return Ok(LONGEST);
+            }
             None if shown >= LONGEST => {
                 eprintln!("its page was not there after {shown:?}");
                 return Ok(LONGEST);
             }
-            None => {}
+            _ => {}
         }
         let now = part(stage, scale, film.picture, cx).await?;
         if differ(&last, &now, 24) > MOVES {

@@ -558,6 +558,15 @@ impl WebPage {
         cx.notify();
     }
 
+    /// Whether the video it shows plays, and the second that is at, by its own word.
+    #[cfg(feature = "checks")]
+    pub(super) fn film(&self) -> Option<(bool, f64)> {
+        match &self.source {
+            Source::App(Content::Video { time, .. }) => Some((self.playing, *time)),
+            _ => None,
+        }
+    }
+
     /// A press waits for its page.
     pub(super) fn is_pressed(&self) -> bool {
         self.pressed.is_some()

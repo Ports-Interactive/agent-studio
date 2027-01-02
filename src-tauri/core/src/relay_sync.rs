@@ -222,8 +222,9 @@ pub fn keep_synced(app: &App) {
 /// The app's copies of these chats for the window to take, each whole or without the work of its
 /// replies (light.rs), and the settings with `meta`: the bytes of a JSON object holding `chats`,
 /// each `{"id", "file", "chat", "kept"}` with `chat` null for one that is not saved, and `index`,
-/// the workspace without its conversations. The window names those it took, by `file`, in its
-/// next change (chats.rs), and builds on them from then on. `interface` is the one that takes them.
+/// the workspace without its conversations. The window names those it took, by `file`, what the save
+/// of each is called, in its next change (chats.rs), and builds on them from then on. `interface` is
+/// the one that takes them.
 pub fn adopt(
     app: &App,
     interface: u64,
@@ -263,9 +264,9 @@ pub fn adopt(
                     let text = WORKSPACE
                         .text(root, entry)
                         .map_err(|_| "Cannot read the saved workspace")?;
-                    view.remember(id, Some(&entry.file), Some(&text));
+                    view.remember(id, Some(&entry.name()), Some(&text));
                     let file =
-                        serde_json::to_string(&entry.file).map_err(|_| "Invalid workspace")?;
+                        serde_json::to_string(&entry.name()).map_err(|_| "Invalid workspace")?;
                     if light {
                         let light = crate::light::light(text);
                         let kept =

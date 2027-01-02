@@ -20,6 +20,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
+import { savedChat } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.app-sends-qa';
 const built = resolve(process.argv[2] ?? '');
@@ -79,7 +80,7 @@ function saved() {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
     const entry = list.version === 4 && list.chats.find((chat) => chat.id === chatId);
     if (!entry) return { messages: [], queue: [] };
-    const chat = JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8'));
+    const chat = savedChat(data, entry);
     return { messages: chat.messages, queue: list.rest?.queuedMessages ?? [] };
   } catch {
     // Replaced by a save meanwhile: read again with the next look.

@@ -1,7 +1,7 @@
 ---
 paths:
-  - "src-tauri/core/src/{chat_files,chats,workspace_file,saved,parts,light,light_chats,memory,reply_record}.rs"
-  - "src-tauri/core/src/reply_record/**"
+  - "src-tauri/core/src/{chat_files,chat_additions,chats,workspace_file,saved,parts,light,light_chats,memory,reply_record}.rs"
+  - "src-tauri/core/src/{reply_record,chat_additions}/**"
   - "src/lib/{saved-parts,chat-changes,kept-work,detached,domain}.ts"
   - "relay/saved-state.ts"
   - "scripts/vps/state-file.ts"
@@ -14,7 +14,8 @@ paths:
 
 **The user's chats survive whatever happens.**
 
-- Each chat is a file of its own, and `workspace.json` lists them. A save writes the chats first, then replaces the list in one step, then lets old files go: keep that order, on the relay too. On the computer a changed chat gets a new file, never the old one written over. On the relay it keeps its name and is replaced in one step, since the updater copies the folder while the relay saves.
+- Each chat is a file of its own, and `workspace.json` lists them. A save writes the chats first, then replaces the list in one step, then lets old files go: keep that order, on the relay too. On the computer a changed chat gets a new file, never the old one written over, and only what its running reply adds goes to the end of a file beside it, in `chat-additions/` ([why](../../docs/decisions/a-file-for-each-chat.md)). On the relay it keeps its name and is replaced in one step, since the updater copies the folder while the relay saves.
+- **Read a chat through `chat_files::Store` alone,** and tell its saves apart by `Entry::name`: its own file stays the same while a reply adds to it. Nothing added says how a reply stands, and none is left as the app ends: 1.x up to 1.5.11 reads the chat's own file alone.
 - **A missing list or file is never "no chats".** Chats without their list refuse to open, and nothing is saved or synced meanwhile: an empty list once written over them made the sync delete every chat on every device.
 - Only the app changes saved chats. A window asks for changes, by what differs from the copy it had, and a message it did not name stays as the app holds it. Never save less of what a rewind took out than is saved.
 - A window may hold chats without their work ("light"). Read a chat whole before recording work in it, and never take a light message for one without work.

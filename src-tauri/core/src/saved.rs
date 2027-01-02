@@ -7,7 +7,7 @@
 //! the file again: 907 MB by then, for 0.8 seconds and as much memory each time. The two dozen
 //! account checks of a start did so at once, which took 23 GB, and each message sent did three or
 //! four times over before its CLI started (docs/standards/performance.md).
-use crate::chat_files::{Found, WORKSPACE};
+use crate::chat_files::{Found, Stamp, WORKSPACE};
 use crate::parts::Split;
 use crate::protocol::plan::{self, Plans, Step};
 use serde::{de::DeserializeOwned, Deserialize};
@@ -15,21 +15,13 @@ use serde_json::{value::RawValue, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// The whole file of a workspace that holds its conversations itself. It has no size limit: a
 /// reader that stopped short would silently drop the conversations past its bound and report the
 /// file as unreadable.
 fn bytes(root: &Path) -> std::io::Result<Vec<u8>> {
     std::fs::read(root.join("workspace.json"))
-}
-
-/// What tells a workspace file from the one that replaces it: its size and when it was written.
-type Stamp = (u64, SystemTime);
-
-fn stamp(root: &Path) -> Option<Stamp> {
-    let file = std::fs::metadata(root.join("workspace.json")).ok()?;
-    Some((file.len(), file.modified().ok()?))
 }
 
 /// The registry of each app data folder's workspace file, with the file it came from. The app has
@@ -42,7 +34,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Keeps the registry of the workspace file in `root`, which was just written or read.
 pub fn keep_fleet(root: &Path, fleet: Option<&Value>) {
-    if let Some(stamp) = stamp(root) {
+    if let Some(stamp) = WORKSPACE.stamp(root) {
         let fleet = fleet.cloned().unwrap_or_default();
         lock(&FLEETS).insert(root.into(), (stamp, fleet));
     }
@@ -50,7 +42,7 @@ pub fn keep_fleet(root: &Path, fleet: Option<&Value>) {
 
 /// The registry kept for `root`, while its file is the one it came from.
 fn kept_fleet(root: &Path) -> Option<Value> {
-    let stamp = stamp(root)?;
+    let stamp = WORKSPACE.stamp(root)?;
     let fleets = lock(&FLEETS);
     let (from, fleet) = fleets.get(root)?;
     (*from == stamp).then(|| fleet.clone())
@@ -72,7 +64,7 @@ pub fn fleet(root: &Path, missing: &str, unreadable: &str) -> Result<Value, Stri
     if let Some(fleet) = kept_fleet(root) {
         return Ok(fleet);
     }
-    let read = stamp(root);
+    let read = WORKSPACE.stamp(root);
     let fleet = match WORKSPACE.read(root) {
         Ok(Found::Listed(mut listed)) => listed.rest.remove("fleet").unwrap_or_default(),
         Ok(Found::Whole) => {
@@ -88,7 +80,7 @@ pub fn fleet(root: &Path, missing: &str, unreadable: &str) -> Result<Value, Stri
         Err(_) => return Err(missing.into()),
     };
     // A file replaced meanwhile is read again by the next lookup.
-    if read.is_some() && read == stamp(root) {
+    if read.is_some() && read == WORKSPACE.stamp(root) {
         keep_fleet(root, Some(&fleet));
     }
     Ok(fleet)

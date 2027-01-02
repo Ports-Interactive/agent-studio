@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
+import { savedChat } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.light-qa';
 const built = resolve(process.argv[2] ?? '');
@@ -210,8 +211,7 @@ function* savedChats(data) {
   if (statSync(file).size > 64 * 1048576) return;
   const list = JSON.parse(readFileSync(file, 'utf8'));
   if (list.version !== 4) return;
-  for (const chat of list.chats)
-    yield JSON.parse(readFileSync(join(data, 'chats', chat.file), 'utf8'));
+  for (const chat of list.chats) yield savedChat(data, chat);
 }
 
 // The app keeps its data under the home folder, whose real path it checks as it starts.

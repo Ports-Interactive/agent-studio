@@ -9,18 +9,32 @@
 //! the list on disk names the files it named, all of them still there, so a save that fails or is
 //! cut short changed nothing. After it, the files that only the list before named go.
 //!
+//! A reply that runs saves its conversation every few seconds. What is new in it goes to the end of
+//! a file beside the conversation's, without the list, until the conversation is written again
+//! (`Store::add_to`, chat_additions.rs). Whoever reads it gets both as one text, and tells one save of
+//! it from the next by `Entry::name`.
+//!
 //! A file from before this holds its conversations itself (`Found::Whole`), and becomes a list
 //! with the next save. Releases up to 1.5.0 refuse to open a list, whose version they do not know,
 //! and write nothing over it.
-use crate::parts::{self, Chats};
+use crate::{
+    chat_additions::{self, Addition, Change},
+    parts::{self, Chats},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Map, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    borrow::Cow,
+    collections::{BTreeMap, HashMap, HashSet},
+    ffi::OsStr,
     fs::File,
-    io::{self, ErrorKind, Read, Write},
-    path::Path,
-    sync::atomic::{AtomicUsize, Ordering},
+    io::{self, ErrorKind, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex, PoisonError, RwLock,
+    },
+    time::SystemTime,
 };
 
 /// The version of a file that lists its conversations. Workspaces that hold theirs go up to 3.
@@ -35,6 +49,8 @@ pub struct Store {
     /// Whether a conversation that was left out because its file was gone is there again once the
     /// file is, as when a virus scanner gives back what it took.
     remembers: bool,
+    /// The folder of what replies that run add to its conversations, where they do.
+    additions: Option<&'static str>,
 }
 /// The workspace of this computer.
 pub const WORKSPACE: Store = Store {
@@ -42,6 +58,7 @@ pub const WORKSPACE: Store = Store {
     folder: "chats",
     version: VERSION,
     remembers: true,
+    additions: Some("chat-additions"),
 };
 /// The sync checkpoint, with each conversation as the relay last had it.
 pub const CHECKPOINT: Store = Store {
@@ -52,14 +69,43 @@ pub const CHECKPOINT: Store = Store {
     version: 5,
     // What came back would be older than the rest, and pass for what both sides last agreed on.
     remembers: false,
+    additions: None,
 };
 
-/// A conversation as a list names it: its file, and how many bytes that holds.
+/// How much may be added to a conversation before it is written whole again: a quarter of what its own
+/// file has, since each save and whoever reads the conversation reads all of it, and this much in any
+/// case. A whole write writes the list too, which for some thousands of conversations has half of this.
+const ADDED: u64 = 1 << 20;
+
+/// How often this app saved a list, and added to a conversation of it.
+#[derive(Default)]
+struct Saves {
+    /// Held to write while one list gives way to the next: Windows shows no file at all for a moment
+    /// then, which a reader took for a workspace without chats.
+    lists: RwLock<u64>,
+    added: AtomicU64,
+}
+
+/// What tells a store's list from the one that replaces it (`Store::stamp`): its size, when it was written,
+/// and how often this app had saved it by then. Two saves within one tick of the system's clock can have the
+/// same size, and whoever went by that alone read the chats as they were before, until the next save.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stamp {
+    bytes: u64,
+    written: SystemTime,
+    saves: u64,
+}
+
+/// A conversation as a list names it, by its file and how many bytes that holds, with what was added
+/// to it since.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Entry {
     pub id: String,
-    pub file: String,
-    pub bytes: u64,
+    file: String,
+    bytes: u64,
+    /// How many bytes its additions have. The list stays as it is as they come, and does not say.
+    #[serde(skip)]
+    added: u64,
 }
 
 /// What a list holds.
@@ -89,10 +135,42 @@ impl Listed {
 }
 
 impl Entry {
-    /// What tells this file of the conversation from every other: its number, and its length for a
-    /// folder that somebody put back from before.
+    /// Its own file, which stays the same while replies add to it: `name` tells one save from the next.
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// What this save of the conversation is called, and no other one: its file, with how much was
+    /// added to it.
+    pub fn name(&self) -> Cow<'_, str> {
+        match self.added {
+            0 => Cow::Borrowed(&self.file),
+            added => Cow::Owned(format!("{}+{added}", self.file)),
+        }
+    }
+
+    /// What tells this save of the conversation from every other: the number of its file, and how long
+    /// that is, for a folder that somebody put back from before, with how much was added to it.
     pub fn mark(&self) -> Value {
-        serde_json::json!([number(&self.file), self.bytes])
+        match self.added {
+            0 => serde_json::json!([number(&self.file), self.bytes]),
+            added => serde_json::json!([number(&self.file), self.bytes, added]),
+        }
+    }
+
+    /// How many bytes were added to it since its file was written.
+    pub fn added(&self) -> u64 {
+        self.added
+    }
+
+    /// About how many bytes its text has.
+    pub fn size(&self) -> u64 {
+        self.bytes + self.added
+    }
+
+    /// How many bytes its text has, where that is known without reading it.
+    pub fn length(&self) -> Option<u64> {
+        (self.added == 0).then_some(self.bytes)
     }
 }
 
@@ -104,6 +182,23 @@ pub enum Found {
     /// A file that holds its conversations itself.
     Whole,
 }
+
+/// What came of adding what a reply came to (`Store::add_to`).
+#[derive(Debug, PartialEq)]
+pub enum Added {
+    /// This is the conversation now.
+    To(Entry),
+    /// The reply is saved as it is already.
+    Nothing,
+    /// The conversation holds no such reply.
+    NoReply,
+    /// The conversation is to be written whole.
+    Not,
+}
+
+/// Which save of a conversation one is: the number of its file, and how much was added to it. A later
+/// one is more.
+pub type Saved = (u64, u64);
 
 /// Why a save was not made. What was saved before is as it was.
 #[derive(Debug)]
@@ -119,6 +214,37 @@ impl From<io::Error> for Unsaved {
 }
 
 impl Store {
+    /// The saves of the list at this path. The app has one folder of each, and its tests many.
+    fn saves(path: &Path) -> Arc<Saves> {
+        static SAVES: Mutex<BTreeMap<PathBuf, Arc<Saves>>> = Mutex::new(BTreeMap::new());
+        let mut saves = SAVES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(saves) = saves.get(path) {
+            return saves.clone();
+        }
+        saves.entry(path.into()).or_default().clone()
+    }
+
+    /// What tells the list as it is saved now from any other, or none where there is no such file.
+    pub fn stamp(&self, root: &Path) -> Option<Stamp> {
+        let path = root.join(self.list);
+        let saves = Self::saves(&path);
+        let saves = saves.lists.read().unwrap_or_else(PoisonError::into_inner);
+        let file = std::fs::metadata(&path).ok()?;
+        Some(Stamp {
+            bytes: file.len(),
+            written: file.modified().ok()?,
+            saves: *saves,
+        })
+    }
+
+    /// The same of the conversations as they are saved now, to which a reply may have been added without
+    /// another list.
+    pub fn stamp_of_all(&self, root: &Path) -> Option<(Stamp, u64)> {
+        let added = Self::saves(&root.join(self.list));
+        let added = added.added.load(Ordering::SeqCst);
+        Some((self.stamp(root)?, added))
+    }
+
     /// Reads the list.
     pub fn read(&self, root: &Path) -> io::Result<Found> {
         #[derive(Deserialize)]
@@ -129,6 +255,10 @@ impl Store {
             missing: Vec<Entry>,
             rest: Map<String, Value>,
         }
+        // Before the list: what was added to a file goes only once a later list names another one. So
+        // whoever reads while a conversation is written whole finds it as it was or as it is, and never
+        // its file alone.
+        let additions = self.additions(root)?;
         let Some((mut file, mut bytes)) = self.start(root)? else {
             return Ok(Found::Nothing);
         };
@@ -138,8 +268,8 @@ impl Store {
         file.read_to_end(&mut bytes)?;
         let List {
             saves,
-            chats,
-            missing,
+            mut chats,
+            mut missing,
             rest,
         } = serde_json::from_slice(&bytes).map_err(|_| io::Error::from(ErrorKind::InvalidData))?;
         // A list names files of its own folder alone.
@@ -150,12 +280,91 @@ impl Store {
         {
             return Err(ErrorKind::InvalidData.into());
         }
+        if !additions.is_empty() {
+            for chat in chats.iter_mut().chain(&mut missing) {
+                chat.added = additions.get(&chat.file).copied().unwrap_or(0);
+            }
+        }
         Ok(Found::Listed(Listed {
             rest,
             chats,
             missing,
             saves,
         }))
+    }
+
+    /// How many bytes were added to each conversation that was added to, by its file.
+    fn additions(&self, root: &Path) -> io::Result<HashMap<String, u64>> {
+        let mut additions = HashMap::new();
+        let Some(folder) = self.additions else {
+            return Ok(additions);
+        };
+        let entries = match std::fs::read_dir(root.join(folder)) {
+            Ok(entries) => entries,
+            // Nor has a file in its place any.
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Ok(additions)
+            }
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(file) = added_to_which(&name) else {
+                continue;
+            };
+            // What a folder says of a file's size can be behind the file.
+            match patiently(|| std::fs::metadata(entry.path())) {
+                Ok(there) => drop(additions.insert(file.to_owned(), there.len())),
+                // The conversation was written whole meanwhile.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(additions)
+    }
+
+    /// The file of what was added to the conversation of this file: a line for each save.
+    fn additions_of(&self, root: &Path, file: &str) -> Option<PathBuf> {
+        Some(root.join(self.additions?).join(format!("{file}l")))
+    }
+
+    /// Removes a conversation's file, which nothing names any more, and with it what was added to it: that
+    /// stays with one that another program holds, until the next start.
+    fn forget(&self, root: &Path, file: &str) {
+        match std::fs::remove_file(root.join(self.folder).join(file)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {}
+            _ => self.forget_additions(root, file),
+        }
+    }
+
+    /// Removes what was added to the conversation of this file, which is gone. What was saved and cannot be
+    /// read stays, under a name nothing else takes, as with a conversation (`open`).
+    fn forget_additions(&self, root: &Path, file: &str) {
+        let Some(path) = self.additions_of(root, file) else {
+            return;
+        };
+        let Ok(lines) = std::fs::read(&path) else {
+            return;
+        };
+        let (_, whole) = chat_additions::read(&lines);
+        // All but a last line, which a crash cut short.
+        let _ = if lines[whole as usize..].contains(&b'\n') {
+            std::fs::rename(&path, path.with_extension("jsonl.damaged"))
+        } else {
+            std::fs::remove_file(&path)
+        };
+    }
+
+    /// Whether replies added to conversations that were not written whole since, as far as the files'
+    /// names tell. It waits for no file that another program holds.
+    pub fn has_additions(&self, root: &Path) -> bool {
+        let folder = self.additions.map(|folder| root.join(folder));
+        let held = folder.and_then(|folder| std::fs::read_dir(folder).ok());
+        let mut held = held.into_iter().flatten().flatten();
+        held.any(|file| added_to_which(&file.file_name()).is_some())
     }
 
     /// Whether the file holds its conversations itself.
@@ -167,7 +376,12 @@ impl Store {
     /// hundreds of megabytes.
     fn start(&self, root: &Path) -> io::Result<Option<(File, Vec<u8>)>> {
         let path = root.join(self.list);
-        let mut file = match patiently(|| File::open(&path)) {
+        let saves = Self::saves(&path);
+        let opened = patiently(|| {
+            let _there = saves.lists.read().unwrap_or_else(PoisonError::into_inner);
+            File::open(&path)
+        });
+        let mut file = match opened {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
@@ -214,11 +428,13 @@ impl Store {
         // Another file of a conversation that is lost may stand in for it (`newest`).
         let spared = lost.iter().chain(listed.gone());
         let spared: HashSet<String> = spared.map(|id| name(id)).collect();
-        for file in held.keys() {
+        let goes = |file: &str| {
             let of = file.split('.').next().unwrap_or_default();
-            if !named.contains(file.as_str()) && !spared.contains(of) {
-                let _ = std::fs::remove_file(folder.join(file));
-            }
+            !named.contains(file) && !spared.contains(of)
+        };
+        let added = self.additions(root)?;
+        for file in held.keys().chain(added.keys()).filter(|file| goes(file)) {
+            self.forget(root, file);
         }
         Ok((Found::Listed(listed), lost))
     }
@@ -231,10 +447,10 @@ impl Store {
         Ok(chats.any(|chat| !is_there(&folder, &held, chat)))
     }
 
-    /// The newest text the folder has of a conversation whose file is gone, and the number of its file. A list
+    /// The newest text the folder has of a conversation whose file is gone, and which save it is. A list
     /// that was put back from before names files that others took the place of since, and a program that held
     /// one can have kept a save from removing it.
-    pub fn newest(&self, root: &Path, id: &str) -> Option<(u64, Box<RawValue>)> {
+    pub fn newest(&self, root: &Path, id: &str) -> Option<(Saved, Box<RawValue>)> {
         let folder = root.join(self.folder);
         let start = format!("{}.", name(id));
         let mut held: Vec<String> = files(&folder)
@@ -248,7 +464,17 @@ impl Store {
             // A save that was cut short can have left part of it.
             let text = RawValue::from_string(text).ok()?;
             let number = number(file).filter(|_| parts::id(&text).as_deref() == Some(id))?;
-            Some((number, text))
+            let (additions, added) = match self.added_to(root, file, u64::MAX) {
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    return Some(((number, 0), text))
+                }
+                // What was added cannot be read now, and without it this is older than it says.
+                added => added.ok()?,
+            };
+            // Where that is none of it, this is no later than its own file.
+            let (text, all) = chat_additions::with(text.get().to_owned(), &additions);
+            let save = (number, if all { added } else { 0 });
+            Some((save, RawValue::from_string(text).ok()?))
         })
     }
 
@@ -257,8 +483,18 @@ impl Store {
         files(&root.join(self.folder)).is_ok_and(|held| !held.is_empty())
     }
 
-    /// A conversation's text.
+    /// A conversation's text, with all that was added to it.
     pub fn text(&self, root: &Path, chat: &Entry) -> io::Result<String> {
+        let text = self.own_text(root, chat)?;
+        if chat.added == 0 {
+            return Ok(text);
+        }
+        let (additions, _) = self.added_to(root, &chat.file, chat.added)?;
+        Ok(chat_additions::with(text, &additions).0)
+    }
+
+    /// What a conversation's own file holds.
+    fn own_text(&self, root: &Path, chat: &Entry) -> io::Result<String> {
         let path = root.join(self.folder).join(&chat.file);
         let mut text = String::new();
         patiently(|| File::open(&path))?.read_to_string(&mut text)?;
@@ -267,6 +503,117 @@ impl Store {
         } else {
             Err(ErrorKind::InvalidData.into())
         }
+    }
+
+    /// The part of it from one byte to another.
+    fn own_part(&self, root: &Path, chat: &Entry, at: (usize, usize)) -> io::Result<String> {
+        let path = root.join(self.folder).join(&chat.file);
+        let mut file = patiently(|| File::open(&path))?;
+        let (begins, ends) = (at.0 as u64, at.1 as u64);
+        if file.metadata()?.len() != chat.bytes || begins > ends || ends > chat.bytes {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        file.seek(SeekFrom::Start(begins))?;
+        let mut text = String::with_capacity(at.1 - at.0);
+        file.take(ends - begins).read_to_string(&mut text)?;
+        Ok(text)
+    }
+
+    /// What was added to the conversation of this file, as far as the first `upto` bytes of it tell, and
+    /// how many of these are whole.
+    fn added_to(&self, root: &Path, file: &str, upto: u64) -> io::Result<(Vec<Addition>, u64)> {
+        let path = self.additions_of(root, file).ok_or(ErrorKind::NotFound)?;
+        let mut lines = Vec::new();
+        patiently(|| File::open(&path))?
+            .take(upto)
+            .read_to_end(&mut lines)?;
+        Ok(chat_additions::read(&lines))
+    }
+
+    /// Saves a reply as it goes on: what `change` makes of its message as it is saved goes to the end of
+    /// what was added to its conversation. `change` answers what changed (`chat_additions::differ`), or
+    /// nothing where the conversation is to be written whole. What is added is on the disk once this
+    /// returns. One that fails leaves everything as it was.
+    pub fn add_to(
+        &self,
+        root: &Path,
+        chat: &Entry,
+        run: &str,
+        change: impl FnOnce(&Map<String, Value>) -> Option<Vec<Change>>,
+    ) -> io::Result<Added> {
+        let Some(path) = self.additions_of(root, &chat.file) else {
+            return Ok(Added::Not);
+        };
+        let (additions, whole) = match chat.added {
+            0 => (Vec::new(), 0),
+            added => self.added_to(root, &chat.file, added)?,
+        };
+        // Nobody would read what stands behind a line that a crash cut short, or that is damaged.
+        if whole != chat.added {
+            return Ok(Added::Not);
+        }
+        // Where its message stands in the conversation's file, which the first line of it has.
+        let known = additions.iter().find(|addition| addition.run == run);
+        let (at, own) = match known.map(|addition| addition.at) {
+            Some(at) => (at, self.own_part(root, chat, at)?),
+            None => {
+                let text = self.own_text(root, chat)?;
+                let Some(at) = chat_additions::place(&text, run) else {
+                    return Ok(Added::NoReply);
+                };
+                (at, text[at.0..at.1].to_owned())
+            }
+        };
+        let of = chat_additions::digest(&own);
+        let of_it = additions.iter().filter(|addition| addition.at == at);
+        let Some((Value::Object(message), true)) = chat_additions::message(&own, &of, of_it) else {
+            return Ok(Added::Not);
+        };
+        let Some(changes) = change(&message) else {
+            return Ok(Added::Not);
+        };
+        if changes.is_empty() {
+            return Ok(Added::Nothing);
+        }
+        let run = run.to_owned();
+        let line = Addition {
+            run,
+            at,
+            of,
+            changes,
+        };
+        let line = line.line()?;
+        let added = chat.added + line.len() as u64;
+        if added > (chat.bytes / 4).max(ADDED) {
+            return Ok(Added::Not);
+        }
+        let folder = path.parent().unwrap_or(root);
+        match std::fs::create_dir(folder) {
+            Ok(()) => settle(root),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let mut options = File::options();
+        options.write(true).create(true).truncate(false);
+        // The user's alone, as the conversations' files are.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = patiently(|| options.open(&path))?;
+        if file.seek(SeekFrom::End(0))? != chat.added {
+            return Ok(Added::Not);
+        }
+        file.write_all(&line)
+            .and_then(|()| file.sync_all())
+            .inspect_err(|_| drop(file.set_len(chat.added)))?;
+        if chat.added == 0 {
+            settle(folder);
+        }
+        let saves = Self::saves(&root.join(self.list));
+        saves.added.fetch_add(1, Ordering::SeqCst);
+        Ok(Added::To(Entry {
+            added,
+            ..chat.clone()
+        }))
     }
 
     /// The text of the conversation the list names by this id.
@@ -283,9 +630,9 @@ impl Store {
                 // A save gave it another file meanwhile, which the list now names.
                 Err(error)
                     if error.kind() == ErrorKind::NotFound
-                        && replaced.as_ref() != Some(&chat.file) =>
+                        && replaced.as_deref() != Some(&*chat.name()) =>
                 {
-                    replaced = Some(chat.file)
+                    replaced = Some(chat.name().into_owned())
                 }
                 text => return text.map(Some),
             }
@@ -359,6 +706,8 @@ impl Store {
         let folder = root.join(self.folder);
         std::fs::create_dir_all(&folder)?;
         let mut made = Made {
+            store: self,
+            root,
             folder: &folder,
             number: before.saves + 1,
             files: Vec::new(),
@@ -413,17 +762,30 @@ impl Store {
         step()?;
         list.as_file().sync_all()?;
         step()?;
-        replace(list, &root.join(self.list))?;
+        let path = root.join(self.list);
+        let saves = Self::saves(&path);
+        replace_by(list, |list| {
+            let mut saves = saves.lists.write().unwrap_or_else(PoisonError::into_inner);
+            std::fs::rename(list, &path)?;
+            *saves += 1;
+            Ok(())
+        })?;
         // Saved. What follows tidies up.
         made.files.clear();
         settle(root);
         let named: HashSet<&str> = entries.iter().map(|chat| chat.file.as_str()).collect();
+        // One whose file was gone may come back, and what was added to it is for that.
+        let gone: HashSet<&str> = missing.iter().map(|chat| chat.file.as_str()).collect();
         for chat in &before.chats {
             if !named.contains(chat.file.as_str())
                 && !reading.contains(&chat.file)
                 && step().is_ok()
             {
-                let _ = std::fs::remove_file(folder.join(&chat.file));
+                if chat.added > 0 && !gone.contains(chat.file.as_str()) {
+                    self.forget(root, &chat.file);
+                } else {
+                    let _ = std::fs::remove_file(folder.join(&chat.file));
+                }
             }
         }
         Ok(())
@@ -440,15 +802,19 @@ impl Store {
             .any(|version| start.starts_with(format!(r#"{{"version":{version},"#).as_bytes()))
     }
 
-    /// Whether a conversation's file holds exactly this text.
+    /// Whether a conversation's file holds exactly this text. One that was added to is written whole by
+    /// every save that gives it.
     fn holds(&self, root: &Path, chat: &Entry, text: &str) -> bool {
-        chat.bytes == text.len() as u64 && self.text(root, chat).is_ok_and(|saved| saved == text)
+        chat.length() == Some(text.len() as u64)
+            && self.text(root, chat).is_ok_and(|saved| saved == text)
     }
 }
 
 /// The files a save has made, each with the text it is for. They go again when the save does not
 /// end.
 struct Made<'a> {
+    store: &'a Store,
+    root: &'a Path,
     folder: &'a Path,
     number: u64,
     files: Vec<(String, &'a str)>,
@@ -480,10 +846,13 @@ impl<'a> Made<'a> {
             }
         };
         self.files.push((file.clone(), text));
+        // One of the same name can have been there before a list was put back.
+        self.store.forget_additions(self.root, &file);
         Ok(Entry {
             id: id.into(),
             file,
             bytes: text.len() as u64,
+            added: 0,
         })
     }
 
@@ -566,6 +935,12 @@ fn files(folder: &Path) -> io::Result<HashMap<String, u64>> {
     Ok(files)
 }
 
+/// The conversation's file that a file of this name holds additions to, where it is one of these.
+fn added_to_which(name: &OsStr) -> Option<&str> {
+    let file = name.to_str()?.strip_suffix('l')?;
+    number(file).map(|_| file)
+}
+
 /// Keeps the names in a folder through a power cut, where the system takes asking.
 fn settle(folder: &Path) {
     #[cfg(unix)]
@@ -580,8 +955,14 @@ fn settle(folder: &Path) {
 /// lists while a save replaces them, and a plain Windows replace fails while one has the file
 /// open; `std::fs::rename` renames with POSIX semantics, and that reader keeps the file before.
 pub fn replace(file: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    replace_by(file, |file| std::fs::rename(file, path))
+}
+fn replace_by(
+    file: tempfile::NamedTempFile,
+    rename: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let saved = file.into_temp_path().keep().map_err(|error| error.error)?;
-    patiently(|| std::fs::rename(&saved, path)).inspect_err(|_| {
+    patiently(|| rename(&saved)).inspect_err(|_| {
         let _ = std::fs::remove_file(&saved);
     })
 }
@@ -730,6 +1111,47 @@ pub(crate) mod tests {
             .map(|(id, title)| (id.to_string(), title.to_string()));
         (value.into(), chats.collect())
     }
+    #[test]
+    fn two_saves_within_a_tick_of_the_clock_are_told_apart() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        assert_eq!(WORKSPACE.stamp(root), None);
+        save(root, "one", &[(A, Some("First"))]).unwrap();
+        let first = WORKSPACE.stamp(root).unwrap();
+        save(root, "two", &[(A, Some("Other"))]).unwrap();
+        let list = File::options()
+            .write(true)
+            .open(root.join("workspace.json"));
+        list.unwrap().set_modified(first.written).unwrap();
+        let second = WORKSPACE.stamp(root).unwrap();
+        assert_eq!((second.bytes, second.written), (first.bytes, first.written));
+        assert_ne!(second, first);
+        // Whoever read another folder's list goes on by that.
+        let other = tempfile::tempdir().unwrap();
+        save(other.path(), "one", &[(A, Some("First"))]).unwrap();
+        assert_eq!(WORKSPACE.stamp(root), Some(second));
+    }
+
+    #[test]
+    fn nobody_looks_for_a_list_while_it_gives_way_to_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        save(root, "one", &[(A, Some("First"))]).unwrap();
+        let (list, aside) = (root.join(WORKSPACE.list), root.join("aside"));
+        let saves = Store::saves(&list);
+        std::thread::scope(|threads| {
+            let between = saves.lists.write().unwrap();
+            std::fs::rename(&list, &aside).unwrap();
+            let reads = threads.spawn(|| WORKSPACE.read(root));
+            let stamps = threads.spawn(|| WORKSPACE.stamp(root));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::fs::rename(&aside, &list).unwrap();
+            drop(between);
+            assert!(matches!(reads.join().unwrap(), Ok(Found::Listed(_))));
+            assert!(stamps.join().unwrap().is_some());
+        });
+    }
+
     /// The names of the files in the folder, in order.
     fn names(root: &Path) -> Vec<String> {
         let mut names: Vec<_> = std::fs::read_dir(root.join(WORKSPACE.folder))
@@ -738,6 +1160,407 @@ pub(crate) mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    const RUN: &str = "d0000000-0000-4000-8000-0000000000d1";
+
+    /// A conversation in which a reply runs that said this.
+    fn replying(id: &str, said: &str) -> Box<RawValue> {
+        let reply = json!({
+            "id": "m", "role": "assistant", "runId": RUN, "status": "running",
+            "blocks": [{"type": "markdown", "text": said}],
+        });
+        let chat = json!({"id": id, "title": "A", "messages": [reply]});
+        serde_json::value::to_raw_value(&chat).unwrap()
+    }
+    /// Saves these conversations, each with the text given or as it is saved.
+    fn keep(root: &Path, chats: &[(&str, Option<&RawValue>)]) -> Result<(), Unsaved> {
+        WORKSPACE.save(root, &rest(""), chats, &Chats::new(), &HashSet::new())
+    }
+    fn entry(root: &Path, id: &str) -> Entry {
+        let mut chats = listed(root).chats.into_iter();
+        chats.find(|chat| chat.id == id).unwrap()
+    }
+    /// The reply goes on and says this now.
+    fn says(root: &Path, id: &str, said: &str) -> io::Result<Added> {
+        WORKSPACE.add_to(root, &entry(root, id), RUN, |message| {
+            let mut now = message.clone();
+            now["blocks"][0]["text"] = said.into();
+            Some(chat_additions::differ(message, &now))
+        })
+    }
+    fn said_in(text: &str) -> String {
+        let chat: Value = serde_json::from_str(text).unwrap();
+        let said = &chat["messages"][0]["blocks"][0]["text"];
+        said.as_str().unwrap().into()
+    }
+    fn said(root: &Path, id: &str) -> String {
+        said_in(&WORKSPACE.text(root, &entry(root, id)).unwrap())
+    }
+    /// The names of the files of additions, in order.
+    fn additions(root: &Path) -> Vec<String> {
+        let folder = std::fs::read_dir(root.join(WORKSPACE.additions.unwrap()));
+        let files = folder.into_iter().flatten().flatten();
+        let mut names: Vec<_> = files
+            .map(|file| file.file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn what_a_reply_says_is_added_without_another_file_of_its_conversation_or_another_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        keep(
+            root,
+            &[(A, Some(&replying(A, ""))), (B, Some(&chat(B, "b")))],
+        )
+        .unwrap();
+        let list = std::fs::read(root.join(WORKSPACE.list)).unwrap();
+        let (files, stamp) = (names(root), WORKSPACE.stamp(root));
+        let first = entry(root, A);
+        assert_eq!(first.length(), Some(first.size()));
+        let (mut saves, mut seen) = (vec![first.clone()], WORKSPACE.stamp_of_all(root));
+        for now in ["One", "One and two", "Another", ""] {
+            let Added::To(entry) = says(root, A, now).unwrap() else {
+                panic!("it says something else");
+            };
+            assert_eq!(entry, self::entry(root, A));
+            assert_eq!(said(root, A), now);
+            assert_eq!(entry.length(), None);
+            assert!(entry.size() > first.size());
+            // Nobody takes it for a save before.
+            let names: HashSet<_> = saves.iter().map(Entry::name).collect();
+            assert!(!names.contains(&entry.name()));
+            assert!(saves.iter().all(|before| before.mark() != entry.mark()));
+            let now = WORKSPACE.stamp_of_all(root);
+            assert_ne!(now, seen);
+            (seen, _) = (now, saves.push(entry));
+        }
+        assert_eq!(std::fs::read(root.join(WORKSPACE.list)).unwrap(), list);
+        assert_eq!((names(root), WORKSPACE.stamp(root)), (files, stamp));
+        assert_eq!(additions(root), [format!("{A}.1.jsonl")]);
+        // Each save can be read as it was, as by a sync that began with it.
+        for (save, was) in saves.iter().zip(["", "One", "One and two", "Another", ""]) {
+            assert_eq!(said_in(&WORKSPACE.text(root, save).unwrap()), was);
+        }
+        // What is saved already is written no more, and there is nobody else to add to.
+        assert_eq!(says(root, A, "").unwrap(), Added::Nothing);
+        assert_eq!(WORKSPACE.stamp_of_all(root), seen);
+        let nobody = |_: &Map<String, Value>| -> Option<Vec<Change>> { panic!("no such reply") };
+        let added = WORKSPACE.add_to(root, &entry(root, B), RUN, nobody);
+        assert_eq!(added.unwrap(), Added::NoReply);
+        let added = WORKSPACE.add_to(root, &entry(root, A), "another", nobody);
+        assert_eq!(added.unwrap(), Added::NoReply);
+        let added = WORKSPACE.add_to(root, &entry(root, A), RUN, |_| None);
+        assert_eq!(added.unwrap(), Added::Not);
+        // All who read conversations read it so.
+        assert_eq!(said_in(&WORKSPACE.find(root, A).unwrap().unwrap()), "");
+        says(root, A, "Found").unwrap();
+        assert_eq!(said_in(&WORKSPACE.find(root, A).unwrap().unwrap()), "Found");
+        let mut all = Vec::new();
+        WORKSPACE
+            .each(root, |text| all.push(text.to_owned()))
+            .unwrap();
+        assert_eq!(said_in(&all[0]), "Found");
+    }
+
+    #[test]
+    fn what_was_added_goes_as_its_conversation_is_written_whole_or_deleted() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        keep(
+            root,
+            &[(A, Some(&replying(A, ""))), (B, Some(&replying(B, "")))],
+        )
+        .unwrap();
+        says(root, A, "One").unwrap();
+        says(root, B, "Two").unwrap();
+        // A save of another conversation leaves it.
+        keep(root, &[(A, None), (B, None), (C, Some(&chat(C, "c")))]).unwrap();
+        assert_eq!([said(root, A), said(root, B)], ["One", "Two"]);
+        assert_eq!(
+            additions(root),
+            [format!("{A}.1.jsonl"), format!("{B}.1.jsonl")]
+        );
+        // One that gives it writes it whole, also as it is saved.
+        let text = RawValue::from_string(WORKSPACE.find(root, A).unwrap().unwrap()).unwrap();
+        keep(root, &[(A, Some(&text)), (B, None)]).unwrap();
+        assert_eq!([said(root, A), said(root, B)], ["One", "Two"]);
+        assert_eq!(entry(root, A).file(), format!("{A}.3.json"));
+        assert_eq!(additions(root), [format!("{B}.1.jsonl")]);
+        // The reply goes on from there.
+        says(root, A, "One and more").unwrap();
+        assert_eq!(said(root, A), "One and more");
+        keep(root, &[(A, None)]).unwrap();
+        assert_eq!(additions(root), [format!("{A}.3.jsonl")]);
+        keep(root, &[]).unwrap();
+        assert!(additions(root).is_empty() && names(root).is_empty());
+    }
+
+    #[test]
+    fn a_save_cut_short_anywhere_keeps_what_was_added() {
+        for crashed in [true, false] {
+            for steps in 0.. {
+                let folder = tempfile::tempdir().unwrap();
+                let root = folder.path();
+                keep(
+                    root,
+                    &[(A, Some(&replying(A, ""))), (B, Some(&replying(B, "")))],
+                )
+                .unwrap();
+                says(root, A, "One").unwrap();
+                says(root, B, "Two").unwrap();
+                STEPS.set(steps);
+                let result = keep(root, &[(A, Some(&replying(A, "Whole"))), (B, None)]);
+                let left = STEPS.replace(usize::MAX);
+                let now = if result.is_ok() { "Whole" } else { "One" };
+                assert_eq!(
+                    [said(root, A), said(root, B)],
+                    [now, "Two"],
+                    "{steps} steps"
+                );
+                if crashed {
+                    WORKSPACE.open(root).unwrap();
+                    let files = listed(root).chats.into_iter();
+                    let own: HashSet<_> = files.map(|chat| format!("{}l", chat.file)).collect();
+                    assert!(additions(root).iter().all(|file| own.contains(file)));
+                    assert_eq!([said(root, A), said(root, B)], [now, "Two"]);
+                }
+                // The reply goes on over what that left.
+                says(root, A, "On").unwrap();
+                assert_eq!([said(root, A), said(root, B)], ["On", "Two"]);
+                if left > 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The conversation is written whole then: what stood behind such a line nobody would read, and in its
+    /// place it could be called what a save before was.
+    #[test]
+    fn nothing_is_added_behind_what_cannot_be_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        keep(root, &[(A, Some(&replying(A, "")))]).unwrap();
+        says(root, A, "One").unwrap();
+        let place = root.join(WORKSPACE.additions.unwrap());
+        let path = place.join(format!("{A}.1.jsonl"));
+        let first = std::fs::read(&path).unwrap();
+        says(root, A, "Two").unwrap();
+        let both = std::fs::read(&path).unwrap();
+        // A crash cut the last line short, or left nothing in its place.
+        let mut left: Vec<Vec<u8>> = (first.len() + 1..both.len())
+            .map(|cut| both[..cut].into())
+            .collect();
+        left.push([&first[..], &[0; 30]].concat());
+        // A line that was saved is damaged: broken, and read and of no use.
+        let broken = String::from_utf8(both.clone())
+            .unwrap()
+            .replacen("{", "[", 1);
+        let other = String::from_utf8(both.clone())
+            .unwrap()
+            .replacen("blocks", "blanks", 1);
+        for (lines, known) in left
+            .iter()
+            .map(|lines| (lines.clone(), "One"))
+            .chain([(broken.into_bytes(), ""), (other.into_bytes(), "")])
+        {
+            std::fs::write(&path, &lines).unwrap();
+            assert_eq!(said(root, A), known);
+            assert_eq!(says(root, A, "Three").unwrap(), Added::Not);
+            assert_eq!(std::fs::read(&path).unwrap(), lines);
+        }
+        // What was saved once and cannot be read any more stays, for whoever looks into it.
+        std::fs::write(&path, [&b"[broken]\n"[..], &both].concat()).unwrap();
+        keep(root, &[(A, Some(&replying(A, "Whole")))]).unwrap();
+        assert_eq!(additions(root), [format!("{A}.1.jsonl.damaged")]);
+        says(root, A, "On").unwrap();
+        assert_eq!(said(root, A), "On");
+        WORKSPACE.open(root).unwrap();
+        assert_eq!(
+            additions(root),
+            [format!("{A}.1.jsonl.damaged"), format!("{A}.2.jsonl")]
+        );
+    }
+
+    /// As where a folder was put back from before: the file is called the same and as long.
+    #[test]
+    fn what_was_added_to_a_file_is_for_no_other_in_its_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let text = |letter: &str| replying(A, &letter.repeat(42));
+        keep(root, &[(A, Some(&text("a")))]).unwrap();
+        says(root, A, &format!("{} and more", "a".repeat(42))).unwrap();
+        let path = root.join(WORKSPACE.folder).join(format!("{A}.1.json"));
+        std::fs::write(&path, text("b").get()).unwrap();
+        assert_eq!(said(root, A), "b".repeat(42));
+        assert_eq!(says(root, A, "On").unwrap(), Added::Not);
+    }
+
+    #[test]
+    fn a_conversation_is_written_whole_before_too_much_was_added_to_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        keep(root, &[(A, Some(&replying(A, "")))]).unwrap();
+        let long = |letter: &str| letter.repeat(300_000);
+        for letter in ["a", "b", "c"] {
+            assert!(matches!(
+                says(root, A, &long(letter)).unwrap(),
+                Added::To(_)
+            ));
+        }
+        let before = entry(root, A);
+        assert_eq!(says(root, A, &long("d")).unwrap(), Added::Not);
+        assert_eq!((entry(root, A), said(root, A)), (before, long("c")));
+        // A large one takes a quarter of what it has.
+        keep(root, &[(A, Some(&replying(A, &"x".repeat(8_000_000))))]).unwrap();
+        for letter in ["a", "b", "c", "d", "e", "f"] {
+            assert!(matches!(
+                says(root, A, &long(letter)).unwrap(),
+                Added::To(_)
+            ));
+        }
+        assert_eq!(says(root, A, &long("g")).unwrap(), Added::Not);
+    }
+
+    #[test]
+    fn opening_removes_additions_to_files_nothing_names() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        keep(
+            root,
+            &[(A, Some(&replying(A, ""))), (B, Some(&replying(B, "")))],
+        )
+        .unwrap();
+        says(root, A, "One").unwrap();
+        let path = |name: &str| root.join(WORKSPACE.additions.unwrap()).join(name);
+        // Those of a version that did not know of them, and some that are none of its business.
+        for name in [format!("{B}.7.jsonl"), format!("{C}.1.jsonl")] {
+            std::fs::write(path(&name), "{}").unwrap();
+        }
+        std::fs::write(path("notes.txt"), "").unwrap();
+        WORKSPACE.open(root).unwrap();
+        assert_eq!(
+            additions(root),
+            [format!("{A}.1.jsonl"), "notes.txt".into()]
+        );
+        assert_eq!([said(root, A), said(root, B)], ["One", ""]);
+        // A file made anew begins with none, whatever had its name before.
+        std::fs::write(path(&format!("{B}.2.jsonl")), "{}").unwrap();
+        keep(root, &[(A, None), (B, Some(&replying(B, "New")))]).unwrap();
+        assert_eq!(
+            additions(root),
+            [format!("{A}.1.jsonl"), "notes.txt".into()]
+        );
+    }
+
+    #[test]
+    fn a_conversation_that_was_gone_comes_back_with_what_was_added_to_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        keep(
+            root,
+            &[(A, Some(&replying(A, ""))), (B, Some(&chat(B, "b")))],
+        )
+        .unwrap();
+        says(root, A, "One").unwrap();
+        // A virus scanner takes its file, and a save leaves it out.
+        let path = root.join(WORKSPACE.folder).join(format!("{A}.1.json"));
+        let text = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        keep(root, &[(B, None)]).unwrap();
+        keep(root, &[(B, Some(&chat(B, "b3")))]).unwrap();
+        WORKSPACE.open(root).unwrap();
+        std::fs::write(&path, text).unwrap();
+        let (Found::Listed(opened), _) = WORKSPACE.open(root).unwrap() else {
+            panic!("the workspace is a list");
+        };
+        let back = opened.chats.iter().find(|chat| chat.id == A).unwrap();
+        assert_eq!(said_in(&WORKSPACE.text(root, back).unwrap()), "One");
+    }
+
+    #[test]
+    fn the_newest_file_of_a_conversation_counts_with_what_was_added_to_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        keep(root, &[(A, Some(&replying(A, "Old")))]).unwrap();
+        let list = std::fs::read(root.join(WORKSPACE.list)).unwrap();
+        keep(root, &[(A, Some(&replying(A, "Newer")))]).unwrap();
+        says(root, A, "Newest").unwrap();
+        // The list as it was, put back by hand.
+        std::fs::write(root.join(WORKSPACE.list), list).unwrap();
+        let (_, lost) = WORKSPACE.open(root).unwrap();
+        assert_eq!(lost, HashSet::from([A.to_string()]));
+        let (save, newest) = WORKSPACE.newest(root, A).unwrap();
+        assert_eq!(said_in(newest.get()), "Newest");
+        let path = root
+            .join(WORKSPACE.additions.unwrap())
+            .join(format!("{A}.2.jsonl"));
+        assert_eq!(save, (2, std::fs::metadata(&path).unwrap().len()));
+        // Without what was added it is an older one, and where that cannot be read it is none.
+        let lines = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let is_older = || {
+            let (older, newest) = WORKSPACE.newest(root, A).unwrap();
+            assert_eq!((older, &*said_in(newest.get())), ((2, 0), "Newer"));
+            assert!(older < save);
+        };
+        is_older();
+        // So it is where what was added is none of it.
+        let other = String::from_utf8(lines.clone()).unwrap();
+        std::fs::write(&path, other.replace("blocks", "absent")).unwrap();
+        is_older();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::write(&path, lines).unwrap();
+            let _held = File::options()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            assert!(WORKSPACE.newest(root, A).is_none());
+        }
+        #[cfg(not(windows))]
+        drop(lines);
+    }
+
+    /// Windows removes no file that a program holds without letting others do so. What was added to it stays
+    /// with it, and both go with the next start.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_a_program_holds_keeps_what_was_added_to_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for lost in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let root = folder.path();
+            keep(root, &[(A, Some(&replying(A, "")))]).unwrap();
+            says(root, A, "One").unwrap();
+            let file = |number: u64| {
+                root.join(WORKSPACE.folder)
+                    .join(format!("{A}.{number}.json"))
+            };
+            let (reads, writes) = (1, 2);
+            let mut held = File::options();
+            let held = held.read(true).share_mode(reads | writes).open(file(1));
+            keep(root, &[(A, Some(&replying(A, "Two")))]).unwrap();
+            assert_eq!(names(root), [format!("{A}.1.json"), format!("{A}.2.json")]);
+            WORKSPACE.open(root).unwrap();
+            drop(held.unwrap());
+            if lost {
+                std::fs::remove_file(file(2)).unwrap();
+            }
+            WORKSPACE.open(root).unwrap();
+            let newest = WORKSPACE.newest(root, A);
+            assert_eq!(
+                newest.map(|(_, text)| said_in(text.get())).as_deref(),
+                Some(if lost { "One" } else { "Two" })
+            );
+            assert_eq!(WORKSPACE.has_additions(root), lost);
+        }
     }
 
     #[test]
@@ -1028,8 +1851,8 @@ pub(crate) mod tests {
         std::fs::write(part, "{").unwrap();
         let (_, lost) = WORKSPACE.open(root).unwrap();
         assert_eq!(lost, HashSet::from([A.to_string()]));
-        let (number, newest) = WORKSPACE.newest(root, A).unwrap();
-        assert_eq!((number, newest.get()), (11, chat(A, "a11").get()));
+        let (save, newest) = WORKSPACE.newest(root, A).unwrap();
+        assert_eq!((save, newest.get()), ((11, 0), chat(A, "a11").get()));
         assert!(WORKSPACE.newest(root, C).is_none());
     }
 
@@ -1210,6 +2033,51 @@ pub(crate) mod tests {
             }
         });
         assert_eq!(names(root).len(), 2);
+    }
+
+    /// A reply goes on and its conversation is written whole now and then, while others read it: they
+    /// find all it said, and never less than they had.
+    #[test]
+    fn reads_go_on_while_a_reply_does() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let text = |n: usize| format!("{n}{}", " word".repeat(n));
+        let count = |said: &str| -> usize { said.split(' ').next().unwrap().parse().unwrap() };
+        keep(
+            root,
+            &[(A, Some(&replying(A, &text(0)))), (B, Some(&chat(B, "b")))],
+        )
+        .unwrap();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for n in 1..400 {
+                    if n % 7 == 0 {
+                        keep(root, &[(A, Some(&replying(A, &text(n)))), (B, None)]).unwrap();
+                    } else {
+                        assert!(matches!(says(root, A, &text(n)).unwrap(), Added::To(_)));
+                    }
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    let mut last = 0;
+                    while !done.load(Ordering::SeqCst) {
+                        let found = WORKSPACE.find(root, A).unwrap().unwrap();
+                        let said = said_in(&found);
+                        let now = count(&said);
+                        assert_eq!(said, text(now));
+                        assert!(now >= last, "{now} after {last}");
+                        last = now;
+                        let mut seen = 0;
+                        WORKSPACE.each(root, |_| seen += 1).unwrap().unwrap();
+                        assert_eq!(seen, 2);
+                    }
+                });
+            }
+        });
+        assert_eq!(said(root, A), text(399));
     }
 
     #[test]

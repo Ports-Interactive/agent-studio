@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+mod added;
 mod cut;
 mod random;
 mod unheard;
@@ -2511,7 +2512,7 @@ async fn a_reply_that_ends_during_a_first_sync_comes_through_the_real_relay() {
 
 /// A copy of real chats, as this computer's app holds them, taken in whole by a computer that
 /// never synced, through the real relay: `RELAY_SYNC_REAL=<a copy of app data, its chats/,
-/// workspace.json and images/> cargo test --release -p agent-studio-core real_chats_sync --
+/// chat-additions/, workspace.json and images/> cargo test --release -p agent-studio-core real_chats_sync --
 /// --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "syncs a copy of real chats from RELAY_SYNC_REAL through relay/server.ts"]
@@ -2524,15 +2525,8 @@ async fn real_chats_sync_whole_to_a_new_computer() {
     let copy = tempfile::tempdir().unwrap();
     let list = "workspace.json";
     std::fs::copy(Path::new(&real).join(list), copy.path().join(list)).unwrap();
-    for folder in ["chats", "images"] {
-        let target = copy.path().join(folder);
-        std::fs::create_dir_all(&target).unwrap();
-        for entry in std::fs::read_dir(Path::new(&real).join(folder))
-            .unwrap()
-            .flatten()
-        {
-            std::fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
-        }
+    for folder in ["chats", "chat-additions", "images"] {
+        copy_folder(&Path::new(&real).join(folder), &copy.path().join(folder));
     }
     let empty = tempfile::tempdir().unwrap();
     let desktop = computer_at(copy.path(), &relay.url).await;
@@ -2585,10 +2579,11 @@ async fn real_chats_sync_whole_to_a_new_computer() {
     }
 }
 
-/// Copies a folder of the real data, files alone.
+/// Copies a folder of the real data, files alone. Not every copy has each: replies add to chats only as they
+/// run.
 fn copy_folder(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
+    for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
         std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
     }
 }
@@ -2611,7 +2606,7 @@ async fn a_real_checkpoint_the_window_wrote_resumes_the_sync() {
     for file in ["workspace.json", "sync-state.json"] {
         std::fs::copy(real.join(file), root.join(file)).unwrap();
     }
-    for folder in ["chats", "images", "sync-chats"] {
+    for folder in ["chats", "chat-additions", "images", "sync-chats"] {
         copy_folder(&real.join(folder), &root.join(folder));
     }
     let relay = Relay::start().await;

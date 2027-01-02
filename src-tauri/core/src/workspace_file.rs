@@ -2,7 +2,8 @@
 //! for each of them (chat_files.rs). A window opens it, reads its conversations a few megabytes at a
 //! time (parts.rs), and asks for changes, which the app applies and saves (chats.rs).
 use crate::{
-    chat_files::{Entry, Found, Listed, Reading, Unsaved, WORKSPACE},
+    chat_additions::Change,
+    chat_files::{Added, Entry, Found, Listed, Reading, Unsaved, WORKSPACE},
     chat_images, light,
     parts::{self, Chats, Opened, Split, Staged},
     relay_sync, saved,
@@ -66,7 +67,7 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
     let chats = listed
         .chats
         .iter()
-        .map(|chat| (chat.id.clone(), chat.bytes as usize))
+        .map(|chat| (chat.id.clone(), chat.size() as usize))
         .collect();
     held.opened = Some(Reading::files(listed.chats));
     Ok(Some(Opened::Parts {
@@ -145,8 +146,9 @@ fn open_whole(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
 /// checkpoint, where that has a whole copy of them, and counts those that are left out. The sync reads
 /// those from the relay again (`Listed::gone`).
 ///
-/// Another file counts only if it is no older than what the sync last `agreed` on: what stands in an older one
-/// would pass for a change made here, and undo on every device what came since.
+/// Another file counts only if it is no older than what the sync last `agreed` on, with what was added to
+/// either: what stands in an older one would pass for a change made here, and undo on every device what came
+/// since.
 fn recover(
     root: &Path,
     listed: Listed,
@@ -157,11 +159,11 @@ fn recover(
     let mut gone = HashSet::new();
     for id in missing {
         let newest = WORKSPACE.newest(root, id);
-        let counts = |file: u64| match agreed.get(id) {
-            Some(since) => since.is_some_and(|since| file >= since),
+        let counts = |save| match agreed.get(id) {
+            Some(since) => since.is_some_and(|since| save >= since),
             None => true,
         };
-        match newest.filter(|(file, _)| counts(*file)) {
+        match newest.filter(|(save, _)| counts(*save)) {
             Some((_, copy)) => drop(copies.insert(id.clone(), copy)),
             None => drop(gone.insert(id.as_str())),
         }
@@ -324,7 +326,8 @@ pub fn unsynced(
         };
         let names = relay_sync::names_pieces(&copy);
         // The same conversation is as long however its fields are ordered.
-        if !names && chat.bytes != other.bytes {
+        let lengths = chat.length().zip(other.length());
+        if !names && lengths.is_some_and(|(own, other)| own != other) {
             return true;
         }
         match WORKSPACE.text(root, chat) {
@@ -461,8 +464,9 @@ impl Saved<'_> {
         if let Some(Reading::Texts(texts)) = &self.held.opened {
             return Ok(texts.get(id).is_some_and(|saved| saved.get() == text));
         }
+        let fits = |length| length == text.len() as u64;
         match self.files.get(id) {
-            Some(chat) if chat.bytes == text.len() as u64 => {
+            Some(chat) if chat.length().is_none_or(fits) => {
                 Ok(WORKSPACE.text(self.root, chat).map_err(unreadable)? == text)
             }
             _ => Ok(false),
@@ -474,9 +478,9 @@ impl Saved<'_> {
         self.listed.as_ref().map(|listed| &listed.rest)
     }
 
-    /// The file the list names for a conversation.
-    pub(crate) fn file(&self, id: &str) -> Option<String> {
-        self.files.get(id).map(|chat| chat.file.clone())
+    /// What the save of a conversation is called.
+    pub(crate) fn name(&self, id: &str) -> Option<String> {
+        self.files.get(id).map(|chat| chat.name().into_owned())
     }
 
     /// The ids of the conversations the list names, in order.
@@ -585,6 +589,47 @@ pub fn change(
             save_whole(root, held, workspace)
         }
     }
+}
+
+/// Saves what a reply that goes on came to without writing its conversation again (`Store::add_to`):
+/// `change` tells what changed in its message from how that is saved, or nothing where the
+/// conversation is to be written whole. It is to be as well where nothing can be added beside it. A
+/// window reading the conversations goes on, as with `change_text`.
+pub fn add_to_reply(
+    root: &Path,
+    held: &mut Held,
+    id: &str,
+    run: &str,
+    change: impl FnOnce(&Map<String, Value>) -> Option<Vec<Change>>,
+) -> Added {
+    let Ok(Found::Listed(listed)) = WORKSPACE.read(root) else {
+        return Added::Not;
+    };
+    let Some(chat) = listed.chats.iter().find(|chat| chat.id == id) else {
+        return Added::NoReply;
+    };
+    let added = WORKSPACE.add_to(root, chat, run, change);
+    let added = added.unwrap_or(Added::Not);
+    if let (Added::To(now), Some(Reading::Files(files))) = (&added, &mut held.opened) {
+        if let Some(entry) = files.get_mut(id) {
+            entry.clone_from(now);
+        }
+    }
+    added
+}
+
+/// Writes each conversation whole that replies added to, but one that cannot be read. None is left so as
+/// the app ends: an app that knows nothing of additions, as 1.x up to 1.5.11, opens the same then.
+pub fn make_whole(root: &Path, held: &mut Held) -> Result<(), String> {
+    let Found::Listed(listed) = WORKSPACE.read(root).map_err(unreadable)? else {
+        return Ok(());
+    };
+    for chat in listed.chats.iter().filter(|chat| chat.added() > 0) {
+        if let Ok(text) = WORKSPACE.text(root, chat) {
+            write_one(root, held, &listed, &listed.rest, Some((&chat.id, text)))?;
+        }
+    }
+    Ok(())
 }
 
 /// Changes one saved conversation's text, as the app records a reply in it (reply_record.rs):
@@ -1006,6 +1051,113 @@ mod tests {
         let order: Vec<String> = order.iter().map(|id| id.to_string()).collect();
         save_patch(root, held, index(), upsert, &order, None)
     }
+    /// As the app ends no conversation is left with additions, which a version from before would not read.
+    /// A window that reads the conversations goes on.
+    #[test]
+    fn conversations_that_replies_added_to_are_made_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        let reply = json!({"id": "m", "role": "assistant", "runId": "r", "blocks": []});
+        let first = json!({"id": A, "title": "a", "messages": [reply]});
+        save_whole(root, &mut held, whole(&[first, chat(B, "b")])).unwrap();
+        let files = |root: &Path| -> Vec<String> {
+            let Ok(Found::Listed(listed)) = WORKSPACE.read(root) else {
+                panic!("the workspace is a list");
+            };
+            listed.chats.iter().map(|chat| chat.name().into()).collect()
+        };
+        let before = files(root);
+        make_whole(root, &mut held).unwrap();
+        assert_eq!(files(root), before, "nothing was added");
+        let Some(Opened::Parts { read, .. }) = open(root, &mut held).unwrap() else {
+            panic!("the workspace opens in parts");
+        };
+        let says = |held: &mut Held, id: &str, said: &str| {
+            add_to_reply(root, held, id, "r", |message| {
+                let mut now = message.clone();
+                now.insert("blocks".into(), json!([said]));
+                Some(crate::chat_additions::differ(message, &now))
+            })
+        };
+        assert!(matches!(says(&mut held, A, "one"), Added::To(_)));
+        assert_eq!(says(&mut held, B, "one"), Added::NoReply);
+        assert_eq!(says(&mut held, C, "one"), Added::NoReply);
+        let reads = |held: &Held| {
+            let list = read_chats(root, held, read, &[A.into(), B.into()]).unwrap();
+            serde_json::from_slice::<Value>(&list).unwrap()
+        };
+        let now = reads(&held);
+        assert_eq!(now[0]["messages"][0]["blocks"], json!(["one"]));
+        assert_ne!(files(root), before);
+        make_whole(root, &mut held).unwrap();
+        assert_eq!(files(root), [format!("{A}.2.json"), format!("{B}.1.json")]);
+        assert_eq!(reads(&held), now);
+        // The file holds all of it itself.
+        let own = std::fs::read_to_string(root.join("chats").join(format!("{A}.2.json")));
+        assert_eq!(
+            serde_json::from_str::<Value>(&own.unwrap()).unwrap(),
+            now[0]
+        );
+        assert!(!WORKSPACE.has_additions(root));
+    }
+
+    /// Where nothing can be added beside a conversation, it is written whole.
+    #[test]
+    fn a_reply_is_saved_where_nothing_can_be_added() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut held = Held::default();
+        let reply = json!({"id": "m", "role": "assistant", "runId": "r", "blocks": []});
+        let first = json!({"id": A, "title": "a", "messages": [reply]});
+        save_whole(root, &mut held, whole(&[first])).unwrap();
+        // A file stands where their folder would be.
+        std::fs::write(root.join("chat-additions"), "").unwrap();
+        let added = add_to_reply(root, &mut held, A, "r", |message| {
+            let now = json!({"id": "m", "role": "assistant", "runId": "r", "blocks": ["one"]});
+            Some(crate::chat_additions::differ(
+                message,
+                now.as_object().unwrap(),
+            ))
+        });
+        assert_eq!(added, Added::Not);
+        let whole = change_text(root, &mut held, A, |text| {
+            Ok(Some(text.replace(r#""blocks":[]"#, r#""blocks":["one"]"#)))
+        });
+        assert!(whole.unwrap().is_some());
+        assert!(open(root, &mut held).unwrap().is_some());
+        let saved = WORKSPACE.find(root, A).unwrap().unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["messages"][0]["blocks"], json!(["one"]));
+    }
+
+    /// The sync had what was added to a conversation, whose file is gone. Another file of it from before
+    /// that would pass for a change made here, and undo it on every device.
+    #[test]
+    fn an_older_save_never_stands_in_for_what_the_sync_had() {
+        let reply = json!({"id": "m", "role": "assistant", "runId": "r", "blocks": []});
+        let first = json!({"id": A, "title": "a", "messages": [reply]});
+        for (agreed, stands) in [(Some((1, 0)), true), (Some((1, 150)), false), (None, false)] {
+            let folder = tempfile::tempdir().unwrap();
+            let root = folder.path();
+            let mut held = Held::default();
+            save_whole(root, &mut held, whole(&[first.clone(), chat(B, "b")])).unwrap();
+            let own = root.join("chats").join(format!("{A}.1.json"));
+            let text = std::fs::read(&own).unwrap();
+            save_whole(root, &mut held, whole(&[chat(A, "a2"), chat(B, "b")])).unwrap();
+            // A program held the first file, so it is still there, and the one since is gone.
+            std::fs::write(&own, text).unwrap();
+            std::fs::remove_file(root.join("chats").join(format!("{A}.2.json"))).unwrap();
+            let agreed = Agreed::from([(A.to_owned(), agreed), (B.to_owned(), Some((1, 0)))]);
+            assert!(mend(root, &mut held, Some(&agreed)).unwrap());
+            assert_eq!(
+                WORKSPACE.find(root, A).unwrap().is_some(),
+                stands,
+                "{agreed:?}"
+            );
+        }
+    }
+
     /// The change of a whole conversation, as a window asks for one it sent no change of yet,
     /// naming the messages it holds light whose work the files keep.
     fn whole_change(conversation: &RawValue, kept: &[String]) -> Box<RawValue> {
@@ -1097,7 +1249,7 @@ mod tests {
         let Found::Listed(listed) = WORKSPACE.read(root).unwrap() else {
             panic!("not a list");
         };
-        listed.chats.into_iter().map(|chat| chat.file).collect()
+        listed.chats.iter().map(|chat| chat.file().into()).collect()
     }
     /// A conversation whose reply recorded work.
     fn worked(id: &str, title: &str) -> Value {

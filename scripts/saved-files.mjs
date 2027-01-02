@@ -3,6 +3,19 @@
 // (src-tauri/core/src/chat_files.rs). Releases up to 1.5.0 kept the conversations in the two files.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { withAdditions } from './chat-additions.ts';
+
+/** A conversation of the workspace, which the list names by `entry`, as the app reads it (chat-additions.ts). */
+export function savedChat(data, entry) {
+  // What was added first: it goes after the conversation's own file, so whoever finds that has all of it.
+  let added = Buffer.alloc(0);
+  try {
+    added = readFileSync(join(data, 'chat-additions', `${entry.file}l`));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return withAdditions(readFileSync(join(data, 'chats', entry.file)), added);
+}
 
 function read(data, list, folder) {
   for (let attempt = 0; ; attempt++) {
@@ -10,7 +23,9 @@ function read(data, list, folder) {
       const file = JSON.parse(readFileSync(join(data, list), 'utf8'));
       if (file.version !== 4) return { value: file };
       const chats = file.chats.map((chat) =>
-        JSON.parse(readFileSync(join(data, folder, chat.file), 'utf8')),
+        folder === 'chats'
+          ? savedChat(data, chat)
+          : JSON.parse(readFileSync(join(data, folder, chat.file), 'utf8')),
       );
       return { value: file.rest, chats, files: file.chats.map((chat) => chat.file) };
     } catch (error) {

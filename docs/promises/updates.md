@@ -17,7 +17,7 @@ unless the owner asked for it. **1.x**, **2.0**, **the desktop** (both windows),
 - **Chats, accounts, sign-ins and settings stay as they were,** from version to version and from 1.x to 2.0. Only from a 1.x older than 1.5.10 the
   look, the sizes and the widths of this device begin anew in 2.0.
 - **There is a way back from 2.0.** Choose Stable, then run the installer of the newest 1.x over it: it opens on the same chats. Left on Beta, it
-  would update itself to 2.0 again.
+  would update itself to 2.0 again. If 2.0 crashed in the middle of a reply, open it once more first, or 1.x lacks the end of that reply.
 - Before the restart its user can read what the update brings.
 - A check that failed says why, and the app tries again after an hour. Checking by hand works too, until an update waits: then a newer one is looked
   for only after the restart.

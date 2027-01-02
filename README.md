@@ -80,7 +80,7 @@ Prompts and conversation context are sent to the selected provider and count tow
 
 ## Local data and execution
 
-Windows workspace data: `%LOCALAPPDATA%\com.vinicius.agentstudio\workspace.json`, and each conversation in the folder `chats` beside it. Tauri selects the equivalent application-data path on other platforms. Saves replace files atomically. A corrupt or unsupported file is preserved and reported, rather than silently reset. Browser previews have separate localStorage data.
+Windows workspace data: `%LOCALAPPDATA%\com.vinicius.agentstudio\workspace.json`, and each conversation in the folder `chats` beside it, with what its running reply adds in `chat-additions`. Tauri selects the equivalent application-data path on other platforms. Saves replace files atomically. A corrupt or unsupported file is preserved and reported, rather than silently reset. Browser previews have separate localStorage data.
 
 Workspace version 3 adds computers, environments, accounts, and connections while migrating v1/v2 conversations, instructions, and provider attribution. Retired preset definitions are retained under `legacyAgents` for data preservation, with no agent-library UI. The first desktop save after migration keeps the original file as `workspace-v1-backup.json` or `workspace-v2-backup.json` beside the workspace. What is synchronized is told in [several devices, and the phone](docs/promises/sync-and-phone.md). Conversation files and JSON exports are plain text. They contain chat instructions and message content, so treat them like local notes. Provider credentials are never included.
 

@@ -13,7 +13,7 @@
 //! Neither does the window read or send all of it as one text any more (parts.rs): it opens
 //! the checkpoint and reads its conversations a few megabytes at a time, and a write of many
 //! conversations sends them ahead in calls of that size, which its last call names.
-use crate::chat_files::{Found, Listed, Reading, Unsaved, CHECKPOINT};
+use crate::chat_files::{Found, Listed, Reading, Saved, Unsaved, CHECKPOINT};
 use crate::parts::{self, Chats, Opened, Split, Staged};
 use crate::sent::Sent;
 use serde::{de, Deserialize, Deserializer};
@@ -129,7 +129,7 @@ pub fn open(root: &Path, held: &mut Held) -> Result<Option<Opened>, String> {
             let chats = listed
                 .chats
                 .iter()
-                .map(|chat| (chat.id.clone(), chat.bytes as usize))
+                .map(|chat| (chat.id.clone(), chat.size() as usize))
                 .collect();
             (listed.rest, chats, Reading::files(listed.chats))
         }
@@ -216,14 +216,14 @@ pub fn read_whole(root: &Path, held: &Held) -> Result<Option<Value>, String> {
     }
 }
 
-/// The conversations the checkpoint has, each with the number of this computer's file that held it as both
-/// sides had it, where that is known (`Entry::mark`).
+/// The conversations the checkpoint has, each with the save of this computer's that held it as both sides
+/// had it, where that is known (`Entry::mark`).
 pub fn agreed(root: &Path) -> Result<Agreed, String> {
     Ok(match CHECKPOINT.read(root).map_err(unreadable)? {
         Found::Nothing => Agreed::new(),
         Found::Listed(listed) => {
             let marks = listed.rest.get("agreed");
-            let of = |id: &str| marks?.get(id)?.get(0)?.as_u64();
+            let of = |id: &str| save_of(marks?.get(id)?);
             let chats = listed.chats.iter();
             chats.map(|chat| (chat.id.clone(), of(&chat.id))).collect()
         }
@@ -234,7 +234,13 @@ pub fn agreed(root: &Path) -> Result<Agreed, String> {
         }
     })
 }
-pub type Agreed = HashMap<String, Option<u64>>;
+pub type Agreed = HashMap<String, Option<Saved>>;
+
+/// The save that a mark is of (`Entry::mark`).
+pub(crate) fn save_of(mark: &Value) -> Option<Saved> {
+    let part = |at: usize| mark.get(at)?.as_u64();
+    Some((part(0)?, part(2).unwrap_or(0)))
+}
 
 /// The checkpoint's copies of these conversations, of those it has.
 pub fn copies(root: &Path, ids: &HashSet<&str>) -> Result<Chats, String> {
@@ -833,7 +839,7 @@ mod tests {
         let Found::Listed(listed) = CHECKPOINT.read(root).unwrap() else {
             panic!()
         };
-        std::fs::remove_file(root.join("sync-chats").join(&listed.chats[0].file)).unwrap();
+        std::fs::remove_file(root.join("sync-chats").join(listed.chats[0].file())).unwrap();
         let mut held = Held::default();
         let (rest, chats, read) = parts_of(root, &mut held);
         assert_eq!(chats.len(), 1);

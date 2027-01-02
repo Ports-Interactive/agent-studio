@@ -10,7 +10,7 @@
 //! A window held every chat in memory. The app reads a chat again only once a save gave it another
 //! file, since a save never writes over one (chat_files.rs).
 use crate::{
-    chat_files::{Entry, Found, WORKSPACE},
+    chat_files::{Entry, Found, Stamp, WORKSPACE},
     chats,
     relay::Relay,
     relay_sync::json::text,
@@ -25,7 +25,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// How often the app looks. Tests look more often.
@@ -108,21 +108,13 @@ fn ending(text: &str) -> Option<Ending> {
     })
 }
 
-/// What tells a workspace file from the one that replaces it: its size and when it was written.
-type Stamp = (u64, SystemTime);
-
-fn stamp(root: &Path) -> Option<Stamp> {
-    let file = std::fs::metadata(root.join("workspace.json")).ok()?;
-    Some((file.len(), file.modified().ok()?))
-}
-
 /// The list of chats and what ends each, kept from look to look.
 #[derive(Default)]
 struct Read {
     stamp: Option<Stamp>,
     chats: Vec<Entry>,
     fleet: Value,
-    /// What ends each chat, by its file.
+    /// What ends each chat, by its file: nothing a reply adds to that as it runs changes it.
     files: HashMap<String, Option<Arc<Ending>>>,
 }
 
@@ -130,7 +122,7 @@ impl Read {
     /// What ends each chat as saved now: the list read again only once another took its place, a
     /// chat only once a save gave it another file.
     fn endings(&mut self, root: &Path) -> Vec<Arc<Ending>> {
-        let now = stamp(root);
+        let now = WORKSPACE.stamp(root);
         if now.is_none() || now != self.stamp {
             if let Ok(Found::Listed(mut listed)) = WORKSPACE.read(root) {
                 self.fleet = listed.rest.remove("fleet").unwrap_or_default();
@@ -138,19 +130,19 @@ impl Read {
                 self.stamp = now;
             }
         }
-        let named: HashSet<&str> = self.chats.iter().map(|chat| chat.file.as_str()).collect();
+        let named: HashSet<&str> = self.chats.iter().map(Entry::file).collect();
         self.files.retain(|file, _| named.contains(file.as_str()));
         let mut found = Vec::new();
         for chat in &self.chats {
-            if !self.files.contains_key(&chat.file) {
+            if !self.files.contains_key(chat.file()) {
                 // A chat whose file went meanwhile is read with the list that names its next one.
                 let Ok(text) = WORKSPACE.text(root, chat) else {
                     continue;
                 };
                 self.files
-                    .insert(chat.file.clone(), ending(&text).map(Arc::new));
+                    .insert(chat.file().into(), ending(&text).map(Arc::new));
             }
-            if let Some(Some(ending)) = self.files.get(&chat.file) {
+            if let Some(Some(ending)) = self.files.get(chat.file()) {
                 found.push(ending.clone());
             }
         }

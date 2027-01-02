@@ -224,10 +224,10 @@ impl Baseline {
             saved: false,
         }
     }
-    /// The conversations, each with the number of this computer's file that holds it as both sides have it.
-    fn agreed_files(&self) -> crate::sync_state::Agreed {
-        let file = |id: &String| self.agreed.get(id)?.get(0)?.as_u64();
-        self.ids.iter().map(|id| (id.clone(), file(id))).collect()
+    /// The conversations, each with the save of this computer's that holds it as both sides have it.
+    fn agreed_saves(&self) -> crate::sync_state::Agreed {
+        let save = |id: &String| crate::sync_state::save_of(self.agreed.get(id)?);
+        self.ids.iter().map(|id| (id.clone(), save(id))).collect()
     }
     /// The revision at which the checkpoint's files hold a conversation of which only the replies moved on.
     fn filed(&self, id: &str) -> Option<i64> {
@@ -1437,7 +1437,10 @@ async fn publish(
             continue;
         } else {
             reading += 1;
-            sending += local_entries.get(id).map(|e| e.bytes as usize).unwrap_or(0);
+            sending += local_entries
+                .get(id)
+                .map(|e| e.size() as usize)
+                .unwrap_or(0);
         }
         part.push(id.clone());
     }
@@ -1515,7 +1518,7 @@ async fn publish(
     };
     if gone {
         let app = app.clone();
-        let agreed = baseline.agreed_files();
+        let agreed = baseline.agreed_saves();
         let mended = crate::panics::spawn_blocking(move || {
             crate::with_workspace(&app, |root, held| {
                 crate::workspace_file::mend(root, held, Some(&agreed))

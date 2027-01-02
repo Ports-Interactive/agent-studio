@@ -1,13 +1,13 @@
 //! The saved chats as workflows read them: a chat a run follows, read whole once
 //! for each save of it, and what the lists show of every chat, read once for each save of each.
-//! A window held all of them in memory; the app reads them from their files (chat_files.rs), which a
-//! save never writes over, so a file's name tells one save of a chat from the next.
+//! A window held all of them in memory; the app reads them from their files (chat_files.rs), and what
+//! a save of a chat is called tells it from the next (`Entry::name`).
 use super::{
     chat::{self, Chat},
     host::Listed,
 };
 use crate::{
-    chat_files::{Entry, Found, WORKSPACE},
+    chat_files::{Entry, Found, Stamp, WORKSPACE},
     light,
     relay_sync::json::text,
     sends::places::Place,
@@ -18,30 +18,22 @@ use std::{
     collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// How long a chat read whole is kept after it was last asked for.
 const KEPT: Duration = Duration::from_secs(10 * 60);
 
-/// What tells a workspace file from the one that replaces it: its size and when it was written.
-type Stamp = (u64, SystemTime);
-
-fn stamp(root: &Path) -> Option<Stamp> {
-    let file = std::fs::metadata(root.join("workspace.json")).ok()?;
-    Some((file.len(), file.modified().ok()?))
-}
-
 #[derive(Default)]
 struct Index {
-    stamp: Option<Stamp>,
+    stamp: Option<(Stamp, u64)>,
     /// The chats in the lists' order.
     chats: Vec<Entry>,
     /// Everything the workspace holds but its chats.
     rest: Arc<Map<String, Value>>,
-    /// What the lists show of each chat, by its file.
+    /// What the lists show of each chat, by what its save is called.
     heads: HashMap<String, Arc<Listed>>,
-    /// Chats read whole, by id: the file they came from, and when they were last asked for.
+    /// Chats read whole, by id: which save they came from, and when they were last asked for.
     whole: HashMap<String, (String, Arc<Value>, Instant)>,
 }
 
@@ -57,7 +49,7 @@ impl Chats {
     /// The list as saved now.
     fn index<'a>(&'a self, root: &Path) -> MutexGuard<'a, Index> {
         let mut index = self.lock();
-        let now = stamp(root);
+        let now = WORKSPACE.stamp_of_all(root);
         if now.is_none() || index.stamp != now {
             if let Ok(Found::Listed(listed)) = WORKSPACE.read(root) {
                 index.chats = listed.chats;
@@ -84,8 +76,8 @@ impl Chats {
     pub fn chat(&self, root: &Path, id: &str) -> Option<Arc<Value>> {
         let mut index = self.index(root);
         let entry = index.chats.iter().find(|entry| entry.id == id)?.clone();
-        if let Some((file, body, used)) = index.whole.get_mut(id) {
-            if *file == entry.file {
+        if let Some((save, body, used)) = index.whole.get_mut(id) {
+            if *save == entry.name() {
                 *used = Instant::now();
                 return Some(body.clone());
             }
@@ -97,9 +89,10 @@ impl Chats {
         })?;
         let body: Arc<Value> = Arc::new(serde_json::from_str(&text).ok()?);
         index.whole.retain(|_, (_, _, used)| used.elapsed() < KEPT);
+        let save = entry.name().into_owned();
         index
             .whole
-            .insert(id.into(), (entry.file, body.clone(), Instant::now()));
+            .insert(id.into(), (save, body.clone(), Instant::now()));
         Some(body)
     }
 
@@ -107,11 +100,11 @@ impl Chats {
     pub fn heads(&self, root: &Path) -> Vec<Arc<Listed>> {
         let mut index = self.index(root);
         let entries = index.chats.clone();
-        let files: HashSet<&str> = entries.iter().map(|entry| entry.file.as_str()).collect();
-        index.heads.retain(|file, _| files.contains(file.as_str()));
+        let saves: HashSet<_> = entries.iter().map(Entry::name).collect();
+        index.heads.retain(|save, _| saves.contains(save.as_str()));
         let mut heads = Vec::with_capacity(entries.len());
         for entry in &entries {
-            if let Some(head) = index.heads.get(&entry.file) {
+            if let Some(head) = index.heads.get(&*entry.name()) {
                 heads.push(head.clone());
                 continue;
             }
@@ -123,7 +116,7 @@ impl Chats {
                 continue;
             };
             let head = Arc::new(head);
-            index.heads.insert(entry.file.clone(), head.clone());
+            index.heads.insert(entry.name().into(), head.clone());
             heads.push(head);
         }
         heads

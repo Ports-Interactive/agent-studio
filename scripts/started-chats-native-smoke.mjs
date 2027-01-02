@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
+import { savedChat } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.started-chats-qa';
 const built = resolve(process.argv[2] ?? '');
@@ -94,7 +95,7 @@ function saved() {
   const chats = new Map();
   for (const entry of list.version === 4 ? list.chats : []) {
     try {
-      chats.set(entry.id, JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')));
+      chats.set(entry.id, savedChat(data, entry));
     } catch {
       // Replaced by a save meanwhile: read again with the next look.
     }

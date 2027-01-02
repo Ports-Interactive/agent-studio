@@ -18,6 +18,10 @@
 //! change carries all the same, as a chat sent whole does, is merged with the app's by the rules two
 //! devices' copies of one reply merge by (`relay_sync::chats::merge_reply`), so a window's copy,
 //! which never holds more than the app's, takes nothing from the record (`settle`).
+//!
+//! What a reply comes to as it goes on is saved beside its chat, as what changed since the save before
+//! (chat_additions.rs). The chat is written whole with how the reply ended, and with what work that it
+//! left came to (`State::adds_to`).
 pub mod apply;
 pub(crate) mod refinements;
 
@@ -26,11 +30,15 @@ mod differential_tests;
 #[cfg(test)]
 mod tests;
 
-use crate::{light, protocol::RunEvent, relay_sync::json::truthy, App};
+use crate::{
+    chat_additions::differ, chat_files::Added, light, protocol::RunEvent, relay_sync::json::truthy,
+    workspace_file, App,
+};
 use apply::{Applied, Places};
 use serde_json::{value::RawValue, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -91,7 +99,8 @@ struct State {
     queued: bool,
     /// When the save waiting for what streamed is due.
     timed: Option<Instant>,
-    /// When the last save ended, how long it took, and how many bytes of the chat it wrote.
+    /// When the last save ended, how long it took, and how many bytes the chat had then: the sync
+    /// reads all of it after each save.
     saved_at: Option<Instant>,
     save_ms: u64,
     save_bytes: u64,
@@ -116,6 +125,18 @@ impl State {
             Some(at) => at + pace,
             None => Instant::now(),
         }
+    }
+
+    /// The message, where what changed in it since `saved` is added beside its chat: what the reply comes
+    /// to as it runs, and what work that it left tells as it goes on. None where the chat is written whole
+    /// for it: with what such work came to, and always with how the reply stands, which others tell by the
+    /// chat's own file (server/abandoned.rs).
+    fn adds_to(&self, saved: &Map<String, Value>) -> Option<&Map<String, Value>> {
+        let message = self.message.as_ref()?;
+        let status = message.get("status");
+        let runs = status.and_then(Value::as_str) == Some("running");
+        let adds = status == saved.get("status") && (runs || self.dirty < Applied::AtOnce);
+        adds.then_some(message)
     }
 
     /// Takes the reply's message as the chat holds it, with what was reported before applied.
@@ -235,6 +256,12 @@ impl Records {
         let state = lock(&record.state);
         let message = state.message.as_ref()?;
         Some(crate::workflows::chat::open_requests(message))
+    }
+
+    /// The record of the running reply `run`.
+    #[cfg(test)]
+    pub(crate) fn record(&self, run: &str) -> Option<Arc<Record>> {
+        lock(&self.running).get(run).cloned()
     }
 
     /// Whether the chat `chat` holds a reply this app records or recorded.
@@ -511,12 +538,44 @@ impl Record {
         }
     }
 
+    /// Adds what changed beside the chat, unless that is to be written whole for it (`State::adds_to`).
+    fn add(&self, root: &Path, held: &mut workspace_file::Held, taken: &mut Applied) -> Added {
+        let added = workspace_file::add_to_reply(root, held, &self.chat, &self.run, |saved| {
+            let mut guard = lock(&self.state);
+            let state = &mut *guard;
+            if state.message.is_none() {
+                state.adopt(saved.clone());
+            }
+            let changes = match state.dirty {
+                Applied::Nothing => Vec::new(),
+                _ => differ(saved, state.adds_to(saved)?),
+            };
+            state.queued = false;
+            *taken = std::mem::take(&mut state.dirty);
+            Some(changes)
+        });
+        let mut state = lock(&self.state);
+        match added {
+            Added::To(_) => {}
+            // The chat has it, as with a window's save that took it along.
+            Added::Nothing => *taken = Applied::Nothing,
+            Added::NoReply => state.queued = false,
+            Added::Not => state.dirty = state.dirty.max(std::mem::take(taken)),
+        }
+        added
+    }
+
     /// Writes the message into its chat under the storage lock: what it wrote, or `None` when
     /// nothing changed or the chat holds no such reply.
     fn write(&self) -> Result<Option<Saved>, String> {
         let mut taken = Applied::Nothing;
         let written = crate::with_workspace(&self.app, |root, held| {
-            crate::workspace_file::change_text(root, held, &self.chat, |text| {
+            match self.add(root, held, &mut taken) {
+                Added::To(chat) => return Ok(Some(chat.size())),
+                Added::Nothing | Added::NoReply => return Ok(None),
+                Added::Not => {}
+            }
+            workspace_file::change_text(root, held, &self.chat, |text| {
                 let (message, updated) = {
                     let mut state = lock(&self.state);
                     if state.message.is_none() {
@@ -602,7 +661,7 @@ impl Record {
     }
 }
 
-/// What a save wrote: the bytes of the chat, and whether a reader waits for what it holds.
+/// What a save wrote: how many bytes the chat has now, and whether a reader waits for what it holds.
 struct Saved {
     bytes: u64,
     told: bool,
@@ -629,7 +688,7 @@ pub(crate) fn publish_now(app: &App) {
 }
 
 /// Where the reply of `run` sits among a chat's messages.
-fn reply_at(messages: &[&RawValue], run: &str) -> Option<usize> {
+pub(crate) fn reply_at(messages: &[&RawValue], run: &str) -> Option<usize> {
     messages.iter().rposition(|message| {
         light::fields(message.get()).is_some_and(|fields| {
             let read = |name: &str| {
@@ -831,7 +890,7 @@ pub async fn add_turn(app: &App, chat: &str, run: &str, begun: &crate::peer_repl
     let (app, chat, run, begun) = (app.clone(), chat.to_owned(), run.to_owned(), begun.clone());
     let added = crate::panics::spawn_blocking(move || {
         crate::with_workspace(&app, |root, held| {
-            crate::workspace_file::change_text(root, held, &chat, |text| {
+            workspace_file::change_text(root, held, &chat, |text| {
                 Ok(turn_added(text, &run, &begun))
             })
         })

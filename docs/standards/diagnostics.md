@@ -20,7 +20,8 @@ App data is `%LOCALAPPDATA%\com.vinicius.agentstudio`. Read ids, shapes and time
 | What | What it tells |
 | --- | --- |
 | `diagnostics/` in app data | what the app itself noticed ([below](#the-reports)) |
-| `chats/<chat id>.<n>.json` | the chat as last saved; each save makes a new number, so copy the newest at once and read the copy |
+| `chats/<chat id>.<n>.json` | the chat as it was last written whole, which makes a new number: `workspace.json` names the one that counts. Copy it at once, and read the copy |
+| `chat-additions/<chat id>.<n>.jsonl` | what its running reply came to since, a line for each save; `savedChat` in `scripts/saved-files.mjs` reads both as one |
 | `tool-output/<run>/<call>/` | what a call returned; when a picture there was last opened is when somebody looked at it |
 | the CLI's own record | what the agent really did: [reading-a-cli.md](reading-a-cli.md) |
 | `EBWebView\Crashpad\reports` | dumps of the browser beneath 1.x's window, whose keys name the reason. `artifacts/desktop-oom/crashpad-keys.mjs` in the owner's own checkout, where Git leaves it out, prints them: `node <that> <dmp>` |

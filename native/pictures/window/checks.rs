@@ -161,9 +161,19 @@ async fn colors_match(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Res
         *page.read(cx).phase() == Phase::Shown
     };
     stage.until("the swatches", cx, is_drawn).await?;
-    stage.rest(600, cx).await;
-    let off = furthest(&stage, scale, cx).await?;
-    ensure!(off <= ALIKE, "a color is {off} away from the page's");
+    // A slow display shows the page a while after it was drawn.
+    let began = Instant::now();
+    loop {
+        stage.rest(600, cx).await;
+        let off = furthest(&stage, scale, cx).await?;
+        if off <= ALIKE {
+            break;
+        }
+        ensure!(
+            began.elapsed() < COMES,
+            "a color is {off} away from the page's"
+        );
+    }
     say("ok - pages and the window show 576 colors alike");
     cx.update(|cx| {
         let state = shown::<Swatches>(cx).clone();

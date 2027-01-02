@@ -28,6 +28,7 @@ import {
   windowOf,
   writeWorkspace,
 } from './native-app.mjs';
+import { savedChat } from './saved-files.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 const qa = resolve(import.meta.dirname, '../artifacts/native-started-chats-qa');
@@ -52,9 +53,7 @@ writeWorkspace(data, [beside], {
 function saved() {
   try {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
-    const all = list.chats.map((entry) =>
-      JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')),
-    );
+    const all = list.chats.map((entry) => savedChat(data, entry));
     const chats = all.filter(({ id }) => id !== beside.id);
     return {
       starter: chats.find((chat) => !chat.startedBy),

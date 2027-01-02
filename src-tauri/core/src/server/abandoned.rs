@@ -114,7 +114,7 @@ struct Read {
     stamp: Option<Stamp>,
     chats: Vec<Entry>,
     fleet: Value,
-    /// What ends each chat, by its file.
+    /// What ends each chat, by its file: nothing a reply adds to that as it runs changes it.
     files: HashMap<String, Option<Arc<Ending>>>,
 }
 
@@ -130,19 +130,19 @@ impl Read {
                 self.stamp = now;
             }
         }
-        let named: HashSet<&str> = self.chats.iter().map(|chat| chat.file.as_str()).collect();
+        let named: HashSet<&str> = self.chats.iter().map(Entry::file).collect();
         self.files.retain(|file, _| named.contains(file.as_str()));
         let mut found = Vec::new();
         for chat in &self.chats {
-            if !self.files.contains_key(&chat.file) {
+            if !self.files.contains_key(chat.file()) {
                 // A chat whose file went meanwhile is read with the list that names its next one.
                 let Ok(light) = light_chats::read(root, chat) else {
                     continue;
                 };
                 self.files
-                    .insert(chat.file.clone(), ending(&light.text).map(Arc::new));
+                    .insert(chat.file().into(), ending(&light.text).map(Arc::new));
             }
-            if let Some(Some(ending)) = self.files.get(&chat.file) {
+            if let Some(Some(ending)) = self.files.get(chat.file()) {
                 found.push(ending.clone());
             }
         }

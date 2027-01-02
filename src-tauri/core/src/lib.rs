@@ -7,6 +7,7 @@ pub mod app;
 pub mod artifacts;
 pub mod background_work;
 pub mod canonical;
+mod chat_additions;
 pub mod chat_files;
 pub mod chat_images;
 pub mod chats;
@@ -418,6 +419,23 @@ pub async fn release_owned_work(app: &App) {
     // The devices whose replies these were hear that they stopped.
     devices::settle(app, std::time::Duration::from_secs(5)).await;
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    make_chats_whole(app).await;
+}
+
+/// Whether the app can go away as it is, without `release_owned_work`: it owns no work, and no chat is left
+/// to be written whole, as one is that work of an ended reply was added to.
+pub fn can_go(app: &App) -> bool {
+    let root = app.path().app_local_data_dir();
+    let added = root.is_ok_and(|root| chat_files::WORKSPACE.has_additions(&root));
+    !added && !has_owned_work(app)
+}
+
+/// Writes each chat whole that work of an ended reply was still added to, for the version of the app
+/// that opens the chats next: one from before knows nothing of additions (chat_additions.rs).
+async fn make_chats_whole(app: &App) {
+    let app = app.clone();
+    let made = panics::spawn_blocking(move || with_workspace(&app, workspace_file::make_whole));
+    let _ = made.await;
 }
 
 /// How long an app that goes away waits for all it owns to end: longer than a CLI takes that saves a renewed login
@@ -459,4 +477,5 @@ pub async fn release_for_shutdown(app: &App) {
         }
     }
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    make_chats_whole(app).await;
 }

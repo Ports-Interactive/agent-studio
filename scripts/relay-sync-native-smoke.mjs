@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path';
 import { createRelay } from '../relay/server.ts';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
+import { savedChat } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.relay-sync-qa';
 const built = resolve(process.argv[2] ?? '');
@@ -127,7 +128,7 @@ function saved() {
   const chats = new Map();
   for (const entry of list.chats) {
     try {
-      chats.set(entry.id, JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')));
+      chats.set(entry.id, savedChat(data, entry));
     } catch {
       // Replaced by a save meanwhile: read again with the next look.
     }

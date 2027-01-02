@@ -8,8 +8,8 @@
 //! so that a start reads these and makes only what changed since.
 //!
 //! It is a cache and nothing else reads the folder: a file is taken only where it says that it was made
-//! of the chat's file as it stands, by the rules this version of the app has, and holds what it was
-//! written with. One that is missing, cut short, damaged or of another version is made again. Nothing
+//! of the chat as it stands, by the rules this version of the app has, and holds what it was written
+//! with. One that is missing, cut short, damaged or of another version is made again. Nothing
 //! waits for a write, and none that fails is told of. A file goes with the chat's own.
 use crate::{
     chat_files::{Entry, Found, Reading, WORKSPACE},
@@ -93,13 +93,14 @@ impl From<light::Light> for Light {
     }
 }
 
-/// The first line of what is made of a chat's file as it stands now, but for the sum of what follows
-/// that line: by which rules, how long that file is and when it was written.
+/// The first line of what is made of a chat as it stands now, but for the sum of what follows that line:
+/// by which rules, how long its file is and when it was written, and how much was added to it since.
 fn mark(root: &Path, chat: &Entry) -> io::Result<String> {
     let file = std::fs::metadata(WORKSPACE.path(root, chat))?;
     let written = file.modified()?.duration_since(SystemTime::UNIX_EPOCH);
     let written = written.map_or(0, |since| since.as_nanos());
-    Ok(format!("{RULES:016x} {} {written} ", file.len()))
+    let added = chat.added();
+    Ok(format!("{RULES:016x} {} {written} {added} ", file.len()))
 }
 
 fn place(root: &Path, file: &str) -> PathBuf {
@@ -109,7 +110,7 @@ fn place(root: &Path, file: &str) -> PathBuf {
 /// What was kept of a chat, where it is still that of its file: a line that says what it was made of,
 /// one that lists the messages whose work was left out, and the chat.
 fn kept(root: &Path, chat: &Entry, mark: &str) -> Option<Light> {
-    let mut text = std::fs::read_to_string(place(root, &chat.file)).ok()?;
+    let mut text = std::fs::read_to_string(place(root, chat.file())).ok()?;
     let mut lines = text.splitn(3, '\n');
     let sum = lines.next()?.strip_prefix(mark)?.to_owned();
     let kept = lines.next()?.to_owned();
@@ -156,7 +157,7 @@ pub fn read(root: &Path, chat: &Entry) -> io::Result<Arc<Light>> {
     }
     KEEPER.take(Kept {
         root: root.into(),
-        file: chat.file.clone(),
+        file: chat.file().into(),
         mark,
         light: light.clone(),
     });
@@ -274,7 +275,7 @@ struct State {
 impl State {
     fn waits_for(&self, root: &Path, chat: &Entry, mark: &str) -> Option<Arc<Light>> {
         let mut waiting = self.waiting.iter();
-        let is = |kept: &&Kept| kept.file == chat.file && kept.mark == mark && kept.root == root;
+        let is = |kept: &&Kept| kept.file == chat.file() && kept.mark == mark && kept.root == root;
         waiting.find(is).map(|kept| kept.light.clone())
     }
 
@@ -310,7 +311,7 @@ impl Keeper {
         let now = Instant::now();
         let mut state = lock(&self.state);
         for chat in chats {
-            let rested = now + RESTS + Duration::from_secs(chat.bytes / BYTES_A_SECOND);
+            let rested = now + RESTS + Duration::from_secs(chat.size() / BYTES_A_SECOND);
             state
                 .changed
                 .insert((root.into(), chat.id.clone()), (chat, rested));
@@ -517,6 +518,31 @@ mod tests {
         assert!(
             waits.is_none_or(|kept| keep(&kept.root, &kept.file, &kept.mark, &kept.light).is_err())
         );
+    }
+
+    /// What a running reply adds beside its chat counts too, though the chat's own file stays as it was.
+    #[test]
+    fn a_chat_that_was_added_to_is_made_light_as_it_is_now() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut replying = chat(A, "one");
+        replying["messages"][0]["role"] = "assistant".into();
+        replying["messages"][0]["runId"] = "run".into();
+        save(root, &[replying]);
+        assert_eq!(said(root, A), "one");
+        write(root);
+        for now in ["two", "three"] {
+            let added = WORKSPACE.add_to(root, &entry(root, A), "run", |message| {
+                let mut later = message.clone();
+                later["blocks"][1]["text"] = now.into();
+                Some(crate::chat_additions::differ(message, &later))
+            });
+            assert!(matches!(added, Ok(crate::chat_files::Added::To(_))));
+            assert_eq!(said(root, A), now);
+            write(root);
+            assert_eq!(said(root, A), now);
+            assert_eq!(files(root), [format!("{A}.1.json")]);
+        }
     }
 
     #[test]

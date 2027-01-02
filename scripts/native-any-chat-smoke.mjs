@@ -28,6 +28,7 @@ import {
   windowOf,
   writeWorkspace,
 } from './native-app.mjs';
+import { savedChat } from './saved-files.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 const codex = process.argv.includes('--codex');
@@ -57,7 +58,7 @@ function saved() {
     const given = new Set(others.map(({ id }) => id));
     const chats = list.chats
       .filter(({ id }) => !given.has(id))
-      .map((entry) => JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')));
+      .map((entry) => savedChat(data, entry));
     return chats.sort((one, other) => (one.createdAt < other.createdAt ? -1 : 1));
   } catch {
     // Replaced by a save meanwhile: read again with the next look.

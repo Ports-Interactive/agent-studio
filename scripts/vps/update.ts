@@ -468,19 +468,26 @@ export function hostReplies(data: string, app: string): number {
       try {
         return read(app, 'chats', file);
       } catch (error) {
-        // Each save gives a chat another file, which the list names next.
+        // Each save gives a chat another file, which the list names next. What its running reply adds
+        // beside that says nothing of how the reply stands (src-tauri/core/src/reply_record.rs).
         if (!gone(error)) throw error;
         replaced = file;
       }
     }
   };
   const lately = (file: string) => {
-    try {
-      return Date.now() - statSync(join(app, 'chats', file)).mtimeMs < unsynced;
-    } catch (error) {
-      if (gone(error)) return true;
-      throw error;
-    }
+    /** When the host last wrote there. */
+    const written = (folder: string, name: string, never: number) => {
+      try {
+        return statSync(join(app, folder, name)).mtimeMs;
+      } catch (error) {
+        if (gone(error)) return never;
+        throw error;
+      }
+    };
+    // What a running reply adds goes into a file of its own (src-tauri/core/src/chat_additions.rs).
+    const added = written('chat-additions', `${file}l`, 0);
+    return Date.now() - Math.max(written('chats', file, Infinity), added) < unsynced;
   };
   const running = new Set<unknown>();
   for (const chat of marked.map(whole)) {

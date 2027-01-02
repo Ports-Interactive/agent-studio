@@ -21,7 +21,7 @@ use crate::{
     web,
 };
 use agent_studio_core::{
-    App as Core, has_owned_work, owned_tokens, panics, release_for_good, release_owned_work,
+    App as Core, can_go, owned_tokens, panics, release_for_good, release_owned_work,
 };
 use agent_studio_core::{cut_off, runtime, sends, thaw_held};
 use anyhow::Context as _;
@@ -420,7 +420,7 @@ fn end(cx: &mut App) {
     let work = runtime::spawn(async move {
         saved.await;
         // A message sent right before is in its chat by now, and its reply is released with the rest.
-        if update.is_some() || has_owned_work(&core) {
+        if update.is_some() || !can_go(&core) {
             release_for_good(&core).await;
         }
         if let Some(update) = update {

@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { savedChat } from '../saved-files.mjs';
 
 const local = process.env.LOCALAPPDATA;
 const from = join(local, 'com.vinicius.agentstudio');
@@ -74,7 +75,10 @@ for (let round = 1; ; round++) {
   for (const chat of saved.chats) {
     let bytes;
     try {
-      bytes = readFileSync(join(from, 'chats', chat.file));
+      const added = existsSync(join(from, 'chat-additions', `${chat.file}l`));
+      bytes = added
+        ? Buffer.from(JSON.stringify(savedChat(from, chat)))
+        : readFileSync(join(from, 'chats', chat.file));
     } catch {
       gone++;
       continue;

@@ -83,7 +83,7 @@ async fn run(app: App) -> i32 {
     stop_asked().await;
     // As a window's close: nothing the app sends by itself begins meanwhile, every reply and process
     // it owns is stopped and let go, and the devices whose replies they were hear so.
-    if crate::has_owned_work(&app) {
+    if !crate::can_go(&app) {
         let paused = crate::sends::pause(&app);
         let stopping = crate::cut_off::stopping(&app, crate::cut_off::By::Quit);
         tokio::select! {

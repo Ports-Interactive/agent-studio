@@ -16,7 +16,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   AuthenticityError,
   BackupError,
@@ -873,6 +873,13 @@ describe('running replies', () => {
     expect(hostReplies(data, app)).toBe(3);
     const before = Date.now() / 1000 - 11 * 60;
     utimesSync(file, before, before);
+    expect(hostReplies(data, app)).toBe(2);
+    // While it runs, what is new in it is saved beside its chat.
+    const added = join(app, 'chat-additions', `${basename(file)}l`);
+    mkdirSync(join(app, 'chat-additions'));
+    writeFileSync(added, '');
+    expect(hostReplies(data, app)).toBe(3);
+    utimesSync(added, before, before);
     expect(hostReplies(data, app)).toBe(2);
     // Another device took one of its replies for ended.
     saves([stands(runs, 'error'), ...own.slice(1), ...others]);

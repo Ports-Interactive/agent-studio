@@ -36,6 +36,7 @@ import {
   windowOf,
   writeWorkspace,
 } from './native-app.mjs';
+import { savedChat } from './saved-files.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 // Git for Windows takes no worktree whose path is longer than 215 letters.
@@ -75,9 +76,7 @@ git('push', '--quiet', '--set-upstream', 'origin', 'main');
 function saved() {
   try {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
-    const chats = list.chats.map((entry) =>
-      JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')),
-    );
+    const chats = list.chats.map((entry) => savedChat(data, entry));
     chats.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return { rest: list.rest, chats };
   } catch {

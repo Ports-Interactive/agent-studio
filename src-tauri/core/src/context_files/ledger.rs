@@ -120,12 +120,12 @@ impl Ledger {
     /// Whether a chat that was saved anew has rested since it was read last.
     fn is_due(&self, chat: &Entry, now: Instant) -> bool {
         let known = self.chats.get(&chat.id);
-        if known.is_some_and(|known| known.file.as_ref() == Some(&chat.file)) {
+        if known.is_some_and(|known| known.file.as_deref() == Some(&*chat.name())) {
             return false;
         }
         // One nobody can read is tried ever more seldom.
         let tries = self.unread.get(&chat.id).map_or(0, |tries| (*tries).min(6));
-        let rests = (RESTS + Duration::from_secs(chat.bytes / BYTES_A_SECOND)) * (1 << tries);
+        let rests = (RESTS + Duration::from_secs(chat.size() / BYTES_A_SECOND)) * (1 << tries);
         let read = self.read.get(&chat.id);
         read.is_none_or(|read| now.duration_since(*read) >= rests)
     }
@@ -199,7 +199,7 @@ impl Ledger {
             };
             unread.remove(&chat.id);
             let kept = Kept {
-                file: Some(chat.file.clone()),
+                file: Some(chat.name().into_owned()),
                 chat: own,
             };
             self.chats.insert(chat.id.clone(), kept);
@@ -240,9 +240,9 @@ impl Ledger {
             Err(_) => return false,
         };
         let own = listed.chats.iter().find(|own| own.id == chat);
-        let known = self.chats.get(chat).and_then(|known| known.file.as_ref());
+        let known = self.chats.get(chat).and_then(|known| known.file.as_deref());
         let is_given_up = self.unread.get(chat).is_some_and(|tries| *tries > 1);
-        own.is_none_or(|own| known == Some(&own.file) || is_given_up)
+        own.is_none_or(|own| known == Some(&*own.name()) || is_given_up)
     }
 
     /// Notes the project of a folder of `environment`.

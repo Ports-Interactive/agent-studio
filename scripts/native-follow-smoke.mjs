@@ -28,6 +28,7 @@ import {
   windowOf,
   writeWorkspace,
 } from './native-app.mjs';
+import { savedChat } from './saved-files.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 const qa = resolve(import.meta.dirname, '../artifacts/native-follow-qa');
@@ -51,8 +52,7 @@ writeWorkspace(data, [], {
 function reply() {
   try {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
-    const chat = readFileSync(join(data, 'chats', list.chats[0].file), 'utf8');
-    return JSON.parse(chat).messages.at(-1);
+    return savedChat(data, list.chats[0]).messages.at(-1);
   } catch {
     // Not there yet, or replaced by a save meanwhile.
     return undefined;

@@ -27,6 +27,7 @@ import { copyFile, mkdir, mkdtemp } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createRelay } from '../relay/server.ts';
+import { savedChat } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.server-qa';
 const windows = process.platform === 'win32';
@@ -225,7 +226,7 @@ function saved(id) {
   try {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
     const entry = list.version === 4 && list.chats.find((chat) => chat.id === id);
-    return entry && JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8'));
+    return entry && savedChat(data, entry);
   } catch {
     // Replaced by a save meanwhile: read again with the next look.
     return undefined;

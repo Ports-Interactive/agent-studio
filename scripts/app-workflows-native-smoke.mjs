@@ -28,6 +28,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
+import { savedChat } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.app-workflows-qa';
 const built = resolve(process.argv[2] ?? '');
@@ -205,7 +206,7 @@ function saved(id) {
   try {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
     const entry = list.version === 4 && list.chats.find((chat) => chat.id === id);
-    return entry && JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8'));
+    return entry && savedChat(data, entry);
   } catch {
     return undefined;
   }

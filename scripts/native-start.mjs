@@ -70,6 +70,9 @@ writeFileSync(
 mkdirSync(join(data, 'chats'), { recursive: true });
 for (const name of readdirSync(join(chats, 'chats')))
   linkSync(join(chats, 'chats', name), join(data, 'chats', name));
+// What running replies added there, in files the app adds to: they get copies.
+if (existsSync(join(chats, 'chat-additions')))
+  cpSync(join(chats, 'chat-additions'), join(data, 'chat-additions'), { recursive: true });
 
 const powershell = (script) =>
   execFileSync(

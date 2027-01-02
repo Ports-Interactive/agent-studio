@@ -24,6 +24,7 @@ use agent_studio_core::*;
 // The allocator main.rs installs.
 pub use agent_studio_core::memory;
 use interface::{Core, CoreExt};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 
 /// The app session this process opened: History groups the chats used until the next start of
@@ -42,11 +43,14 @@ struct AppSession {
     #[serde(skip_serializing_if = "Option::is_none")]
     chat: Option<String>,
 }
-static APP_SESSION_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static APP_SESSION_ASKED: AtomicBool = AtomicBool::new(false);
+/// What the app owns was released as its window closed. A chat that could not be written whole then
+/// keeps the app no longer.
+static RELEASED: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 async fn app_session() -> Result<AppSession, String> {
     crate::panics::caught(async move {
-        let reloaded = APP_SESSION_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let reloaded = APP_SESSION_ASKED.swap(true, Ordering::SeqCst);
         let started = session::started();
         Ok(AppSession {
             id: started.id.clone(),
@@ -332,7 +336,11 @@ pub fn run() {
                 watchdog::keep_quit_minutes(&app, window_health::Reason::Quit);
                 // An idle app installs a downloaded update as it closes, without relaunching.
                 let update = updates::take_for_close(&app);
-                if update.is_none() && !has_owned_work(app.core()) {
+                let goes = match RELEASED.load(Ordering::SeqCst) {
+                    true => !has_owned_work(app.core()),
+                    false => can_go(app.core()),
+                };
+                if update.is_none() && goes {
                     return;
                 }
                 // Nothing the app sends by itself begins while it quits, and the replies it ends
@@ -347,6 +355,7 @@ pub fn run() {
                 let window = window.clone();
                 tauri::async_runtime::spawn(async move {
                     release_owned_work(app.core()).await;
+                    RELEASED.store(true, Ordering::SeqCst);
                     if let Some(update) = update {
                         if updates::install_on_close(&app, update) {
                             app.exit(0);

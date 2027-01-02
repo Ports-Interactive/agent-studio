@@ -32,6 +32,7 @@ import {
   windowOf,
   writeWorkspace,
 } from './native-app.mjs';
+import { savedChat } from './saved-files.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 const qa = resolve(import.meta.dirname, '../artifacts/native-reply-qa');
@@ -57,7 +58,7 @@ function saved() {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
     const [entry] = list.chats;
     if (!entry) return { messages: [], queue: [] };
-    const chat = JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8'));
+    const chat = savedChat(data, entry);
     return { messages: chat.messages, title: chat.title, queue: list.rest?.queuedMessages ?? [] };
   } catch {
     // Replaced by a save meanwhile: read again with the next look.
@@ -183,7 +184,7 @@ try {
   process.kill(app);
   await until('The end of the app', () => !running(app));
   const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
-  const chat = JSON.parse(readFileSync(join(data, 'chats', list.chats[0].file), 'utf8'));
+  const chat = savedChat(data, list.chats[0]);
   const session = join(data, 'native-sessions', `${chat.id}.json`);
   const bound = JSON.parse(readFileSync(session, 'utf8'));
   // Who the chat runs as and where, in the order 2.0.0 wrote it. Every other release sorts it.

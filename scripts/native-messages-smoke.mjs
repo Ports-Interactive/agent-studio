@@ -27,6 +27,7 @@ import {
   windowOf,
   writeWorkspace,
 } from './native-app.mjs';
+import { savedChat } from './saved-files.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 const qa = resolve(import.meta.dirname, '../artifacts/native-messages-qa');
@@ -51,9 +52,7 @@ writeWorkspace(data, [], {
 function saved() {
   try {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
-    const chats = list.chats.map((entry) =>
-      JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')),
-    );
+    const chats = list.chats.map((entry) => savedChat(data, entry));
     return chats.sort((one, other) => (one.createdAt < other.createdAt ? -1 : 1));
   } catch {
     // Replaced by a save meanwhile: read again with the next look.

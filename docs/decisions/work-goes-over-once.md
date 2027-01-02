@@ -26,7 +26,8 @@ relay had all chats of 2.6 GB in its memory.
 - *Sending the difference between two copies* needs both sides to hold the very same one, and the relay would still have kept, checked and saved each
   chat whole.
 - *Keeping a computer's own chats so as well* would spare its disk too. But a 1.x could not read them, and [there is a way back from
-  2.0](../promises/updates.md#the-app-the-desktop). It can follow once a 1.x that reads them is out ([the plan](../plan.md)).
+  2.0](../promises/updates.md#the-app-the-desktop). Its disk is spared [in another way](a-file-for-each-chat.md): a running reply adds what is new in it
+  beside its chat.
 
 **What follows.**
 

@@ -520,11 +520,7 @@ fn changes_unread(theater: &Theater, chat: &str, change: impl Fn(&mut Value)) ->
             panic!("the chats are listed");
         };
         let was = listed.chats.iter().find(|entry| entry.id == chat).unwrap();
-        let now = Entry {
-            id: chat.into(),
-            file: format!("{chat}.999999.json"),
-            bytes: own.len() as u64,
-        };
+        let now = Entry::of(chat, format!("{chat}.999999.json"), own.len() as u64);
         let entry = |entry: &Entry| serde_json::to_string(entry).unwrap();
         let place = root.join("workspace.json");
         let list = std::fs::read_to_string(&place).unwrap();

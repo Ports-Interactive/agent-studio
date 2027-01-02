@@ -1,7 +1,8 @@
 // Opt-in check, in a real build, of the app recording a reply in its chat itself
 // (docs/decisions/one-core.md; src-tauri/core/src/reply_record.rs): a reply the window started
 // goes on while the window holds no page at all, is saved as it goes and in full at its end, and the
-// window shows it whole once it loads again.
+// window shows it whole once it loads again. As it goes only what is new in it is written: its chat has
+// the same file until the reply ends (src-tauri/core/src/chat_additions.rs).
 //
 //   npm run build
 //   CARGO_TARGET_DIR=<scratch> npx tauri build --debug --no-bundle --config scripts/native-reply-record.tauri.json
@@ -20,6 +21,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { nativePage } from './native-page.mjs';
+import { savedChat } from './saved-files.mjs';
 
 const identifier = 'com.vinicius.agentstudio.reply-record-qa';
 const built = resolve(process.argv[2] ?? '');
@@ -72,24 +74,23 @@ Object.assign(env, {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
     '--remote-debugging-port=0 --disable-gpu --disable-features=CalculateNativeWinOcclusion',
 });
-/** The chats the app saved, by id, read from its own files. */
+const chatId = crypto.randomUUID();
+/** The chat as the app saved it in its own files: its reply, its own file, and what was added beside that. */
 function saved() {
-  const file = join(data, 'workspace.json');
-  if (!existsSync(file)) return new Map();
-  const list = JSON.parse(readFileSync(file, 'utf8'));
-  if (list.version !== 4) return new Map();
-  const chats = new Map();
-  for (const entry of list.chats) {
-    try {
-      chats.set(entry.id, JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')));
-    } catch {
-      // Replaced by a save meanwhile: read again with the next look.
-    }
+  const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
+  const entry = list.version === 4 && list.chats.find(({ id }) => id === chatId);
+  if (!entry) return {};
+  const beside = join(data, 'chat-additions', `${entry.file}l`);
+  try {
+    const added = existsSync(beside) ? readFileSync(beside, 'utf8') : '';
+    const reply = savedChat(data, entry).messages.find(({ role }) => role === 'assistant');
+    return { reply, file: entry.file, added };
+  } catch {
+    // Replaced by a save meanwhile: read again with the next look.
+    return {};
   }
-  return chats;
 }
 
-const chatId = crypto.randomUUID();
 const now = new Date().toISOString();
 writeFileSync(
   join(data, 'workspace.json'),
@@ -116,7 +117,7 @@ const desktop = hiddenDesktop(env);
 const report = { checkedAt: new Date().toISOString() };
 let page, failure;
 try {
-  await desktop.start(at('app/agent-studio.exe'), root);
+  const app = await desktop.start(at('app/agent-studio.exe'), root);
   const port = () =>
     until('the debugging port', () => {
       const file = join(data, 'EBWebView/DevToolsActivePort');
@@ -179,11 +180,7 @@ try {
     throw error;
   });
   await page.button('Send message');
-  const reply = () =>
-    saved()
-      .get(chatId)
-      ?.messages.find((message) => message.role === 'assistant');
-  await until('the reply’s place in the chat', () => reply()?.status === 'running', 30_000);
+  await until('the reply’s place in the chat', () => saved().reply?.status === 'running', 30_000);
   log('the window sent the message and the reply runs');
 
   // The window holds no page from here on, before the reply ran its call: nothing of it saves the
@@ -195,22 +192,25 @@ try {
   log('the window holds no page');
   // What the app saves of it from here on, with no page: each copy seen while it still ran, then
   // its end.
-  const before = JSON.stringify(reply());
+  const before = JSON.stringify(saved().reply);
   const seen = new Set();
-  const ended = await until(
+  const own = new Set();
+  let added = '';
+  const whole = await until(
     'the reply’s end, with no page',
     () => {
-      const now = reply();
-      if (!now) return undefined;
-      if (now.status === 'running') {
-        const text = JSON.stringify(now);
-        if (text !== before) seen.add(text);
-        return undefined;
-      }
-      return now;
+      const now = saved();
+      if (!now.reply) return undefined;
+      if (now.reply.status !== 'running') return now;
+      const text = JSON.stringify(now.reply);
+      if (text !== before) seen.add(text);
+      own.add(now.file);
+      if (now.added) ({ added } = now);
+      return undefined;
     },
     240_000,
   );
+  const ended = whole.reply;
   report.savedWhileRunningWithoutPage = seen.size;
   report.endedWithoutPageMs = Date.now() - blank;
   assert.equal(ended.status, 'complete', JSON.stringify(ended.error ?? ended.status));
@@ -224,6 +224,11 @@ try {
   assert(typeof ended.durationMs === 'number', 'how long it ran is saved');
   assert(ended.usage, 'what it used is saved');
   report.savedBlocks = ended.blocks.length;
+  report.savesBesideTheChat = added.split('\n').length - 1;
+  report.bytesBesideTheChat = added.length;
+  assert(report.savesBesideTheChat > 0, 'what the reply came to was added beside its chat');
+  assert(own.size === 1, `the chat had ${own.size} files while its reply ran`);
+  assert(!own.has(whole.file) && !whole.added, 'the chat is written whole as the reply ended');
   report.answer = text;
   log(`the reply ended with no page, saved whole: ${ended.blocks.length} blocks, "${text}"`);
 
@@ -246,6 +251,21 @@ try {
     page.evaluate(() => document.querySelector('main')?.innerText.includes('Done')),
   );
   assert.deepEqual(page.errors, []);
+
+  // What another program kept from going with its chat holds the app back once as it quits, and no longer.
+  writeFileSync(join(data, 'chat-additions', `${crypto.randomUUID()}.1.jsonl`), '');
+  await page.button('Close window');
+  const quit = Date.now();
+  await until('the app’s end', () => {
+    try {
+      return !process.kill(app, 0);
+    } catch {
+      return true;
+    }
+  });
+  page = undefined;
+  report.quitMs = Date.now() - quit;
+  log(`the app quit after ${report.quitMs} ms`);
   report.passed = true;
   log('PASS');
 } catch (error) {

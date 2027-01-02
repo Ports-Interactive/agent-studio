@@ -82,8 +82,10 @@ function shared() {
     const [from, to] = [chats, data].map((folder) => join(folder, 'chats', name));
     linkSync(from, to);
   }
-  const flows = join(chats, 'workflows');
-  if (existsSync(flows)) cpSync(flows, join(data, 'workflows'), { recursive: true });
+  // What running replies added there stands in files the app adds to, so those are copied.
+  for (const folder of ['chat-additions', 'workflows'])
+    if (existsSync(join(chats, folder)))
+      cpSync(join(chats, folder), join(data, folder), { recursive: true });
   return data;
 }
 

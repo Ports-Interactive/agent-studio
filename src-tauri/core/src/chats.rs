@@ -51,8 +51,8 @@ pub struct Asked {
     pub adopted_meta: Option<u64>,
 }
 
-/// A copy of a chat the window took from the app: the file it was read from, or none for a chat
-/// it took as gone.
+/// A copy of a chat the window took from the app: what the save it was read from is called, or none for
+/// a chat it took as gone.
 #[derive(Deserialize)]
 pub struct Adopted {
     pub id: String,
@@ -254,7 +254,7 @@ pub fn change(
         let view = held_views.of(interface);
         // What the interface took from the app since its last change, which this one builds on.
         for chat in &adopted {
-            let current = saved.file(&chat.id);
+            let current = saved.name(&chat.id);
             view.acknowledge(&chat.id, chat.file.as_deref(), current.as_deref());
         }
         if let (Some(read), Some(saved_meta)) = (adopted_meta, &saved_meta) {

@@ -88,6 +88,9 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
   disk its end is lost without a word. `what_the_disk_does_not_take_as_the_computer_restarts_is_not_lost_with_it` fails by that in two of eight runs
   beside its neighbours. Wait until no record runs any more, and not for a time.
 - One missing file under `sync-chats/` makes the whole baseline count for nothing, and chats deleted elsewhere come back.
+- Nobody misses a file of `chat-additions/` that something else took, such as a virus scanner. While a reply runs its next save puts all of it back.
+  After a crash the reply that was cut off reads as it began, and what a sub-agent told after its reply ended reads as it stood then. The steps come
+  back from the relay. Without one they are gone, and in 1.x the answer so far is in any case.
 - A server whose disk refuses a write can lose a reply that ended, or send a queued message twice.
 - What is typed in 2.0 in the first moment, before the chats are read, is lost as they come.
 
@@ -220,9 +223,11 @@ Found on the way and mended by nobody. Most were seen in December 2026, many by 
 
 ### Inside
 
-- **A computer writes a chat whole to its own disk** each time it changes, every 15 seconds at the latest while a reply streams: 268 MB for the
-  owner's largest, and 1.7 MB a second with six chats of 1 to 5 MB at work. It could name its pieces there as on the relay
-  ([why it does not](decisions/work-goes-over-once.md)): first a 1.x that reads such files, then the version that writes them.
+- **Every change of a chat but what its running reply adds writes it whole to this computer's disk:** 268 MB for a new name of the owner's largest,
+  and each chat twice or so for a reply. It could name its pieces there as on the relay ([why it does not](decisions/work-goes-over-once.md)): first a
+  1.x that reads such files, then the version that writes them.
+- **The sync, the lists of workflows and the alerts read a chat whole after each save of its running reply:** 18 MB a second with eight chats of up to
+  23 MB at work, from the system's memory. They could ask for what was added since.
 - **Every answer to an upload, and every look at what moved, lists the revisions of all chats:** 138 KB for 2,984 of them, more than most uploads have
   now, and for the phone every few seconds while something is at work. What moved since the revision its asker has would do (`manifest` in
   `relay/server.ts`).

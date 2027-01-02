@@ -33,6 +33,7 @@ import {
   windowOf,
   writeWorkspace,
 } from './native-app.mjs';
+import { savedChat } from './saved-files.mjs';
 
 if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 const qa = resolve(import.meta.dirname, '../artifacts/native-context-qa');
@@ -95,7 +96,7 @@ const workspace = () => {
 const saved = (title) => {
   for (const entry of workspace()?.chats ?? [])
     try {
-      const chat = JSON.parse(read(join(data, 'chats', entry.file)));
+      const chat = savedChat(data, entry);
       if (chat.title === title) return chat;
     } catch {
       // The same.

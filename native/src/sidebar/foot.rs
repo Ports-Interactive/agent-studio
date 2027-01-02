@@ -31,20 +31,23 @@ pub fn foot(window: &mut Window, cx: &mut App) -> El {
         .child(el("div.bar").children(among))
 }
 
-/// Goes to `page`, or back to the chat from it.
-pub(super) fn toggle(page: Place, window: &Window, cx: &mut App) {
-    let (nav, rooms) = (cx.model().nav.clone(), frame::rooms(window, cx));
-    nav.update(cx, |nav, cx| nav.toggle(page, rooms, cx));
-}
-
-/// The button of the page `of`, which leads back to the chat while its page shows.
-fn page(key: &'static str, icon: &str, name: &'static str, of: Place, cx: &App) -> El {
-    let on = *cx.model().nav.read(cx).place() == of;
-    ib(icon, name)
-        .key(key)
+/// The button of Usage, which opens the limits whichever of its pages showed last, and leads back to the chat from those.
+fn usage(cx: &App) -> El {
+    let on = *cx.model().nav.read(cx).place() == Place::Usage;
+    ib("chart-column", "Usage")
+        .key("foot/usage")
         .class_if(on, "is-on")
         .pressed(on)
-        .press(move |_, window, cx| toggle(of.clone(), window, cx))
+        .press(|_, window, cx| {
+            let (nav, rooms) = (cx.model().nav.clone(), frame::rooms(window, cx));
+            let shown = nav.read(cx);
+            let has_limits =
+                *shown.place() == Place::Usage && shown.page(&Place::Usage) == "limits";
+            match has_limits {
+                true => nav.update(cx, |nav, cx| nav.toggle(Place::Usage, rooms, cx)),
+                false => frame::go_usage("limits", cx),
+            }
+        })
 }
 
 /// The button of Settings, whose list takes the place of this one's chats and gives it back.
@@ -68,7 +71,7 @@ fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
         "gauge" => ib("gauge", "Builds and reservations")
             .key("gauge")
             .press(|_, _, cx| frame::go_usage("computer", cx)),
-        "usage" => page("costs", "chart-column", "Usage", Place::Usage, cx),
+        "usage" => usage(cx),
         "accounts" => {
             let nav = cx.model().nav.read(cx);
             let on = *nav.place() == Place::Settings && nav.page(&Place::Settings) == "accounts";

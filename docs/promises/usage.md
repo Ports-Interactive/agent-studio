@@ -25,6 +25,8 @@ unless the owner asked for it. **1.x**, **2.0** and **the phone** say where a li
 - The list in which one chooses the account of a chat shows what each of them has left.
 - What a Codex workspace tells its users shows as plain text, and nothing in it is opened.
 - Fable's own weekly limit shows in chats with Fable. **2.0** shows it in every Claude chat, unless Customize says "In Fable chats".
+- **2.0:** the button of Usage at the foot of the sidebar opens the limits, whichever page of Usage was open last, and leads back to the chat from there.
+  The computer's meters beside it open Computer.
 
 **Credits.**
 

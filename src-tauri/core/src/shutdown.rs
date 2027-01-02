@@ -109,17 +109,17 @@ fn set_armed(app: &App, armed: bool) {
 
 /// Keeps the computer from sleeping while the watch is on, or a reply runs in Codex's Persistent
 /// mode: such work goes on only on a computer that is awake, and Windows' power plans sleep without
-/// input however busy it is. The display may still turn off. Dropping it lets the computer sleep
-/// again, as the app's end does.
+/// input however busy it is. So does 2.0 while its user is to show as active. The display may still
+/// turn off. Dropping it lets the computer sleep again, as the app's end does.
 #[cfg(windows)]
-pub(crate) struct Awake {
+pub struct Awake {
     // The thread holding the request ends with it once this sender goes.
     _release: std::sync::mpsc::Sender<()>,
 }
 
 /// `why` is what Linux shows beside the app as the reason.
 #[cfg(windows)]
-pub(crate) fn stay_awake(_why: &str) -> Option<Awake> {
+pub fn stay_awake(_why: &str) -> Option<Awake> {
     use windows_sys::Win32::System::Power::{
         SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
     };
@@ -140,7 +140,7 @@ pub(crate) fn stay_awake(_why: &str) -> Option<Awake> {
 
 /// macOS's `caffeinate` and Linux's `systemd-inhibit`, each ending by itself with this app.
 #[cfg(unix)]
-pub(crate) struct Awake(std::process::Child);
+pub struct Awake(std::process::Child);
 
 #[cfg(unix)]
 impl Drop for Awake {
@@ -161,7 +161,7 @@ impl Drop for Awake {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn stay_awake(_why: &str) -> Option<Awake> {
+pub fn stay_awake(_why: &str) -> Option<Awake> {
     std::process::Command::new("/usr/bin/caffeinate")
         .args(["-i", "-w", &std::process::id().to_string()])
         .stdin(Stdio::null())
@@ -173,7 +173,7 @@ pub(crate) fn stay_awake(_why: &str) -> Option<Awake> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) fn stay_awake(why: &str) -> Option<Awake> {
+pub fn stay_awake(why: &str) -> Option<Awake> {
     use std::os::unix::process::CommandExt;
     let pid = format!("--pid={}", std::process::id());
     let why = format!("--why={why}");

@@ -46,8 +46,8 @@ without one it holds in all of them. Accounts and their logins are in [accounts.
 - A chat runs on the computer it belongs to, with that computer's account, files and tools, whichever device writes in it.
 - The app has to run there. Its window may be closed, and one that hangs or reloads changes nothing.
 - A computer that hasn't been heard of for 15 seconds is shown as offline, and one that sleeps is offline: nothing from elsewhere wakes it. The app
-  keeps it awake only for Codex's Persistent mode and while Shut down when chats finish is on, so for long work its sleep has to be turned off. What
-  was chosen there stays chosen, and nothing moves to another computer or account by itself.
+  keeps it awake only for Codex's Persistent mode, while Shut down when chats finish is on and while its user is to show as active, so for long work
+  its sleep has to be turned off. What was chosen there stays chosen, and nothing moves to another computer or account by itself.
 - **A reply goes on** when the device that asked for it is closed, asleep or offline, and when the relay is away or starts again. It shows as running
   meanwhile, and the chat has all of it once they are back. Only the computer that runs it says how it ended.
 - A computer that hasn't been heard of for 45 seconds, while the relay is there, is taken for gone, and what was asked of it ends with that. If it

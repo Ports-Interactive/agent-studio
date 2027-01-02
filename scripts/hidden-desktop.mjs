@@ -39,6 +39,8 @@ export function hiddenDesktop(env) {
     },
     /** Whether a program holds the mutex of this name. */
     held: (mutex) => ask('held', { mutex }),
+    /** The names a process gave its threads. */
+    threads: (process) => ask('threads', { process }),
     /** The top-level windows of a process. */
     windows: (process) => ask('windows', { process }),
     /** Every window inside one. */

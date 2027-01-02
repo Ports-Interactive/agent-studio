@@ -105,6 +105,21 @@ there.
 - **Other programs are closed without saving,** which the countdown says: one that asked about unsaved work would keep the computer on all night.
 - If the computer is still on two minutes later the window says so.
 
+## Shown as active while away (2.0 on Windows)
+
+- **Off unless chosen,** in Settings, This computer, and for that computer alone.
+- Slack, Discord and whatever else goes by how long ago the computer was used go on showing its user as active, however long nobody touches it. That
+  holds with the window hidden in the tray, and again from the next start on. Quit ends it.
+- Nothing is pressed, typed or moved for it: Windows hears that a key was let go which no keyboard has.
+- **The computer stays awake and unlocked meanwhile, and its screen on.** Windows takes the computer for used, so it neither turns the screen off nor
+  locks by itself, and the switch says so. An administrator can have Windows leave such signs out for its screen saver, which then comes and locks.
+- A choice that could not be kept says so at the switch, since the next start would go by the one before.
+- **A locked screen shows its user as away all the same.** Slack and Discord ask Windows for that too, and no app can change their answer.
+- While a program that runs as administrator is in front it does nothing: Windows lets no other app give signs of use then, and says nothing of it.
+- Whoever shows as active gets less on their phone: Discord tells it nothing, and Slack only where its user chose "Immediately, even if I'm active".
+- Agent Studio itself is not fooled by it: a window that stands still while nobody is there is left alone, as ever.
+- Nothing offers it on a Mac, where its user would have to let Agent Studio control the computer first, nor on Linux.
+
 ## Starting
 
 - If Windows would put the app's data into another program's storage, as for a start from inside a packaged app, the app does not open and says how to

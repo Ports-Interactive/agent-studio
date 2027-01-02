@@ -69,6 +69,9 @@ public static class HiddenDesktop {
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, int thread);
+  [DllImport("kernel32.dll")] static extern int GetThreadDescription(IntPtr thread, out IntPtr name);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool CreateProcess(string program, StringBuilder line, IntPtr process, IntPtr thread, bool inherit, int flags, IntPtr environment, string folder, ref Startup startup, out Started started);
 
@@ -113,6 +116,21 @@ public static class HiddenDesktop {
       found.ReleaseMutex();
       return false;
     }
+  }
+  // The names a program gave its threads.
+  public static string[] Threads(int process) {
+    var names = new List<string>();
+    foreach (System.Diagnostics.ProcessThread thread in System.Diagnostics.Process.GetProcessById(process).Threads) {
+      var handle = OpenThread(0x0800, false, thread.Id); // THREAD_QUERY_LIMITED_INFORMATION
+      if (handle == IntPtr.Zero) continue;
+      IntPtr name;
+      if (GetThreadDescription(handle, out name) >= 0) {
+        names.Add(Marshal.PtrToStringUni(name));
+        LocalFree(name);
+      }
+      CloseHandle(handle);
+    }
+    return names.ToArray();
   }
   static Hashtable Describe(IntPtr window) {
     StringBuilder kind = new StringBuilder(256), title = new StringBuilder(256);
@@ -398,6 +416,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $result = switch ($request.action) {
       'start' { [HiddenDesktop]::Start($request.program, $request.arguments, $request.folder) }
       'held' { [HiddenDesktop]::Held($request.mutex) }
+      'threads' { , @([HiddenDesktop]::Threads($request.process)) }
       'windows' { , @([HiddenDesktop]::Windows($request.process)) }
       'children' { , @([HiddenDesktop]::Children($window)) }
       'focused' { , @([HiddenDesktop]::Focused($window)) }

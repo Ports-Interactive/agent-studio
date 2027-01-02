@@ -1,5 +1,7 @@
 //! The pages of Settings but for the accounts of new chats.
 use super::*;
+#[cfg(windows)]
+use crate::{active, testing::pressed};
 use crate::{
     identity::{PRODUCT_NAME, VERSION},
     model::{Location, Place, next::Start},
@@ -99,6 +101,47 @@ fn a_computer_without_a_tray_says_that_closing_quits(cx: &mut TestAppContext) {
         "it cannot be changed"
     );
     assert!(!is_there("start-with-computer", cx));
+}
+
+/// This computer keeps it, and Find leads to it.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn its_user_shows_as_active_once_that_is_chosen(cx: &mut TestAppContext) {
+    let (_, cx) = open("about", computer(), cx);
+    click("find-setting", cx);
+    cx.simulate_input("slack");
+    settle(cx);
+    let on = |cx: &mut VisualTestContext| pressed(cx).iter().any(|own| own == active::NAME);
+    let kept = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let device = cx.model().device.read(cx);
+            device.get("agent-studio.active").map(str::to_owned)
+        })
+    };
+    assert!(!on(cx) && kept(cx).is_none(), "it is off unless chosen");
+    click("show-as-active", cx);
+    assert!(on(cx) && kept(cx).as_deref() == Some("on"));
+    click("show-as-active", cx);
+    assert!(!on(cx) && kept(cx).is_none());
+}
+
+/// What could not be kept would be as before at the next start: it says so until it is.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_choice_this_computer_cannot_keep_says_so(cx: &mut TestAppContext) {
+    const UNSAVED: &str = "Cannot keep this device's settings.";
+    let (Behind { app, .. }, cx) = open("computer", computer(), cx);
+    let unkept = |cx: &mut VisualTestContext| reads(cx).iter().any(|own| own.contains(UNSAVED));
+    app.answers("change_device_settings", |_| Err(UNSAVED.into()));
+    let below = place("heavy", cx);
+    click("show-as-active", cx);
+    assert!(unkept(cx));
+    assert_eq!(place("heavy", cx), below, "what stands beneath it moved");
+    app.answers("change_device_settings", |_| Ok(Value::Null));
+    // It is tried again by itself.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(!unkept(cx));
 }
 
 /// tests/reservations.spec.ts

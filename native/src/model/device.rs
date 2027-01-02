@@ -4,7 +4,7 @@
 //! and again after one that failed (`keptSettings` in src/lib/device-storage.ts): the last stands.
 use crate::client::Client;
 use futures::{FutureExt, channel::oneshot, future::BoxFuture};
-use gpui_kit::{App, AppContext as _, Context, Entity, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
@@ -23,6 +23,8 @@ pub struct Device {
     /// The names of what changed since the app was last asked.
     changed: BTreeSet<String>,
     sending: Option<Task<()>>,
+    /// Why the app could not keep the last change, until it has.
+    pub trouble: Option<SharedString>,
     /// Told once the app has kept every change.
     waiting: Vec<oneshot::Sender<()>>,
 }
@@ -34,6 +36,7 @@ impl Device {
             kept,
             changed: BTreeSet::new(),
             sending: None,
+            trouble: None,
             waiting: Vec::new(),
         })
     }
@@ -83,14 +86,20 @@ impl Device {
                     Err(error) => {
                         eprintln!("{error}");
                         failures += 1;
-                        let again = device.update(cx, |device, _| device.changed.extend(names));
+                        let again = device.update(cx, |device, cx| {
+                            device.changed.extend(names);
+                            device.tell(Some(error.into()), cx);
+                        });
                         if again.is_err() {
                             return;
                         }
                         cx.background_executor().timer(retry_after(failures)).await;
                     }
                 }
-                let next = device.update(cx, |device, _| {
+                let next = device.update(cx, |device, cx| {
+                    if failures == 0 {
+                        device.tell(None, cx);
+                    }
                     if !device.changed.is_empty() {
                         return Some(device.ask());
                     }
@@ -104,6 +113,14 @@ impl Device {
                 (names, keeping) = next;
             }
         }));
+    }
+
+    /// Tells why the last change could not be kept, or that it was.
+    fn tell(&mut self, trouble: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.trouble != trouble {
+            self.trouble = trouble;
+            cx.notify();
+        }
     }
 
     /// Ends once the app has kept what changed until now.

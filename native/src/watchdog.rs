@@ -10,6 +10,7 @@
 pub mod dump;
 
 use crate::{
+    active,
     desktop::{Ask, Desktop},
     health::{self, CHECK_IN, Draw, Drawing, Minutes, Reason, Said, Sample},
     identity::VERSION,
@@ -140,7 +141,7 @@ impl Watchdog {
             at: now_ms(),
             window: said,
             in_front: self.0.desktop.in_front(),
-            user_idle_ms: health::user_idle().map(millis),
+            user_idle_ms: active::user_idle().map(millis),
             window_thread_ms: self.0.slowest.swap(0, Ordering::SeqCst),
         };
         self.minutes().add(sample);
@@ -172,7 +173,7 @@ impl Watchdog {
             } else {
                 let said = self.minutes().said(now_ms());
                 let front = self.0.desktop.in_front();
-                match drawing.step(said, front, health::user_idle(), awake(took)) {
+                match drawing.step(said, front, active::user_idle(), awake(took)) {
                     Draw::Fine => {}
                     Draw::Stopped(after) => {
                         let report = self.report("windowNotDrawing", after);

@@ -5,7 +5,7 @@ paths:
   - "src/lib/{window-answers,window-health,window-behavior,shutdown-watch}.ts"
   - "src/lib/shutdown-watch.svelte.ts"
   - "src/lib/components/{ShutdownCountdown,BackgroundSettings,WindowTitlebar}.svelte"
-  - "native/src/{watchdog,health,tray,instance,start}.rs"
+  - "native/src/{active,watchdog,health,tray,instance,start}.rs"
   - "native/src/watchdog/**"
   - "native/src/sidebar/shutdown.rs"
   - "native/src/settings/background.rs"
@@ -28,5 +28,7 @@ paths:
 **The start.** The guard for app data comes before anything is read: never go around it for the redirected folders a packaged launcher hands on, and never rewrite an installation's identity. A second launch shows the window that runs. From Codex start an already built app with `npm run start:windows`.
 
 **Shut down when chats finish** waits for all this computer would still do by itself, a limit that resets within five hours among it (the owner's rule), and not for servers, Monitors or chats held for their user. A countdown can be called off. A start of the app begins with it off. **Only a debug build writes `shutdown-dry-run.txt` instead: a release build of yours turns the owner's computer off,** whatever its identity.
+
+**Whether somebody is at the computer** 2.0 asks of `active::user_idle()` and never of Windows itself, whose answer the app resets while its user is to show as active.
 
 **Diagnostics** never leave the computer (docs/standards/diagnostics.md).

@@ -316,11 +316,31 @@ try {
   await picture('settings');
   pass('a chat and the settings open');
 
+  // What gives Windows signs of use begins once that is chosen, goes on in the tray and with the next start, and ends
+  // as it is turned off. Whether Windows takes them only a desktop in use tells: `cargo test --lib active -- --ignored`.
+  const active = 'Show me as active in Slack and Discord';
+  const signs = async (there, of) =>
+    until(
+      there ? 'Its signs' : 'The end of its signs',
+      async () => (await desktop.threads(of)).includes('signs-of-use') === there,
+    );
+  if (!onMac) {
+    assert.equal((await window.find('CheckBox', active)).toggled, 'Off');
+    await signs(false, app);
+    await window.click('CheckBox', active);
+    await signs(true, app);
+    await picture('active');
+  }
+
   // Closing keeps the app running, and another launch shows it again.
   await window.click('Button', 'Close window');
   await until('The hidden window', async () => !(await window.shown()));
   assert(running(app), 'closing the window ended the app');
   pass('closing the window hides it and the app runs on');
+  if (!onMac) {
+    await signs(true, app);
+    pass('its signs of use begin as they are chosen, and go on in the tray');
+  }
   const second = await start();
   await until('The window again', window.shown);
   await until('The end of the second launch', () => !running(second));
@@ -369,13 +389,20 @@ try {
   pass('without the tray, closing the window ends the app');
 
   // The next start opens where it ended. It brings the snoozed chat back, and History has it atop the others still.
-  const next = windowOf(desktop, await start());
+  const started = await start();
+  const next = windowOf(desktop, started);
   await until('The window of the next start', next.shown);
   // Another app may be in front, and a Mac's rows show their buttons to a pointer in the front window alone.
   await next.activate();
   await next.find('Button', /^Settings, back,/);
   const tabsBefore = `${[beside[0].title, 'Settings', beside[1].title]}`;
   await until('The tabs of before', async () => `${await tabs(next)}` === tabsBefore);
+  if (!onMac) {
+    await signs(true, started);
+    await next.press(await next.reach('CheckBox', active));
+    await signs(false, started);
+    pass('they begin with the next start, and end as they are turned off');
+  }
   await back('Look at the page', next);
   await next.list('Chats');
   await next.find('Button', `${first.title}, Standalone, snoozed until now`);

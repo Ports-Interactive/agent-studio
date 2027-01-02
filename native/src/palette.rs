@@ -1,7 +1,7 @@
 //! The field that finds everything: chats, places, settings and what can be done, by the words of it.
 //! The arrows go through what is found and Enter opens it, in a tab of its own with Ctrl.
 use crate::{
-    comparisons, composer, customize,
+    active, comparisons, composer, customize,
     frame::{self, keys},
     history,
     kit::{self, Child, El, el, icon, print, scrolled_by, typed},
@@ -176,7 +176,7 @@ type Single = (
     Option<(&'static str, &'static str)>,
 );
 
-const SINGLE: [Single; 23] = [
+const SINGLE: [Single; 24] = [
     ("Builds and tests at once", "computer", None),
     ("Memory kept free for you", "computer", None),
     ("Compact idle chats", "agents", None),
@@ -195,6 +195,7 @@ const SINGLE: [Single; 23] = [
     ("Shortcuts", "look", Some(("do", "keys"))),
     ("Chime", "alerts", None),
     ("Tray", "computer", None),
+    (active::NAME, "computer", None),
     ("Worktrees folder", "computer", None),
     ("Reuse worktrees", "computer", None),
     ("Clean up worktrees", "computer", None),
@@ -208,7 +209,11 @@ const SINGLE: [Single; 23] = [
 
 /// Those this computer has: a Mac does not say how much memory is free, so none is kept there.
 pub fn single() -> impl Iterator<Item = Single> {
-    let lacks = |name: &str| cfg!(target_os = "macos") && name == "Memory kept free for you";
+    let lacks = |name: &str| match name {
+        "Memory kept free for you" => cfg!(target_os = "macos"),
+        active::NAME => !active::OFFERED,
+        _ => false,
+    };
     SINGLE.into_iter().filter(move |own| !lacks(own.0))
 }
 

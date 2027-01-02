@@ -3,6 +3,7 @@
 //! server runs the core alone, another launch shows the running window, and only then do the core
 //! and the window start.
 use crate::{
+    active,
     assets::Assets,
     autostart::BACKGROUND,
     client::Client,
@@ -177,6 +178,7 @@ fn begin(
     composer::follow_queues(cx);
     window::draws_news_in_turns(cx);
     customize::begin(cx);
+    active::begin(cx);
     let (changed, mut heard) = mpsc::unbounded();
     let updates = Updates::new(&core, move |status| {
         let _ = changed.unbounded_send(status);

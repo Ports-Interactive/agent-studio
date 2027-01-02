@@ -1,9 +1,10 @@
-//! Whether the app runs on as its window closes, and whether it starts with the computer.
+//! Whether the app runs on as its window closes, whether it starts with the computer, and whether its user
+//! shows as active meanwhile.
 use super::{
     own::own,
     parts::{alert, section},
 };
-use crate::kit::switch;
+use crate::{active, kit::switch, model::HasModel};
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 
 pub(super) struct Background {
@@ -53,9 +54,19 @@ impl Render for Background {
             });
             switch(name, None, starts, true, start).key("start-with-computer")
         });
+        let shows = active::OFFERED.then(|| {
+            // Why it could not be kept stands in the note's place, so that nothing moves as that comes and goes.
+            let unkept = cx.model().device.read(cx).trouble.clone();
+            let note = "Screen stays on and unlocked. Lock it, and you show as away";
+            let note = unkept.unwrap_or_else(|| note.into());
+            let on = active::is_chosen(cx);
+            let choose = |on, _: &mut Window, cx: &mut App| active::choose(on, cx);
+            switch(active::NAME, Some(note), on, true, choose).key("show-as-active")
+        });
         section("background")
             .child(keeps.key("close-to-tray"))
             .children(starts)
+            .children(shows)
             .children(self.error.clone().map(alert))
     }
 }

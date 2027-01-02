@@ -198,33 +198,6 @@ impl Drawing {
     }
 }
 
-/// How long since anyone used this computer's keyboard or pointer.
-#[cfg(windows)]
-pub fn user_idle() -> Option<Duration> {
-    use windows_sys::Win32::{
-        System::SystemInformation::GetTickCount,
-        UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-    };
-    let mut info = LASTINPUTINFO {
-        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-        dwTime: 0,
-    };
-    // SAFETY: the structure is sized for the call, which fills it in.
-    if unsafe { GetLastInputInfo(&mut info) } == 0 {
-        return None;
-    }
-    // SAFETY: reads the tick count, which wraps as the last input's does.
-    let now = unsafe { GetTickCount() };
-    Some(Duration::from_millis(u64::from(
-        now.wrapping_sub(info.dwTime),
-    )))
-}
-
-#[cfg(not(windows))]
-pub fn user_idle() -> Option<Duration> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,11 +1,12 @@
 // Builds the page the native window's web views hold (native/src/web), from 1.x's own modules, into
 // dist, which native/build.rs puts in the binary: node scripts/native-web.mjs.
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
 
+/** @param {string} path */
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
-export default defineConfig({
+/** @type {import('vite').InlineConfig} */
+const config = {
   root: here('.'),
   base: './',
   configFile: false,
@@ -20,4 +21,5 @@ export default defineConfig({
     // The 3D library is one file, loaded only by a view that shows a model.
     chunkSizeWarningLimit: 2_000,
   },
-});
+};
+export default config;

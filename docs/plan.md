@@ -5,7 +5,8 @@ done. Why something is the way it is stands in the decisions, what must stay tru
 
 **Due on 1 January 2027:** Gemini 3.8 Flash and 3.6 Flash cost twice as much from then ($1.50, $0.15 and $7.50 a million tokens), and both price
 tables have December's (`GEMINI_RATES` in `src/lib/limit-replies.ts`, `GEMINI` in `native/src/usage/estimate/rates.rs`). A reply's price has to go by
-its day, or every older reply is priced anew.
+its day, or every older reply is priced anew. Google's page says the same on that day, and that from 12 January 2027 writing the cache costs 1.25 times
+the input for every Gemini 4 model, which neither table knows. The owner was told of it with 2.0.6 and has not said yes to it yet.
 
 ## 2.0 becomes the stable release
 
@@ -33,6 +34,8 @@ its day, or every older reply is priced anew.
 
 ## Waits for the owner's pick
 
+- **The first press on a video or a sound that was watched to its end** does nothing now and then, in 2.0.5 and 2.0.6 alike. Found as 2.0.6 was checked,
+  and mended with a test on the branch `agent-studio/press-on-a-film-that-was-over` of the repository on their computer.
 - **Move to history in 2.0** goes on to the first chat of any folder once the folder has none left (`next_after` in `native/src/sidebar/actions.rs`),
   and a test holds it. For 1.x they had asked to stay in the folder: a new chat there, "never another folder's chat".
 - **Folders in 1.x still go by the latest chat.** 2.0 and the phone keep them in place since 26 December 2026. Bring it to `development`

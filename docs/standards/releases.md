@@ -118,7 +118,8 @@ RELEASE_BUILDS=<a folder with 60 GB free> bash scripts/release/checks.sh <part> 
   it again, all under a name of their own. They need `artifacts/updates-qa` with a package of 1.x and throwaway keys: copy it from the owner's
   checkout `agent-studio-2.0`, or make it on `2.0` with `npm run build && node scripts/updates-native-smoke.mjs --build 0.2.0`.
 - `fork_suite` needs GPUI's own checkout in `<builds>/gpui` ([native/FORK.md](../../native/FORK.md), Testing it).
-- The browser parts need two servers started before; the script says which. `performance` runs alone, at the very end.
+- The browser parts need two servers started before; the script says which. The one of the built page ends once `page_build` ran again, so start it
+  anew. `performance` runs alone, at the very end.
 - **Look at the window too,** as `native/pictures/mock` draws it, several places on one sheet. Numbers over a whole window say little.
 - **A Mac** is looked at by none of these. `git push origin <sha>:refs/heads/mac-checks/<version>` has GitHub's run what needs one, in some two hours
   ([native/README.md](../../native/README.md), GitHub's Macs). Where a beta changes how the Mac's package is made or updates itself, have a chat on the

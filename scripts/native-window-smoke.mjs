@@ -318,7 +318,7 @@ try {
 
   // What gives Windows signs of use begins once that is chosen, goes on in the tray and with the next start, and ends
   // as it is turned off. Whether Windows takes them only a desktop in use tells: `cargo test --lib active -- --ignored`.
-  const active = 'Show me as active in Slack and Discord';
+  const active = 'Keep this computer active';
   const signs = async (there, of) =>
     until(
       there ? 'Its signs' : 'The end of its signs',

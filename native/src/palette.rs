@@ -152,7 +152,13 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
         "computer",
         "This computer",
         "laptop",
-        "background tray worktrees reuse clean up reservations start",
+        // What keeping it active is for, which its name leaves out.
+        match active::OFFERED {
+            true => {
+                "background tray worktrees reuse clean up reservations start slack discord away idle awake"
+            }
+            false => "background tray worktrees reuse clean up reservations start",
+        },
     ),
     (
         "data",

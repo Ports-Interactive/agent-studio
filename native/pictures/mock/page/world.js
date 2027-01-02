@@ -195,7 +195,7 @@ const SETTINGS = [
   { id: 'agents', name: 'Agents', icon: 'bot', was: 'New chats, two instruction cards, Auto-compaction, Idle compaction, least used' },
   { id: 'look', name: 'Look and behavior', icon: 'paintbrush', was: 'Appearance theme font customize shortcuts cursor' },
   { id: 'alerts', name: 'Alerts', icon: 'bell', was: 'Notifications chime sound phone' },
-  { id: 'computer', name: 'This computer', icon: 'laptop', was: 'Background, Reservations, Worktrees, tray' },
+  { id: 'computer', name: 'This computer', icon: 'laptop', was: 'Background, Reservations, Worktrees, tray slack discord away idle awake' },
   { id: 'data', name: 'Sync and data', icon: 'refresh-cw', was: 'Workspace sync, Workspace data, Import chats, Export, Administration' },
   { id: 'about', name: 'About', icon: 'info', was: 'App updates About changelog version' },
 ];

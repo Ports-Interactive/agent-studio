@@ -15,7 +15,7 @@ use windows as system;
 pub use system::user_idle;
 
 /// What Settings and Find call it.
-pub const NAME: &str = "Show me as active in Slack and Discord";
+pub const NAME: &str = "Keep this computer active";
 /// Whether it can be chosen here, as on Windows alone so far. macOS has an app that gives such signs ask
 /// its user first.
 pub const OFFERED: bool = cfg!(windows);

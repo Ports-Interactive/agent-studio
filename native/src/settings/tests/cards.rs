@@ -103,14 +103,22 @@ fn a_computer_without_a_tray_says_that_closing_quits(cx: &mut TestAppContext) {
     assert!(!is_there("start-with-computer", cx));
 }
 
-/// This computer keeps it, and Find leads to it.
+/// This device keeps the choice. Find leads to it by its name, and by what it is for.
 #[cfg(windows)]
 #[gpui_kit::test]
-fn its_user_shows_as_active_once_that_is_chosen(cx: &mut TestAppContext) {
+fn a_computer_is_kept_active_once_that_is_chosen(cx: &mut TestAppContext) {
     let (_, cx) = open("about", computer(), cx);
-    click("find-setting", cx);
-    cx.simulate_input("slack");
-    settle(cx);
+    for words in ["active", "slack"] {
+        // Its row is out of the list while that shows what was found.
+        cx.update(|_, cx| frame::go_setting("about", cx));
+        settle(cx);
+        assert!(!is_there("keep-active", cx));
+        click("find-setting", cx);
+        keys("ctrl-a", cx);
+        cx.simulate_input(words);
+        settle(cx);
+        assert!(is_there("keep-active", cx), "{words}");
+    }
     let on = |cx: &mut VisualTestContext| pressed(cx).iter().any(|own| own == active::NAME);
     let kept = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
@@ -119,9 +127,9 @@ fn its_user_shows_as_active_once_that_is_chosen(cx: &mut TestAppContext) {
         })
     };
     assert!(!on(cx) && kept(cx).is_none(), "it is off unless chosen");
-    click("show-as-active", cx);
+    click("keep-active", cx);
     assert!(on(cx) && kept(cx).as_deref() == Some("on"));
-    click("show-as-active", cx);
+    click("keep-active", cx);
     assert!(!on(cx) && kept(cx).is_none());
 }
 
@@ -134,7 +142,7 @@ fn a_choice_this_computer_cannot_keep_says_so(cx: &mut TestAppContext) {
     let unkept = |cx: &mut VisualTestContext| reads(cx).iter().any(|own| own.contains(UNSAVED));
     app.answers("change_device_settings", |_| Err(UNSAVED.into()));
     let below = place("heavy", cx);
-    click("show-as-active", cx);
+    click("keep-active", cx);
     assert!(unkept(cx));
     assert_eq!(place("heavy", cx), below, "what stands beneath it moved");
     app.answers("change_device_settings", |_| Ok(Value::Null));

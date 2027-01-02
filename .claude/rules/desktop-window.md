@@ -29,6 +29,6 @@ paths:
 
 **Shut down when chats finish** waits for all this computer would still do by itself, a limit that resets within five hours among it (the owner's rule), and not for servers, Monitors or chats held for their user. A countdown can be called off. A start of the app begins with it off. **Only a debug build writes `shutdown-dry-run.txt` instead: a release build of yours turns the owner's computer off,** whatever its identity.
 
-**Whether somebody is at the computer** 2.0 asks of `active::user_idle()` and never of Windows itself, whose answer the app resets while its user is to show as active.
+**Whether somebody is at the computer** 2.0 asks of `active::user_idle()` and never of Windows itself, whose answer the app resets while Keep this computer active is on.
 
 **Diagnostics** never leave the computer (docs/standards/diagnostics.md).

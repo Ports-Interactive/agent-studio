@@ -105,7 +105,7 @@ there.
 - **Other programs are closed without saving,** which the countdown says: one that asked about unsaved work would keep the computer on all night.
 - If the computer is still on two minutes later the window says so.
 
-## Shown as active while away (2.0 on Windows)
+## Keep this computer active (2.0 on Windows)
 
 - **Off unless chosen,** in Settings, This computer, and for that computer alone.
 - Slack, Discord and whatever else goes by how long ago the computer was used go on showing its user as active, however long nobody touches it. That

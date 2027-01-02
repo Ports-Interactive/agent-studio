@@ -64,8 +64,8 @@ the input for every Gemini 4 model, which neither table knows. The owner was tol
   chat started `vitest --watch` before the measurement asked, or beside a script that waits while a second one works and pauses for a moment. The app
   knows since 31 December for which command a program runs (`ceiling::names::given`), so each could be read by itself, but not inside WSL nor for what
   Claude Code runs in PowerShell.
-- **Show me as active in Slack and Discord** does nothing while a program that runs as administrator is in front, and Settings doesn't tell when that
-  was. On a Mac nothing offers it: its user would have to allow the app to control the computer first.
+- **Keep this computer active** does nothing while a program that runs as administrator is in front, and Settings doesn't tell when that was. On a Mac
+  nothing offers it: its user would have to allow the app to control the computer first.
 - **1.x and the phone:** a run that failed goes on from its failed step in 2.0 alone.
 - Nothing tells an agent that its own account nears its limit. It learns so only from `chat_accounts`.
 

@@ -9,8 +9,8 @@ its day, or every older reply is priced anew.
 
 ## 2.0 becomes the stable release
 
-2.0 goes out on the Beta channel since 24 December 2026, for Windows, while 1.x is the stable release. The next beta is the first that Macs take too:
-its notes have to say so. A push of `2.0` to `main` publishes nothing until `systems` in `scripts/release.ts` names Linux as well. Before that:
+2.0 goes out on the Beta channel since 24 December 2026, for Windows, and since 2.0.6 for Macs too, while 1.x is the stable release. A push of `2.0` to
+`main` publishes nothing until `systems` in `scripts/release.ts` names Linux as well. Before that:
 
 - **The packages for Linux** come back into the workflow of the releases. The window has never run there, where it has no icon in the tray yet
   (`native/src/tray.rs`), so closing it quits. A stable release then has to wait for all packages, the Mac's too, which a beta does not

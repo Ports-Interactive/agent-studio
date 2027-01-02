@@ -5,6 +5,65 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [making a release](docs/standards/releases.md#the-steps).
 
+## 2.0.6 - 2027-01-01
+
+The seventh beta of 2.0, and the first for Macs as well. The Mac's package comes an hour or more after
+the one for Windows.
+
+### Added
+
+- 2.0 for Macs, with Apple's processors and with Intel's, from macOS 11 on, tried on 15, 26 and 27.
+  Choose Beta in Settings → App updates, and it takes the place of 1.x with your chats and settings. It
+  has no meters of the Mac's processor and memory yet
+- Tests show as they come in, a square for each, and red at once where one failed, with its name and
+  why: those of Cargo, Vitest, Jest, Mocha, Playwright, Node and more
+- An agent can write to any chat of yours, also to one at rest, in History or on another computer: asked
+  to have your chats go on, it does. What it needs to know itself comes back to it. It can search your
+  chats by name and folder, and read what each came to
+- An arrow before the tabs goes back to what the tab showed before, and so do Alt ← and the button at
+  the side of a mouse. Each tab has a way back of its own, and a right click lists all of it
+- Wherever a limit shows, it says how far it is off what is expected by now, such as 6% over or 23%
+  under, with that distance in color on its bar, on the phone as well
+- Usage → Time shows whether your chats take more or less time: the average chat over the weeks by what
+  its time went to, beside the period before, and what made the difference
+
+### Changed
+
+- The app is green: it begins with Leaf, one clear green in the place of the lime, on the phone as well.
+  A theme you chose stays, and Customize has the colors of before as Lime
+- What runs is blue until it is done, and green then: tests, builds, checks, the steps of a plan and of a
+  workflow. What failed is red at once
+- The app has a new mark, a green kite over two white wings
+- Customize is a page of Settings, with nothing to enter or to end: the parts of the window stand where
+  your chats do, and the choices where the side panel does
+- The square under the pointer on the window's own buttons is slightly larger
+- A server's app waits for its update until no reply runs there, once the server has the new updater
+
+### Fixed
+
+- Scrolling stays smooth while the computer is full of other work
+- An update on Windows no longer stops at "Error opening file for writing" where the app takes a while to
+  close. If you have opened it again meanwhile, the installer asks before it closes it
+- A change in a chat sends your other devices what changed, where it sent the whole chat each time, and
+  the phone no longer loads a chat anew with each step of its reply. A relay starts in seconds and takes
+  far less memory
+- A queued message goes once, also where the phone was locked right after, and one you took back stays
+  taken back
+- A queued message runs with the model and account you saw as you wrote it
+- A reply on another computer goes on while the relay restarts, where it showed as ended
+- On a Mac the relay's key is entered once: the app is on its relay again at each start, and phones
+  reach it
+- On a Mac agents find the programs you installed, such as Homebrew's
+- Builds and tests that slipped past the limit for heavy work wait for their place, in WSL above all
+- A chat that stopped at a limit of 30 days, as Codex has without a subscription, goes on once that
+  resets
+- Compare starts each run on the computer it shows
+- Escape right after a click in a page that fills the window closes only what is open in that page
+- The lines of a workflow turn their corners round again
+- Retry on the phone no longer turns Persistent mode on
+- Each page of Settings can be reached in a narrow window, and Chats opens the list at its full width
+  while the sidebar is hidden
+
 ## 2.0.5 - 2026-12-31
 
 The sixth beta of 2.0, for Windows alone.

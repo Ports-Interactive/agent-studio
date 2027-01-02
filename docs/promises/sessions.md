@@ -128,8 +128,8 @@ phone** and **the desktop** (both windows) say where a line holds; without one i
 ## How a chat runs
 
 - Agents have full access to the computer and ask for no approval, but in Plan ([Questions and plans](questions-and-plans.md)).
-- **On a Mac** they find in **2.0** the programs its user installed, such as Homebrew's, node or a newer Git, as a terminal there does. What came since
-  the app started they find once it is started again.
+- **On a Mac** they find the programs its user installed, such as Homebrew's, node or a newer Git, as a terminal there does. What came since the app
+  started they find once it is started again.
 - A choice made while a reply runs is the next one's. Each reply keeps what it ran with.
 - New chats begin without Fast, Persistent, a JSON shape and instructions of their own, whatever the last one had.
 - **Fast** is a wish: it costs more, and the provider may still serve the usual speed. Where a Claude account can't have it, the app says why. A chat

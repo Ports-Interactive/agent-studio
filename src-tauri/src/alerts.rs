@@ -54,15 +54,47 @@ pub fn chime() -> Result<(), String> {
     if last.is_some_and(|time| time.elapsed() < Duration::from_secs(2)) {
         return Ok(());
     }
+    let begins = Instant::now();
+    play()?;
+    *last = Some(begins);
+    Ok(())
+}
+
+const UNPLAYED: &str = "Notification sent, but the Agent Studio chime could not play.";
+
+/// Plays the chime and waits for its end.
+#[cfg(not(target_os = "macos"))]
+fn play() -> Result<(), &'static str> {
     let mut stream = rodio::DeviceSinkBuilder::open_default_sink().map_err(|_| {
         "Notification sent, but no audio output is available. Check your sound device."
     })?;
     stream.log_on_drop(false);
-    let player = rodio::play(stream.mixer(), std::io::Cursor::new(CHIME))
-        .map_err(|_| "Notification sent, but the Agent Studio chime could not play.")?;
-    *last = Some(Instant::now());
+    let player = rodio::play(stream.mixer(), std::io::Cursor::new(CHIME)).map_err(|_| UNPLAYED)?;
     player.sleep_until_end();
     Ok(())
+}
+
+/// Plays the chime and waits for its end, by macOS's own player: what plays it elsewhere (cpal) is
+/// linked to a function of macOS 14.2, and no older one starts an app that holds it.
+#[cfg(target_os = "macos")]
+fn play() -> Result<(), &'static str> {
+    objc2::rc::autoreleasepool(|_| {
+        let sound = sound().ok_or(UNPLAYED)?;
+        // With its lid closed a Mac works on without its screen and its sound, and plays nothing for any app ("in dark
+        // wake", as AppKit logs): the chime was not missed for a fault, and its user has nothing to mend.
+        if sound.play() {
+            std::thread::sleep(Duration::from_secs_f64(sound.duration()));
+        }
+        Ok(())
+    })
+}
+
+/// The chime as macOS reads it, or nothing where it cannot.
+#[cfg(target_os = "macos")]
+fn sound() -> Option<objc2::rc::Retained<objc2_app_kit::NSSound>> {
+    use objc2::AnyThread;
+    let bytes = objc2_foundation::NSData::with_bytes(CHIME);
+    objc2_app_kit::NSSound::initWithData(objc2_app_kit::NSSound::alloc(), &bytes)
 }
 
 // Linux servers that render body markup would read <, > and & in chat text as markup.
@@ -146,6 +178,14 @@ fn open(app: &AppHandle, id: Option<&str>) {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reads_the_chime() {
+        let sound = sound().expect("a sound");
+        assert!((0.7..1.1).contains(&sound.duration()));
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn bundled_chime_is_short_audible_pcm_without_clipping() {
         use rodio::Source;

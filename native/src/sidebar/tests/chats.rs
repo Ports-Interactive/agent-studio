@@ -81,7 +81,7 @@ fn a_chat_comes_back_to_the_list_while_a_page_shows(cx: &mut TestAppContext) {
     undo(cx);
     assert_eq!(place_of(cx), Place::Usage);
     assert_eq!(rows(cx), ["first", "second", "third"]);
-    click("costs", cx);
+    click("foot/usage", cx);
     assert_eq!(shown(cx).as_deref(), Some("first"));
 }
 

@@ -88,14 +88,14 @@ fn the_chat_being_read_never_alerts(cx: &mut TestAppContext) {
 fn a_reply_that_ends_behind_a_page_marks_its_chat(cx: &mut TestAppContext) {
     let (staged, cx) = one_at_work(cx);
     click("chat:first", cx);
-    click("costs", cx);
+    click("foot/usage", cx);
     assert_eq!(shown(cx), None);
     staged.ends("first-run", "complete");
     settle(cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged).len(), 1);
     // The same button goes back to the chat, which is read then.
-    click("costs", cx);
+    click("foot/usage", cx);
     assert_eq!(shown(cx).as_deref(), Some("first"));
     assert_eq!(label("chat:first", cx), "First task");
 }

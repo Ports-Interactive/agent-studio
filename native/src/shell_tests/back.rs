@@ -642,7 +642,7 @@ fn what_stands_in_for_a_chat_that_is_gone_is_on_no_way(cx: &mut TestAppContext) 
         assert_eq!(shown(cx), Place::Usage, "{gone}");
         assert_eq!(leads(cx).as_deref(), Some(before), "{gone}");
         // Its page closes onto it all the same.
-        click("costs", cx);
+        click("foot/usage", cx);
         assert_eq!(shown(cx), comes, "{gone}");
         assert_eq!(leads(cx).as_deref(), Some(before), "{gone}");
         cx.update(|_, cx| look::set("do.away", "new", cx));

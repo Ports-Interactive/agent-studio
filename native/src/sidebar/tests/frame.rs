@@ -159,16 +159,50 @@ fn the_buttons_at_its_foot_open_pages_and_go_back(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
     has_all(cx);
     let first = Place::Chat("first".into());
-    click("costs", cx);
+    click("foot/usage", cx);
     assert_eq!(place_of(cx), Place::Usage);
-    assert_eq!(read("costs", cx).unwrap()["toggled"], "True");
-    click("costs", cx);
+    assert_eq!(read("foot/usage", cx).unwrap()["toggled"], "True");
+    click("foot/usage", cx);
     assert_eq!(place_of(cx), first);
     // The mark and the line under it lead to Now.
     for button in ["brand", "now"] {
         click(button, cx);
         assert_eq!(place_of(cx), Place::Now, "{button}");
         click("chat:first", cx);
+        assert_eq!(place_of(cx), first);
+    }
+}
+
+/// The computer's meters open what is known of it, and the button of Usage the limits, whichever of its pages showed last.
+#[gpui_kit::test]
+fn usage_opens_on_the_limits_and_the_meters_on_the_computer(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    let first = Place::Chat("first".into());
+    let shows = |cx: &mut VisualTestContext| {
+        let page = cx.update(|_, cx| cx.model().nav.read(cx).page(&Place::Usage));
+        (place_of(cx), page.to_string())
+    };
+    let usage = |page: &str| (Place::Usage, page.to_owned());
+    for last in ["computer", "costs", "time", "context", "limits"] {
+        // From a chat, where that page of Usage was the last.
+        cx.update(|_, cx| crate::frame::go_usage(last, cx));
+        settle(cx);
+        click("chat:first", cx);
+        click("foot/usage", cx);
+        assert_eq!(shows(cx), usage("limits"), "after {last}");
+        // From that page itself.
+        cx.update(|_, cx| crate::frame::go_usage(last, cx));
+        settle(cx);
+        if last != "limits" {
+            click("foot/usage", cx);
+            assert_eq!(shows(cx), usage("limits"), "on {last}");
+        }
+        click("resources-meters", cx);
+        assert_eq!(shows(cx), usage("computer"));
+        // Once more on the limits it leads back to the chat.
+        click("foot/usage", cx);
+        assert_eq!(shows(cx), usage("limits"));
+        click("foot/usage", cx);
         assert_eq!(place_of(cx), first);
     }
 }
@@ -196,7 +230,7 @@ fn the_computers_meters_stand_among_the_buttons_or_above_them(cx: &mut TestAppCo
     };
     let lie = |how: &str, cx: &mut VisualTestContext| {
         set("meters", how.into(), cx);
-        ["resources-meters", "costs", "settings"].map(|name| place(name, cx).unwrap())
+        ["resources-meters", "foot/usage", "settings"].map(|name| place(name, cx).unwrap())
     };
     // Their room is there before the first of them was read, and nothing moves as they are.
     let unread = ["compact", "row", "bars"].map(|how| lie(how, cx));
@@ -271,7 +305,7 @@ fn a_computer_that_cannot_be_read_has_no_meters(cx: &mut TestAppContext) {
         cx.update(|_, cx| look::set("meters", how, cx));
         settle(cx);
         assert!(!has("resources-meters", cx), "{how}");
-        assert!(has("costs", cx));
+        assert!(has("foot/usage", cx));
     }
 }
 
